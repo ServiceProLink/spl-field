@@ -10,7 +10,7 @@ const STARTER_TERMS =
   "1. Scope. The crew will install the coating described on the approved option.\n2. Return to use. Walk on the floor after 24 hours and drive on it after 48.\n3. Samples. Color chips are a guide.";
 
 function productionSeed(): boolean {
-  return process.env.NODE_ENV === "production";
+  return process.env.NODE_ENV === "production" && process.env.DEMO_MODE !== "1";
 }
 
 function logo(letters: string, color: string): string {

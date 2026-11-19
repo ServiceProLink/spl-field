@@ -1,6 +1,16 @@
 import type { JobStatus } from "@serviceprolink/shared";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4310";
+/** Public demo build only. Live images build with this unset. */
+export const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
+
+export async function enterDemo(): Promise<string> {
+  const response = await fetch(`${API_URL}/auth/demo`, { method: "POST" });
+  const data = (await response.json().catch(() => ({}))) as { token?: string; error?: { message?: string } };
+  if (!response.ok || !data.token) throw new Error(data.error?.message || "The demo is not available right now.");
+  localStorage.setItem("spl.token", data.token);
+  return data.token;
+}
 
 export type Job = {
   id: string;

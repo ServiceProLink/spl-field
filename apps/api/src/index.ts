@@ -6,9 +6,12 @@ import { migrate, one, openDatabase, run } from "./db";
 import { createGhlClient, ghlMode } from "./ghl/factory";
 import { IDS, fortressFromNumber, seedFortress } from "./seed";
 import { seedOfficeLayer } from "./seedOffice";
+import { applyDemoData, isDemoMode, lockDownDemoEnv } from "./demo";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
 import type { AppDeps } from "./services/types";
+
+lockDownDemoEnv();
 
 const port = Number(process.env.PORT || process.env.API_PORT || 4310);
 const databasePath = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "serviceprolink.sqlite");
@@ -35,6 +38,7 @@ const db = openDatabase(databasePath);
 migrate(db);
 if (!one(db, `SELECT id FROM companies LIMIT 1`)) seedFortress(db);
 seedOfficeLayer(db);
+applyDemoData(db);
 const fromNumber = fortressFromNumber();
 const retiredFromNumbers = ["+18505499585", "18505499585"];
 run(
@@ -78,14 +82,15 @@ try {
 }
 
 const app = createApp(deps);
-const timer = setInterval(() => {
+const timer = isDemoMode() ? null : setInterval(() => {
   runScheduledMessaging(deps).catch((error) => {
     console.error("Scheduled messaging failed", error instanceof Error ? error.message : error);
   });
 }, 60_000);
-timer.unref?.();
+timer?.unref?.();
 
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, (info) => {
   console.log(`ServiceProLink API on http://127.0.0.1:${info.port}`);
   console.log(`GHL mode: ${deps.ghl.mode} (mock does not text or change GoHighLevel)`);
+  if (isDemoMode()) console.log("DEMO_MODE=1: sample data only, /auth/demo enabled, scheduled messaging off.");
 });

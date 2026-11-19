@@ -31,6 +31,7 @@ import { syncJobToGhl } from "./services/stageSync";
 import type { AppDeps, SessionUser } from "./services/types";
 import { connectionFieldIds } from "./services/types";
 import { readToken, signToken } from "./tokens";
+import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ingestWebhook } from "./services/webhooks";
 import { listTermsVersions } from "./services/compliance";
 import { geocodeAddress } from "./services/geocode";
@@ -262,6 +263,15 @@ export function createApp(deps: AppDeps) {
     const token = signToken(user.id, deps.authSecret, deps.now());
     return c.json({ token, mustChangePassword: user.mustChangePassword, user: publicUser(user) });
   });
+
+  if (isDemoMode()) {
+    app.post("/auth/demo", (c) => {
+      const user = loadUser(deps.db, DEMO_USER_ID);
+      if (!user) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The demo user is missing." } }, 503);
+      const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 24 * 7);
+      return c.json({ token, mustChangePassword: false, user: publicUser(user) });
+    });
+  }
 
   const authed = new Hono();
   authed.use("*", async (c, next) => {

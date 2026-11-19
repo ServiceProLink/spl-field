@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
-import { api, getToken, type Job, type Session } from "@/lib/api";
+import { DEMO_MODE, api, getToken, type Job, type Session } from "@/lib/api";
 import { initials } from "@/lib/palette";
 
 const NAV = [
@@ -103,7 +103,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
         <div className="border-t border-line p-3">
-          <p className="text-[12px] font-semibold">{collapsed ? initials(session?.user.name || "Dawn") : session?.user.name || "Dawn Menke"}</p>
+          <p className="text-[12px] font-semibold">{collapsed ? initials(session?.user.name || (DEMO_MODE ? "Demo" : "Dawn")) : session?.user.name || (DEMO_MODE ? "" : "Dawn Menke")}</p>
           {!collapsed ? <p className="text-[11px] text-muted">{session?.user.role || "dispatcher"}</p> : null}
           <button
             className="mt-2 text-[11px] font-semibold text-accent"
@@ -118,6 +118,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <div className="min-w-0">
+        {DEMO_MODE ? (
+          <div className="bg-accent px-4 py-1 text-center text-[11px] font-semibold text-white">Demo – sample data. Every record is made up; nothing here texts, emails, or touches GoHighLevel.</div>
+        ) : null}
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-white px-4 py-2">
           <div className="relative min-w-0 flex-1">
             <input

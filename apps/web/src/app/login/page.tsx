@@ -1,18 +1,35 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { API_URL, ApiError } from "@/lib/api";
+import { API_URL, ApiError, DEMO_MODE, enterDemo } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("dmenke2222@gmail.com");
+  const [email, setEmail] = useState(DEMO_MODE ? "" : "dmenke2222@gmail.com");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const showHint = process.env.NEXT_PUBLIC_DEMO_HINT !== "0";
+
+  async function demo() {
+    setPending(true);
+    setError("");
+    try {
+      await enterDemo();
+      router.replace("/");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The demo is not available right now.");
+      setPending(false);
+    }
+  }
+
+  useEffect(() => {
+    if (DEMO_MODE) void demo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -52,6 +69,15 @@ export default function LoginPage() {
           <p className="display text-4xl lg:hidden">ServiceProLink</p>
           <h1 className="display mt-2 text-4xl">Sign in</h1>
           <p className="mt-2 text-sm text-muted">Office and crew use the same sign-in. The crew app is the phone; this is the board.</p>
+          {DEMO_MODE ? (
+            <div className="mt-6 rounded-lg border border-accent bg-panel p-4 text-sm">
+              <p className="font-semibold text-ink">Demo – sample data</p>
+              <p className="mt-1 text-muted">No password needed. Every customer, job, and person here is made up, and nothing sends texts or emails.</p>
+              <Button className="mt-3 w-full" type="button" disabled={pending} onClick={() => void demo()}>
+                {pending ? "Opening the demo…" : "Enter demo"}
+              </Button>
+            </div>
+          ) : null}
           <div className="mt-8 space-y-4">
             <div>
               <Label htmlFor="email">Email</Label>
