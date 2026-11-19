@@ -1,0 +1,36 @@
+# PUBLIC DEMO ONLY. Sample data, mock GHL, no outbound. Not the live app.
+app = "spl-field-demo-api"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile.api"
+
+[http_service]
+  internal_port = 4310
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "60s"
+    method = "GET"
+    timeout = "5s"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
+
+[env]
+  NODE_ENV = "production"
+  DEMO_MODE = "1"
+  GHL_MODE = "mock"
+  # No volume: the sample database lives on the machine's scratch disk and is re-seeded fresh whenever the machine restarts.
+  DATABASE_PATH = "/tmp/spl-demo/serviceprolink.sqlite"
+  UPLOAD_DIR = "/tmp/spl-demo/uploads"
+  PORT = "4310"
+  PUBLIC_API_URL = "https://spl-field-demo-api.fly.dev"
+  CORS_ORIGINS = "https://spl-field-demo-web.fly.dev"
+  FORTRESS_FROM_NUMBER = "+18505550100"
