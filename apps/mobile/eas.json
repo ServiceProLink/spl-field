@@ -1,0 +1,36 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "EXPO_PUBLIC_API_URL": "http://127.0.0.1:4310",
+        "EXPO_PUBLIC_DEMO_HINT": "1"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://serviceprolink-api.fly.dev",
+        "EXPO_PUBLIC_DEMO_HINT": "0"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://serviceprolink-api.fly.dev",
+        "EXPO_PUBLIC_DEMO_HINT": "0"
+      }
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}

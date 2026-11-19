@@ -1,0 +1,116 @@
+# ServiceProLink
+
+Field-service app for coating crews. Dispatchers schedule jobs on the web board. Crews run the checklist, photos, and customer texts on an Expo app. GoHighLevel stays the system of record for the sale, the invoice, and the review request.
+
+Phase 1 is the Fortress Floor Coatings pilot. The customer portal is not in this slice.
+
+Mock GoHighLevel is the default. Development and tests do not text customers or change a live sub-account.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `apps/api` | Hono API, SQLite, webhook intake, stage sync, messaging |
+| `apps/web` | Dispatcher console (Next.js) |
+| `apps/mobile` | Crew app (Expo / React Native). Own `node_modules`, not an npm workspace, so Expo's React is not hoisted. |
+| `packages/shared` | Checklist, templates, quiet hours, offline queue, types |
+
+## Requirements
+
+- Node.js 22 (the API uses the built-in `node:sqlite` module)
+- npm
+
+## Setup
+
+```bash
+npm install
+npm install --prefix apps/mobile
+cp .env.example .env
+```
+
+Leave `GHL_MODE=mock`. Do not put a private integration token in the repo. `.env` is gitignored.
+
+## Run
+
+Three processes. Ports are fixed so they do not collide with common dev servers.
+
+```bash
+npm run dev:api      # http://127.0.0.1:4310
+npm run dev:web      # http://127.0.0.1:4311
+npm run dev:mobile   # http://127.0.0.1:4312  (Expo web). iOS/Android: cd apps/mobile && npx expo start
+```
+
+The API listens on `0.0.0.0`. The first boot seeds Fortress Floor Coatings, the Housecall Pro team, the Gulf Breeze crew, the 10-step coating checklist, the four approved texts, and two sample jobs (Pat Sample's garage today, Jordan Sample's unscheduled patio). Sample jobs are never texted or stage-synced when `GHL_MODE=live`.
+
+### Pilot sign-in
+
+Dawn Menke is the test dispatcher. Julia's email is still pending. Her login stays `julia@placeholder.serviceprolink.local` until a real address is provided.
+
+| Person | Role | Email |
+| --- | --- | --- |
+| Dawn Menke | Dispatcher | dmenke2222@gmail.com |
+| Julia | Dispatcher | julia@placeholder.serviceprolink.local (email still pending) |
+| Adam Keenum | Gulf Breeze crew lead | lukekeenum@gmail.com |
+| Rick Mauro | Owner, also on Gulf Breeze | rickmauro1@hotmail.com |
+
+Local development seeds the password `pilot-demo` and requires a new password at the first sign-in. A hosted install does not use that password. Set `PILOT_SEED_PASSWORD` before the first boot. The office board is Dawn's login: Home, Schedule (dispatch, day, week, month), Pipeline, Customers, Estimates, Jobs, and Invoices. Calendar clicks, estimate documents, company branding, and notification templates live in that board. Two extra demo companies, Sample Coatings Co (`owner@samplecoatings.example`) and Demo Floors LLC (`owner@demofloors.example`), keep separate logos and terms. Finishing a job or sending an estimate does not text or email the customer while `GHL_ALLOW_OUTBOUND` is unset. The would-be message is stored in the outbox. The crew phone is Adam's. Rick on the phone sees only Gulf Breeze jobs (`mine=1`). In the office he sees the whole company.
+
+## Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `GHL_MODE` | `mock` (default) or `live`. Live also requires the two variables below. Tests refuse live unless `GHL_ALLOW_LIVE_TEST_DOUBLE=1`. |
+| `GHL_PIT` | Private integration token. Empty in this repo. |
+| `GHL_LOCATION_ID` | Fortress location `ozxZB5ggd8OVEMUDsG5r` when you go live. |
+| `GHL_IN_PROGRESS_STAGE_ID` | Stage id for the new In Progress stage. Leave blank until that stage exists in GoHighLevel. This app will not create it. You can also paste the id on the GHL sync page. |
+| `GHL_WEBHOOK_SECRET` | Shared secret for `X-Webhook-Secret` on `POST /webhooks/ghl`. Seed default is `dev-webhook-secret`. |
+| `AUTH_SECRET` | HMAC key for session tokens. Required in production. The dev default is refused there. |
+| `PILOT_SEED_PASSWORD` | Required before a production database is seeded. At least 8 characters. Not used for local dev. |
+| `FORTRESS_FROM_NUMBER` | Outbound SMS number. Default `+18508601181`, (850) 860-1181. |
+| `CORS_ORIGINS` | Comma-separated dispatcher origins. Unset locally allows any origin. Production refuses `*`. |
+| `API_PORT` | API port. Default `4310`. |
+| `PUBLIC_API_URL` | Absolute API origin used in photo and share links. |
+| `DATABASE_PATH` | SQLite file. Default `apps/api/data/serviceprolink.sqlite`. On Fly this is `/data/serviceprolink.sqlite`. |
+| `UPLOAD_DIR` | Photo and signature files. Default `apps/api/data/uploads`. |
+| `NEXT_PUBLIC_API_URL` | API origin the dispatcher browser calls. Baked in when the web image is built. |
+| `NEXT_PUBLIC_DEMO_HINT` | Set to `0` to hide the local password on the sign-in page. Production images set this to `0`. |
+| `EXPO_PUBLIC_API_URL` | API origin the crew app calls. Use the machine's LAN address for a physical phone. |
+| `EXPO_PUBLIC_DEMO_HINT` | Set to `0` on store builds so the local password is not prefilled. |
+
+## What the pilot does
+
+- An opportunity on pipeline **Field Management** (`SGVSTRxbNr26MyqYdkg2`) that lands in **Job Scheduled** (`b1efe1dd-7b72-441b-9515-1b61a2ab1b6a`) creates one job. Later webhooks update that job. They do not open a second one.
+- Starting a job moves the deal to **In Progress** when that stage id is configured. Until then the job still goes in progress locally and the sync log says the stage was skipped.
+- Completing a job moves it to **Job Completed** (`ad029c37-f95f-4021-80f1-86dc47930139`). That stage is what fires the existing invoice and review workflows. This app does not send invoices or review requests.
+- Job fields are written to the opportunity and to the contact (latest job). Live writes omit custom fields until their GoHighLevel ids are saved on the sync page. A contact note still carries the snapshot.
+- Customer texts go out through the conversations API from **(850) 860-1181** (`FORTRESS_FROM_NUMBER`, default `+18508601181`). Every crew member can text. Automated texts send only from 7:00 AM inclusive to 8:00 PM exclusive, America/Chicago, and wait until the next morning otherwise. A manual text outside that window still sends, with a warning.
+- Approved texts: day-before reminder at 9:00 AM Central, job scheduled, on my way, and the finished-floor text: "Your new floor is finished! You can walk on it in 24 hours and drive on it in 48. Thanks for choosing Fortress Floor Coatings."
+- The default checklist is the eight coating steps from the plan plus before photos and after photos (10). Admins edit the template. Jobs already created keep the copy they were given. A required photo or moisture reading blocks that step and blocks job completion.
+- Calls are not placed from the phone. The crew app tells the tech to call from LeadConnector so the customer sees the business number.
+- Offline work is an on-device queue. It sends in order and stops at the first failure, so a completion cannot pass a photo that has not uploaded.
+
+## Tests
+
+```bash
+npm test
+npm run typecheck
+```
+
+Tests use an in-memory database and the mock GoHighLevel client.
+
+## Hosting, stores, and GoHighLevel
+
+- [docs/hosting.md](docs/hosting.md) — Fly.io, about $9–$15 a month, persistent disk, health check, CORS. No account is created by this repo.
+- [docs/gohighlevel-setup.md](docs/gohighlevel-setup.md) — In Progress stage, custom fields, and the webhook payload to create in the Fortress sub-account.
+- [docs/store-submission.md](docs/store-submission.md) — EAS profiles, privacy policy URL, data-safety answers, and screenshots.
+
+The office can turn a Google AI Mode request preference on or off under Booking. It defaults to off. The provider status stays **Not connected**. Saving it does not connect Google or accept Google booking events. An approved coating estimate stays off the calendar.
+
+## Remaining steps before a live pilot
+
+1. Create the In Progress stage, custom fields, and webhook described in `docs/gohighlevel-setup.md`, then send the ids.
+2. Replace Julia's placeholder email and phone. Her email is still pending.
+3. Apple Developer and Google Play accounts under Service Pro Link LLC, then an EAS production build. See `docs/store-submission.md`.
+4. Host the API and dispatcher with `docs/hosting.md`. Keep `GHL_MODE=mock` until the webhook, stage id, and one test contact are confirmed.
+
+Not in this slice: customer portal, PDF completion packets (the share link is HTML), push notifications, S3, a self-serve account-deletion screen, and a live Google booking connection.

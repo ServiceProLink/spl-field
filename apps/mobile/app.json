@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "ServiceProLink Crew",
+    "slug": "serviceprolink",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "scheme": "serviceprolink",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "io.serviceprolink.crew",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSCameraUsageDescription": "ServiceProLink Crew uses the camera to photograph the floor before, during, and after a coating job.",
+        "NSPhotoLibraryUsageDescription": "ServiceProLink Crew uses your photo library so you can attach existing job-site photos.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "io.serviceprolink.crew",
+      "versionCode": 1,
+      "permissions": ["CAMERA", "READ_MEDIA_IMAGES"],
+      "adaptiveIcon": {
+        "backgroundColor": "#1c1915",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "ServiceProLink Crew uses your photo library so you can attach existing job-site photos.",
+          "cameraPermission": "ServiceProLink Crew uses the camera to photograph the floor before, during, and after a coating job."
+        }
+      ]
+    ]
+  }
+}

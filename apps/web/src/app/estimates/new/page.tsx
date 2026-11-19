@@ -1,0 +1,52 @@
+"use client";
+
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense } from "react";
+import { Button } from "@/components/ui/button";
+import { Input, Label } from "@/components/ui/input";
+import { api } from "@/lib/api";
+
+function Form() {
+  const router = useRouter();
+  const params = useSearchParams();
+  return (
+    <form
+      className="mx-auto max-w-3xl rounded-lg border border-line bg-white p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        void api<{ estimate: { id: string } }>("/estimates", {
+          method: "POST",
+          body: JSON.stringify({
+            firstName: form.get("firstName"),
+            lastName: form.get("lastName"),
+            phone: form.get("phone"),
+            email: form.get("email"),
+            address1: form.get("address1"),
+            summary: form.get("summary"),
+            scheduledStart: params.get("start"),
+            scheduledEnd: params.get("end"),
+            assigneeUserId: params.get("assignee"),
+          }),
+        }).then((result) => router.push(`/estimates/${result.estimate.id}`));
+      }}
+    >
+      <h1 className="text-2xl font-medium">New estimate</h1>
+      <p className="mt-1 text-xs text-muted">Creating an estimate does not text or email the customer.</p>
+      {params.get("start") ? <p className="mt-1 text-xs text-muted">Visit window {params.get("start")}</p> : null}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div><Label htmlFor="firstName">First name</Label><Input id="firstName" name="firstName" required /></div>
+        <div><Label htmlFor="lastName">Last name</Label><Input id="lastName" name="lastName" /></div>
+        <div><Label htmlFor="phone">Phone</Label><Input id="phone" name="phone" /></div>
+        <div><Label htmlFor="email">Email</Label><Input id="email" name="email" /></div>
+        <div className="sm:col-span-2"><Label htmlFor="address1">Address</Label><Input id="address1" name="address1" /></div>
+        <div className="sm:col-span-2"><Label htmlFor="summary">Summary</Label><Input id="summary" name="summary" /></div>
+      </div>
+      <Button className="mt-4" type="submit">Save estimate</Button>
+    </form>
+  );
+}
+
+export default function NewEstimatePage() {
+  return <Suspense fallback={<p className="text-xs text-muted">Loading…</p>}><Form /></Suspense>;
+}

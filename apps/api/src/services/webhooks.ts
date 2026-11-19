@@ -1,0 +1,394 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { isStartKeyword, isStopKeyword, normalizePhone } from "@serviceprolink/shared";
+import { id, one, run, tx, type DB } from "../db";
+import type { GhlContact } from "../ghl/types";
+import { copyDefaultChecklist, nextNumber } from "../seed";
+import { ApiError } from "./errors";
+import { sendJobMessage } from "./messages";
+import { logSync } from "./stageSync";
+import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow } from "./types";
+
+type Json = Record<string, unknown>;
+
+function asRecord(value: unknown): Json | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : null;
+}
+
+function text(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (typeof value === "number") return String(value);
+  return null;
+}
+
+function pick(source: Json | null, keys: string[]): string | null {
+  if (!source) return null;
+  for (const key of keys) {
+    const value = text(source[key]);
+    if (value) return value;
+  }
+  return null;
+}
+
+function secretsMatch(provided: string | undefined, expected: string): boolean {
+  const left = createHash("sha256").update(provided ?? "").digest();
+  const right = createHash("sha256").update(expected).digest();
+  return Boolean(provided) && timingSafeEqual(left, right);
+}
+
+function areaType(value: string | null): string | null {
+  if (!value) return null;
+  const normalized = value.toLowerCase().replace(/[\s-]+/g, "_");
+  if (normalized.includes("garage")) return "garage";
+  if (normalized.includes("patio")) return "patio";
+  if (normalized.includes("pool")) return "pool_deck";
+  if (normalized === "other") return "other";
+  return null;
+}
+
+function contactFrom(body: Json): Partial<GhlContact> & { id?: string } {
+  const contact = asRecord(body.contact) ?? asRecord(body.contactDetails);
+  const custom = asRecord(body.customFields) ?? asRecord(body.customField);
+  return {
+    id: pick(body, ["contactId"]) ?? pick(asRecord(body.opportunity), ["contactId"]) ?? pick(contact, ["id", "contactId"]) ?? undefined,
+    firstName: pick(contact, ["firstName", "first_name"]) ?? pick(body, ["firstName", "first_name"]) ?? "",
+    lastName: pick(contact, ["lastName", "last_name"]) ?? pick(body, ["lastName", "last_name"]) ?? "",
+    phone: normalizePhone(pick(contact, ["phone", "phoneNumber"]) ?? pick(body, ["phone"])),
+    email: pick(contact, ["email"]) ?? pick(body, ["email"]),
+    address1: pick(contact, ["address1", "address"]) ?? pick(custom, ["serviceAddress", "address"]) ?? pick(body, ["address1"]),
+    city: pick(contact, ["city"]) ?? pick(body, ["city"]),
+    state: pick(contact, ["state"]) ?? pick(body, ["state"]),
+    postalCode: pick(contact, ["postalCode", "postal_code", "zip"]) ?? pick(body, ["postalCode"]),
+    dnd: Boolean(contact?.dnd || body.dnd),
+  };
+}
+
+function upsertCustomer(db: DB, companyId: string, contact: ReturnType<typeof contactFrom>, now: Date): CustomerRow {
+  const ghlId = contact.id ?? null;
+  const existing = ghlId
+    ? one<CustomerRow>(db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, companyId, ghlId)
+    : undefined;
+  if (existing) {
+    run(
+      db,
+      `UPDATE customers SET first_name = ?, last_name = ?, phone = ?, email = ?, address1 = ?, city = ?, state = ?, postal_code = ?, sms_opted_out = ?, updated_at = ? WHERE id = ?`,
+      contact.firstName || existing.first_name,
+      contact.lastName || existing.last_name,
+      contact.phone ?? existing.phone,
+      contact.email ?? existing.email,
+      contact.address1 ?? existing.address1,
+      contact.city ?? existing.city,
+      contact.state ?? existing.state,
+      contact.postalCode ?? existing.postal_code,
+      contact.dnd ? 1 : existing.sms_opted_out,
+      now.toISOString(),
+      existing.id,
+    );
+    return one<CustomerRow>(db, `SELECT * FROM customers WHERE id = ?`, existing.id) as CustomerRow;
+  }
+  const customerId = id("cus");
+  run(
+    db,
+    `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    customerId,
+    companyId,
+    ghlId,
+    contact.firstName || "Customer",
+    contact.lastName || "",
+    contact.phone ?? null,
+    contact.email ?? null,
+    contact.address1 ?? null,
+    contact.city ?? null,
+    contact.state ?? null,
+    contact.postalCode ?? null,
+    contact.dnd ? 1 : 0,
+    now.toISOString(),
+  );
+  return one<CustomerRow>(db, `SELECT * FROM customers WHERE id = ?`, customerId) as CustomerRow;
+}
+
+export async function ingestWebhook(deps: AppDeps, rawBody: string, secretHeader: string | undefined, deliveryHeader: string | undefined): Promise<{ status: number; body: unknown }> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    return { status: 400, body: { error: { code: "BAD_JSON", message: "Webhook body must be JSON." } } };
+  }
+  const body = asRecord(parsed);
+  if (!body) return { status: 400, body: { error: { code: "BAD_JSON", message: "Webhook body must be a JSON object." } } };
+
+  const locationId = pick(body, ["locationId", "location_id"]);
+  if (!locationId) return { status: 400, body: { error: { code: "LOCATION_REQUIRED", message: "locationId is required." } } };
+  const connection = one<GhlConnectionRow>(deps.db, `SELECT * FROM ghl_connections WHERE location_id = ?`, locationId);
+  if (!connection) return { status: 404, body: { error: { code: "UNKNOWN_LOCATION", message: "No tenant is configured for that location." } } };
+  if (!secretsMatch(secretHeader, connection.webhook_secret)) {
+    return { status: 401, body: { error: { code: "BAD_SECRET", message: "Webhook secret did not match." } } };
+  }
+
+  const deliveryId = deliveryHeader?.trim() || createHash("sha256").update(rawBody).digest("hex");
+  const seen = one<{ result_json: string }>(deps.db, `SELECT result_json FROM webhook_deliveries WHERE company_id = ? AND delivery_id = ?`, connection.company_id, deliveryId);
+  if (seen) return { status: 200, body: { duplicate: true, ...(JSON.parse(seen.result_json) as object) } };
+
+  try {
+    const result = await handle(deps, connection, body);
+    run(
+      deps.db,
+      `INSERT INTO webhook_deliveries (id, company_id, delivery_id, result_json, created_at) VALUES (?, ?, ?, ?, ?)`,
+      id("wh"),
+      connection.company_id,
+      deliveryId,
+      JSON.stringify(result),
+      deps.now().toISOString(),
+    );
+    logSync(deps.db, {
+      companyId: connection.company_id,
+      jobId: typeof result.jobId === "string" ? result.jobId : null,
+      direction: "in",
+      action: String(result.action ?? "webhook"),
+      status: "ok",
+      detail: result,
+      now: deps.now(),
+    });
+    return { status: 200, body: result };
+  } catch (error) {
+    logSync(deps.db, {
+      companyId: connection.company_id,
+      direction: "in",
+      action: "webhook",
+      status: "failed",
+      detail: { message: error instanceof Error ? error.message : "Webhook failed" },
+      now: deps.now(),
+    });
+    if (error instanceof ApiError) return { status: error.status, body: { error: { code: error.code, message: error.message } } };
+    return { status: 500, body: { error: { code: "WEBHOOK_FAILED", message: "Webhook could not be processed." } } };
+  }
+}
+
+async function handle(deps: AppDeps, connection: GhlConnectionRow, body: Json): Promise<Record<string, unknown>> {
+  const type = (pick(body, ["type", "event"]) ?? "OpportunityStageUpdate").toLowerCase();
+  if (type.includes("inbound") || type.includes("message")) return inbound(deps, connection, body);
+  if (type.includes("contact")) return contactUpdate(deps, connection, body);
+  if (type.includes("appointment")) return appointment(deps, connection, body);
+  return opportunity(deps, connection, body);
+}
+
+async function opportunity(deps: AppDeps, connection: GhlConnectionRow, body: Json): Promise<Record<string, unknown>> {
+  const opportunity = asRecord(body.opportunity);
+  const stageId = pick(body, ["pipelineStageId", "pipeline_stage_id"]) ?? pick(opportunity, ["pipelineStageId", "pipeline_stage_id"]);
+  const opportunityId = pick(body, ["opportunityId", "id"]) ?? pick(opportunity, ["id", "opportunityId"]);
+  if (!opportunityId) return { action: "ignored", reason: "No opportunity id." };
+  if (!stageId) return { action: "ignored", reason: "No pipeline stage id." };
+
+  const existing = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE company_id = ? AND ghl_opportunity_id = ?`, connection.company_id, opportunityId);
+  if (stageId !== connection.job_scheduled_stage_id && !existing) {
+    return { action: "ignored", reason: "Stage does not create a job, and no job exists for this opportunity." };
+  }
+
+  let contact = contactFrom(body);
+  if (contact.id && !contact.firstName && !contact.phone) {
+    const remote = await deps.ghl.getContact({ locationId: connection.location_id, contactId: contact.id });
+    if (remote) contact = { ...contact, ...remote, id: remote.id };
+  }
+  if (!contact.id) {
+    const nested = pick(opportunity, ["contactId"]);
+    if (nested) contact.id = nested;
+  }
+
+  const custom = asRecord(body.customFields) ?? {};
+  const now = deps.now();
+  const appointment = asRecord(body.appointment);
+  const start = pick(appointment, ["startTime", "start_time"]) ?? pick(body, ["startTime"]);
+  const end = pick(appointment, ["endTime", "end_time"]) ?? pick(body, ["endTime"]);
+  const appointmentId = pick(appointment, ["id"]) ?? pick(body, ["appointmentId"]);
+  let jobId = existing?.id ?? "";
+  let created = false;
+
+  tx(deps.db, () => {
+    const name = pick(opportunity, ["name"]) ?? pick(body, ["name", "opportunityName"]) ?? "Coating job";
+    const customer = upsertCustomer(deps.db, connection.company_id, {
+      ...contact,
+      firstName: contact.firstName || name,
+    }, now);
+    const current = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE company_id = ? AND ghl_opportunity_id = ?`, connection.company_id, opportunityId);
+    if (!current) {
+      jobId = id("job");
+      const number = nextNumber(deps.db, connection.company_id);
+      const office = one<{ id: string }>(deps.db, `SELECT id FROM offices WHERE company_id = ? ORDER BY CASE name WHEN 'Gulf Breeze' THEN 0 ELSE 1 END LIMIT 1`, connection.company_id);
+      const sqftRaw = custom.squareFootage ?? custom.square_footage ?? custom.sqft;
+      const sqft = typeof sqftRaw === "number" ? sqftRaw : typeof sqftRaw === "string" && sqftRaw.trim() ? Number(sqftRaw) : null;
+      const area = areaType(text(custom.areaType) ?? text(custom.area_type) ?? text(custom.jobArea));
+      run(
+        deps.db,
+        `INSERT INTO jobs (
+          id, company_id, number, customer_id, office_id, crew_id, ghl_opportunity_id, ghl_appointment_id, title, status,
+          work_type, area_type, square_footage, color, sales_notes, gate_code, monetary_value, address1, city, state, postal_code,
+          scheduled_start, scheduled_end, source, needs_attention_reason, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ghl', ?, ?, ?)`,
+        jobId,
+        connection.company_id,
+        number,
+        customer.id,
+        office?.id ?? null,
+        opportunityId,
+        appointmentId,
+        name,
+        text(custom.workType) === "repair" ? "repair" : "install",
+        area,
+        sqft != null && Number.isFinite(sqft) ? sqft : null,
+        text(custom.color) ?? text(custom.flake),
+        text(custom.salesNotes) ?? text(custom.notes) ?? pick(body, ["notes"]),
+        text(custom.gateCode) ?? text(custom.gate_code),
+        typeof opportunity?.monetaryValue === "number" ? opportunity.monetaryValue : null,
+        customer.address1,
+        customer.city,
+        customer.state,
+        customer.postal_code,
+        start,
+        end,
+        contact.phone ? null : "Contact phone was missing on the webhook.",
+        now.toISOString(),
+        now.toISOString(),
+      );
+      copyDefaultChecklist(deps.db, jobId, area);
+      created = true;
+      return;
+    }
+
+    jobId = current.id;
+    const backward = current.status === "complete" && stageId !== connection.job_completed_stage_id;
+    const officeMovedComplete = current.status !== "complete" && stageId === connection.job_completed_stage_id;
+    let attention = current.needs_attention_reason;
+    let status = current.status;
+    if (backward) {
+      status = "needs_attention";
+      attention = "The GoHighLevel opportunity moved backward after the job was completed. The app did not reopen the job.";
+    } else if (officeMovedComplete) {
+      status = "needs_attention";
+      attention = "GoHighLevel is on Job Completed, and the crew has not finished the job in ServiceProLink.";
+    }
+    const notStarted = current.status === "scheduled" || current.status === "needs_attention";
+    run(
+      deps.db,
+      `UPDATE jobs SET title = ?, ghl_appointment_id = COALESCE(?, ghl_appointment_id), monetary_value = COALESCE(?, monetary_value),
+        scheduled_start = CASE WHEN ? IS NOT NULL AND ? THEN ? ELSE scheduled_start END,
+        scheduled_end = CASE WHEN ? IS NOT NULL AND ? THEN ? ELSE scheduled_end END,
+        status = ?, needs_attention_reason = ?, updated_at = ? WHERE id = ?`,
+      pick(opportunity, ["name"]) ?? current.title,
+      appointmentId,
+      typeof opportunity?.monetaryValue === "number" ? opportunity.monetaryValue : null,
+      start,
+      notStarted ? 1 : 0,
+      start,
+      end,
+      notStarted ? 1 : 0,
+      end,
+      status,
+      attention,
+      now.toISOString(),
+      current.id,
+    );
+  });
+
+  let sms: string | null = null;
+  if (created) {
+    const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, jobId) as JobRow;
+    const sent = await sendJobMessage(deps, { user: null, job, templateKey: "job_scheduled", automated: true, dedupeKey: `job_scheduled:${job.id}` });
+    sms = sent.status;
+  }
+  return { action: created ? "job_created" : "job_updated", jobId, created, sms };
+}
+
+async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json): Promise<Record<string, unknown>> {
+  const message = asRecord(body.message);
+  const contactId = pick(body, ["contactId"]) ?? pick(message, ["contactId"]) ?? contactFrom(body).id;
+  const textBody = pick(message, ["body", "text", "message"]) ?? pick(body, ["body", "message", "text"]) ?? "";
+  const now = deps.now();
+  if (contactId && (isStopKeyword(textBody) || isStartKeyword(textBody))) {
+    const optedOut = isStopKeyword(textBody) ? 1 : 0;
+    const known = one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, connection.company_id, contactId);
+    if (known) {
+      run(deps.db, `UPDATE customers SET sms_opted_out = ?, updated_at = ? WHERE id = ?`, optedOut, now.toISOString(), known.id);
+    } else if (optedOut) {
+      upsertCustomer(deps.db, connection.company_id, { id: contactId, firstName: "Customer", lastName: "", dnd: true }, now);
+    }
+  }
+  const customer = contactId
+    ? one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, connection.company_id, contactId)
+    : undefined;
+  if (!customer) return { action: "inbound_ignored", reason: "No customer for that contact." };
+  const job = one<JobRow>(
+    deps.db,
+    `SELECT * FROM jobs WHERE customer_id = ? AND status != 'complete' ORDER BY created_at DESC LIMIT 1`,
+    customer.id,
+  ) ?? one<JobRow>(deps.db, `SELECT * FROM jobs WHERE customer_id = ? ORDER BY created_at DESC LIMIT 1`, customer.id);
+  if (!job) return { action: "inbound_ignored", reason: "No job for that contact." };
+  run(
+    deps.db,
+    `INSERT INTO messages (
+      id, company_id, job_id, customer_id, ghl_message_id, direction, body, automated, status, created_at
+    ) VALUES (?, ?, ?, ?, ?, 'inbound', ?, 0, 'sent', ?)`,
+    id("sms"),
+    connection.company_id,
+    job.id,
+    customer.id,
+    pick(message, ["id"]) ?? pick(body, ["messageId"]),
+    textBody,
+    now.toISOString(),
+  );
+  return { action: "inbound_message", jobId: job.id, optedOut: isStopKeyword(textBody) };
+}
+
+async function contactUpdate(deps: AppDeps, connection: GhlConnectionRow, body: Json): Promise<Record<string, unknown>> {
+  const contact = contactFrom(body);
+  if (!contact.id) return { action: "ignored", reason: "No contact id." };
+  const now = deps.now();
+  const customer = upsertCustomer(deps.db, connection.company_id, contact, now);
+  return { action: "contact_updated", customerId: customer.id };
+}
+
+async function appointment(deps: AppDeps, connection: GhlConnectionRow, body: Json): Promise<Record<string, unknown>> {
+  const appointment = asRecord(body.appointment) ?? body;
+  const appointmentId = pick(appointment, ["id", "appointmentId"]) ?? pick(body, ["appointmentId", "id"]);
+  const contactId = pick(body, ["contactId"]) ?? pick(appointment, ["contactId"]);
+  const status = (pick(appointment, ["status", "appointmentStatus"]) ?? pick(body, ["status"]) ?? "").toLowerCase();
+  const now = deps.now();
+  const job =
+    (appointmentId
+      ? one<JobRow>(deps.db, `SELECT * FROM jobs WHERE company_id = ? AND ghl_appointment_id = ?`, connection.company_id, appointmentId)
+      : undefined) ??
+    (contactId
+      ? one<JobRow>(
+          deps.db,
+          `SELECT j.* FROM jobs j JOIN customers c ON c.id = j.customer_id
+           WHERE j.company_id = ? AND c.ghl_contact_id = ? AND j.status != 'complete' ORDER BY j.created_at DESC LIMIT 1`,
+          connection.company_id,
+          contactId,
+        )
+      : undefined);
+  if (!job) return { action: "ignored", reason: "No open job for that appointment." };
+  if (job.status === "in_progress" || job.status === "complete") {
+    return { action: "ignored", reason: "Field work already started, so the appointment change was not applied." };
+  }
+  if (status.includes("cancel")) {
+    run(
+      deps.db,
+      `UPDATE jobs SET status = 'needs_attention', needs_attention_reason = ?, updated_at = ? WHERE id = ?`,
+      "The GoHighLevel appointment was cancelled.",
+      now.toISOString(),
+      job.id,
+    );
+    return { action: "appointment_cancelled", jobId: job.id };
+  }
+  const start = pick(appointment, ["startTime", "start_time"]);
+  const end = pick(appointment, ["endTime", "end_time"]);
+  run(
+    deps.db,
+    `UPDATE jobs SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), ghl_appointment_id = COALESCE(?, ghl_appointment_id), updated_at = ? WHERE id = ?`,
+    start,
+    end,
+    appointmentId,
+    now.toISOString(),
+    job.id,
+  );
+  return { action: "appointment_updated", jobId: job.id };
+}

@@ -1,0 +1,76 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { OfflineQueue, type OfflineAction } from "@serviceprolink/shared";
+import { api, ApiError } from "./api";
+
+const storage = {
+  getItem: (key: string) => AsyncStorage.getItem(key),
+  setItem: (key: string, value: string) => AsyncStorage.setItem(key, value),
+};
+
+export const queue = new OfflineQueue(storage);
+
+export async function runOrQueue(action: OfflineAction, attempt: () => Promise<void>): Promise<"sent" | "queued"> {
+  try {
+    await attempt();
+    return "sent";
+  } catch (error) {
+    if (error instanceof ApiError && error.status !== 0) throw error;
+    await queue.enqueue(action);
+    return "queued";
+  }
+}
+
+export async function flushQueue(): Promise<{ sent: number; kept: number; error?: string }> {
+  const result = await queue.flush(async (action) => {
+    await dispatch(action);
+  });
+  return { sent: result.sent.length, kept: result.kept.length, error: result.kept[0]?.lastError };
+}
+
+async function dispatch(action: OfflineAction): Promise<void> {
+  switch (action.kind) {
+    case "start_job":
+      await api(`/jobs/${action.jobId}/start`, { method: "POST" });
+      return;
+    case "complete_job":
+      await api(`/jobs/${action.jobId}/complete`, { method: "POST", body: "{}" });
+      return;
+    case "checklist":
+      await api(`/jobs/${action.jobId}/checklist/${action.itemId}`, {
+        method: "POST",
+        body: JSON.stringify({ completed: action.completed, reading: action.reading ?? null, note: action.note ?? null }),
+      });
+      return;
+    case "photo":
+      await api(`/jobs/${action.jobId}/photos`, {
+        method: "POST",
+        body: JSON.stringify({
+          contentType: action.contentType,
+          dataBase64: action.dataBase64,
+          checklistItemId: action.checklistItemId,
+          category: action.category,
+        }),
+      });
+      return;
+    case "message":
+      await api(`/jobs/${action.jobId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ body: action.body, templateKey: action.templateKey, eta: action.eta }),
+      });
+      return;
+    case "note":
+      await api(`/jobs/${action.jobId}/notes`, { method: "POST", body: JSON.stringify({ body: action.body }) });
+      return;
+    case "clock":
+      await api(`/jobs/${action.jobId}/time`, { method: "POST", body: JSON.stringify({ direction: action.direction }) });
+      return;
+    case "signature":
+      await api(`/jobs/${action.jobId}/signature`, {
+        method: "POST",
+        body: JSON.stringify({ signerName: action.signerName, strokes: action.strokes }),
+      });
+      return;
+    default:
+      return;
+  }
+}

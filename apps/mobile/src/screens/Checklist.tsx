@@ -1,0 +1,261 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { photoCategoryForStep } from "@serviceprolink/shared";
+import * as ImagePicker from "expo-image-picker";
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { api, ApiError } from "../api";
+import { queue, runOrQueue } from "../offline";
+import { colors } from "../theme";
+
+type Step = {
+  id: string;
+  position: number;
+  key: string;
+  label: string;
+  instructions: string;
+  requirePhoto: boolean;
+  requireReading: boolean;
+  readingLabel: string | null;
+  readingUnit: string | null;
+  completed: boolean;
+  reading: string | null;
+  note: string | null;
+  photoCount: number;
+};
+
+type JobPayload = {
+  job: {
+    id: string;
+    number: string;
+    status: string;
+    checklistItems: Step[];
+  };
+};
+
+export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; onBack: () => void; onQueued: () => void }) {
+  const [steps, setSteps] = useState<Step[]>([]);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [reading, setReading] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+
+  async function load() {
+    try {
+      const data = await api<JobPayload>(`/jobs/${jobId}`);
+      setSteps(data.job.checklistItems);
+      setStatus(data.job.status);
+      await AsyncStorage.setItem(`spl.cache.job.${jobId}`, JSON.stringify(data.job));
+      setError("");
+    } catch (err) {
+      const cached = await AsyncStorage.getItem(`spl.cache.job.${jobId}`);
+      if (cached) {
+        const job = JSON.parse(cached) as JobPayload["job"];
+        if (job.checklistItems) setSteps(job.checklistItems);
+      }
+      setError(err instanceof ApiError && err.status === 0 ? "Offline. Checklist changes will wait on this phone." : err instanceof Error ? err.message : "Checklist didn't load.");
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, [jobId]);
+
+  function select(step: Step) {
+    setOpenId(step.id);
+    setReading(step.reading ?? "");
+    setNote(step.note ?? "");
+    setNotice("");
+    setError("");
+  }
+
+  async function capture(step: Step, source: "camera" | "library") {
+    setBusy(true);
+    setError("");
+    try {
+      const permission =
+        source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setError(source === "camera" ? "Camera permission is off. Choose a photo from the library instead." : "Photo library permission is off.");
+        return;
+      }
+      const result =
+        source === "camera"
+          ? await ImagePicker.launchCameraAsync({ base64: true, quality: 0.4, allowsEditing: false })
+          : await ImagePicker.launchImageLibraryAsync({ base64: true, quality: 0.4, mediaTypes: ["images"] });
+      if (result.canceled || !result.assets[0]) return;
+      const asset = result.assets[0];
+      if (!asset.base64) {
+        setError("That photo didn't include image data. Try again.");
+        return;
+      }
+      const contentType = asset.mimeType || "image/jpeg";
+      const outcome = await runOrQueue(
+        {
+          kind: "photo",
+          jobId,
+          checklistItemId: step.id,
+          category: photoCategoryForStep(step.key),
+          contentType,
+          dataBase64: asset.base64,
+        },
+        () =>
+          api(`/jobs/${jobId}/photos`, {
+            method: "POST",
+            body: JSON.stringify({
+              contentType,
+              dataBase64: asset.base64,
+              checklistItemId: step.id,
+              category: photoCategoryForStep(step.key),
+            }),
+          }).then(() => undefined),
+      );
+      if (outcome === "queued") {
+        setSteps((current) => current.map((item) => (item.id === step.id ? { ...item, photoCount: item.photoCount + 1 } : item)));
+        setNotice("Photo saved on this phone. It uploads when the connection is back.");
+        onQueued();
+      } else {
+        setNotice("Photo attached.");
+        await load();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Photo didn't save.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function complete(step: Step) {
+    if (status === "complete") {
+      setError("This job is already complete.");
+      return;
+    }
+    if (step.requireReading && !reading.trim()) {
+      setError("Enter the reading before completing this step.");
+      return;
+    }
+    if (step.requirePhoto && step.photoCount < 1) {
+      setError("Add a photo before completing this step.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    const action = {
+      kind: "checklist" as const,
+      jobId,
+      itemId: step.id,
+      completed: true,
+      reading: reading.trim() || null,
+      note: note.trim() || null,
+    };
+    try {
+      const waiting = await queue.count();
+      if (waiting > 0 && step.requirePhoto) {
+        await queue.enqueue(action);
+        setNotice("Step saved behind the photo already waiting on this phone.");
+        onQueued();
+        setSteps((current) => current.map((item) => (item.id === step.id ? { ...item, completed: true, reading: reading.trim() || null } : item)));
+        return;
+      }
+      const outcome = await runOrQueue(action, () =>
+        api(`/jobs/${jobId}/checklist/${step.id}`, {
+          method: "POST",
+          body: JSON.stringify({ completed: true, reading: reading.trim() || null, note: note.trim() || null }),
+        }).then(() => undefined),
+      );
+      if (outcome === "queued") {
+        setSteps((current) => current.map((item) => (item.id === step.id ? { ...item, completed: true, reading: reading.trim() || null } : item)));
+        setNotice("Step saved on this phone.");
+        onQueued();
+      } else {
+        setNotice(`${step.label} is done.`);
+        await load();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That step didn't save.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const done = steps.filter((step) => step.completed).length;
+
+  return (
+    <ScrollView contentContainerStyle={styles.pad}>
+      <Pressable onPress={onBack}>
+        <Text style={styles.back}>Job</Text>
+      </Pressable>
+      <Text style={styles.title}>Checklist</Text>
+      <Text style={styles.meta}>
+        {done} of {steps.length || 10} steps
+      </Text>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+      {steps.map((step, index) => {
+        const open = openId === step.id;
+        return (
+          <View key={step.id} style={styles.card}>
+            <Pressable onPress={() => select(step)}>
+              <Text style={styles.stepLabel}>
+                {index + 1}. {step.label}
+              </Text>
+              <Text style={styles.meta}>
+                {step.completed ? "Done" : "Open"}
+                {step.requirePhoto ? ` · ${step.photoCount} photo${step.photoCount === 1 ? "" : "s"}` : ""}
+                {step.reading ? ` · ${step.reading}${step.readingUnit ? ` ${step.readingUnit}` : ""}` : ""}
+              </Text>
+            </Pressable>
+            {open ? (
+              <View>
+                <Text style={styles.instructions}>{step.instructions}</Text>
+                {step.requireReading ? (
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="decimal-pad"
+                    placeholder={`${step.readingLabel || "Reading"}${step.readingUnit ? ` (${step.readingUnit})` : ""}`}
+                    value={reading}
+                    onChangeText={setReading}
+                  />
+                ) : null}
+                <TextInput style={styles.input} placeholder="Note for this step (optional)" value={note} onChangeText={setNote} />
+                {step.requirePhoto ? (
+                  <View style={styles.row}>
+                    <Pressable style={styles.secondary} disabled={busy} onPress={() => void capture(step, "camera")}>
+                      <Text style={styles.secondaryText}>Take photo</Text>
+                    </Pressable>
+                    <Pressable style={styles.secondary} disabled={busy} onPress={() => void capture(step, "library")}>
+                      <Text style={styles.secondaryText}>Choose photo</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+                <Pressable style={styles.primary} disabled={busy || step.completed} onPress={() => void complete(step)}>
+                  <Text style={styles.primaryText}>{step.completed ? "Completed" : busy ? "Saving…" : "Mark complete"}</Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  pad: { padding: 16, paddingBottom: 48 },
+  back: { color: colors.accent, fontWeight: "700", marginBottom: 8 },
+  title: { fontSize: 32, fontWeight: "700", color: colors.ink },
+  meta: { color: colors.muted, marginTop: 4 },
+  card: { marginTop: 12, backgroundColor: colors.panel, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: colors.line },
+  stepLabel: { fontSize: 18, fontWeight: "700", color: colors.ink },
+  instructions: { marginTop: 8, color: colors.ink },
+  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, borderRadius: 8, padding: 12, marginTop: 8 },
+  row: { flexDirection: "row", gap: 8 },
+  primary: { backgroundColor: colors.accent, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 10 },
+  primaryText: { color: "white", fontWeight: "700" },
+  secondary: { borderWidth: 1, borderColor: colors.line, borderRadius: 10, padding: 12, alignItems: "center", marginTop: 10, flex: 1, backgroundColor: colors.paper },
+  secondaryText: { fontWeight: "700", color: colors.ink },
+  error: { color: colors.attention, marginTop: 8 },
+  notice: { color: colors.complete, marginTop: 8 },
+});

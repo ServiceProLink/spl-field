@@ -1,0 +1,542 @@
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS companies (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  timezone TEXT NOT NULL,
+  shop_phone TEXT,
+  legal_name TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS offices (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  address TEXT,
+  city TEXT,
+  state TEXT,
+  postal_code TEXT
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  office_id TEXT REFERENCES offices(id),
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  phone TEXT,
+  role TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  notes TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS crews (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  office_id TEXT REFERENCES offices(id),
+  name TEXT NOT NULL,
+  lead_user_id TEXT REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS crew_members (
+  crew_id TEXT NOT NULL REFERENCES crews(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  PRIMARY KEY (crew_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS ghl_connections (
+  company_id TEXT PRIMARY KEY REFERENCES companies(id),
+  location_id TEXT NOT NULL,
+  pipeline_id TEXT NOT NULL,
+  pipeline_name TEXT NOT NULL,
+  job_scheduled_stage_id TEXT NOT NULL,
+  job_scheduled_stage_name TEXT NOT NULL,
+  in_progress_stage_id TEXT NOT NULL DEFAULT '',
+  in_progress_stage_name TEXT NOT NULL,
+  job_completed_stage_id TEXT NOT NULL,
+  job_completed_stage_name TEXT NOT NULL,
+  sms_from_number TEXT NOT NULL,
+  timezone TEXT NOT NULL,
+  quiet_start_hour INTEGER NOT NULL,
+  quiet_end_hour INTEGER NOT NULL,
+  webhook_secret TEXT NOT NULL,
+  custom_field_ids_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS counters (
+  company_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  value INTEGER NOT NULL,
+  PRIMARY KEY (company_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  ghl_contact_id TEXT,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  phone TEXT,
+  email TEXT,
+  address1 TEXT,
+  city TEXT,
+  state TEXT,
+  postal_code TEXT,
+  sms_opted_out INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS customers_ghl ON customers(company_id, ghl_contact_id) WHERE ghl_contact_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS jobs (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  number TEXT NOT NULL,
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  office_id TEXT REFERENCES offices(id),
+  crew_id TEXT REFERENCES crews(id),
+  ghl_opportunity_id TEXT,
+  ghl_appointment_id TEXT,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL,
+  work_type TEXT NOT NULL DEFAULT 'install',
+  area_type TEXT,
+  square_footage REAL,
+  color TEXT,
+  sales_notes TEXT,
+  gate_code TEXT,
+  monetary_value REAL,
+  address1 TEXT,
+  city TEXT,
+  state TEXT,
+  postal_code TEXT,
+  scheduled_start TEXT,
+  scheduled_end TEXT,
+  started_at TEXT,
+  completed_at TEXT,
+  source TEXT NOT NULL,
+  needs_attention_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(company_id, number)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_opportunity ON jobs(company_id, ghl_opportunity_id) WHERE ghl_opportunity_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS checklist_templates (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  job_type TEXT,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS checklist_template_items (
+  id TEXT PRIMARY KEY,
+  template_id TEXT NOT NULL REFERENCES checklist_templates(id),
+  position INTEGER NOT NULL,
+  step_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  instructions TEXT NOT NULL,
+  require_photo INTEGER NOT NULL,
+  require_reading INTEGER NOT NULL,
+  reading_label TEXT,
+  reading_unit TEXT
+);
+
+CREATE TABLE IF NOT EXISTS job_checklist_items (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  position INTEGER NOT NULL,
+  step_key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  instructions TEXT NOT NULL,
+  require_photo INTEGER NOT NULL,
+  require_reading INTEGER NOT NULL,
+  reading_label TEXT,
+  reading_unit TEXT,
+  completed INTEGER NOT NULL DEFAULT 0,
+  completed_by TEXT,
+  completed_at TEXT,
+  reading_value TEXT,
+  note TEXT
+);
+
+CREATE TABLE IF NOT EXISTS photos (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  checklist_item_id TEXT,
+  category TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  taken_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  author_id TEXT,
+  body TEXT NOT NULL,
+  synced_to_ghl INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  ghl_conversation_id TEXT,
+  ghl_message_id TEXT,
+  direction TEXT NOT NULL,
+  body TEXT NOT NULL,
+  template_key TEXT,
+  automated INTEGER NOT NULL DEFAULT 0,
+  sender_user_id TEXT,
+  status TEXT NOT NULL,
+  quiet_hours_warning INTEGER NOT NULL DEFAULT 0,
+  scheduled_for TEXT,
+  dedupe_key TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS messages_dedupe ON messages(company_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS message_templates (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  automated INTEGER NOT NULL,
+  send_local_time TEXT,
+  UNIQUE(company_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS sync_log (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT,
+  direction TEXT NOT NULL,
+  action TEXT NOT NULL,
+  status TEXT NOT NULL,
+  detail_json TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  delivery_id TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(company_id, delivery_id)
+);
+
+CREATE TABLE IF NOT EXISTS share_links (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  token TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS signatures (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  signer_name TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS time_entries (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  clock_in TEXT NOT NULL,
+  clock_out TEXT,
+  lat REAL,
+  lng REAL
+);
+
+CREATE TABLE IF NOT EXISTS booking_channel_preferences (
+  company_id TEXT PRIMARY KEY REFERENCES companies(id),
+  google_ai_mode_enabled INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS estimate_requests (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  customer_first_name TEXT NOT NULL,
+  customer_last_name TEXT NOT NULL DEFAULT '',
+  phone TEXT,
+  email TEXT,
+  area_type TEXT,
+  notes TEXT,
+  requested_window TEXT,
+  source TEXT NOT NULL DEFAULT 'office',
+  status TEXT NOT NULL DEFAULT 'pending',
+  job_id TEXT,
+  created_by TEXT,
+  decided_by TEXT,
+  created_at TEXT NOT NULL,
+  decided_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS estimate_requests_company ON estimate_requests(company_id, created_at);
+
+CREATE TABLE IF NOT EXISTS job_events (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  actor_id TEXT,
+  type TEXT NOT NULL,
+  from_status TEXT,
+  to_status TEXT,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS calendar_settings (
+  company_id TEXT PRIMARY KEY REFERENCES companies(id),
+  business_hours_only INTEGER NOT NULL DEFAULT 1,
+  show_holidays INTEGER NOT NULL DEFAULT 1,
+  show_capacity INTEGER NOT NULL DEFAULT 0,
+  color_by TEXT NOT NULL DEFAULT 'employee',
+  fields_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS areas (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  color TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS calendar_events (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  note TEXT,
+  location TEXT,
+  assignee_user_id TEXT,
+  starts_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS estimates (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  number TEXT NOT NULL,
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  status TEXT NOT NULL,
+  assignee_user_id TEXT,
+  scheduled_start TEXT,
+  scheduled_end TEXT,
+  expiration_date TEXT,
+  customer_can_approve TEXT NOT NULL DEFAULT 'one',
+  layout TEXT NOT NULL DEFAULT 'simple',
+  summary TEXT,
+  lead_source TEXT,
+  private_notes TEXT,
+  tax_rate REAL NOT NULL DEFAULT 0,
+  discount_name TEXT,
+  discount_amount REAL NOT NULL DEFAULT 0,
+  deposit_amount REAL NOT NULL DEFAULT 0,
+  public_token TEXT NOT NULL UNIQUE,
+  job_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(company_id, number)
+);
+
+CREATE TABLE IF NOT EXISTS estimate_options (
+  id TEXT PRIMARY KEY,
+  estimate_id TEXT NOT NULL REFERENCES estimates(id),
+  position INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT
+);
+
+CREATE TABLE IF NOT EXISTS estimate_lines (
+  id TEXT PRIMARY KEY,
+  option_id TEXT NOT NULL REFERENCES estimate_options(id),
+  position INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  qty REAL NOT NULL,
+  unit_price REAL NOT NULL,
+  unit_cost REAL NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS estimate_activity (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  estimate_id TEXT NOT NULL REFERENCES estimates(id),
+  actor_id TEXT,
+  type TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS outbox_messages (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  estimate_id TEXT,
+  channel TEXT NOT NULL,
+  to_address TEXT,
+  subject TEXT,
+  body TEXT NOT NULL,
+  html TEXT,
+  attachment_name TEXT,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notification_settings (
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  key TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  locked INTEGER NOT NULL DEFAULT 0,
+  subject TEXT,
+  body TEXT NOT NULL,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (company_id, key, channel)
+);
+
+CREATE TABLE IF NOT EXISTS terms_versions (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  version INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  saved_by TEXT,
+  saved_at TEXT NOT NULL,
+  UNIQUE(company_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS estimate_approvals (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  estimate_id TEXT NOT NULL REFERENCES estimates(id),
+  signer_name TEXT NOT NULL,
+  signature_data TEXT,
+  ip_address TEXT,
+  user_agent TEXT,
+  signed_at TEXT NOT NULL,
+  timezone TEXT NOT NULL,
+  terms_version_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS leads (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  number TEXT NOT NULL,
+  customer_id TEXT,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL DEFAULT '',
+  phone TEXT,
+  email TEXT,
+  address1 TEXT,
+  city TEXT,
+  state TEXT,
+  postal_code TEXT,
+  source TEXT,
+  notes TEXT,
+  status TEXT NOT NULL,
+  value REAL NOT NULL DEFAULT 0,
+  assignee_user_id TEXT,
+  archived INTEGER NOT NULL DEFAULT 0,
+  external_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  last_activity_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS leads_external ON leads(company_id, external_id) WHERE external_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS lead_sources (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pipeline_automations (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  board TEXT NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  trigger_stage TEXT NOT NULL,
+  trigger_days INTEGER NOT NULL DEFAULT 0,
+  action_status TEXT,
+  action_message TEXT,
+  enabled INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS lead_connectors (
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  kind TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  secret TEXT NOT NULL,
+  assignment TEXT NOT NULL DEFAULT 'default',
+  default_assignee TEXT,
+  last_received_at TEXT,
+  last_error TEXT,
+  PRIMARY KEY (company_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS staff_notifications (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  lead_id TEXT,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS intake_events (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  connector TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  error TEXT,
+  lead_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS geocodes (
+  query TEXT PRIMARY KEY,
+  lat REAL NOT NULL,
+  lng REAL NOT NULL,
+  source TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS estimates_company ON estimates(company_id, created_at);
+CREATE INDEX IF NOT EXISTS outbox_company ON outbox_messages(company_id, created_at);
+
+CREATE INDEX IF NOT EXISTS jobs_company_start ON jobs(company_id, scheduled_start);
+CREATE INDEX IF NOT EXISTS jobs_crew ON jobs(crew_id);
+CREATE INDEX IF NOT EXISTS messages_job ON messages(job_id, created_at);
+CREATE INDEX IF NOT EXISTS sync_log_company ON sync_log(company_id, created_at);

@@ -1,0 +1,611 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { coversDate, normalizePhone, photoCategoryForStep, type SignatureStroke } from "@serviceprolink/shared";
+import { id, many, one, run, tx, type DB } from "../db";
+import { copyDefaultChecklist, nextNumber } from "../seed";
+import { assertJobAccess, requireDispatch } from "./access";
+import { ApiError } from "./errors";
+import { sendJobMessage } from "./messages";
+import { pushAppointment, syncJobToGhl } from "./stageSync";
+import type { AppDeps, CustomerRow, JobRow, SessionUser } from "./types";
+
+const IMAGE_TYPES: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/heic": "heic",
+};
+
+type ListFilters = {
+  date?: string;
+  status?: string;
+  officeId?: string;
+  crewId?: string;
+  q?: string;
+  unscheduled?: boolean;
+  mine?: boolean;
+};
+
+export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
+  const mine = filters.mine || (user.role !== "owner" && user.role !== "dispatcher");
+  const params: (string | number | null)[] = [user.companyId];
+  let crewSql = "";
+  if (mine) {
+    if (!user.crewIds.length) return [];
+    crewSql = ` AND j.crew_id IN (${user.crewIds.map(() => "?").join(",")})`;
+    params.push(...user.crewIds);
+  }
+  const rows = db
+    .prepare(
+      `SELECT j.*, c.first_name, c.last_name, c.phone, c.email, c.sms_opted_out, c.ghl_contact_id,
+              (SELECT name FROM users WHERE id = j.assignee_user_id) AS assignee_name,
+              cr.name AS crew_name, o.name AS office_name,
+              (SELECT COUNT(*) FROM job_checklist_items i WHERE i.job_id = j.id) AS check_total,
+              (SELECT COUNT(*) FROM job_checklist_items i WHERE i.job_id = j.id AND i.completed = 1) AS check_done
+       FROM jobs j
+       JOIN customers c ON c.id = j.customer_id
+       LEFT JOIN crews cr ON cr.id = j.crew_id
+       LEFT JOIN offices o ON o.id = j.office_id
+       WHERE j.company_id = ?${crewSql}
+       ORDER BY j.scheduled_start IS NULL, j.scheduled_start, j.number`,
+    )
+    .all(...params) as Record<string, unknown>[];
+
+  const company = one<{ timezone: string }>(db, `SELECT timezone FROM companies WHERE id = ?`, user.companyId);
+  const timezone = company?.timezone ?? "America/Chicago";
+  return rows
+    .map((row) => presentJob(row))
+    .filter((job) => {
+      if (filters.officeId && job.office?.id !== filters.officeId) return false;
+      if (filters.crewId && job.crew?.id !== filters.crewId) return false;
+      if (filters.status && job.status !== filters.status) return false;
+      if (filters.unscheduled && job.scheduledStart) return false;
+      if (filters.q) {
+        const hay = `${job.number} ${job.title} ${job.customer.firstName} ${job.customer.lastName} ${job.address1 ?? ""} ${job.city ?? ""}`.toLowerCase();
+        if (!hay.includes(filters.q.toLowerCase())) return false;
+      }
+      if (filters.date) {
+        if (!coversDate(job.scheduledStart, job.scheduledEnd, filters.date, timezone)) return false;
+      }
+      return true;
+    });
+}
+
+function presentJob(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    number: String(row.number),
+    title: String(row.title),
+    status: String(row.status),
+    workType: String(row.work_type),
+    areaType: row.area_type ? String(row.area_type) : null,
+    squareFootage: row.square_footage == null ? null : Number(row.square_footage),
+    color: row.color ? String(row.color) : null,
+    salesNotes: row.sales_notes ? String(row.sales_notes) : null,
+    gateCode: row.gate_code ? String(row.gate_code) : null,
+    monetaryValue: row.monetary_value == null ? null : Number(row.monetary_value),
+    address1: row.address1 ? String(row.address1) : null,
+    city: row.city ? String(row.city) : null,
+    state: row.state ? String(row.state) : null,
+    postalCode: row.postal_code ? String(row.postal_code) : null,
+    scheduledStart: row.scheduled_start ? String(row.scheduled_start) : null,
+    scheduledEnd: row.scheduled_end ? String(row.scheduled_end) : null,
+    startedAt: row.started_at ? String(row.started_at) : null,
+    completedAt: row.completed_at ? String(row.completed_at) : null,
+    source: String(row.source),
+    needsAttentionReason: row.needs_attention_reason ? String(row.needs_attention_reason) : null,
+    ghlOpportunityId: row.ghl_opportunity_id ? String(row.ghl_opportunity_id) : null,
+    ghlAppointmentId: row.ghl_appointment_id ? String(row.ghl_appointment_id) : null,
+    customer: {
+      id: String(row.customer_id),
+      firstName: String(row.first_name),
+      lastName: String(row.last_name),
+      phone: row.phone ? String(row.phone) : null,
+      email: row.email ? String(row.email) : null,
+      smsOptedOut: Boolean(row.sms_opted_out),
+      ghlContactId: row.ghl_contact_id ? String(row.ghl_contact_id) : null,
+    },
+    crew: row.crew_id ? { id: String(row.crew_id), name: String(row.crew_name ?? "") } : null,
+    office: row.office_id ? { id: String(row.office_id), name: String(row.office_name ?? "") } : null,
+    checklist: { total: Number(row.check_total ?? 0), complete: Number(row.check_done ?? 0) },
+    pipelineStage: row.pipeline_stage ? String(row.pipeline_stage) : null,
+    assigneeName: row.assignee_name ? String(row.assignee_name) : null,
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export type JobJson = ReturnType<typeof presentJob>;
+
+function jobQuery(db: DB, jobId: string): Record<string, unknown> | undefined {
+  return one<Record<string, unknown>>(
+    db,
+    `SELECT j.*, c.first_name, c.last_name, c.phone, c.email, c.sms_opted_out, c.ghl_contact_id,
+            cr.name AS crew_name, o.name AS office_name,
+            (SELECT COUNT(*) FROM job_checklist_items i WHERE i.job_id = j.id) AS check_total,
+            (SELECT COUNT(*) FROM job_checklist_items i WHERE i.job_id = j.id AND i.completed = 1) AS check_done
+     FROM jobs j
+     JOIN customers c ON c.id = j.customer_id
+     LEFT JOIN crews cr ON cr.id = j.crew_id
+     LEFT JOIN offices o ON o.id = j.office_id
+     WHERE j.id = ?`,
+    jobId,
+  );
+}
+
+export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
+  assertJobAccess(db, user, jobId);
+  const row = jobQuery(db, jobId);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+  const items = many<Record<string, unknown>>(
+    db,
+    `SELECT i.*, (SELECT COUNT(*) FROM photos p WHERE p.checklist_item_id = i.id) AS photo_count
+     FROM job_checklist_items i WHERE i.job_id = ? ORDER BY i.position`,
+    jobId,
+  );
+  const photos = many<Record<string, unknown>>(
+    db,
+    `SELECT id, checklist_item_id, category, content_type, taken_by, created_at FROM photos WHERE job_id = ? ORDER BY created_at`,
+    jobId,
+  );
+  const notes = many<Record<string, unknown>>(
+    db,
+    `SELECT n.id, n.body, n.created_at, n.synced_to_ghl, u.name AS author_name
+     FROM notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.job_id = ? ORDER BY n.created_at`,
+    jobId,
+  );
+  const events = many<Record<string, unknown>>(
+    db,
+    `SELECT e.type, e.from_status, e.to_status, e.detail, e.created_at, u.name AS actor_name
+     FROM job_events e LEFT JOIN users u ON u.id = e.actor_id WHERE e.job_id = ? ORDER BY e.created_at DESC LIMIT 20`,
+    jobId,
+  );
+  const timeEntries = many<Record<string, unknown>>(db, `SELECT * FROM time_entries WHERE job_id = ? ORDER BY clock_in`, jobId);
+  const signature = one<{ signer_name: string; created_at: string }>(db, `SELECT signer_name, created_at FROM signatures WHERE job_id = ? ORDER BY created_at DESC LIMIT 1`, jobId);
+  const lastSync = one<Record<string, unknown>>(
+    db,
+    `SELECT action, status, detail_json, created_at FROM sync_log WHERE job_id = ? ORDER BY created_at DESC LIMIT 1`,
+    jobId,
+  );
+  return {
+    ...presentJob(row),
+    checklistItems: items.map((item) => ({
+      id: String(item.id),
+      position: Number(item.position),
+      key: String(item.step_key),
+      label: String(item.label),
+      instructions: String(item.instructions),
+      requirePhoto: Boolean(item.require_photo),
+      requireReading: Boolean(item.require_reading),
+      readingLabel: item.reading_label ? String(item.reading_label) : null,
+      readingUnit: item.reading_unit ? String(item.reading_unit) : null,
+      completed: Boolean(item.completed),
+      completedAt: item.completed_at ? String(item.completed_at) : null,
+      reading: item.reading_value ? String(item.reading_value) : null,
+      note: item.note ? String(item.note) : null,
+      photoCount: Number(item.photo_count ?? 0),
+    })),
+    photos: photos.map((photo) => ({
+      id: String(photo.id),
+      checklistItemId: photo.checklist_item_id ? String(photo.checklist_item_id) : null,
+      category: String(photo.category),
+      contentType: String(photo.content_type),
+      takenBy: photo.taken_by ? String(photo.taken_by) : null,
+      createdAt: String(photo.created_at),
+    })),
+    notes: notes.map((note) => ({
+      id: String(note.id),
+      body: String(note.body),
+      createdAt: String(note.created_at),
+      authorName: note.author_name ? String(note.author_name) : null,
+      syncedToGhl: Boolean(note.synced_to_ghl),
+    })),
+    events: events.map((event) => ({
+      type: String(event.type),
+      fromStatus: event.from_status ? String(event.from_status) : null,
+      toStatus: event.to_status ? String(event.to_status) : null,
+      detail: event.detail ? String(event.detail) : null,
+      createdAt: String(event.created_at),
+      actorName: event.actor_name ? String(event.actor_name) : null,
+    })),
+    timeEntries: timeEntries.map((entry) => ({
+      id: String(entry.id),
+      userId: String(entry.user_id),
+      clockIn: String(entry.clock_in),
+      clockOut: entry.clock_out ? String(entry.clock_out) : null,
+    })),
+    signature: signature ? { signerName: signature.signer_name, createdAt: signature.created_at } : null,
+    lastSync: lastSync
+      ? { action: String(lastSync.action), status: String(lastSync.status), createdAt: String(lastSync.created_at), detail: lastSync.detail_json ? JSON.parse(String(lastSync.detail_json)) : null }
+      : null,
+  };
+}
+
+function event(db: DB, user: SessionUser, job: JobRow, type: string, from: string | null, to: string | null, detail: string | null, now: Date) {
+  run(
+    db,
+    `INSERT INTO job_events (id, company_id, job_id, actor_id, type, from_status, to_status, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id("evt"),
+    user.companyId,
+    job.id,
+    user.id,
+    type,
+    from,
+    to,
+    detail,
+    now.toISOString(),
+  );
+}
+
+export async function createManualJob(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  requireDispatch(user);
+  const first = String(input.firstName ?? "").trim();
+  const last = String(input.lastName ?? "").trim();
+  if (!first) throw new ApiError(400, "NAME_REQUIRED", "Customer first name is required.");
+  const now = deps.now();
+  const customerId = id("cus");
+  const jobId = id("job");
+  const phone = normalizePhone(typeof input.phone === "string" ? input.phone : null);
+  tx(deps.db, () => {
+    run(
+      deps.db,
+      `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+      customerId,
+      user.companyId,
+      typeof input.ghlContactId === "string" && input.ghlContactId.trim() ? input.ghlContactId.trim() : null,
+      first,
+      last,
+      phone,
+      typeof input.email === "string" ? input.email.trim() || null : null,
+      str(input.address1),
+      str(input.city),
+      str(input.state),
+      str(input.postalCode),
+      now.toISOString(),
+    );
+    const number = nextNumber(deps.db, user.companyId);
+    run(
+      deps.db,
+      `INSERT INTO jobs (
+        id, company_id, number, customer_id, office_id, crew_id, ghl_opportunity_id, title, status, work_type, area_type,
+        square_footage, color, sales_notes, gate_code, address1, city, state, postal_code, scheduled_start, scheduled_end,
+        source, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)`,
+      jobId,
+      user.companyId,
+      number,
+      customerId,
+      str(input.officeId) ?? user.officeId,
+      str(input.crewId),
+      str(input.ghlOpportunityId),
+      str(input.title) || `${first} ${last}`.trim(),
+      str(input.workType) === "repair" ? "repair" : "install",
+      str(input.areaType),
+      num(input.squareFootage),
+      str(input.color),
+      str(input.salesNotes),
+      str(input.gateCode),
+      str(input.address1),
+      str(input.city),
+      str(input.state),
+      str(input.postalCode),
+      str(input.scheduledStart),
+      str(input.scheduledEnd),
+      now.toISOString(),
+      now.toISOString(),
+    );
+    copyDefaultChecklist(deps.db, jobId, str(input.areaType));
+    if (typeof input.recurrence === "string" && input.recurrence.trim()) {
+      run(deps.db, `UPDATE jobs SET recurrence = ? WHERE id = ?`, input.recurrence.trim(), jobId);
+    }
+    if (typeof input.assigneeUserId === "string" && input.assigneeUserId.trim()) {
+      run(deps.db, `UPDATE jobs SET assignee_user_id = ? WHERE id = ?`, input.assigneeUserId.trim(), jobId);
+    }
+  });
+  const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, jobId) as JobRow;
+  event(deps.db, user, job, "created", null, "scheduled", "Created by the office.", now);
+  return getJobDetail(deps.db, user, jobId);
+}
+
+export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: string, input: Record<string, unknown>) {
+  requireDispatch(user);
+  const job = assertJobAccess(deps.db, user, jobId);
+  const now = deps.now();
+  const crewId = input.crewId === null ? null : str(input.crewId) ?? job.crew_id;
+  if (crewId) {
+    const crew = one<{ id: string }>(deps.db, `SELECT id FROM crews WHERE id = ? AND company_id = ?`, crewId, user.companyId);
+    if (!crew) throw new ApiError(400, "BAD_CREW", "That crew is not on this company.");
+  }
+  run(
+    deps.db,
+    `UPDATE jobs SET crew_id = ?, office_id = ?, scheduled_start = ?, scheduled_end = ?, sales_notes = ?, gate_code = ?, color = ?, area_type = ?, square_footage = ?, updated_at = ? WHERE id = ?`,
+    crewId,
+    input.officeId === undefined ? job.office_id : str(input.officeId),
+    input.scheduledStart === undefined ? job.scheduled_start : str(input.scheduledStart),
+    input.scheduledEnd === undefined ? job.scheduled_end : str(input.scheduledEnd),
+    input.salesNotes === undefined ? job.sales_notes : str(input.salesNotes),
+    input.gateCode === undefined ? job.gate_code : str(input.gateCode),
+    input.color === undefined ? job.color : str(input.color),
+    input.areaType === undefined ? job.area_type : str(input.areaType),
+    input.squareFootage === undefined ? job.square_footage : num(input.squareFootage),
+    now.toISOString(),
+    job.id,
+  );
+  event(deps.db, user, job, "scheduled", job.status, job.status, "Schedule or crew updated.", now);
+  const updated = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;
+  if (input.scheduledStart !== undefined || input.scheduledEnd !== undefined) await pushAppointment(deps, updated);
+  if (input.crewId !== undefined || input.scheduledStart !== undefined) await syncJobToGhl(deps, job.id, "fields");
+  return getJobDetail(deps.db, user, job.id);
+}
+
+export async function startJob(deps: AppDeps, user: SessionUser, jobId: string) {
+  const job = assertJobAccess(deps.db, user, jobId);
+  if (job.status === "complete") throw new ApiError(409, "ALREADY_COMPLETE", "This job is already complete.");
+  if (job.status === "in_progress") return { job: getJobDetail(deps.db, user, jobId), sync: null };
+  const now = deps.now();
+  run(
+    deps.db,
+    `UPDATE jobs SET status = 'in_progress', started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    now.toISOString(),
+    now.toISOString(),
+    job.id,
+  );
+  event(deps.db, user, job, "started", job.status, "in_progress", null, now);
+  const sync = await syncJobToGhl(deps, job.id, "started");
+  return { job: getJobDetail(deps.db, user, jobId), sync };
+}
+
+export async function markEnRoute(deps: AppDeps, user: SessionUser, jobId: string) {
+  const job = assertJobAccess(deps.db, user, jobId);
+  if (job.status === "complete" || job.status === "in_progress") return getJobDetail(deps.db, user, jobId);
+  const now = deps.now();
+  run(deps.db, `UPDATE jobs SET status = 'en_route', needs_attention_reason = NULL, updated_at = ? WHERE id = ?`, now.toISOString(), job.id);
+  event(deps.db, user, job, "en_route", job.status, "en_route", null, now);
+  return getJobDetail(deps.db, user, jobId);
+}
+
+function incompleteSteps(db: DB, jobId: string): string[] {
+  const items = many<{ label: string; completed: number; require_photo: number; require_reading: number; reading_value: string | null; id: string }>(
+    db,
+    `SELECT id, label, completed, require_photo, require_reading, reading_value FROM job_checklist_items WHERE job_id = ? ORDER BY position`,
+    jobId,
+  );
+  const missing: string[] = [];
+  for (const item of items) {
+    const photos = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM photos WHERE checklist_item_id = ?`, item.id);
+    if (!item.completed) missing.push(item.label);
+    else if (item.require_photo && (photos?.n ?? 0) === 0) missing.push(`${item.label} photo`);
+    else if (item.require_reading && !item.reading_value) missing.push(`${item.label} reading`);
+  }
+  return missing;
+}
+
+export async function completeJob(deps: AppDeps, user: SessionUser, jobId: string, override = false) {
+  const job = assertJobAccess(deps.db, user, jobId);
+  if (job.status === "complete") return { job: getJobDetail(deps.db, user, jobId), sync: null, sms: null };
+  if (job.status !== "in_progress" && !(override && (user.role === "owner" || user.role === "dispatcher"))) {
+    throw new ApiError(409, "NOT_STARTED", "Start the job before completing it.");
+  }
+  const missing = incompleteSteps(deps.db, job.id);
+  if (missing.length && !override) {
+    throw new ApiError(400, "CHECKLIST_INCOMPLETE", `Finish these steps before completing the job: ${missing.join(", ")}.`, { steps: missing });
+  }
+  if (missing.length && override) requireDispatch(user);
+  const now = deps.now();
+  run(
+    deps.db,
+    `UPDATE jobs SET status = 'complete', completed_at = ?, started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    now.toISOString(),
+    now.toISOString(),
+    now.toISOString(),
+    job.id,
+  );
+  event(deps.db, user, job, "completed", job.status, "complete", override && missing.length ? `Office override. Open steps: ${missing.join(", ")}` : null, now);
+  const sync = await syncJobToGhl(deps, job.id, "completed");
+  const fresh = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;
+  const sms = await sendJobMessage(deps, {
+    user,
+    job: fresh,
+    templateKey: "job_complete",
+    automated: true,
+    dedupeKey: `job_complete:${job.id}`,
+  });
+  return { job: getJobDetail(deps.db, user, jobId), sync, sms };
+}
+
+export function updateChecklistItem(deps: AppDeps, user: SessionUser, jobId: string, itemId: string, input: { completed?: boolean; reading?: string | null; note?: string | null }) {
+  const job = assertJobAccess(deps.db, user, jobId);
+  if (job.status === "complete") throw new ApiError(409, "ALREADY_COMPLETE", "This job is already complete.");
+  const item = one<{ id: string; require_photo: number; require_reading: number; reading_value: string | null; step_key: string }>(
+    deps.db,
+    `SELECT * FROM job_checklist_items WHERE id = ? AND job_id = ?`,
+    itemId,
+    job.id,
+  );
+  if (!item) throw new ApiError(404, "NOT_FOUND", "Checklist step not found.");
+  const reading = input.reading === undefined ? item.reading_value : input.reading?.trim() || null;
+  const completed = input.completed ?? false;
+  if (completed && item.require_reading && !reading) {
+    throw new ApiError(400, "READING_REQUIRED", "Enter the reading before completing this step.");
+  }
+  if (completed && item.require_photo) {
+    const photos = one<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM photos WHERE checklist_item_id = ?`, item.id);
+    if ((photos?.n ?? 0) === 0) throw new ApiError(400, "PHOTO_REQUIRED", "Add a photo before completing this step.");
+  }
+  const now = deps.now();
+  run(
+    deps.db,
+    `UPDATE job_checklist_items SET completed = ?, completed_by = ?, completed_at = ?, reading_value = ?, note = COALESCE(?, note) WHERE id = ?`,
+    completed ? 1 : 0,
+    completed ? user.id : null,
+    completed ? now.toISOString() : null,
+    reading,
+    input.note === undefined ? null : input.note,
+    item.id,
+  );
+  run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ?`, now.toISOString(), job.id);
+  return getJobDetail(deps.db, user, job.id);
+}
+
+export function savePhoto(
+  deps: AppDeps,
+  user: SessionUser,
+  jobId: string,
+  input: { contentType: string; dataBase64: string; checklistItemId?: string | null; category?: string | null },
+) {
+  const job = assertJobAccess(deps.db, user, jobId);
+  const contentType = input.contentType.toLowerCase();
+  const ext = IMAGE_TYPES[contentType];
+  if (!ext) throw new ApiError(400, "BAD_FILE", "Use a JPEG, PNG, WebP, or HEIC photo.");
+  const cleaned = input.dataBase64.replace(/^data:[^;]+;base64,/, "");
+  const bytes = Buffer.from(cleaned, "base64");
+  if (!bytes.length || bytes.length > 8_000_000) throw new ApiError(413, "FILE_TOO_LARGE", "Photos need to be under 8 MB.");
+  let category = input.category ?? "during";
+  if (input.checklistItemId) {
+    const item = one<{ id: string; step_key: string }>(deps.db, `SELECT id, step_key FROM job_checklist_items WHERE id = ? AND job_id = ?`, input.checklistItemId, job.id);
+    if (!item) throw new ApiError(404, "NOT_FOUND", "Checklist step not found.");
+    category = photoCategoryForStep(item.step_key);
+  }
+  if (!["before", "during", "after"].includes(category)) category = "during";
+  const photoId = id("photo");
+  const dir = path.join(deps.uploadDir, job.company_id, job.id);
+  mkdirSync(dir, { recursive: true });
+  const storagePath = path.join(dir, `${photoId}.${ext}`);
+  writeFileSync(storagePath, bytes);
+  const now = deps.now();
+  run(
+    deps.db,
+    `INSERT INTO photos (id, company_id, job_id, checklist_item_id, category, storage_path, content_type, taken_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    photoId,
+    job.company_id,
+    job.id,
+    input.checklistItemId ?? null,
+    category,
+    storagePath,
+    contentType,
+    user.id,
+    now.toISOString(),
+  );
+  run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ?`, now.toISOString(), job.id);
+  return { id: photoId, category, checklistItemId: input.checklistItemId ?? null };
+}
+
+export function strokesToSvg(strokes: SignatureStroke[]): string {
+  const polylines = strokes
+    .map((stroke) => {
+      const points = stroke.points
+        .filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
+        .slice(0, 2000)
+        .map((point) => `${clamp(point.x)},${clamp(point.y)}`)
+        .join(" ");
+      if (!points) return "";
+      return `<polyline points="${points}" fill="none" stroke="#1c1915" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+    })
+    .join("");
+  if (!polylines) throw new ApiError(400, "EMPTY_SIGNATURE", "Have the customer sign before saving.");
+  return `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="360" height="160" viewBox="0 0 360 160" style="background:#fff">${polylines}</svg>`;
+}
+
+function clamp(value: number): string {
+  return Math.max(-20, Math.min(400, value)).toFixed(1);
+}
+
+export function saveSignature(deps: AppDeps, user: SessionUser, jobId: string, signerName: string, strokes: SignatureStroke[]) {
+  const job = assertJobAccess(deps.db, user, jobId);
+  const name = signerName.trim();
+  if (name.length < 2) throw new ApiError(400, "NAME_REQUIRED", "Enter the customer's name next to the signature.");
+  const svg = strokesToSvg(strokes);
+  const signatureId = id("sig");
+  const dir = path.join(deps.uploadDir, job.company_id, job.id);
+  mkdirSync(dir, { recursive: true });
+  const storagePath = path.join(dir, `${signatureId}.svg`);
+  writeFileSync(storagePath, svg, "utf8");
+  const now = deps.now();
+  run(
+    deps.db,
+    `INSERT INTO signatures (id, company_id, job_id, signer_name, storage_path, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    signatureId,
+    job.company_id,
+    job.id,
+    name,
+    storagePath,
+    user.id,
+    now.toISOString(),
+  );
+  event(deps.db, user, job, "signature", job.status, job.status, `Signed by ${name}.`, now);
+  return { id: signatureId, signerName: name };
+}
+
+export async function addNote(deps: AppDeps, user: SessionUser, jobId: string, body: string) {
+  const job = assertJobAccess(deps.db, user, jobId);
+  const text = body.trim();
+  if (!text) throw new ApiError(400, "EMPTY_NOTE", "Write a note first.");
+  const now = deps.now();
+  const noteId = id("note");
+  run(
+    deps.db,
+    `INSERT INTO notes (id, company_id, job_id, author_id, body, synced_to_ghl, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)`,
+    noteId,
+    job.company_id,
+    job.id,
+    user.id,
+    text,
+    now.toISOString(),
+  );
+  const customer = one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE id = ?`, job.customer_id);
+  if (customer?.ghl_contact_id && !(deps.ghl.mode === "live" && job.source === "sample")) {
+    try {
+      const connection = one<{ location_id: string }>(deps.db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, job.company_id);
+      if (connection) {
+        await deps.ghl.addNote({ locationId: connection.location_id, contactId: customer.ghl_contact_id, body: `${user.name}: ${text}` });
+        run(deps.db, `UPDATE notes SET synced_to_ghl = 1 WHERE id = ?`, noteId);
+      }
+    } catch {
+      /* The note stays on the job. Sync log is enough if GHL is down. */
+    }
+  }
+  return getJobDetail(deps.db, user, job.id);
+}
+
+export function clock(deps: AppDeps, user: SessionUser, jobId: string, direction: "in" | "out", lat?: number | null, lng?: number | null) {
+  const job = assertJobAccess(deps.db, user, jobId);
+  const now = deps.now();
+  const open = one<{ id: string }>(deps.db, `SELECT id FROM time_entries WHERE job_id = ? AND user_id = ? AND clock_out IS NULL`, job.id, user.id);
+  if (direction === "in") {
+    if (open) return getJobDetail(deps.db, user, job.id);
+    run(
+      deps.db,
+      `INSERT INTO time_entries (id, company_id, job_id, user_id, clock_in, lat, lng) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id("time"),
+      job.company_id,
+      job.id,
+      user.id,
+      now.toISOString(),
+      lat ?? null,
+      lng ?? null,
+    );
+    return getJobDetail(deps.db, user, job.id);
+  }
+  if (!open) throw new ApiError(409, "NOT_CLOCKED_IN", "Clock in before clocking out.");
+  run(deps.db, `UPDATE time_entries SET clock_out = ? WHERE id = ?`, now.toISOString(), open.id);
+  return getJobDetail(deps.db, user, job.id);
+}
+
+function str(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function num(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() && Number.isFinite(Number(value))) return Number(value);
+  return null;
+}
+
+export function readPhoto(db: DB, user: SessionUser, photoId: string): { path: string; contentType: string } {
+  const photo = one<{ storage_path: string; content_type: string; job_id: string }>(db, `SELECT storage_path, content_type, job_id FROM photos WHERE id = ?`, photoId);
+  if (!photo) throw new ApiError(404, "NOT_FOUND", "Photo not found.");
+  assertJobAccess(db, user, photo.job_id);
+  return { path: photo.storage_path, contentType: photo.content_type };
+}

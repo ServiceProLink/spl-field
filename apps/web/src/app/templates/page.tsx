@@ -1,0 +1,66 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { FORTRESS_GHL, JOB_COMPLETE_TEXT } from "@serviceprolink/shared";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/input";
+import { ApiError, api } from "@/lib/api";
+
+type Template = { key: string; name: string; body: string; automated: number; send_local_time: string | null };
+
+const NOTES: Record<string, string> = {
+  day_before: "Automated at 9:00 AM Central the day before the job, and only inside 7 AM–8 PM.",
+  job_scheduled: "Automated when Job Scheduled creates the job. Held until 7 AM Central if it lands at night.",
+  on_my_way: "Crew sends this from the job. It is not on the automatic clock.",
+  job_complete: "Automated when the crew completes the job. Review requests stay on the existing GoHighLevel workflow.",
+};
+
+export default function TemplatesPage() {
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+
+  useEffect(() => {
+    api<{ templates: Template[] }>("/message-templates")
+      .then((data) => setTemplates(data.templates))
+      .catch((err) => setError(err instanceof ApiError ? err.message : "Templates didn't load."));
+  }, []);
+
+  async function save(template: Template) {
+    setSaved("");
+    try {
+      await api(`/message-templates/${template.key}`, { method: "PUT", body: JSON.stringify({ body: template.body }) });
+      setSaved(`Saved ${template.name}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Save failed.");
+    }
+  }
+
+  return (
+    <div className="max-w-3xl">
+      <h1 className="display text-4xl">Message templates</h1>
+      <p className="mt-1 text-sm text-muted">All texts leave from the Fortress number, {FORTRESS_GHL.smsFromDisplay}. Placeholders: {"{first_name}"}, {"{crew_lead}"}, {"{job_date}"}, {"{job_time}"}, {"{eta}"}.</p>
+      {error ? <p className="mt-3 text-sm text-attention">{error}</p> : null}
+      {saved ? <p className="mt-3 text-sm text-complete">{saved}</p> : null}
+      <div className="mt-4 space-y-4">
+        {templates.map((template) => (
+          <section key={template.key} className="rounded-xl border border-line bg-panel p-4">
+            <h2 className="display text-2xl">{template.name}</h2>
+            <p className="text-sm text-muted">{NOTES[template.key]}</p>
+            <Textarea className="mt-3" value={template.body} onChange={(event) => setTemplates(templates.map((item) => (item.key === template.key ? { ...item, body: event.target.value } : item)))} />
+            <div className="mt-2 flex gap-2">
+              <Button size="sm" type="button" onClick={() => void save(template)}>
+                Save
+              </Button>
+              {template.key === "job_complete" ? (
+                <Button size="sm" variant="outline" type="button" onClick={() => setTemplates(templates.map((item) => (item.key === "job_complete" ? { ...item, body: JOB_COMPLETE_TEXT } : item)))}>
+                  Restore approved wording
+                </Button>
+              ) : null}
+            </div>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}

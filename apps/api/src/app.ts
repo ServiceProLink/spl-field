@@ -1,0 +1,968 @@
+import { readFileSync } from "node:fs";
+import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, type Role } from "@serviceprolink/shared";
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { many, one, run } from "./db";
+import { loadUser, loadUserByEmail, requireDispatch } from "./services/access";
+import { createOfficeEstimate, decideEstimate, listEstimateRequests, presentBookingChannel, setGoogleAiModePreference } from "./services/bookingChannel";
+import { resolveCompanyGhl } from "./services/ghlResolve";
+import { ApiError } from "./services/errors";
+import {
+  addNote,
+  clock,
+  completeJob,
+  createManualJob,
+  getJobDetail,
+  listJobs,
+  markEnRoute,
+  readPhoto,
+  savePhoto,
+  saveSignature,
+  startJob,
+  updateChecklistItem,
+  updateJobPlan,
+} from "./services/jobs";
+import { listTemplates, sendJobMessage } from "./services/messages";
+import { hashPassword, verifyPassword } from "./password";
+import { renderSharePage, sharePhoto } from "./publicPage";
+import { runScheduledMessaging } from "./services/reminders";
+import { loadConnection, logSync } from "./services/stageSync";
+import { syncJobToGhl } from "./services/stageSync";
+import type { AppDeps, SessionUser } from "./services/types";
+import { connectionFieldIds } from "./services/types";
+import { readToken, signToken } from "./tokens";
+import { ingestWebhook } from "./services/webhooks";
+import { listTermsVersions } from "./services/compliance";
+import { geocodeAddress } from "./services/geocode";
+import {
+  ESTIMATE_STAGES,
+  JOB_STAGES,
+  LEAD_STAGES,
+  connectorOrThrow,
+  ingestLead,
+  listAutomations,
+  listConnectors,
+  listIntake,
+  listLeads,
+  listSources,
+  parseLeadEmail,
+  pollGhlReadonly,
+  recordIntake,
+  runDueAutomations,
+  setAutomation,
+  setConnector,
+  updateLeadStage,
+  verifySignature,
+} from "./services/leads";
+import {
+  PRICE_BOOK,
+  approvePublicEstimate,
+  calendarPayload,
+  copyEstimateToJob,
+  createEstimate,
+  createEvent,
+  getEstimate,
+  listEstimates,
+  listNotifications,
+  listOutbox,
+  listTeam,
+  moveCalendarItem,
+  presentCompany,
+  publicEstimate,
+  renderEstimatePage,
+  renderEstimatePdf,
+  renderTermsPage,
+  sendEstimate,
+  updateCalendarSettings,
+  updateCompany,
+  updateEstimate,
+  updateEvent,
+  updateMemberAccess,
+  updateNotification,
+  loadCompany,
+} from "./services/office";
+import type { SignatureStroke } from "@serviceprolink/shared";
+
+export function createApp(deps: AppDeps) {
+  const app = new Hono();
+  const corsOrigin = deps.corsOrigins && deps.corsOrigins.length > 0 ? deps.corsOrigins : "*";
+  app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature"] }));
+  app.onError((error, c) => {
+    if (error instanceof ApiError) {
+      return c.json({ error: { code: error.code, message: error.message, details: error.details ?? null } }, error.status as 400);
+    }
+    console.error(error);
+    return c.json({ error: { code: "SERVER_ERROR", message: "Something went wrong." } }, 500);
+  });
+
+  app.get("/health", (c) => {
+    try {
+      one(deps.db, `SELECT 1 AS ok`);
+    } catch {
+      return c.json({ ok: false, service: "serviceprolink-api", database: "unavailable" }, 503);
+    }
+    return c.json({ ok: true, service: "serviceprolink-api", ghlMode: deps.ghl.mode, database: "ok" });
+  });
+
+  app.get("/", (c) =>
+    c.json({
+      name: "ServiceProLink API",
+      health: "/health",
+      ghlMode: deps.ghl.mode,
+    }),
+  );
+
+  app.get("/photos/:id/content", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const photo = readPhoto(deps.db, user, c.req.param("id"));
+    const bytes = new Uint8Array(readFileSync(photo.path));
+    return c.body(bytes, 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
+  app.post("/webhooks/google-ai-mode", async (c) => {
+    await c.req.text().catch(() => "");
+    return c.json(
+      {
+        accepted: false,
+        error: {
+          code: "CHANNEL_UNAVAILABLE",
+          message: "Google AI Mode is not connected. ServiceProLink does not accept booking events from Google.",
+        },
+      },
+      422,
+    );
+  });
+
+  app.post("/webhooks/ghl", async (c) => {
+    const raw = await c.req.text();
+    const result = await ingestWebhook(deps, raw, c.req.header("x-webhook-secret"), c.req.header("x-ghl-delivery"));
+    return c.json(result.body, result.status as 200);
+  });
+
+  app.get("/public/jobs/:token", (c) => {
+    const page = renderSharePage(deps.db, c.req.param("token"));
+    if (!("html" in page) || !page.html) return c.text("Not found", 404);
+    return c.html(page.html, page.status as 200);
+  });
+
+  app.get("/public/companies/:slug/terms/v/:version", (c) => c.html(renderTermsPage(deps.db, c.req.param("slug"), Number(c.req.param("version")))));
+  app.get("/public/companies/:slug/terms", (c) => c.html(renderTermsPage(deps.db, c.req.param("slug"))));
+
+  app.post("/webhooks/leads/:companyId", async (c) => {
+    const raw = await c.req.text();
+    const companyId = c.req.param("companyId");
+    try {
+      const connector = connectorOrThrow(deps.db, companyId, "webhook");
+      if (!verifySignature(connector.secret, raw, c.req.header("x-lead-signature"))) {
+        recordIntake(deps.db, companyId, "webhook", raw, "Bad signature", null);
+        return c.json({ error: { code: "BAD_SIGNATURE", message: "Lead signature did not match." } }, 401);
+      }
+      const body = JSON.parse(raw) as Record<string, unknown>;
+      const result = ingestLead(deps, companyId, {
+        firstName: String(body.firstName ?? body.name ?? "Lead"),
+        lastName: body.lastName ? String(body.lastName) : "",
+        phone: body.phone ? String(body.phone) : null,
+        email: body.email ? String(body.email) : null,
+        address1: body.address1 ? String(body.address1) : null,
+        city: body.city ? String(body.city) : null,
+        source: body.source ? String(body.source) : "Webhook",
+        notes: body.notes ? String(body.notes) : null,
+        externalId: body.externalId ? String(body.externalId) : null,
+      }, "webhook");
+      recordIntake(deps.db, companyId, "webhook", raw, null, result.leadId);
+      return c.json(result, 201);
+    } catch (error) {
+      if (error instanceof ApiError) return c.json({ error: { code: error.code, message: error.message } }, error.status as 400);
+      throw error;
+    }
+  });
+
+  app.post("/webhooks/ghl-leads/:companyId", async (c) => {
+    const raw = await c.req.text();
+    const companyId = c.req.param("companyId");
+    try {
+      const connector = connectorOrThrow(deps.db, companyId, "gohighlevel");
+      if (!verifySignature(connector.secret, raw, c.req.header("x-lead-signature"))) {
+        recordIntake(deps.db, companyId, "gohighlevel", raw, "Bad signature", null);
+        return c.json({ error: { code: "BAD_SIGNATURE", message: "GoHighLevel lead signature did not match." } }, 401);
+      }
+      const body = JSON.parse(raw) as Record<string, unknown>;
+      const contact = (body.contact && typeof body.contact === "object" ? body.contact : body) as Record<string, unknown>;
+      const result = ingestLead(deps, companyId, {
+        firstName: String(contact.firstName ?? contact.first_name ?? "Lead"),
+        lastName: String(contact.lastName ?? contact.last_name ?? ""),
+        phone: contact.phone ? String(contact.phone) : null,
+        email: contact.email ? String(contact.email) : null,
+        address1: contact.address1 ? String(contact.address1) : null,
+        city: contact.city ? String(contact.city) : null,
+        source: "GoHighLevel",
+        notes: body.notes ? String(body.notes) : null,
+        externalId: contact.id ? String(contact.id) : body.id ? String(body.id) : null,
+      }, "gohighlevel");
+      recordIntake(deps.db, companyId, "gohighlevel", raw, null, result.leadId);
+      return c.json({ ...result, wroteToGoHighLevel: false }, 201);
+    } catch (error) {
+      if (error instanceof ApiError) return c.json({ error: { code: error.code, message: error.message } }, error.status as 400);
+      throw error;
+    }
+  });
+
+  app.post("/intake/email/:companyId", async (c) => {
+    const raw = await c.req.text();
+    const companyId = c.req.param("companyId");
+    try {
+      const connector = connectorOrThrow(deps.db, companyId, "email");
+      if (!verifySignature(connector.secret, raw, c.req.header("x-lead-signature"))) {
+        recordIntake(deps.db, companyId, "email", raw, "Bad signature", null);
+        return c.json({ error: { code: "BAD_SIGNATURE", message: "Email intake signature did not match." } }, 401);
+      }
+      const parsed = parseLeadEmail(raw);
+      const result = ingestLead(deps, companyId, parsed, "email");
+      recordIntake(deps.db, companyId, "email", raw, null, result.leadId);
+      return c.json({ ...result, parsed }, 201);
+    } catch (error) {
+      if (error instanceof ApiError) return c.json({ error: { code: error.code, message: error.message } }, error.status as 400);
+      throw error;
+    }
+  });
+
+  app.get("/public/estimates/:token/page", (c) => c.html(renderEstimatePage(deps.db, c.req.param("token"), c.req.query("layout") || "simple")));
+
+  app.get("/public/estimates/:token/document.pdf", (c) => {
+    const pdf = renderEstimatePdf(deps.db, c.req.param("token"), deps.publicApiUrl);
+    return c.body(Buffer.from(pdf), 200, { "content-type": "application/pdf" });
+  });
+
+  app.get("/public/estimates/:token", (c) => c.json(publicEstimate(deps.db, c.req.param("token"))));
+
+  app.post("/public/estimates/:token/approve", async (c) => {
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
+    return c.json(await approvePublicEstimate(deps, c.req.param("token"), await readJson(c), { ip, userAgent: c.req.header("user-agent") || "" }));
+  });
+
+  app.get("/public/jobs/:token/photos/:photoId", (c) => {
+    const photo = sharePhoto(deps.db, c.req.param("token"), c.req.param("photoId"));
+    if (!photo) return c.text("Not found", 404);
+    const bytes = new Uint8Array(readFileSync(photo.path));
+    return c.body(bytes, 200, { "Content-Type": photo.contentType, "Cache-Control": "public, max-age=300" });
+  });
+
+  app.post("/auth/login", async (c) => {
+    const body = await c.req.json().catch(() => null) as { email?: string; password?: string } | null;
+    const email = body?.email?.trim() ?? "";
+    const password = body?.password ?? "";
+    const user = email ? loadUserByEmail(deps.db, email) : null;
+    if (!user || !verifyPassword(password, user.passwordHash)) {
+      return c.json({ error: { code: "BAD_LOGIN", message: "That email and password didn't match an active user." } }, 401);
+    }
+    const token = signToken(user.id, deps.authSecret, deps.now());
+    return c.json({ token, mustChangePassword: user.mustChangePassword, user: publicUser(user) });
+  });
+
+  const authed = new Hono();
+  authed.use("*", async (c, next) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    if (!token) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const payload = readToken(token, deps.authSecret, deps.now());
+    if (!payload) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const user = loadUser(deps.db, payload.sub);
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "This account is off." } }, 401);
+    const path = c.req.path;
+    const passwordChangeOnly = path === "/auth/me" || path === "/auth/password";
+    if (user.mustChangePassword && !passwordChangeOnly) {
+      return c.json({ error: { code: "PASSWORD_CHANGE_REQUIRED", message: "Set a new password before using ServiceProLink." } }, 403);
+    }
+    c.set("user", user);
+    await next();
+  });
+
+  authed.get("/auth/me", (c) => {
+    const user = c.get("user");
+    const company = one<{ id: string; name: string; timezone: string }>(deps.db, `SELECT id, name, timezone FROM companies WHERE id = ?`, user.companyId);
+    const crews = user.crewIds.length
+      ? many<{ id: string; name: string; lead_name: string | null; office_name: string | null }>(
+          deps.db,
+          `SELECT c.id, c.name, u.name AS lead_name, o.name AS office_name
+           FROM crews c
+           LEFT JOIN users u ON u.id = c.lead_user_id
+           LEFT JOIN offices o ON o.id = c.office_id
+           WHERE c.id IN (${user.crewIds.map(() => "?").join(",")})`,
+          ...user.crewIds,
+        )
+      : [];
+    return c.json({
+      user: publicUser(user),
+      company,
+      crews: crews.map((crew) => ({ id: crew.id, name: crew.name, leadName: crew.lead_name, officeName: crew.office_name })),
+      ghlMode: deps.ghl.mode,
+    });
+  });
+
+  authed.post("/auth/password", async (c) => {
+    const user = c.get("user");
+    const body = await readJson(c);
+    const current = String(body.currentPassword ?? "");
+    const nextPassword = String(body.newPassword ?? "");
+    const row = loadUserByEmail(deps.db, user.email);
+    if (!row || !verifyPassword(current, row.passwordHash)) {
+      throw new ApiError(401, "BAD_LOGIN", "Current password didn't match.");
+    }
+    if (nextPassword.length < 8) throw new ApiError(400, "WEAK_PASSWORD", "Use at least 8 characters.");
+    if (nextPassword === current) throw new ApiError(400, "WEAK_PASSWORD", "Choose a password that is different from the current one.");
+    if (nextPassword === "pilot-demo") throw new ApiError(400, "WEAK_PASSWORD", "Choose a password other than the local demo password.");
+    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?`, hashPassword(nextPassword), user.id);
+    return c.json({ ok: true, mustChangePassword: false });
+  });
+
+  authed.get("/jobs", (c) => {
+    const user = c.get("user");
+    const jobs = listJobs(deps.db, user, {
+      date: c.req.query("date") || undefined,
+      status: c.req.query("status") || undefined,
+      officeId: c.req.query("officeId") || undefined,
+      crewId: c.req.query("crewId") || undefined,
+      q: c.req.query("q") || undefined,
+      unscheduled: c.req.query("unscheduled") === "1",
+      mine: c.req.query("mine") === "1",
+    });
+    return c.json({ jobs });
+  });
+
+  authed.post("/jobs", async (c) => {
+    const job = await createManualJob(deps, c.get("user"), await readJson(c));
+    return c.json({ job }, 201);
+  });
+
+  authed.get("/jobs/:id", (c) => c.json({ job: getJobDetail(deps.db, c.get("user"), c.req.param("id")) }));
+
+  authed.patch("/jobs/:id", async (c) => {
+    const job = await updateJobPlan(deps, c.get("user"), c.req.param("id"), await readJson(c));
+    return c.json({ job });
+  });
+
+  authed.patch("/jobs/:id/stage", async (c) => {
+    const user = c.get("user");
+    requireDispatch(user);
+    const body = await readJson(c);
+    const job = one(deps.db, `SELECT id FROM jobs WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
+    if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+    run(deps.db, `UPDATE jobs SET pipeline_stage = ?, updated_at = ? WHERE id = ?`, String(body.pipelineStage ?? ""), deps.now().toISOString(), c.req.param("id"));
+    return c.json({ job: getJobDetail(deps.db, user, c.req.param("id")) });
+  });
+
+  authed.post("/jobs/:id/start", async (c) => {
+    const result = await startJob(deps, c.get("user"), c.req.param("id"));
+    return c.json(result);
+  });
+
+  authed.post("/jobs/:id/en-route", async (c) => c.json({ job: await markEnRoute(deps, c.get("user"), c.req.param("id")) }));
+
+  authed.post("/jobs/:id/complete", async (c) => {
+    const body = await readJson(c);
+    const result = await completeJob(deps, c.get("user"), c.req.param("id"), Boolean(body.override));
+    return c.json(result);
+  });
+
+  authed.post("/jobs/:id/sync", async (c) => {
+    requireDispatch(c.get("user"));
+    const job = getJobDetail(deps.db, c.get("user"), c.req.param("id"));
+    const reason = job.status === "complete" ? "completed" : job.status === "in_progress" ? "started" : "fields";
+    const sync = await syncJobToGhl(deps, job.id, reason);
+    return c.json({ sync, job: getJobDetail(deps.db, c.get("user"), job.id) });
+  });
+
+  authed.post("/jobs/:id/checklist/:itemId", async (c) => {
+    const body = await readJson(c);
+    const job = updateChecklistItem(deps, c.get("user"), c.req.param("id"), c.req.param("itemId"), {
+      completed: Boolean(body.completed),
+      reading: body.reading === undefined ? undefined : body.reading == null ? null : String(body.reading),
+      note: body.note === undefined ? undefined : body.note == null ? null : String(body.note),
+    });
+    return c.json({ job });
+  });
+
+  authed.post("/jobs/:id/photos", async (c) => {
+    const body = await readJson(c);
+    const photo = savePhoto(deps, c.get("user"), c.req.param("id"), {
+      contentType: String(body.contentType ?? ""),
+      dataBase64: String(body.dataBase64 ?? ""),
+      checklistItemId: typeof body.checklistItemId === "string" ? body.checklistItemId : null,
+      category: typeof body.category === "string" ? body.category : null,
+    });
+    return c.json({ photo }, 201);
+  });
+
+  authed.post("/jobs/:id/notes", async (c) => {
+    const body = await readJson(c);
+    const job = await addNote(deps, c.get("user"), c.req.param("id"), String(body.body ?? ""));
+    return c.json({ job }, 201);
+  });
+
+  authed.post("/jobs/:id/signature", async (c) => {
+    const body = await readJson(c);
+    const strokes = Array.isArray(body.strokes) ? (body.strokes as SignatureStroke[]) : [];
+    const signature = saveSignature(deps, c.get("user"), c.req.param("id"), String(body.signerName ?? ""), strokes);
+    return c.json({ signature }, 201);
+  });
+
+  authed.post("/jobs/:id/time", async (c) => {
+    const body = await readJson(c);
+    const direction = body.direction === "out" ? "out" : "in";
+    const job = clock(deps, c.get("user"), c.req.param("id"), direction, numberOrNull(body.lat), numberOrNull(body.lng));
+    return c.json({ job });
+  });
+
+  authed.get("/jobs/:id/messages", (c) => {
+    const user = c.get("user");
+    const job = getJobDetail(deps.db, user, c.req.param("id"));
+    const messages = many<Record<string, unknown>>(
+      deps.db,
+      `SELECT m.id, m.direction, m.body, m.template_key, m.automated, m.status, m.quiet_hours_warning, m.scheduled_for, m.error, m.created_at, m.sent_at, u.name AS sender_name
+       FROM messages m LEFT JOIN users u ON u.id = m.sender_user_id
+       WHERE m.job_id = ? ORDER BY m.created_at`,
+      job.id,
+    );
+    return c.json({
+      messages: messages.map((message) => ({
+        id: String(message.id),
+        direction: String(message.direction),
+        body: String(message.body),
+        templateKey: message.template_key ? String(message.template_key) : null,
+        automated: Boolean(message.automated),
+        status: String(message.status),
+        quietHoursWarning: Boolean(message.quiet_hours_warning),
+        scheduledFor: message.scheduled_for ? String(message.scheduled_for) : null,
+        error: message.error ? String(message.error) : null,
+        createdAt: String(message.created_at),
+        sentAt: message.sent_at ? String(message.sent_at) : null,
+        senderName: message.sender_name ? String(message.sender_name) : null,
+      })),
+    });
+  });
+
+  authed.post("/jobs/:id/messages", async (c) => {
+    const user = c.get("user");
+    const detail = getJobDetail(deps.db, user, c.req.param("id"));
+    const body = await readJson(c);
+    const jobRow = one<Parameters<typeof sendJobMessage>[1]["job"]>(deps.db, `SELECT * FROM jobs WHERE id = ?`, detail.id);
+    if (!jobRow) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+    const result = await sendJobMessage(deps, {
+      user,
+      job: jobRow,
+      templateKey: typeof body.templateKey === "string" ? body.templateKey : undefined,
+      body: typeof body.body === "string" ? body.body : undefined,
+      eta: typeof body.eta === "string" ? body.eta : undefined,
+      automated: false,
+    });
+    if (body.templateKey === "on_my_way" && (result.status === "sent" || result.status === "queued")) {
+      await markEnRoute(deps, user, detail.id);
+    }
+    const status = result.status === "sent" ? 201 : result.status === "blocked" || result.status === "skipped" ? 409 : 502;
+    return c.json({ message: result }, status as 201);
+  });
+
+  authed.get("/crews", (c) => {
+    const user = c.get("user");
+    const crews = many<Record<string, unknown>>(
+      deps.db,
+      `SELECT c.id, c.name, c.office_id, c.lead_user_id, u.name AS lead_name, o.name AS office_name
+       FROM crews c LEFT JOIN users u ON u.id = c.lead_user_id LEFT JOIN offices o ON o.id = c.office_id
+       WHERE c.company_id = ? ORDER BY c.name`,
+      user.companyId,
+    );
+    const members = many<{ crew_id: string; user_id: string; name: string; role: string }>(
+      deps.db,
+      `SELECT cm.crew_id, cm.user_id, u.name, u.role FROM crew_members cm JOIN users u ON u.id = cm.user_id WHERE u.company_id = ?`,
+      user.companyId,
+    );
+    return c.json({
+      crews: crews.map((crew) => ({
+        id: String(crew.id),
+        name: String(crew.name),
+        officeId: crew.office_id ? String(crew.office_id) : null,
+        officeName: crew.office_name ? String(crew.office_name) : null,
+        leadUserId: crew.lead_user_id ? String(crew.lead_user_id) : null,
+        leadName: crew.lead_name ? String(crew.lead_name) : null,
+        members: members.filter((member) => member.crew_id === crew.id).map((member) => ({ id: member.user_id, name: member.name, role: member.role })),
+      })),
+    });
+  });
+
+  authed.get("/customers", (c) => {
+    const user = c.get("user");
+    const q = (c.req.query("q") || "").trim().toLowerCase();
+    const params: (string | number)[] = [user.companyId];
+    let crewSql = "";
+    if (!canDispatch(user.role)) {
+      if (!user.crewIds.length) return c.json({ customers: [] });
+      crewSql = ` AND c.id IN (SELECT customer_id FROM jobs WHERE company_id = ? AND crew_id IN (${user.crewIds.map(() => "?").join(",")}))`;
+      params.push(user.companyId, ...user.crewIds);
+    }
+    const rows = many<Record<string, unknown>>(
+      deps.db,
+      `SELECT c.*,
+        (SELECT COUNT(*) FROM jobs j WHERE j.customer_id = c.id) AS job_count,
+        (SELECT COUNT(*) FROM jobs j WHERE j.customer_id = c.id AND j.status = 'complete') AS complete_count
+       FROM customers c
+       WHERE c.company_id = ?${crewSql}
+       ORDER BY c.last_name, c.first_name`,
+      ...params,
+    );
+    const customers = rows
+      .map((row) => ({
+        id: String(row.id),
+        firstName: String(row.first_name),
+        lastName: String(row.last_name),
+        phone: row.phone ? String(row.phone) : null,
+        email: row.email ? String(row.email) : null,
+        address1: row.address1 ? String(row.address1) : null,
+        city: row.city ? String(row.city) : null,
+        state: row.state ? String(row.state) : null,
+        postalCode: row.postal_code ? String(row.postal_code) : null,
+        smsOptedOut: Boolean(row.sms_opted_out),
+        jobCount: Number(row.job_count ?? 0),
+        completeCount: Number(row.complete_count ?? 0),
+      }))
+      .filter((customer) => {
+        if (!q) return true;
+        const hay = `${customer.firstName} ${customer.lastName} ${customer.phone ?? ""} ${customer.address1 ?? ""} ${customer.city ?? ""}`.toLowerCase();
+        return hay.includes(q);
+      });
+    return c.json({ customers });
+  });
+
+  authed.get("/customers/:id", (c) => {
+    const user = c.get("user");
+    const customer = one<Record<string, unknown>>(deps.db, `SELECT * FROM customers WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
+    if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+    const jobs = listJobs(deps.db, user, {}).filter((job) => job.customer.id === customer.id);
+    if (!canDispatch(user.role) && jobs.length === 0) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+    return c.json({
+      customer: {
+        id: String(customer.id),
+        firstName: String(customer.first_name),
+        lastName: String(customer.last_name),
+        phone: customer.phone ? String(customer.phone) : null,
+        email: customer.email ? String(customer.email) : null,
+        address1: customer.address1 ? String(customer.address1) : null,
+        city: customer.city ? String(customer.city) : null,
+        state: customer.state ? String(customer.state) : null,
+        postalCode: customer.postal_code ? String(customer.postal_code) : null,
+        smsOptedOut: Boolean(customer.sms_opted_out),
+        phoneType: customer.phone_type ? String(customer.phone_type) : "mobile",
+      },
+      jobs,
+    });
+  });
+
+  authed.get("/offices", (c) => {
+    const offices = many(deps.db, `SELECT id, name, city, state FROM offices WHERE company_id = ? ORDER BY name`, c.get("user").companyId);
+    return c.json({ offices });
+  });
+
+  authed.get("/users", (c) => {
+    requireDispatch(c.get("user"));
+    const users = many<Record<string, unknown>>(
+      deps.db,
+      `SELECT id, name, email, phone, role, active, notes, office_id FROM users WHERE company_id = ? ORDER BY name`,
+      c.get("user").companyId,
+    );
+    return c.json({
+      users: users.map((user) => ({
+        id: String(user.id),
+        name: String(user.name),
+        email: String(user.email),
+        phone: user.phone ? String(user.phone) : null,
+        role: String(user.role),
+        active: Boolean(user.active),
+        notes: user.notes ? String(user.notes) : null,
+        officeId: user.office_id ? String(user.office_id) : null,
+      })),
+    });
+  });
+
+  authed.patch("/users/:id", async (c) => {
+    const actor = c.get("user");
+    requireDispatch(actor);
+    const body = await readJson(c);
+    if (c.req.param("id") === actor.id && body.active === false) {
+      throw new ApiError(400, "SELF_DEACTIVATE", "You can't turn off your own login.");
+    }
+    const target = one<{ id: string }>(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, c.req.param("id"), actor.companyId);
+    if (!target) throw new ApiError(404, "NOT_FOUND", "User not found.");
+    if (body.active !== undefined) {
+      run(deps.db, `UPDATE users SET active = ? WHERE id = ?`, body.active ? 1 : 0, target.id);
+    }
+    return c.json({ ok: true });
+  });
+
+  authed.get("/message-templates", (c) => c.json({ templates: listTemplates(deps.db, c.get("user").companyId) }));
+
+  authed.put("/message-templates/:key", async (c) => {
+    const user = c.get("user");
+    if (!canManageWorkspace(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit templates.");
+    const body = await readJson(c);
+    const text = String(body.body ?? "").trim();
+    if (!text) throw new ApiError(400, "EMPTY_TEMPLATE", "Template text is required.");
+    const updated = deps.db.prepare(`UPDATE message_templates SET body = ? WHERE company_id = ? AND key = ?`).run(text, user.companyId, c.req.param("key"));
+    if (!updated.changes) throw new ApiError(404, "NOT_FOUND", "Template not found.");
+    return c.json({ templates: listTemplates(deps.db, user.companyId) });
+  });
+
+  authed.get("/checklist-templates", (c) => {
+    const templates = many<{ id: string; name: string; job_type: string | null; is_default: number }>(
+      deps.db,
+      `SELECT id, name, job_type, is_default FROM checklist_templates WHERE company_id = ?`,
+      c.get("user").companyId,
+    );
+    return c.json({
+      templates: templates.map((template) => ({
+        id: template.id,
+        name: template.name,
+        jobType: template.job_type,
+        isDefault: Boolean(template.is_default),
+        items: many(deps.db, `SELECT id, position, step_key AS key, label, instructions, require_photo AS requirePhoto, require_reading AS requireReading, reading_label AS readingLabel, reading_unit AS readingUnit FROM checklist_template_items WHERE template_id = ? ORDER BY position`, template.id),
+      })),
+    });
+  });
+
+  authed.put("/checklist-templates/:id", async (c) => {
+    const user = c.get("user");
+    if (!canManageWorkspace(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit checklists.");
+    const body = await readJson(c);
+    const template = one<{ id: string }>(deps.db, `SELECT id FROM checklist_templates WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
+    if (!template) throw new ApiError(404, "NOT_FOUND", "Checklist not found.");
+    const items = Array.isArray(body.items) ? body.items : null;
+    if (!items?.length) throw new ApiError(400, "EMPTY_CHECKLIST", "A checklist needs at least one step.");
+    const now = deps.now().toISOString();
+    deps.db.exec("BEGIN");
+    try {
+      if (typeof body.name === "string" && body.name.trim()) {
+        run(deps.db, `UPDATE checklist_templates SET name = ?, updated_at = ? WHERE id = ?`, body.name.trim(), now, template.id);
+      } else {
+        run(deps.db, `UPDATE checklist_templates SET updated_at = ? WHERE id = ?`, now, template.id);
+      }
+      run(deps.db, `DELETE FROM checklist_template_items WHERE template_id = ?`, template.id);
+      items.forEach((item, index) => {
+        const record = item as Record<string, unknown>;
+        const label = String(record.label ?? "").trim();
+        if (!label) throw new ApiError(400, "LABEL_REQUIRED", "Every step needs a label.");
+        run(
+          deps.db,
+          `INSERT INTO checklist_template_items (id, template_id, position, step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `titem_${crypto.randomUUID().slice(0, 8)}`,
+          template.id,
+          index + 1,
+          String(record.key ?? label.toLowerCase().replace(/[^a-z0-9]+/g, "_")).slice(0, 40),
+          label,
+          String(record.instructions ?? ""),
+          record.requirePhoto ? 1 : 0,
+          record.requireReading ? 1 : 0,
+          record.readingLabel ? String(record.readingLabel) : null,
+          record.readingUnit ? String(record.readingUnit) : null,
+        );
+      });
+      deps.db.exec("COMMIT");
+    } catch (error) {
+      deps.db.exec("ROLLBACK");
+      throw error;
+    }
+    return c.json({ ok: true, note: "Jobs already created keep the checklist they were given." });
+  });
+
+  authed.get("/settings/booking-channels", (c) => {
+    return c.json(presentBookingChannel(deps.db, c.get("user"), deps.now()));
+  });
+
+  authed.patch("/settings/booking-channels", async (c) => {
+    const user = c.get("user");
+    const body = await readJson(c);
+    if (typeof body.preferenceEnabled !== "boolean") {
+      throw new ApiError(400, "PREFERENCE_REQUIRED", "Send preferenceEnabled as true or false. That saves a preference only.");
+    }
+    const saved = setGoogleAiModePreference(deps.db, user, body.preferenceEnabled, deps.now());
+    return c.json({
+      ...saved,
+      notice: saved.channel.preferenceEnabled
+        ? "Preference saved. Google is not connected, so this channel stays inactive and cannot be activated."
+        : "Preference saved off. Google AI Mode requests stay out of this business.",
+    });
+  });
+
+  authed.get("/estimate-requests", (c) => c.json({ estimates: listEstimateRequests(deps.db, c.get("user")) }));
+
+  authed.post("/estimate-requests", async (c) => {
+    const estimate = createOfficeEstimate(deps.db, c.get("user"), await readJson(c), deps.now());
+    return c.json({ estimate }, 201);
+  });
+
+  authed.post("/estimate-requests/:id/approve", (c) => {
+    const result = decideEstimate(deps.db, c.get("user"), c.req.param("id"), "approve", deps.now());
+    return c.json({ ...result, notice: "Approved as an estimate. It is not on the calendar." });
+  });
+
+  authed.post("/estimate-requests/:id/decline", (c) => {
+    const result = decideEstimate(deps.db, c.get("user"), c.req.param("id"), "decline", deps.now());
+    return c.json({ ...result, notice: "Estimate request declined. Nothing was scheduled." });
+  });
+
+  authed.post("/settings/ghl-lookup", async (c) => {
+    requireDispatch(c.get("user"));
+    const result = await resolveCompanyGhl(deps, c.get("user").companyId);
+    const connection = loadConnection(deps.db, c.get("user").companyId);
+    return c.json({
+      ...settingsBody(deps, connection),
+      lookup: result,
+    });
+  });
+
+  authed.get("/settings", (c) => {
+    const user = c.get("user");
+    const connection = loadConnection(deps.db, user.companyId);
+    return c.json(settingsBody(deps, connection));
+  });
+
+  function settingsBody(deps: AppDeps, connection: ReturnType<typeof loadConnection>) {
+    return {
+      ghlMode: deps.ghl.mode,
+      locationId: connection.location_id,
+      pipelineId: connection.pipeline_id,
+      pipelineName: connection.pipeline_name,
+      jobScheduledStageId: connection.job_scheduled_stage_id,
+      jobScheduledStageName: connection.job_scheduled_stage_name,
+      inProgressStageId: connection.in_progress_stage_id,
+      inProgressStageName: connection.in_progress_stage_name,
+      inProgressConfigured: Boolean(connection.in_progress_stage_id.trim()) && !connection.in_progress_stage_id.startsWith("REPLACE_WITH"),
+      jobCompletedStageId: connection.job_completed_stage_id,
+      jobCompletedStageName: connection.job_completed_stage_name,
+      smsFromNumber: connection.sms_from_number,
+      timezone: connection.timezone,
+      quietStartHour: connection.quiet_start_hour,
+      quietEndHour: connection.quiet_end_hour,
+      webhookSecretSet: Boolean(connection.webhook_secret),
+      customFieldIds: connectionFieldIds(connection),
+      tokenStored: false,
+    };
+  }
+
+  authed.patch("/settings", async (c) => {
+    const user = c.get("user");
+    if (!canManageWorkspace(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit GoHighLevel settings.");
+    const body = await readJson(c);
+    const connection = loadConnection(deps.db, user.companyId);
+    const ids = connectionFieldIds(connection);
+    const incoming = body.customFieldIds;
+    if (incoming && typeof incoming === "object") {
+      const record = incoming as Record<string, unknown>;
+      const models = record.contact || record.opportunity ? (["contact", "opportunity"] as const) : (["contact", "opportunity"] as const);
+      for (const model of models) {
+        const block = record.contact || record.opportunity ? record[model] : record;
+        if (!block || typeof block !== "object") continue;
+        for (const field of GHL_CUSTOM_FIELDS) {
+          const value = (block as Record<string, unknown>)[field.key];
+          if (typeof value === "string") ids[model][field.key] = value.trim();
+        }
+      }
+    }
+    const inProgress = body.inProgressStageId === undefined ? connection.in_progress_stage_id : String(body.inProgressStageId).trim();
+    run(
+      deps.db,
+      `UPDATE ghl_connections SET in_progress_stage_id = ?, custom_field_ids_json = ?, updated_at = ? WHERE company_id = ?`,
+      inProgress,
+      JSON.stringify(ids),
+      deps.now().toISOString(),
+      user.companyId,
+    );
+    logSync(deps.db, { companyId: user.companyId, direction: "out", action: "settings", status: "ok", detail: { inProgressStageId: inProgress }, now: deps.now() });
+    return c.json({ ok: true, inProgressStageId: inProgress, customFieldIds: ids });
+  });
+
+  authed.get("/sync-log", (c) => {
+    requireDispatch(c.get("user"));
+    const rows = many<Record<string, unknown>>(
+      deps.db,
+      `SELECT id, job_id, direction, action, status, detail_json, created_at FROM sync_log WHERE company_id = ? ORDER BY created_at DESC LIMIT 100`,
+      c.get("user").companyId,
+    );
+    return c.json({
+      entries: rows.map((row) => ({
+        id: String(row.id),
+        jobId: row.job_id ? String(row.job_id) : null,
+        direction: String(row.direction),
+        action: String(row.action),
+        status: String(row.status),
+        detail: row.detail_json ? JSON.parse(String(row.detail_json)) : null,
+        createdAt: String(row.created_at),
+      })),
+    });
+  });
+
+  authed.post("/admin/sweep", async (c) => {
+    requireDispatch(c.get("user"));
+    const result = await runScheduledMessaging(deps);
+    return c.json(result);
+  });
+
+  authed.get("/settings/health", async (c) => {
+    requireDispatch(c.get("user"));
+    const connection = loadConnection(deps.db, c.get("user").companyId);
+    try {
+      const pipelines = await deps.ghl.getPipelines({ locationId: connection.location_id });
+      logSync(deps.db, { companyId: connection.company_id, direction: "out", action: "health", status: "ok", detail: { pipelines: pipelines.length }, now: deps.now() });
+      return c.json({ ok: true, mode: deps.ghl.mode, pipelines });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Health check failed";
+      logSync(deps.db, { companyId: connection.company_id, direction: "out", action: "health", status: "failed", detail: { message }, now: deps.now() });
+      return c.json({ ok: false, mode: deps.ghl.mode, message }, 502);
+    }
+  });
+
+  authed.get("/settings/company", (c) => c.json({ company: presentCompany(loadCompany(deps.db, c.get("user").companyId)) }));
+
+  authed.get("/settings/terms", (c) => c.json({ versions: listTermsVersions(deps.db, c.get("user").companyId) }));
+
+  authed.get("/geocode", async (c) => {
+    const query = c.req.query("q") || "";
+    return c.json(await geocodeAddress(deps.db, query, fetch, deps.now()));
+  });
+
+  authed.get("/leads", (c) => c.json({ leads: listLeads(deps.db, c.get("user")), stages: LEAD_STAGES }));
+
+  authed.patch("/leads/:id", async (c) => {
+    const body = await readJson(c);
+    return c.json({ lead: updateLeadStage(deps.db, c.get("user"), c.req.param("id"), String(body.status ?? "")) });
+  });
+
+  authed.get("/pipeline", (c) => {
+    const user = c.get("user");
+    return c.json({
+      stages: { leads: LEAD_STAGES, estimates: ESTIMATE_STAGES, jobs: JOB_STAGES },
+      leads: listLeads(deps.db, user),
+      estimates: listEstimates(deps.db, user),
+      jobs: listJobs(deps.db, user, {}),
+    });
+  });
+
+  authed.get("/automations", (c) => c.json({ automations: listAutomations(deps.db, c.get("user").companyId) }));
+
+  authed.patch("/automations/:id", async (c) => {
+    const body = await readJson(c);
+    return c.json({ automations: setAutomation(deps.db, c.get("user"), c.req.param("id"), Boolean(body.enabled)) });
+  });
+
+  authed.post("/automations/run", async (c) => c.json({ queued: await runDueAutomations(deps, c.get("user").companyId) }));
+
+  authed.get("/integrations", (c) => c.json({ connectors: listConnectors(deps.db, c.get("user").companyId), events: listIntake(deps.db, c.get("user").companyId) }));
+
+  authed.patch("/integrations/:kind", async (c) => c.json({ connectors: setConnector(deps.db, c.get("user"), c.req.param("kind"), await readJson(c)) }));
+
+  authed.post("/integrations/:kind/test", async (c) => {
+    const kind = c.req.param("kind");
+    listConnectors(deps.db, c.get("user").companyId);
+    const result = ingestLead(deps, c.get("user").companyId, {
+      firstName: "Casey",
+      lastName: "Sample",
+      phone: "+18505550140",
+      email: "casey.sample@example.com",
+      city: "Gulf Breeze",
+      source: "Test",
+      notes: "Sample test lead. Not a real customer.",
+      externalId: `test-${kind}-${Date.now()}`,
+    }, kind);
+    return c.json(result, 201);
+  });
+
+  authed.post("/integrations/gohighlevel/poll", async (c) => c.json(await pollGhlReadonly(deps, c.get("user"))));
+
+  authed.get("/lead-sources", (c) => c.json({ sources: listSources(deps.db, c.get("user").companyId) }));
+
+  authed.patch("/customers/:id", async (c) => {
+    const user = c.get("user");
+    requireDispatch(user);
+    const body = await readJson(c);
+    const customer = one(deps.db, `SELECT id FROM customers WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
+    if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+    if (body.phoneType !== undefined) {
+      const phoneType = ["mobile", "landline", "other"].includes(String(body.phoneType)) ? String(body.phoneType) : "mobile";
+      run(deps.db, `UPDATE customers SET phone_type = ? WHERE id = ?`, phoneType, c.req.param("id"));
+    }
+    if (body.smsOptedOut !== undefined) run(deps.db, `UPDATE customers SET sms_opted_out = ? WHERE id = ?`, body.smsOptedOut ? 1 : 0, c.req.param("id"));
+    return c.json({ ok: true });
+  });
+
+  authed.patch("/settings/company", async (c) => c.json({ company: updateCompany(deps.db, c.get("user"), await readJson(c)) }));
+
+  authed.get("/settings/notifications", (c) => c.json({ notifications: listNotifications(deps.db, c.get("user").companyId) }));
+
+  authed.patch("/settings/notifications/:key/:channel", async (c) =>
+    c.json({ notification: updateNotification(deps.db, c.get("user"), c.req.param("key"), c.req.param("channel"), await readJson(c)) }),
+  );
+
+  authed.get("/outbox", (c) => c.json({ messages: listOutbox(deps.db, c.get("user")) }));
+
+  authed.get("/calendar", (c) => c.json(calendarPayload(deps.db, c.get("user"))));
+
+  authed.patch("/calendar/settings", async (c) => c.json({ settings: updateCalendarSettings(deps.db, c.get("user"), await readJson(c)) }));
+
+  authed.post("/calendar/move", async (c) => c.json(moveCalendarItem(deps.db, c.get("user"), await readJson(c))));
+
+  authed.post("/events", async (c) => c.json({ event: createEvent(deps, c.get("user"), await readJson(c)) }, 201));
+
+  authed.patch("/events/:id", async (c) => c.json({ event: updateEvent(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+
+  authed.get("/estimates", (c) => c.json({ estimates: listEstimates(deps.db, c.get("user")) }));
+
+  authed.post("/estimates", async (c) => c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201));
+
+  authed.get("/estimates/:id", (c) => c.json({ estimate: getEstimate(deps.db, c.get("user"), c.req.param("id")) }));
+
+  authed.patch("/estimates/:id", async (c) => c.json({ estimate: updateEstimate(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+
+  authed.post("/estimates/:id/send", async (c) => c.json(await sendEstimate(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+
+  authed.post("/estimates/:id/copy", (c) => c.json(copyEstimateToJob(deps, c.get("user"), c.req.param("id"))));
+
+  authed.get("/price-book", (c) => c.json(PRICE_BOOK));
+
+  authed.get("/team", (c) => c.json({ members: listTeam(deps.db, c.get("user")) }));
+
+  authed.patch("/team/:id", async (c) => c.json({ member: updateMemberAccess(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+
+  app.route("/", authed);
+  return app;
+}
+
+function publicUser(user: SessionUser) {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    role: user.role as Role,
+    officeId: user.officeId,
+    notes: user.notes,
+    crewIds: user.crewIds,
+    mustChangePassword: user.mustChangePassword,
+  };
+}
+
+async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
+  const body = await c.req.json().catch(() => null);
+  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+declare module "hono" {
+  interface ContextVariableMap {
+    user: SessionUser;
+  }
+}

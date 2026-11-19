@@ -1,0 +1,66 @@
+"use client";
+
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input, Label } from "@/components/ui/input";
+import { api } from "@/lib/api";
+
+function Form() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const [error, setError] = useState("");
+
+  return (
+    <form
+      className="mx-auto max-w-3xl rounded-lg border border-line bg-white p-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        void api<{ job: { id: string } }>("/jobs", {
+          method: "POST",
+          body: JSON.stringify({
+            firstName: form.get("firstName"),
+            lastName: form.get("lastName"),
+            phone: form.get("phone"),
+            address1: form.get("address1"),
+            city: form.get("city") || "Gulf Breeze",
+            state: "FL",
+            areaType: form.get("areaType"),
+            scheduledStart: params.get("start"),
+            scheduledEnd: params.get("end"),
+            salesNotes: params.get("recurring") ? "Repeats weekly." : undefined,
+            recurrence: params.get("recurring"),
+            assigneeUserId: params.get("assignee"),
+          }),
+        })
+          .then((result) => router.push(`/jobs/${result.job.id}`))
+          .catch((err) => setError(err instanceof Error ? err.message : "Couldn't save the job."));
+      }}
+    >
+      <h1 className="text-2xl font-medium">New job</h1>
+      {params.get("start") ? <p className="mt-1 text-xs text-muted">Starts {params.get("start")}{params.get("recurring") ? " · repeats weekly" : ""}</p> : null}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div><Label htmlFor="firstName">First name</Label><Input id="firstName" name="firstName" required /></div>
+        <div><Label htmlFor="lastName">Last name</Label><Input id="lastName" name="lastName" /></div>
+        <div><Label htmlFor="phone">Phone</Label><Input id="phone" name="phone" /></div>
+        <div><Label htmlFor="address1">Address</Label><Input id="address1" name="address1" required /></div>
+        <div><Label htmlFor="city">City</Label><Input id="city" name="city" defaultValue="Gulf Breeze" /></div>
+        <div>
+          <Label htmlFor="areaType">Area</Label>
+          <select id="areaType" name="areaType" className="h-8 w-full rounded-full border border-line px-3 text-xs">
+            <option value="garage">Garage</option>
+            <option value="patio">Patio</option>
+            <option value="pool_deck">Pool deck</option>
+          </select>
+        </div>
+      </div>
+      {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
+      <Button className="mt-4" type="submit">Save job</Button>
+    </form>
+  );
+}
+
+export default function NewJobPage() {
+  return <Suspense fallback={<p className="text-xs text-muted">Loading…</p>}><Form /></Suspense>;
+}

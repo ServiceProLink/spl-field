@@ -1,0 +1,91 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { serve } from "@hono/node-server";
+import { createApp } from "./app";
+import { migrate, one, openDatabase, run } from "./db";
+import { createGhlClient, ghlMode } from "./ghl/factory";
+import { IDS, fortressFromNumber, seedFortress } from "./seed";
+import { seedOfficeLayer } from "./seedOffice";
+import { resolveCompanyGhl } from "./services/ghlResolve";
+import { runScheduledMessaging } from "./services/reminders";
+import type { AppDeps } from "./services/types";
+
+const port = Number(process.env.PORT || process.env.API_PORT || 4310);
+const databasePath = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "serviceprolink.sqlite");
+const uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), "data", "uploads");
+const authSecret = process.env.AUTH_SECRET || "dev-auth-secret-change-me";
+
+if (process.env.NODE_ENV === "production" && (!process.env.AUTH_SECRET || process.env.AUTH_SECRET === "dev-auth-secret-change-me")) {
+  throw new Error("Set AUTH_SECRET before running in production.");
+}
+if (process.env.NODE_ENV === "production" && !process.env.PILOT_SEED_PASSWORD?.trim()) {
+  throw new Error("Set PILOT_SEED_PASSWORD before running in production.");
+}
+if (process.env.NODE_ENV === "production" && (!process.env.CORS_ORIGINS?.trim() || process.env.CORS_ORIGINS.trim() === "*")) {
+  throw new Error("Set CORS_ORIGINS to the dispatcher origin before production. Wildcard CORS is refused.");
+}
+if (ghlMode() === "live" && (!process.env.GHL_PIT || !process.env.GHL_LOCATION_ID)) {
+  throw new Error("GHL_MODE=live requires GHL_PIT and GHL_LOCATION_ID.");
+}
+
+mkdirSync(path.dirname(databasePath), { recursive: true });
+mkdirSync(uploadDir, { recursive: true });
+
+const db = openDatabase(databasePath);
+migrate(db);
+if (!one(db, `SELECT id FROM companies LIMIT 1`)) seedFortress(db);
+seedOfficeLayer(db);
+const fromNumber = fortressFromNumber();
+const retiredFromNumbers = ["+18505499585", "18505499585"];
+run(
+  db,
+  `UPDATE ghl_connections SET sms_from_number = ? WHERE company_id = ? AND (? != '' OR sms_from_number IN (${retiredFromNumbers.map(() => "?").join(", ")}))`,
+  fromNumber,
+  IDS.company,
+  process.env.FORTRESS_FROM_NUMBER?.trim() || "",
+  ...retiredFromNumbers,
+);
+const inProgressFromEnv = process.env.GHL_IN_PROGRESS_STAGE_ID?.trim();
+if (inProgressFromEnv) {
+  run(
+    db,
+    `UPDATE ghl_connections SET in_progress_stage_id = ? WHERE company_id = ? AND trim(in_progress_stage_id) = ''`,
+    inProgressFromEnv,
+    IDS.company,
+  );
+}
+
+const corsOrigins = (process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter((origin) => origin && origin !== "*");
+
+const deps: AppDeps = {
+  db,
+  ghl: createGhlClient(),
+  now: () => new Date(),
+  uploadDir,
+  authSecret,
+  publicApiUrl: process.env.PUBLIC_API_URL || `http://127.0.0.1:${port}`,
+  corsOrigins,
+};
+
+try {
+  const lookedUp = await resolveCompanyGhl(deps, IDS.company);
+  console.log(`GHL lookup (${deps.ghl.mode}): ${lookedUp.notice}`);
+} catch (error) {
+  console.error("GHL lookup failed", error instanceof Error ? error.message : error);
+}
+
+const app = createApp(deps);
+const timer = setInterval(() => {
+  runScheduledMessaging(deps).catch((error) => {
+    console.error("Scheduled messaging failed", error instanceof Error ? error.message : error);
+  });
+}, 60_000);
+timer.unref?.();
+
+serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, (info) => {
+  console.log(`ServiceProLink API on http://127.0.0.1:${info.port}`);
+  console.log(`GHL mode: ${deps.ghl.mode} (mock does not text or change GoHighLevel)`);
+});

@@ -1,0 +1,30 @@
+# Dispatcher. Build with the public API origin:
+# fly deploy --config fly.web.toml --build-arg NEXT_PUBLIC_API_URL=https://serviceprolink-api.fly.dev
+app = "serviceprolink-web"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile.web"
+
+[build.args]
+  NEXT_PUBLIC_API_URL = "https://serviceprolink-api.fly.dev"
+  NEXT_PUBLIC_DEMO_HINT = "0"
+
+[http_service]
+  internal_port = 4311
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/login"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "4311"
+  HOSTNAME = "0.0.0.0"

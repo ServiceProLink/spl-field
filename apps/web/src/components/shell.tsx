@@ -1,0 +1,163 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
+import { api, getToken, type Job, type Session } from "@/lib/api";
+import { initials } from "@/lib/palette";
+
+const NAV = [
+  { href: "/", label: "Home" },
+  { href: "/schedule", label: "Schedule" },
+  { href: "/pipeline", label: "Pipeline" },
+  { href: "/customers", label: "Customers" },
+  { href: "/leads", label: "Leads" },
+  { href: "/estimates", label: "Estimates" },
+  { href: "/jobs", label: "Jobs" },
+  { href: "/invoices", label: "Invoices" },
+  { href: "/reporting", label: "Reporting" },
+  { href: "/team", label: "Team" },
+  { href: "/price-book", label: "Price book" },
+  { href: "/settings", label: "Settings" },
+];
+
+const CREATE = [
+  { href: "/jobs/new", label: "Job" },
+  { href: "/estimates/new", label: "Estimate" },
+  { href: "/customers/new", label: "Customer" },
+  { href: "/leads", label: "Lead" },
+  { href: "/events/new", label: "Event" },
+];
+
+export function Shell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const router = useRouter();
+  const [session, setSession] = useState<Session | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [jobs, setJobs] = useState<Job[]>([]);
+
+  useEffect(() => {
+    if (path === "/login" || path === "/privacy" || path.startsWith("/e/") || path.startsWith("/terms/")) return;
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
+    api<Session>("/auth/me")
+      .then((me) => {
+        setSession({ ...me, token: getToken() || "" });
+        if (me.user.mustChangePassword && path !== "/account/password") router.replace("/account/password");
+      })
+      .catch(() => router.replace("/login"));
+    api<{ jobs: Job[] }>("/jobs")
+      .then((data) => setJobs(data.jobs))
+      .catch(() => setJobs([]));
+  }, [path, router]);
+
+  const recent = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return jobs
+      .filter((job) => {
+        if (!needle) return true;
+        return `${job.number} ${job.customer.firstName} ${job.customer.lastName} ${job.address1 ?? ""}`.toLowerCase().includes(needle);
+      })
+      .slice(0, 6);
+  }, [jobs, query]);
+
+  if (path === "/login" || path === "/privacy" || path.startsWith("/e/") || path.startsWith("/terms/")) return <>{children}</>;
+
+  return (
+    <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "64px 1fr" : "168px 1fr" }}>
+      <aside className="sticky top-0 hidden h-screen flex-col border-r border-line bg-white md:flex">
+        <div className="flex items-center justify-between px-3 py-3">
+          <span className={`text-sm font-semibold text-accent ${collapsed ? "sr-only" : ""}`}>ServiceProLink</span>
+          <button className="text-muted" type="button" onClick={() => setCollapsed((value) => !value)} aria-label="Collapse sidebar">
+            {collapsed ? ">" : "<"}
+          </button>
+        </div>
+        <div className="px-2">
+          <button className="flex h-9 w-full items-center justify-center rounded-full bg-accent text-xs font-semibold text-white" type="button" onClick={() => setCreateOpen((value) => !value)}>
+            {collapsed ? "+" : "+ Create"}
+          </button>
+          {createOpen && !collapsed ? (
+            <div className="mt-1 rounded-lg border border-line bg-white py-1 shadow-sm">
+              {CREATE.map((item) => (
+                <Link key={item.label} href={item.href} className="block px-3 py-1.5 text-xs hover:bg-tint" onClick={() => setCreateOpen(false)}>
+                  {item.label}
+                </Link>
+              ))}
+            </div>
+          ) : null}
+        </div>
+        <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-2">
+          {NAV.map((item) => {
+            const active = item.href === "/" ? path === "/" : path.startsWith(item.href);
+            return (
+              <Link key={item.href} href={item.href} className={`block rounded-full px-3 py-1.5 text-[12px] ${active ? "bg-tint font-semibold text-ink" : "text-ink hover:bg-search"}`}>
+                {collapsed ? item.label.slice(0, 1) : item.label}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="border-t border-line p-3">
+          <p className="text-[12px] font-semibold">{collapsed ? initials(session?.user.name || "Dawn") : session?.user.name || "Dawn Menke"}</p>
+          {!collapsed ? <p className="text-[11px] text-muted">{session?.user.role || "dispatcher"}</p> : null}
+          <button
+            className="mt-2 text-[11px] font-semibold text-accent"
+            type="button"
+            onClick={() => {
+              localStorage.removeItem("spl.token");
+              router.replace("/login");
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      </aside>
+      <div className="min-w-0">
+        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-white px-4 py-2">
+          <div className="relative min-w-0 flex-1">
+            <input
+              className="h-9 w-full rounded-full bg-search px-4 text-xs outline-none"
+              placeholder="Search records"
+              value={query}
+              onFocus={() => setSearchOpen(true)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setSearchOpen(true);
+              }}
+            />
+            {searchOpen ? (
+              <div className="absolute left-0 right-0 top-10 z-30 rounded-lg border border-line bg-white p-2 shadow-sm">
+                <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">Recently viewed</p>
+                {recent.map((job) => (
+                  <Link key={job.id} href={`/jobs/${job.id}`} className="flex items-center justify-between rounded-md px-2 py-1.5 text-xs hover:bg-search" onClick={() => setSearchOpen(false)}>
+                    <span>
+                      JOB {job.number} {job.customer.firstName} {job.customer.lastName}
+                    </span>
+                    <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] text-scheduled">{JOB_STATUS_LABEL[job.status as JobStatus]}</span>
+                  </Link>
+                ))}
+                {recent.length === 0 ? <p className="px-2 py-2 text-xs text-muted">No matching records.</p> : null}
+              </div>
+            ) : null}
+          </div>
+          {process.env.NEXT_PUBLIC_DEMO_HINT !== "0" ? (
+            <span className="hidden rounded-full border border-accent px-3 py-1 text-[11px] font-semibold text-accent sm:inline">{session?.ghlMode === "live" ? "Live" : "Mock"} GoHighLevel</span>
+          ) : null}
+        </header>
+        <nav className="flex gap-2 overflow-x-auto border-b border-line bg-white px-3 py-2 md:hidden">
+          {NAV.slice(0, 6).map((item) => (
+            <Link key={item.href} href={item.href} className="rounded-full bg-tint px-3 py-1 text-[11px] font-semibold">
+              {item.label}
+            </Link>
+          ))}
+        </nav>
+        <main className="px-3 py-4 md:px-5">{children}</main>
+      </div>
+    </div>
+  );
+}

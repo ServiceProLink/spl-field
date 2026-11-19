@@ -1,0 +1,19 @@
+"use client";
+
+import Link from "next/link";
+
+export function SettingsNav() {
+  return (
+    <nav className="rounded-lg border border-line bg-white p-2 text-[12px]">
+      <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">Settings</p>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings">Company</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/notifications">Notifications</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/roles">Team and permissions</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/automations">Pipeline automations</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/integrations">Integrations</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/lead-sources">Lead sources</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/outbox">Outbox preview</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/sync">GoHighLevel</Link>
+    </nav>
+  );
+}

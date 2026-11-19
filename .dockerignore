@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+.git
+.next
+**/.next
+.expo
+apps/api/data
+uploads
+*.sqlite
+*.md
+!README.md

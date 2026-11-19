@@ -1,0 +1,23 @@
+{
+  "name": "@serviceprolink/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "NODE_OPTIONS='--experimental-sqlite' tsx watch src/index.ts",
+    "start": "NODE_OPTIONS='--experimental-sqlite' tsx src/index.ts",
+    "test": "NODE_ENV=test NODE_OPTIONS='--experimental-sqlite' node --import tsx --test test/**/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "ghl:lookup": "NODE_OPTIONS='--experimental-sqlite' tsx src/resolveGhl.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.19.0",
+    "@serviceprolink/shared": "*",
+    "hono": "^4.9.6",
+    "tsx": "^4.20.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.21",
+    "typescript": "^5.9.2"
+  }
+}

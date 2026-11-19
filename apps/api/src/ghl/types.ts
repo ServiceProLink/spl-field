@@ -1,0 +1,81 @@
+import type { CustomFieldMap } from "@serviceprolink/shared";
+
+export type GhlContact = {
+  id: string;
+  firstName: string;
+  lastName: string;
+  phone: string | null;
+  email: string | null;
+  address1: string | null;
+  city: string | null;
+  state: string | null;
+  postalCode: string | null;
+  dnd: boolean;
+};
+
+export type OpportunityUpdate = {
+  locationId: string;
+  opportunityId: string;
+  pipelineId: string;
+  pipelineStageId?: string;
+  customFields: CustomFieldMap;
+  customFieldIds?: Record<string, string>;
+};
+
+export type ContactUpdate = {
+  locationId: string;
+  contactId: string;
+  customFields: CustomFieldMap;
+  customFieldIds?: Record<string, string>;
+};
+
+export type SmsInput = {
+  locationId: string;
+  contactId: string;
+  message: string;
+  fromNumber: string;
+};
+
+export type AppointmentUpdate = {
+  locationId: string;
+  appointmentId: string;
+  startTime: string;
+  endTime: string | null;
+};
+
+export type GhlCall = { op: string; at: string; input: unknown };
+
+export class GhlRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "GhlRequestError";
+  }
+}
+
+/**
+ * The app never creates pipelines or stages. In Progress is configured by id
+ * after someone adds that stage in the GoHighLevel UI.
+ */
+export interface GhlClient {
+  readonly mode: "mock" | "live";
+  updateOpportunity(input: OpportunityUpdate): Promise<{ missingFieldIds: string[] }>;
+  updateContact(input: ContactUpdate): Promise<{ missingFieldIds: string[] }>;
+  addNote(input: { locationId: string; contactId: string; body: string }): Promise<void>;
+  addTags(input: { locationId: string; contactId: string; tags: string[] }): Promise<void>;
+  sendSms(input: SmsInput): Promise<{ messageId: string; conversationId: string }>;
+  updateAppointment(input: AppointmentUpdate): Promise<void>;
+  getContact(input: { locationId: string; contactId: string }): Promise<GhlContact | null>;
+  getPipelines(input: { locationId: string }): Promise<{ id: string; name: string; stages: { id: string; name: string }[] }[]>;
+  getCustomFields(input: { locationId: string; model: "contact" | "opportunity" }): Promise<GhlCustomField[]>;
+}
+
+export type GhlCustomField = {
+  id: string;
+  name: string;
+  fieldKey: string;
+  model: "contact" | "opportunity";
+  dataType?: string;
+};

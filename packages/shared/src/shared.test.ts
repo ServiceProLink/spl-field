@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DEFAULT_CHECKLIST } from "./checklist.js";
+import { OfflineQueue, memoryStore } from "./offlineQueue.js";
+import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, renderTemplate } from "./templates.js";
+import {
+  dateKeyInZone,
+  isWithinSendWindow,
+  nextSendWindow,
+  reminderDecision,
+  zonedTimeToUtc,
+} from "./time.js";
+import { canMessageCustomers } from "./types.js";
+
+const CHICAGO = "America/Chicago";
+
+test("default checklist is the 10-step coating list with photo and reading steps", () => {
+  assert.equal(DEFAULT_CHECKLIST.length, 10);
+  assert.ok(DEFAULT_CHECKLIST.some((step) => step.requireReading && step.key === "moisture_test"));
+  assert.ok(DEFAULT_CHECKLIST.filter((step) => step.requirePhoto).length >= 2);
+  for (const name of ["crack_repair", "diamond_grind", "basecoat", "flake_broadcast", "topcoat", "cleanup", "walkthrough"]) {
+    assert.ok(DEFAULT_CHECKLIST.some((step) => step.key === name), name);
+  }
+});
+
+test("job complete template is the approved sentence", () => {
+  const approved =
+    "Your new floor is finished! You can walk on it in 24 hours and drive on it in 48. Thanks for choosing Fortress Floor Coatings.";
+  assert.equal(JOB_COMPLETE_TEXT, approved);
+  assert.equal(TEMPLATE_SEEDS.find((item) => item.key === "job_complete")?.body, approved);
+  assert.equal(renderTemplate(JOB_COMPLETE_TEXT, {}), approved);
+  assert.equal(TEMPLATE_SEEDS.filter((item) => item.automated).map((item) => item.key).join(","), "day_before,job_scheduled,job_complete");
+});
+
+test("quiet hours are 7:00 inclusive through 8:00 exclusive in America/Chicago", () => {
+  const summerInside = new Date("2026-07-15T12:00:00.000Z");
+  const summerEarly = new Date("2026-07-15T11:59:00.000Z");
+  const summerLate = new Date("2026-07-15T01:00:00.000Z");
+  assert.equal(isWithinSendWindow(summerInside, CHICAGO, 7, 20), true);
+  assert.equal(isWithinSendWindow(summerEarly, CHICAGO, 7, 20), false);
+  assert.equal(isWithinSendWindow(new Date("2026-07-16T00:59:00.000Z"), CHICAGO, 7, 20), true);
+  assert.equal(isWithinSendWindow(summerLate, CHICAGO, 7, 20), false);
+
+  const winterInside = new Date("2026-01-15T13:00:00.000Z");
+  const winterEarly = new Date("2026-01-15T12:59:00.000Z");
+  const winterEvening = new Date("2026-01-16T01:59:00.000Z");
+  const winterClosed = new Date("2026-01-16T02:00:00.000Z");
+  assert.equal(isWithinSendWindow(winterInside, CHICAGO, 7, 20), true);
+  assert.equal(isWithinSendWindow(winterEarly, CHICAGO, 7, 20), false);
+  assert.equal(isWithinSendWindow(winterEvening, CHICAGO, 7, 20), true);
+  assert.equal(isWithinSendWindow(winterClosed, CHICAGO, 7, 20), false);
+});
+
+test("next automated window lands on 7:00 America/Chicago", () => {
+  const late = nextSendWindow(new Date("2026-10-23T02:30:00.000Z"), CHICAGO, 7, 20);
+  assert.equal(late.toISOString(), "2026-10-23T12:00:00.000Z");
+  assert.equal(dateKeyInZone(late, CHICAGO), "2026-10-23");
+
+  const early = nextSendWindow(new Date("2026-10-22T11:30:00.000Z"), CHICAGO, 7, 20);
+  assert.equal(early.toISOString(), "2026-10-22T12:00:00.000Z");
+
+  const inside = new Date("2026-10-22T15:00:00.000Z");
+  assert.equal(nextSendWindow(inside, CHICAGO, 7, 20).getTime(), inside.getTime());
+});
+
+test("day-before reminder is due at 9:00 America/Chicago and not before", () => {
+  const appointment = zonedTimeToUtc(
+    { year: 2026, month: 11, day: 4, hour: 8, minute: 0, second: 0 },
+    CHICAGO,
+  );
+  const base = {
+    appointment,
+    timeZone: CHICAGO,
+    sendHour: 9,
+    sendMinute: 0,
+    quietStartHour: 7,
+    quietEndHour: 20,
+  };
+  assert.equal(
+    reminderDecision({ ...base, now: zonedTimeToUtc({ year: 2026, month: 11, day: 3, hour: 8, minute: 59, second: 0 }, CHICAGO) }),
+    "waiting",
+  );
+  assert.equal(
+    reminderDecision({ ...base, now: zonedTimeToUtc({ year: 2026, month: 11, day: 3, hour: 9, minute: 0, second: 0 }, CHICAGO) }),
+    "due",
+  );
+  assert.equal(
+    reminderDecision({ ...base, now: zonedTimeToUtc({ year: 2026, month: 11, day: 3, hour: 21, minute: 0, second: 0 }, CHICAGO) }),
+    "missed",
+  );
+  assert.equal(
+    reminderDecision({ ...base, now: zonedTimeToUtc({ year: 2026, month: 11, day: 2, hour: 12, minute: 0, second: 0 }, CHICAGO) }),
+    "not_day_before",
+  );
+});
+
+test("every staff role may message customers", () => {
+  for (const role of ["owner", "dispatcher", "crew_lead", "crew_member"] as const) {
+    assert.equal(canMessageCustomers(role), true);
+  }
+});
+
+test("offline queue flushes in order and stops on the first failure", async () => {
+  const queue = new OfflineQueue(memoryStore());
+  await queue.enqueue({ kind: "note", jobId: "job_1", body: "first" });
+  await queue.enqueue({ kind: "note", jobId: "job_1", body: "second" });
+  await queue.enqueue({ kind: "complete_job", jobId: "job_1" });
+  const seen: string[] = [];
+  const result = await queue.flush(async (action) => {
+    if (action.kind === "note" && action.body === "second") throw new Error("radio dead");
+    seen.push(action.kind === "note" ? action.body : action.kind);
+  });
+  assert.deepEqual(seen, ["first"]);
+  assert.equal(result.sent.length, 1);
+  assert.equal(result.kept.length, 2);
+  assert.equal(result.kept[0]?.attempts, 1);
+  assert.equal(result.kept[0]?.lastError, "radio dead");
+  assert.equal(result.kept[1]?.action.kind, "complete_job");
+  assert.equal(result.kept[1]?.attempts, 0);
+});

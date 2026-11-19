@@ -1,0 +1,18 @@
+{
+  "name": "serviceprolink",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "packages/shared"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @serviceprolink/api",
+    "start:api": "npm run start -w @serviceprolink/api",
+    "dev:web": "npm run dev -w @serviceprolink/web",
+    "dev:mobile": "npm run web --prefix apps/mobile",
+    "test": "npm run test -w @serviceprolink/shared && npm run test -w @serviceprolink/api",
+    "typecheck": "npm run typecheck -w @serviceprolink/shared && npm run typecheck -w @serviceprolink/api"
+  }
+}

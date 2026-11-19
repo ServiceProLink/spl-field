@@ -1,0 +1,306 @@
+import {
+  formatDateInZone,
+  formatTimeInZone,
+  isWithinSendWindow,
+  nextSendWindow,
+  renderTemplate,
+  type MessageTemplateKey,
+} from "@serviceprolink/shared";
+import { ghlDelivery, withStopFooter } from "./compliance";
+import { id, one, run, type DB } from "../db";
+import { ApiError } from "./errors";
+import { logSync } from "./stageSync";
+import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow, SessionUser } from "./types";
+import { loadConnection } from "./stageSync";
+
+export type SendResult = {
+  id: string;
+  status: "sent" | "queued" | "blocked" | "failed" | "skipped";
+  quietHoursWarning: boolean;
+  scheduledFor: string | null;
+  body: string;
+  error?: string;
+};
+
+type TemplateRow = {
+  key: string;
+  name: string;
+  body: string;
+  automated: number;
+  send_local_time: string | null;
+};
+
+export function listTemplates(db: DB, companyId: string): TemplateRow[] {
+  return db
+    .prepare(`SELECT key, name, body, automated, send_local_time FROM message_templates WHERE company_id = ? ORDER BY key`)
+    .all(companyId) as TemplateRow[];
+}
+
+function varsFor(db: DB, job: JobRow, customer: CustomerRow, connection: GhlConnectionRow, eta?: string) {
+  const company = one<{ name: string }>(db, `SELECT name FROM companies WHERE id = ?`, job.company_id);
+  let crewLead = "your Fortress crew";
+  if (job.crew_id) {
+    const lead = one<{ name: string }>(
+      db,
+      `SELECT u.name AS name FROM crews c JOIN users u ON u.id = c.lead_user_id WHERE c.id = ?`,
+      job.crew_id,
+    );
+    if (lead?.name) crewLead = lead.name;
+  }
+  const when = job.scheduled_start ? new Date(job.scheduled_start) : null;
+  return {
+    first_name: customer.first_name || "there",
+    last_name: customer.last_name || "",
+    crew_lead: crewLead,
+    company_name: company?.name ?? "Fortress Floor Coatings",
+    job_date: when ? formatDateInZone(when, connection.timezone) : "the scheduled day",
+    job_time: when ? formatTimeInZone(when, connection.timezone) : "the scheduled time",
+    eta: eta?.trim() || "soon",
+    area: job.area_type?.replace(/_/g, " ") || "floor",
+  };
+}
+
+export async function sendJobMessage(
+  deps: AppDeps,
+  input: {
+    user: SessionUser | null;
+    job: JobRow;
+    templateKey?: MessageTemplateKey | string;
+    body?: string;
+    eta?: string;
+    automated: boolean;
+    dedupeKey?: string;
+  },
+): Promise<SendResult> {
+  const customer = one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE id = ?`, input.job.customer_id);
+  if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+  const connection = loadConnection(deps.db, input.job.company_id);
+  const now = deps.now();
+  const template = input.templateKey
+    ? one<TemplateRow>(deps.db, `SELECT key, name, body, automated, send_local_time FROM message_templates WHERE company_id = ? AND key = ?`, input.job.company_id, input.templateKey)
+    : undefined;
+  const raw = (input.body?.trim() || template?.body || "").trim();
+  if (!raw) throw new ApiError(400, "EMPTY_MESSAGE", "Write a message or pick a template.");
+  const body = withStopFooter(renderTemplate(raw, varsFor(deps.db, input.job, customer, connection, input.eta)));
+
+  const insert = (status: SendResult["status"], extra: { scheduledFor?: string | null; error?: string; warning?: boolean; ghlMessageId?: string; ghlConversationId?: string; sentAt?: string | null }) => {
+    const messageId = id("sms");
+    run(
+      deps.db,
+      `INSERT INTO messages (
+        id, company_id, job_id, customer_id, ghl_conversation_id, ghl_message_id, direction, body, template_key,
+        automated, sender_user_id, status, quiet_hours_warning, scheduled_for, dedupe_key, attempts, error, created_at, sent_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      messageId,
+      input.job.company_id,
+      input.job.id,
+      customer.id,
+      extra.ghlConversationId ?? null,
+      extra.ghlMessageId ?? null,
+      body,
+      input.templateKey ?? null,
+      input.automated ? 1 : 0,
+      input.user?.id ?? null,
+      status,
+      extra.warning ? 1 : 0,
+      extra.scheduledFor ?? null,
+      input.dedupeKey ?? null,
+      status === "failed" ? 1 : 0,
+      extra.error ?? null,
+      now.toISOString(),
+      extra.sentAt ?? null,
+    );
+    return messageId;
+  };
+
+  if (input.dedupeKey) {
+    const existing = one<{ id: string; status: SendResult["status"]; quietHoursWarning: number; scheduledFor: string | null; body: string; error: string | null }>(
+      deps.db,
+      `SELECT id, status, quiet_hours_warning AS quietHoursWarning, scheduled_for AS scheduledFor, body, error FROM messages WHERE company_id = ? AND dedupe_key = ?`,
+      input.job.company_id,
+      input.dedupeKey,
+    );
+    if (existing && existing.status !== "failed") {
+      return {
+        id: existing.id,
+        status: existing.status,
+        quietHoursWarning: Boolean(existing.quietHoursWarning),
+        scheduledFor: existing.scheduledFor,
+        body: existing.body,
+        error: existing.error ?? undefined,
+      };
+    }
+    if (existing?.status === "failed") run(deps.db, `DELETE FROM messages WHERE id = ?`, existing.id);
+  }
+
+  const phoneType = one<{ phone_type: string | null }>(deps.db, `SELECT phone_type FROM customers WHERE id = ?`, customer.id)?.phone_type ?? "mobile";
+  if (phoneType !== "mobile") {
+    const messageId = insert("blocked", { error: "Not a mobile number" });
+    return { id: messageId, status: "blocked", quietHoursWarning: false, scheduledFor: null, body, error: "Text is only sent to mobile numbers." };
+  }
+
+  if (customer.sms_opted_out) {
+    const messageId = insert("blocked", { error: "Customer opted out" });
+    logSync(deps.db, {
+      companyId: input.job.company_id,
+      jobId: input.job.id,
+      direction: "out",
+      action: "sms",
+      status: "skipped",
+      detail: { reason: "Customer opted out – call instead." },
+      now,
+    });
+    return { id: messageId, status: "blocked", quietHoursWarning: false, scheduledFor: null, body, error: "Customer opted out – call instead." };
+  }
+
+  if (!customer.phone || !customer.ghl_contact_id) {
+    const messageId = insert("skipped", { error: "No GoHighLevel contact phone on this job" });
+    return { id: messageId, status: "skipped", quietHoursWarning: false, scheduledFor: null, body, error: "This job has no GoHighLevel contact to text." };
+  }
+
+  if (deps.ghl.mode === "live" && input.job.source === "sample") {
+    const messageId = insert("skipped", { error: "Sample job" });
+    return { id: messageId, status: "skipped", quietHoursWarning: false, scheduledFor: null, body, error: "Sample jobs are not texted when GoHighLevel is live." };
+  }
+
+  // Live GoHighLevel posts only when the env flag and the company direct-send setting are both on.
+  // Otherwise this stays a local draft or a blocked record. Mock mode remains the test double.
+  if (deps.ghl.mode === "live" && ghlDelivery(deps.db, input.job.company_id) !== "direct") {
+    const messageId = insert("skipped", { error: "Outbound disabled" });
+    logSync(deps.db, {
+      companyId: input.job.company_id,
+      jobId: input.job.id,
+      direction: "out",
+      action: "sms",
+      status: "skipped",
+      detail: { reason: "Outbound SMS, email, and calls are disabled." },
+      now,
+    });
+    return {
+      id: messageId,
+      status: "skipped",
+      quietHoursWarning: false,
+      scheduledFor: null,
+      body,
+      error: "Outbound SMS, email, and calls are disabled.",
+    };
+  }
+
+  const allowed = isWithinSendWindow(now, connection.timezone, connection.quiet_start_hour, connection.quiet_end_hour);
+  if (input.automated && !allowed) {
+    const scheduledFor = nextSendWindow(now, connection.timezone, connection.quiet_start_hour, connection.quiet_end_hour).toISOString();
+    const messageId = insert("queued", { scheduledFor });
+    logSync(deps.db, {
+      companyId: input.job.company_id,
+      jobId: input.job.id,
+      direction: "out",
+      action: "sms",
+      status: "skipped",
+      detail: { queuedUntil: scheduledFor, template: input.templateKey ?? null },
+      now,
+    });
+    return { id: messageId, status: "queued", quietHoursWarning: false, scheduledFor, body };
+  }
+
+  try {
+    const sent = await deps.ghl.sendSms({
+      locationId: connection.location_id,
+      contactId: customer.ghl_contact_id,
+      message: body,
+      fromNumber: connection.sms_from_number,
+    });
+    const messageId = insert("sent", {
+      warning: !input.automated && !allowed,
+      ghlMessageId: sent.messageId,
+      ghlConversationId: sent.conversationId,
+      sentAt: now.toISOString(),
+    });
+    logSync(deps.db, {
+      companyId: input.job.company_id,
+      jobId: input.job.id,
+      direction: "out",
+      action: "sms",
+      status: "ok",
+      detail: { template: input.templateKey ?? null, fromNumber: connection.sms_from_number, automated: input.automated },
+      now,
+    });
+    return { id: messageId, status: "sent", quietHoursWarning: !input.automated && !allowed, scheduledFor: null, body };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Text failed";
+    const messageId = insert("failed", { error: message, warning: !input.automated && !allowed });
+    logSync(deps.db, {
+      companyId: input.job.company_id,
+      jobId: input.job.id,
+      direction: "out",
+      action: "sms",
+      status: "failed",
+      detail: { message },
+      now,
+    });
+    return { id: messageId, status: "failed", quietHoursWarning: !input.automated && !allowed, scheduledFor: null, body, error: message };
+  }
+}
+
+export async function releaseQueuedMessages(deps: AppDeps): Promise<number> {
+  const now = deps.now();
+  const queued = deps.db
+    .prepare(
+      `SELECT m.id, m.company_id, m.job_id, m.body, m.attempts, c.ghl_contact_id, c.sms_opted_out, g.location_id, g.sms_from_number, g.timezone, g.quiet_start_hour, g.quiet_end_hour, j.source
+       FROM messages m
+       JOIN customers c ON c.id = m.customer_id
+       JOIN jobs j ON j.id = m.job_id
+       JOIN ghl_connections g ON g.company_id = m.company_id
+       WHERE m.status = 'queued' AND m.scheduled_for IS NOT NULL AND m.scheduled_for <= ?`,
+    )
+    .all(now.toISOString()) as {
+    id: string;
+    company_id: string;
+    job_id: string;
+    body: string;
+    attempts: number;
+    ghl_contact_id: string | null;
+    sms_opted_out: number;
+    location_id: string;
+    sms_from_number: string;
+    timezone: string;
+    quiet_start_hour: number;
+    quiet_end_hour: number;
+    source: string;
+  }[];
+
+  let released = 0;
+  if (deps.ghl.mode === "live" && process.env.GHL_ALLOW_OUTBOUND !== "1") return 0;
+  for (const message of queued) {
+    if (!isWithinSendWindow(now, message.timezone, message.quiet_start_hour, message.quiet_end_hour)) continue;
+    if (deps.ghl.mode === "live" && ghlDelivery(deps.db, message.company_id) !== "direct") continue;
+    if (message.sms_opted_out || !message.ghl_contact_id || (deps.ghl.mode === "live" && message.source === "sample")) {
+      run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ?`, "Not sendable", message.id);
+      continue;
+    }
+    try {
+      const sent = await deps.ghl.sendSms({
+        locationId: message.location_id,
+        contactId: message.ghl_contact_id,
+        message: message.body,
+        fromNumber: message.sms_from_number,
+      });
+      run(
+        deps.db,
+        `UPDATE messages SET status = 'sent', ghl_message_id = ?, ghl_conversation_id = ?, sent_at = ?, error = NULL WHERE id = ?`,
+        sent.messageId,
+        sent.conversationId,
+        now.toISOString(),
+        message.id,
+      );
+      released += 1;
+    } catch (error) {
+      run(
+        deps.db,
+        `UPDATE messages SET status = 'failed', attempts = attempts + 1, error = ? WHERE id = ?`,
+        error instanceof Error ? error.message : "Text failed",
+        message.id,
+      );
+    }
+  }
+  return released;
+}

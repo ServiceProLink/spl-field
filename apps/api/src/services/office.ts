@@ -1,0 +1,1254 @@
+import { canDispatch, type Role } from "@serviceprolink/shared";
+import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
+import { decodePngDataUrl } from "./png";
+import { id, many, one, run, tx, type DB } from "../db";
+import { ApiError } from "./errors";
+import { copyDefaultChecklist, nextNumber } from "../seed";
+import type { AppDeps, SessionUser } from "./types";
+
+export const PERMISSIONS = [
+  "add_edit_jobs",
+  "delete_jobs",
+  "see_prices",
+  "see_contact",
+  "chat_customers",
+  "edit_customers",
+  "update_company",
+  "see_full_schedule",
+  "edit_footer",
+  "see_margins",
+  "manage_price_book",
+] as const;
+
+export type Permission = (typeof PERMISSIONS)[number];
+
+const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+
+export type Hours = Record<(typeof WEEKDAYS)[number], { open: string; close: string; closed: boolean }>;
+
+export function defaultHours(): Hours {
+  const day = { open: "07:00", close: "17:00", closed: false };
+  const off = { open: "07:00", close: "17:00", closed: true };
+  return { mon: day, tue: { ...day }, wed: { ...day }, thu: { ...day }, fri: { ...day }, sat: off, sun: off };
+}
+
+export function defaultPermissions(role: Role): Record<Permission, boolean> {
+  const all = Object.fromEntries(PERMISSIONS.map((key) => [key, false])) as Record<Permission, boolean>;
+  if (role === "owner") {
+    for (const key of PERMISSIONS) all[key] = true;
+    return all;
+  }
+  if (role === "dispatcher") {
+    return {
+      ...all,
+      add_edit_jobs: true,
+      delete_jobs: true,
+      see_prices: true,
+      see_contact: true,
+      chat_customers: true,
+      edit_customers: true,
+      see_full_schedule: true,
+      edit_footer: true,
+      manage_price_book: true,
+    };
+  }
+  return { ...all, add_edit_jobs: true, see_contact: true, chat_customers: true };
+}
+
+export function permissionsFor(role: Role, json: string | null): Record<Permission, boolean> {
+  const base = defaultPermissions(role);
+  if (!json) return base;
+  try {
+    const parsed = JSON.parse(json) as Record<string, boolean>;
+    for (const key of PERMISSIONS) if (typeof parsed[key] === "boolean") base[key] = parsed[key];
+  } catch {
+    /* keep defaults */
+  }
+  return base;
+}
+
+export function assertPermission(user: SessionUser, db: DB, key: Permission): void {
+  const row = one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, user.id);
+  const permissions = permissionsFor(user.role, row?.permissions_json ?? null);
+  if (!permissions[key]) throw new ApiError(403, "FORBIDDEN", "Your role does not include that permission.");
+}
+
+type CompanyRow = {
+  id: string;
+  name: string;
+  slug: string;
+  timezone: string;
+  shop_phone: string | null;
+  legal_name: string | null;
+  address1: string | null;
+  city: string | null;
+  state: string | null;
+  postal_code: string | null;
+  website: string | null;
+  support_email: string | null;
+  license_number: string | null;
+  footer_message: string | null;
+  terms_text: string | null;
+  logo_data_url: string | null;
+  description: string | null;
+  business_hours_json: string | null;
+};
+
+export function loadCompany(db: DB, companyId: string): CompanyRow {
+  const row = one<CompanyRow>(db, `SELECT * FROM companies WHERE id = ?`, companyId);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Company not found.");
+  return row;
+}
+
+export function presentCompany(row: CompanyRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    timezone: row.timezone,
+    phone: row.shop_phone,
+    legalName: row.legal_name,
+    address1: row.address1,
+    city: row.city,
+    state: row.state,
+    postalCode: row.postal_code,
+    website: row.website,
+    email: row.support_email,
+    licenseNumber: row.license_number,
+    footerMessage: row.footer_message,
+    terms: row.terms_text,
+    logoDataUrl: row.logo_data_url,
+    description: row.description,
+    businessHours: row.business_hours_json ? (JSON.parse(row.business_hours_json) as Hours) : defaultHours(),
+    termsUrl: `/public/companies/${row.slug}/terms`,
+  };
+}
+
+export function updateCompany(db: DB, user: SessionUser, input: Record<string, unknown>): ReturnType<typeof presentCompany> {
+  assertPermission(user, db, "update_company");
+  const current = loadCompany(db, user.companyId);
+  const text = (key: string, fallback: string | null) => (input[key] === undefined ? fallback : String(input[key] ?? "").trim() || null);
+  const hours = input.businessHours && typeof input.businessHours === "object" ? JSON.stringify(input.businessHours) : current.business_hours_json;
+  run(
+    db,
+    `UPDATE companies SET name = ?, shop_phone = ?, legal_name = ?, address1 = ?, city = ?, state = ?, postal_code = ?,
+      website = ?, support_email = ?, license_number = ?, footer_message = ?, terms_text = ?, logo_data_url = ?, description = ?, business_hours_json = ?
+     WHERE id = ?`,
+    text("name", current.name) || current.name,
+    text("phone", current.shop_phone),
+    text("legalName", current.legal_name),
+    text("address1", current.address1),
+    text("city", current.city),
+    text("state", current.state),
+    text("postalCode", current.postal_code),
+    text("website", current.website),
+    text("email", current.support_email),
+    text("licenseNumber", current.license_number),
+    input.footerMessage === undefined ? current.footer_message : String(input.footerMessage ?? ""),
+    input.terms === undefined ? current.terms_text : saveTermsVersion(db, user.companyId, String(input.terms ?? ""), user.id, new Date().toISOString()).body,
+    input.logoDataUrl === undefined ? current.logo_data_url : String(input.logoDataUrl ?? "") || null,
+    input.description === undefined ? current.description : String(input.description ?? ""),
+    hours,
+    user.companyId,
+  );
+  if (input.ghlDirectSend !== undefined) {
+    run(db, `UPDATE companies SET ghl_direct_send = ? WHERE id = ?`, input.ghlDirectSend ? 1 : 0, user.companyId);
+  }
+  ensureTermsHistory(db, user.companyId, user.id, new Date().toISOString());
+  return presentCompany(loadCompany(db, user.companyId));
+}
+
+export const NOTIFICATION_DEFAULTS: { key: string; channel: "text" | "email"; name: string; group: string; locked: boolean; subject: string | null; body: string; config?: Record<string, unknown> }[] = [
+  { key: "job_scheduled", channel: "text", name: "Scheduled", group: "Jobs", locked: false, subject: null, body: "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}." },
+  { key: "job_omw", channel: "text", name: "On my way", group: "Jobs", locked: false, subject: null, body: "{Technician First Name} from {Company Name} is en route now." },
+  { key: "job_finished", channel: "text", name: "Finished", group: "Jobs", locked: false, subject: null, body: "Work with {Company Name} has finished." },
+  { key: "job_reminder", channel: "text", name: "Reminder", group: "Jobs", locked: false, subject: null, body: "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}.", config: { daysBefore: 1, sendLocalTime: "09:00" } },
+  { key: "job_cancelled", channel: "text", name: "Cancelled", group: "Jobs", locked: true, subject: null, body: "Your job with {Company Name} at {Service Address} has been cancelled." },
+  { key: "estimate_scheduled", channel: "text", name: "Scheduled", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}." },
+  { key: "estimate_omw", channel: "text", name: "On my way", group: "Estimates", locked: false, subject: null, body: "{Technician First Name} from {Company Name} is en route now." },
+  { key: "estimate_finished", channel: "text", name: "Finished", group: "Estimates", locked: false, subject: null, body: "Work with {Company Name} has finished." },
+  { key: "estimate_sent", channel: "email", name: "Sent", group: "Estimates", locked: true, subject: "Estimate {Estimate Number} from {Company Name}", body: "Hi {Customer First Name}, Attached please find estimate {Estimate Number} from {Company Name}. Thank you." },
+  { key: "estimate_sent", channel: "text", name: "Sent", group: "Estimates", locked: true, subject: null, body: "Click to view your estimate from {Company Name}." },
+  { key: "estimate_followup_1", channel: "text", name: "Follow-up, 1 day", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, your estimate from {Company Name} is ready to review.", config: { daysAfter: 1 } },
+  { key: "estimate_followup_3", channel: "text", name: "Follow-up, 3 days", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, following up on your estimate from {Company Name}.", config: { daysAfter: 3 } },
+  { key: "estimate_followup_5", channel: "text", name: "Follow-up, 5 days", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, this is a last note on your estimate from {Company Name}.", config: { daysAfter: 5 } },
+  { key: "invoice_sent", channel: "email", name: "Sent", group: "Invoices", locked: true, subject: "Invoice {Invoice Number} due from {Company Name}", body: "Hi {Customer First Name}, Thank you for choosing {Company Name}. Please see the attached invoice." },
+  { key: "invoice_reminder", channel: "email", name: "Reminder", group: "Invoices", locked: false, subject: "Reminder: invoice {Invoice Number} is due from {Company Name}", body: "Hi {Customer First Name}, this is a reminder from {Company Name} that invoice {Invoice Number} is due.", config: { everyDays: 7, maxReminders: 5, enabled: false } },
+  { key: "review_request", channel: "text", name: "Review request", group: "Reviews", locked: false, subject: null, body: "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out." },
+  { key: "team_estimate_viewed", channel: "email", name: "Estimate viewed", group: "Team", locked: false, subject: "Estimate viewed", body: "{Customer Display Name} opened estimate {Estimate Number}." },
+  { key: "team_estimate_decided", channel: "email", name: "Estimate approved or declined", group: "Team", locked: false, subject: "Estimate decision", body: "{Customer Display Name} {Decision} estimate {Estimate Number}." },
+];
+
+export function listNotifications(db: DB, companyId: string) {
+  return many<{ key: string; channel: string; enabled: number; locked: number; subject: string | null; body: string; config_json: string }>(
+    db,
+    `SELECT key, channel, enabled, locked, subject, body, config_json FROM notification_settings WHERE company_id = ? ORDER BY key, channel`,
+    companyId,
+  ).map((row) => {
+    const meta = NOTIFICATION_DEFAULTS.find((item) => item.key === row.key && item.channel === row.channel);
+    return {
+      key: row.key,
+      channel: row.channel,
+      name: meta?.name ?? row.key,
+      group: meta?.group ?? "Other",
+      enabled: Boolean(row.enabled),
+      locked: Boolean(row.locked),
+      subject: row.subject,
+      body: row.body,
+      config: row.config_json ? JSON.parse(row.config_json) : {},
+    };
+  });
+}
+
+export function updateNotification(db: DB, user: SessionUser, key: string, channel: string, input: Record<string, unknown>) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit notifications.");
+  const row = one<{ locked: number; body: string; subject: string | null; enabled: number; config_json: string }>(
+    db,
+    `SELECT locked, body, subject, enabled, config_json FROM notification_settings WHERE company_id = ? AND key = ? AND channel = ?`,
+    user.companyId,
+    key,
+    channel,
+  );
+  if (!row) throw new ApiError(404, "NOT_FOUND", "That notification is not on this company.");
+  const enabled = input.enabled === undefined ? row.enabled : input.enabled ? 1 : 0;
+  if (row.locked && input.enabled === false) throw new ApiError(400, "LOCKED", "This notification stays on.");
+  const body = row.locked && input.body === undefined ? row.body : input.body === undefined ? row.body : String(input.body);
+  const subject = input.subject === undefined ? row.subject : String(input.subject ?? "");
+  const config = input.config === undefined ? row.config_json : JSON.stringify(input.config);
+  run(
+    db,
+    `UPDATE notification_settings SET enabled = ?, subject = ?, body = ?, config_json = ? WHERE company_id = ? AND key = ? AND channel = ?`,
+    row.locked ? 1 : enabled,
+    subject,
+    body,
+    config,
+    user.companyId,
+    key,
+    channel,
+  );
+  return listNotifications(db, user.companyId).find((item) => item.key === key && item.channel === channel);
+}
+
+function fill(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{([^{}]+)\}/g, (_, name: string) => vars[name.trim()] ?? "");
+}
+
+export function outboundOpen(): boolean {
+  return process.env.GHL_ALLOW_OUTBOUND === "1";
+}
+
+export function termsLink(deps: AppDeps, slug: string, version?: number): string {
+  const base = `${deps.publicApiUrl.replace(/\/$/, "")}/public/companies/${slug}/terms`;
+  return version ? `${base}/v/${version}` : base;
+}
+
+export function estimateLink(deps: AppDeps, token: string): string {
+  return `${deps.publicApiUrl.replace(/\/$/, "")}/public/estimates/${token}/page`;
+}
+
+function appendCustomerLinks(body: string, estimateUrl: string, termsUrl: string): string {
+  const extra = [`View your estimate: ${estimateUrl}`, `Please make sure to read our Terms and Conditions: ${termsUrl}`];
+  return `${body.trim()}\n\n${extra.join("\n")}`;
+}
+
+export async function recordCustomerSend(
+  deps: AppDeps,
+  input: {
+    companyId: string;
+    estimateId: string | null;
+    channel: "text" | "email";
+    to: string | null;
+    subject: string | null;
+    body: string;
+    html: string | null;
+    attachmentName: string | null;
+    actorId: string | null;
+    reason?: string | null;
+    forceStatus?: "blocked" | "draft" | "sent";
+  },
+): Promise<{ id: string; status: "blocked" | "draft" | "sent"; body: string; reason: string | null }> {
+  const delivery = ghlDelivery(deps.db, input.companyId);
+  const status = input.forceStatus ?? (delivery === "direct" ? "sent" : delivery);
+  const reason = input.reason ?? (status === "draft" ? "Stored as a draft. Direct GoHighLevel send is off for this company." : status === "blocked" ? "Outbound is off." : null);
+  const messageId = id("out");
+  run(
+    deps.db,
+    `INSERT INTO outbox_messages (id, company_id, estimate_id, channel, to_address, subject, body, html, attachment_name, status, reason, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    messageId,
+    input.companyId,
+    input.estimateId,
+    input.channel,
+    input.to,
+    input.subject,
+    input.body,
+    input.html,
+    input.attachmentName,
+    status,
+    reason,
+    deps.now().toISOString(),
+  );
+  if (input.estimateId) {
+    run(
+      deps.db,
+      `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id("eact"),
+      input.companyId,
+      input.estimateId,
+      input.actorId,
+      status === "blocked" ? "send_blocked" : status === "draft" ? "draft" : "sent",
+      `${input.channel === "email" ? "Email" : "Text"} ${status}. ${input.body}`,
+      deps.now().toISOString(),
+    );
+  }
+  if (status === "sent" && input.channel === "text" && input.to) {
+    const connection = one<{ location_id: string }>(deps.db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, input.companyId);
+    await deps.ghl.sendSms({
+      locationId: connection?.location_id ?? "",
+      contactId: input.estimateId ?? "estimate",
+      message: input.body,
+      fromNumber: "",
+    });
+  }
+  return { id: messageId, status, body: input.body, reason };
+}
+
+type EstimateRow = {
+  id: string;
+  company_id: string;
+  number: string;
+  customer_id: string;
+  status: string;
+  assignee_user_id: string | null;
+  scheduled_start: string | null;
+  scheduled_end: string | null;
+  expiration_date: string | null;
+  customer_can_approve: string;
+  layout: string;
+  summary: string | null;
+  lead_source: string | null;
+  private_notes: string | null;
+  tax_rate: number;
+  discount_name: string | null;
+  discount_amount: number;
+  deposit_amount: number;
+  public_token: string;
+  job_id: string | null;
+  terms_version_id: string | null;
+  approved_terms_version_id: string | null;
+  pipeline_stage: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+function lineTotal(qty: number, price: number): number {
+  return Math.round(qty * price * 100) / 100;
+}
+
+function usd(value: number): string {
+  return `$${Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function prettyDay(value: string | null | undefined): string {
+  if (!value) return "";
+  const key = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return value;
+  const [year, month, day] = key.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+export function presentEstimate(db: DB, row: EstimateRow) {
+  const customer = one<{ first_name: string; last_name: string; phone: string | null; phone_type: string | null; sms_opted_out: number; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
+    db,
+    `SELECT first_name, last_name, phone, phone_type, sms_opted_out, email, address1, city, state, postal_code FROM customers WHERE id = ?`,
+    row.customer_id,
+  );
+  const assignee = row.assignee_user_id
+    ? one<{ id: string; name: string; color: string | null }>(db, `SELECT id, name, color FROM users WHERE id = ?`, row.assignee_user_id)
+    : null;
+  const options = many<{ id: string; position: number; name: string; description: string | null }>(
+    db,
+    `SELECT id, position, name, description FROM estimate_options WHERE estimate_id = ? ORDER BY position`,
+    row.id,
+  ).map((option) => {
+    const lines = many<{ id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number }>(
+      db,
+      `SELECT id, position, kind, name, qty, unit_price, unit_cost FROM estimate_lines WHERE option_id = ? ORDER BY position`,
+      option.id,
+    ).map((line) => ({
+      id: line.id,
+      position: line.position,
+      kind: line.kind,
+      name: line.name,
+      qty: line.qty,
+      unitPrice: line.unit_price,
+      unitCost: line.unit_cost,
+      total: lineTotal(line.qty, line.unit_price),
+    }));
+    const subtotal = lines.reduce((sum, line) => sum + line.total, 0);
+    return { id: option.id, position: option.position, name: option.name, description: option.description, lines, subtotal };
+  });
+  const subtotal = options[0]?.subtotal ?? 0;
+  const discount = row.discount_amount;
+  const tax = Math.round((subtotal - discount) * (row.tax_rate / 100) * 100) / 100;
+  const total = Math.round((subtotal - discount + tax) * 100) / 100;
+  const cost = options[0]?.lines.reduce((sum, line) => sum + line.qty * line.unitCost, 0) ?? 0;
+  const activity = many<{ id: string; type: string; detail: string; created_at: string; actor_name: string | null }>(
+    db,
+    `SELECT a.id, a.type, a.detail, a.created_at, u.name AS actor_name
+     FROM estimate_activity a LEFT JOIN users u ON u.id = a.actor_id
+     WHERE a.estimate_id = ? ORDER BY a.created_at`,
+    row.id,
+  );
+  return {
+    id: row.id,
+    number: row.number,
+    status: row.status,
+    scheduledStart: row.scheduled_start,
+    scheduledEnd: row.scheduled_end,
+    expirationDate: row.expiration_date,
+    customerCanApprove: row.customer_can_approve,
+    layout: row.layout,
+    summary: row.summary,
+    leadSource: row.lead_source,
+    privateNotes: row.private_notes,
+    taxRate: row.tax_rate,
+    discountName: row.discount_name,
+    discountAmount: discount,
+    depositAmount: row.deposit_amount,
+    publicToken: row.public_token,
+    jobId: row.job_id,
+    pipelineStage: (row as EstimateRow & { pipeline_stage?: string | null }).pipeline_stage ?? null,
+    termsVersionId: row.terms_version_id,
+    approvedTermsVersionId: row.approved_terms_version_id,
+    customer: customer
+      ? {
+          id: row.customer_id,
+          firstName: customer.first_name,
+          phoneType: customer.phone_type || "mobile",
+          smsOptedOut: Boolean(customer.sms_opted_out),
+          lastName: customer.last_name,
+          phone: customer.phone,
+          email: customer.email,
+          address1: customer.address1,
+          city: customer.city,
+          state: customer.state,
+          postalCode: customer.postal_code,
+        }
+      : null,
+    assignee: assignee ? { id: assignee.id, name: assignee.name, color: assignee.color } : null,
+    options,
+    subtotal,
+    tax,
+    total,
+    cost: Math.round(cost * 100) / 100,
+    profit: Math.round((total - cost) * 100) / 100,
+    activity: activity.map((item) => ({ id: item.id, type: item.type, detail: item.detail, createdAt: item.created_at, actorName: item.actor_name })),
+    termsSlug: one<{ slug: string }>(db, `SELECT slug FROM companies WHERE id = ?`, row.company_id)?.slug ?? "",
+    termsVersion: versionBrief(db, row.company_id, row.terms_version_id),
+    approvedTermsVersion: versionBrief(db, row.company_id, row.approved_terms_version_id),
+    approval: approvalBrief(db, row.id),
+    createdAt: row.created_at,
+  };
+}
+
+function versionBrief(db: DB, companyId: string, versionId: string | null) {
+  if (!versionId) return null;
+  const version = one<{ id: string; version: number }>(db, `SELECT id, version FROM terms_versions WHERE id = ? AND company_id = ?`, versionId, companyId);
+  if (!version) return null;
+  const latest = listTermsVersions(db, companyId).at(-1);
+  return { id: version.id, version: version.version, newer: Boolean(latest && latest.version > version.version) };
+}
+
+function approvalBrief(db: DB, estimateId: string) {
+  const row = one<{ signer_name: string; ip_address: string | null; user_agent: string | null; signed_at: string; timezone: string; terms_version_id: string | null }>(
+    db,
+    `SELECT signer_name, ip_address, user_agent, signed_at, timezone, terms_version_id FROM estimate_approvals WHERE estimate_id = ? ORDER BY signed_at DESC LIMIT 1`,
+    estimateId,
+  );
+  if (!row) return null;
+  return { signerName: row.signer_name, ipAddress: row.ip_address, userAgent: row.user_agent, signedAt: row.signed_at, timezone: row.timezone, termsVersionId: row.terms_version_id };
+}
+
+function loadEstimate(db: DB, companyId: string, estimateId: string): EstimateRow {
+  const row = one<EstimateRow>(db, `SELECT * FROM estimates WHERE id = ? AND company_id = ?`, estimateId, companyId);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  return row;
+}
+
+export function listEstimates(db: DB, user: SessionUser) {
+  const rows = many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? ORDER BY created_at DESC`, user.companyId);
+  return rows.map((row) => presentEstimate(db, row));
+}
+
+export function getEstimate(db: DB, user: SessionUser, estimateId: string) {
+  return presentEstimate(db, loadEstimate(db, user.companyId, estimateId));
+}
+
+function nextEstimateNumber(db: DB, companyId: string): string {
+  run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'estimate', 1000) ON CONFLICT(company_id, name) DO NOTHING`, companyId);
+  run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'estimate'`, companyId);
+  const row = one<{ value: number }>(db, `SELECT value FROM counters WHERE company_id = ? AND name = 'estimate'`, companyId);
+  return `EST-${row?.value ?? 1001}`;
+}
+
+export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can create estimates.");
+  const first = String(input.firstName ?? "").trim();
+  if (!first) throw new ApiError(400, "NAME_REQUIRED", "Customer first name is required.");
+  const now = deps.now().toISOString();
+  const customerId = typeof input.customerId === "string" ? input.customerId : id("cus");
+  const estimateId = id("est");
+  const optionId = id("opt");
+  if (typeof input.customerId === "string") {
+    const owned = one(deps.db, `SELECT id FROM customers WHERE id = ? AND company_id = ?`, input.customerId, user.companyId);
+    if (!owned) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+  }
+  tx(deps.db, () => {
+    if (typeof input.customerId !== "string") {
+      run(
+        deps.db,
+        `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
+         VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        customerId,
+        user.companyId,
+        first,
+        String(input.lastName ?? "").trim(),
+        input.phone ? String(input.phone) : null,
+        input.email ? String(input.email) : null,
+        input.address1 ? String(input.address1) : null,
+        input.city ? String(input.city) : null,
+        input.state ? String(input.state) : null,
+        input.postalCode ? String(input.postalCode) : null,
+        now,
+      );
+    }
+    const number = nextEstimateNumber(deps.db, user.companyId);
+    const expiration = new Date(deps.now());
+    expiration.setUTCMonth(expiration.getUTCMonth() + 12);
+    run(
+      deps.db,
+      `INSERT INTO estimates (
+        id, company_id, number, customer_id, status, assignee_user_id, scheduled_start, scheduled_end, expiration_date,
+        customer_can_approve, layout, summary, lead_source, private_notes, public_token, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'one', ?, ?, ?, ?, ?, ?, ?)`,
+      estimateId,
+      user.companyId,
+      number,
+      customerId,
+      input.scheduledStart ? "scheduled" : "unscheduled",
+      input.assigneeUserId ? String(input.assigneeUserId) : null,
+      input.scheduledStart ? String(input.scheduledStart) : null,
+      input.scheduledEnd ? String(input.scheduledEnd) : null,
+      expiration.toISOString().slice(0, 10),
+      input.layout ? String(input.layout) : "simple",
+      input.summary ? String(input.summary) : null,
+      input.leadSource ? String(input.leadSource) : "Office",
+      input.privateNotes ? String(input.privateNotes) : null,
+      id("pub").replace(/_/g, ""),
+      now,
+      now,
+    );
+    run(deps.db, `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES (?, ?, 1, 'Option #1', NULL)`, optionId, estimateId);
+    run(
+      deps.db,
+      `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, ?, 'created', ?, ?)`,
+      id("eact"),
+      user.companyId,
+      estimateId,
+      user.id,
+      "Estimate created. Nothing was sent to the customer.",
+      now,
+    );
+  });
+  return getEstimate(deps.db, user, estimateId);
+}
+
+export function updateEstimate(db: DB, user: SessionUser, estimateId: string, input: Record<string, unknown>) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit estimates.");
+  const row = loadEstimate(db, user.companyId, estimateId);
+  const now = new Date().toISOString();
+  run(
+    db,
+    `UPDATE estimates SET status = ?, assignee_user_id = ?, scheduled_start = ?, scheduled_end = ?, expiration_date = ?,
+      customer_can_approve = ?, layout = ?, summary = ?, lead_source = ?, private_notes = ?, tax_rate = ?, discount_name = ?,
+      discount_amount = ?, deposit_amount = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
+    input.status === undefined ? row.status : String(input.status),
+    input.assigneeUserId === undefined ? row.assignee_user_id : input.assigneeUserId ? String(input.assigneeUserId) : null,
+    input.scheduledStart === undefined ? row.scheduled_start : input.scheduledStart ? String(input.scheduledStart) : null,
+    input.scheduledEnd === undefined ? row.scheduled_end : input.scheduledEnd ? String(input.scheduledEnd) : null,
+    input.expirationDate === undefined ? row.expiration_date : input.expirationDate ? String(input.expirationDate) : null,
+    input.customerCanApprove === undefined ? row.customer_can_approve : String(input.customerCanApprove),
+    input.layout === undefined ? row.layout : String(input.layout),
+    input.summary === undefined ? row.summary : String(input.summary ?? ""),
+    input.leadSource === undefined ? row.lead_source : String(input.leadSource ?? ""),
+    input.privateNotes === undefined ? row.private_notes : String(input.privateNotes ?? ""),
+    input.taxRate === undefined ? row.tax_rate : Number(input.taxRate) || 0,
+    input.discountName === undefined ? row.discount_name : String(input.discountName ?? ""),
+    input.discountAmount === undefined ? row.discount_amount : Number(input.discountAmount) || 0,
+    input.depositAmount === undefined ? row.deposit_amount : Number(input.depositAmount) || 0,
+    now,
+    row.id,
+    user.companyId,
+  );
+  if (Array.isArray(input.lines) && input.optionId) {
+    const option = one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, String(input.optionId), row.id);
+    if (!option) throw new ApiError(404, "NOT_FOUND", "Option not found.");
+    run(db, `DELETE FROM estimate_lines WHERE option_id = ?`, String(input.optionId));
+    input.lines.forEach((line, index) => {
+      const item = line as Record<string, unknown>;
+      run(
+        db,
+        `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        id("line"),
+        String(input.optionId),
+        index + 1,
+        item.kind === "material" ? "material" : "service",
+        String(item.name ?? "Service"),
+        Number(item.qty) || 0,
+        Number(item.unitPrice) || 0,
+        Number(item.unitCost) || 0,
+      );
+    });
+  }
+  if (typeof input.pipelineStage === "string") {
+    run(db, `UPDATE estimates SET pipeline_stage = ? WHERE id = ? AND company_id = ?`, input.pipelineStage, row.id, user.companyId);
+  }
+  if (input.addOption === true) {
+    const count = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM estimate_options WHERE estimate_id = ?`, row.id);
+    run(
+      db,
+      `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES (?, ?, ?, ?, NULL)`,
+      id("opt"),
+      row.id,
+      (count?.n ?? 0) + 1,
+      `Option #${(count?.n ?? 0) + 1}`,
+    );
+  }
+  return getEstimate(db, user, row.id);
+}
+
+export function emailHtml(company: ReturnType<typeof presentCompany>, message: string, estimateUrl: string, termsUrl: string): string {
+  const logo = company.logoDataUrl ? `<img alt="" src="${company.logoDataUrl}" width="56" height="56" />` : "";
+  return `<!doctype html><html><body style="font-family:Manrope,Inter,sans-serif;color:#1c2430;background:#f4f6fb;padding:24px">
+    <table style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e6eaf2;border-radius:8px;padding:24px">
+      <tr><td>${logo}</td><td style="text-align:right;font-size:12px;color:#5c6b7a">${escapeHtml(company.name)}<br>${escapeHtml(company.phone ?? "")}</td></tr>
+      <tr><td colspan="2" style="padding-top:16px;font-size:14px;white-space:pre-wrap">${escapeHtml(message)}</td></tr>
+      <tr><td colspan="2" style="padding-top:16px"><a href="${estimateUrl}" style="background:#0057ff;color:#fff;text-decoration:none;border-radius:999px;padding:8px 14px;font-size:12px">View estimate</a></td></tr>
+      <tr><td colspan="2" style="padding-top:18px;font-size:11px;color:#5c6b7a">${escapeHtml(company.footerMessage ?? "")}<br><a href="${termsUrl}">Terms and Conditions</a></td></tr>
+    </table></body></html>`;
+}
+
+export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId: string, input: Record<string, unknown>) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can send estimates.");
+  const row = loadEstimate(deps.db, user.companyId, estimateId);
+  const estimate = presentEstimate(deps.db, row);
+  const company = presentCompany(loadCompany(deps.db, user.companyId));
+  const terms = ensureTermsHistory(deps.db, user.companyId, user.id, deps.now().toISOString());
+  const pinnedId = row.terms_version_id ?? terms.id;
+  const pinned = listTermsVersions(deps.db, user.companyId).find((item) => item.id === pinnedId) ?? terms;
+  if (!row.terms_version_id) run(deps.db, `UPDATE estimates SET terms_version_id = ? WHERE id = ?`, pinned.id, row.id);
+  const estimateUrl = estimateLink(deps, row.public_token);
+  const termsUrl = termsLink(deps, company.slug, pinned.version);
+  const templates = listNotifications(deps.db, user.companyId);
+  const emailTemplate = templates.find((item) => item.key === "estimate_sent" && item.channel === "email");
+  const textTemplate = templates.find((item) => item.key === "estimate_sent" && item.channel === "text");
+  const vars = {
+    "Customer First Name": estimate.customer?.firstName ?? "",
+    "Customer Display Name": `${estimate.customer?.firstName ?? ""} ${estimate.customer?.lastName ?? ""}`.trim(),
+    "Company Name": company.name,
+    "Estimate Number": estimate.number,
+  };
+  const results = [];
+  if (input.email !== false && emailTemplate?.enabled) {
+    const message = appendCustomerLinks(fill(emailTemplate.body, vars), estimateUrl, termsUrl);
+    const subject = fill(emailTemplate.subject ?? "Estimate {Estimate Number} from {Company Name}", vars);
+    results.push(
+      await recordCustomerSend(deps, {
+        companyId: user.companyId,
+        estimateId: row.id,
+        channel: "email",
+        to: estimate.customer?.email ?? null,
+        subject,
+        body: message,
+        html: emailHtml(company, message, estimateUrl, termsUrl),
+        attachmentName: `${estimate.number}.pdf`,
+        actorId: user.id,
+      }),
+    );
+  }
+  if (input.text !== false && textTemplate?.enabled) {
+    const phoneType = estimate.customer?.phoneType ?? "mobile";
+    const optedOut = Boolean(estimate.customer?.smsOptedOut);
+    const textBlock = !estimate.customer?.phone
+      ? "No phone number on the customer."
+      : optedOut
+        ? "This number is opted out. Texting stays off until they reply START."
+        : phoneType !== "mobile"
+          ? `Text is only sent to mobile numbers. This number is a ${phoneType}.`
+          : null;
+    const message = withStopFooter(appendCustomerLinks(fill(textTemplate.body, vars), estimateUrl, termsUrl));
+    results.push(
+      await recordCustomerSend(deps, {
+        companyId: user.companyId,
+        estimateId: row.id,
+        channel: "text",
+        to: estimate.customer?.phone ?? null,
+        subject: null,
+        body: message,
+        html: null,
+        attachmentName: null,
+        actorId: user.id,
+        reason: textBlock,
+        forceStatus: textBlock ? "blocked" : undefined,
+      }),
+    );
+  }
+  run(deps.db, `UPDATE estimates SET status = 'awaiting_approval', updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
+  return { estimate: getEstimate(deps.db, user, row.id), messages: results, outbound: outboundOpen() ? "open" : "blocked" };
+}
+
+export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: string) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can copy an estimate to a job.");
+  const row = loadEstimate(deps.db, user.companyId, estimateId);
+  if (row.job_id) return { estimate: getEstimate(deps.db, user, row.id), jobId: row.job_id };
+  const estimate = presentEstimate(deps.db, row);
+  const now = deps.now().toISOString();
+  const jobId = id("job");
+  tx(deps.db, () => {
+    const number = nextNumber(deps.db, user.companyId);
+    run(
+      deps.db,
+      `INSERT INTO jobs (
+        id, company_id, number, customer_id, office_id, crew_id, assignee_user_id, title, status, work_type, sales_notes,
+        monetary_value, address1, city, state, postal_code, scheduled_start, scheduled_end, source, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 'scheduled', 'install', ?, ?, ?, ?, ?, ?, NULL, NULL, 'estimate', ?, ?)`,
+      jobId,
+      user.companyId,
+      number,
+      row.customer_id,
+      user.officeId,
+      row.assignee_user_id,
+      `Estimate ${row.number}`,
+      estimate.summary,
+      estimate.total,
+      estimate.customer?.address1 ?? null,
+      estimate.customer?.city ?? null,
+      estimate.customer?.state ?? null,
+      estimate.customer?.postalCode ?? null,
+      now,
+      now,
+    );
+    copyDefaultChecklist(deps.db, jobId);
+    run(deps.db, `UPDATE estimates SET job_id = ?, status = 'customer_approved', updated_at = ? WHERE id = ?`, jobId, now, row.id);
+    run(
+      deps.db,
+      `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, ?, 'copied', ?, ?)`,
+      id("eact"),
+      user.companyId,
+      row.id,
+      user.id,
+      `Copied to job ${number}. No message was sent.`,
+      now,
+    );
+  });
+  return { estimate: getEstimate(deps.db, user, row.id), jobId };
+}
+
+export function publicEstimate(db: DB, token: string) {
+  const row = one<EstimateRow>(db, `SELECT * FROM estimates WHERE public_token = ?`, token);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  const company = presentCompany(loadCompany(db, row.company_id));
+  return { company, estimate: presentEstimate(db, row) };
+}
+
+export function approvePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {
+  const row = one<EstimateRow>(deps.db, `SELECT * FROM estimates WHERE public_token = ?`, token);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  const optionId = String(input.optionId ?? "");
+  const option = one(deps.db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, optionId, row.id);
+  if (!option) throw new ApiError(400, "OPTION_REQUIRED", "Choose an option.");
+  const signer = String(input.signerName ?? "").trim();
+  if (!signer) throw new ApiError(400, "NAME_REQUIRED", "Type your name to approve.");
+  const now = deps.now().toISOString();
+  const companyRow = loadCompany(deps.db, row.company_id);
+  const terms = row.terms_version_id
+    ? listTermsVersions(deps.db, row.company_id).find((item) => item.id === row.terms_version_id) ?? ensureTermsHistory(deps.db, row.company_id, null, now)
+    : ensureTermsHistory(deps.db, row.company_id, null, now);
+  const ip = meta?.ip || "0.0.0.0";
+  const userAgent = meta?.userAgent || "";
+  run(deps.db, `UPDATE estimates SET status = 'customer_approved', approved_terms_version_id = ?, terms_version_id = COALESCE(terms_version_id, ?), updated_at = ? WHERE id = ?`, terms.id, terms.id, now, row.id);
+  run(
+    deps.db,
+    `INSERT INTO estimate_approvals (id, company_id, estimate_id, signer_name, signature_data, ip_address, user_agent, signed_at, timezone, terms_version_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id("sign"),
+    row.company_id,
+    row.id,
+    signer,
+    input.signatureData ? String(input.signatureData) : null,
+    ip,
+    userAgent,
+    now,
+    companyRow.timezone,
+    terms.id,
+  );
+  run(
+    deps.db,
+    `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'approved', ?, ?)`,
+    id("eact"),
+    row.company_id,
+    row.id,
+    `${signer} approved option ${optionId} at ${now} ${companyRow.timezone}. IP ${ip}. Terms version ${terms.version}. No message was sent.`,
+    now,
+  );
+  const company = loadCompany(deps.db, row.company_id);
+  const team = listNotifications(deps.db, row.company_id).find((item) => item.key === "team_estimate_decided");
+  if (team?.enabled) {
+    void recordCustomerSend(deps, {
+      companyId: row.company_id,
+      estimateId: row.id,
+      channel: "email",
+      to: company.support_email,
+      subject: "Estimate decision",
+      body: appendCustomerLinks(`${signer} approved the estimate.`, estimateLink(deps, row.public_token), termsLink(deps, company.slug, terms.version)),
+      html: null,
+      attachmentName: null,
+      actorId: null,
+    });
+  }
+  return publicEstimate(deps.db, token);
+}
+
+export function renderTermsPage(db: DB, slug: string, versionNumber?: number): string {
+  const row = one<CompanyRow>(db, `SELECT * FROM companies WHERE slug = ?`, slug);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Terms not found.");
+  const history = listTermsVersions(db, row.id);
+  const latest = history.at(-1) ?? ensureTermsHistory(db, row.id, null, new Date().toISOString());
+  const shown = versionNumber ? termsVersionByNumber(db, row.id, versionNumber) : latest;
+  if (!shown) throw new ApiError(404, "NOT_FOUND", "That terms version was not found.");
+  const newer = latest.version > shown.version ? `<p class="note">A newer version of these terms exists. <a href="/public/companies/${row.slug}/terms/v/${latest.version}">Read version ${latest.version}</a>.</p>` : "";
+  const body = escapeHtml(shown.body || "No terms have been saved yet.").replace(/\n/g, "<br>");
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(row.name)} Terms and Conditions</title>
+    <style>body{font-family:Manrope,Inter,sans-serif;margin:0;background:#fff;color:#1c2430}main{max-width:760px;margin:0 auto;padding:40px 20px}h1{font-size:22px;font-weight:500}p{font-size:14px;line-height:1.5}.note{background:#e0ebff;padding:8px 12px;border-radius:8px}</style></head>
+    <body><main><h1>${escapeHtml(row.name)} Terms and Conditions</h1><p>Version ${shown.version}</p>${newer}<p>${body}</p></main></body></html>`;
+}
+
+export function renderEstimatePage(db: DB, token: string, layout = "simple"): string {
+  const { company, estimate } = publicEstimate(db, token);
+  const address = [company.address1, company.city, company.state, company.postalCode].filter(Boolean).join(", ");
+  const options = estimate.options
+    .map((option) => {
+      const rows = option.lines
+        .map(
+          (line) =>
+            `<tr><td>${escapeHtml(line.name)}</td><td>${line.qty}</td><td>${usd(line.unitPrice)}</td><td>${usd(line.total)}</td></tr>`,
+        )
+        .join("");
+      return `<section class="option"><h2>${escapeHtml(option.name)}</h2>${option.description ? `<p class="desc">${escapeHtml(option.description)}</p>` : ""}
+        <table class="lines"><thead><tr><th>Services</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
+        <table class="totals"><tr><td>Services subtotal</td><td>${usd(option.subtotal)}</td></tr></table></section>`;
+    })
+    .join("");
+  const stacked = layout === "stacked" || estimate.layout === "stacked" ? "stacked" : layout === "side" || estimate.layout === "side" ? "side" : "simple";
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Estimate for ${escapeHtml(estimate.customer?.firstName ?? "")} ${escapeHtml(estimate.customer?.lastName ?? "")}</title>
+    <style>
+      body{font-family:Manrope,Inter,sans-serif;background:#f7f8fb;color:#1c2430;margin:0}
+      main{max-width:760px;margin:16px auto;background:#fff;border:1px solid #e6eaf2;border-radius:8px;padding:20px 24px 28px}
+      header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;font-size:10px;line-height:1.35;color:#5c6b7a}
+      header img{width:48px;height:48px;border-radius:8px}
+      .number{margin:14px 0 0;font-size:11px;color:#5c6b7a}
+      h1{font-size:20px;font-weight:600;margin:2px 0 10px;letter-spacing:0}
+      .meta{display:grid;grid-template-columns:1fr 1fr;gap:2px 24px;font-size:12px;margin:0 0 12px}
+      .summary{font-size:12px;line-height:1.45;margin:0 0 14px}
+      .options{display:${stacked === "side" ? "grid" : "block"};grid-template-columns:1fr 1fr;gap:12px}
+      .option{border:1px solid #e6eaf2;border-radius:8px;padding:12px 14px 8px;margin-top:0}
+      .option + .option{margin-top:${stacked === "simple" ? "12px" : "0"}}
+      .option h2{font-size:14px;font-weight:600;margin:0}
+      .desc{margin:2px 0 8px;font-size:12px;color:#5c6b7a}
+      table.lines{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+      table.lines th{font-size:10px;text-transform:uppercase;letter-spacing:.02em;color:#5c6b7a;font-weight:600;text-align:left;padding:4px 0;border-bottom:1px solid #e6eaf2}
+      table.lines td{padding:6px 0;border-bottom:1px solid #eef1f6}
+      table.lines th:nth-child(n+2),table.lines td:nth-child(n+2){text-align:right}
+      table.totals{width:220px;margin:8px 0 4px auto;border-collapse:collapse;font-size:12px}
+      table.totals td{padding:3px 0;border:0}
+      table.totals td:last-child{text-align:right}
+      table.totals tr.grand td{font-weight:600;border-top:1px solid #e6eaf2;padding-top:6px}
+      footer{margin-top:18px;text-align:center;font-size:10px;line-height:1.45;color:#5c6b7a}
+      a{color:#0057ff}
+    </style></head><body><main>
+      <header><div>${escapeHtml(company.name)}<br>${escapeHtml(address)}<br>${escapeHtml(company.phone ?? "")}${company.email ? ` | ${escapeHtml(company.email)}` : ""}</div>
+      ${company.logoDataUrl ? `<img alt="" src="${company.logoDataUrl}" width="48" height="48"/>` : ""}</header>
+      <p class="number">${escapeHtml(estimate.number)}</p>
+      <h1>Estimate for ${escapeHtml(`${estimate.customer?.firstName ?? ""} ${estimate.customer?.lastName ?? ""}`.trim())}</h1>
+      <div class="meta"><div>For: ${escapeHtml(estimate.customer?.address1 ?? "")}</div><div>Expires on: ${escapeHtml(prettyDay(estimate.expirationDate))}</div></div>
+      <p class="summary">${escapeHtml(estimate.summary || "Use this area to share a quick overview of the work.")}</p>
+      <div class="options">${options}</div>
+      <table class="totals">
+        <tr><td>Subtotal</td><td>${usd(estimate.subtotal)}</td></tr>
+        <tr><td>Discount</td><td>${usd(estimate.discountAmount)}</td></tr>
+        <tr><td>Tax</td><td>${usd(estimate.tax)}</td></tr>
+        <tr class="grand"><td>Total</td><td>${usd(estimate.total)}</td></tr>
+      </table>
+      <footer>${escapeHtml(company.footerMessage ?? "")}<br><a href="${termsHref(db, token)}">Please make sure to read our Terms and Conditions</a>${termsNote(db, token)}</footer>
+      ${approvalBlock(db, token)}
+    </main></body></html>`;
+}
+
+export function renderEstimatePdf(db: DB, token: string, publicApiUrl = "https://serviceprolink.local"): Uint8Array {
+  const { company, estimate } = publicEstimate(db, token);
+  const lines = [
+    company.name,
+    [company.address1, company.city, company.state, company.postalCode].filter(Boolean).join(", "),
+    [company.phone, company.email].filter(Boolean).join(" | "),
+    estimate.number,
+    `Estimate for ${estimate.customer?.firstName ?? ""} ${estimate.customer?.lastName ?? ""}`.trim(),
+    `For: ${estimate.customer?.address1 ?? ""}`,
+    `Expires on: ${prettyDay(estimate.expirationDate)}`,
+    estimate.summary || "",
+    ...estimate.options.flatMap((option) => [option.name, ...option.lines.map((line) => `${line.name}  ${line.qty} x ${usd(line.unitPrice)} = ${usd(line.total)}`), `Option total ${usd(option.subtotal)}`]),
+    `Total ${usd(estimate.total)}`,
+    company.footerMessage || "",
+    "Please make sure to read our Terms and Conditions",
+    termsLink({ publicApiUrl } as AppDeps, company.slug, estimate.termsVersion?.version),
+    estimate.termsVersion?.newer ? "A newer version of these terms exists." : "",
+    ...(estimate.approval
+      ? [
+          "Approval",
+          `Signed by ${estimate.approval.signerName}`,
+          `${estimate.approval.signedAt} ${estimate.approval.timezone}`,
+          `IP ${estimate.approval.ipAddress ?? ""}`,
+          `Agent ${estimate.approval.userAgent ?? ""}`,
+          `Terms version ${estimate.approvedTermsVersion?.version ?? estimate.termsVersion?.version ?? ""}`,
+        ]
+      : []),
+  ].filter((line) => line && line.trim());
+  return simplePdf(lines, decodePngDataUrl(company.logoDataUrl || ""));
+}
+
+function termsHref(db: DB, token: string): string {
+  const { company, estimate } = publicEstimate(db, token);
+  const version = estimate.approvedTermsVersion?.version ?? estimate.termsVersion?.version;
+  return version ? `/public/companies/${company.slug}/terms/v/${version}` : `/public/companies/${company.slug}/terms`;
+}
+
+function termsNote(db: DB, token: string): string {
+  const { estimate } = publicEstimate(db, token);
+  const pinned = estimate.approvedTermsVersion ?? estimate.termsVersion;
+  return pinned?.newer ? `<br>A newer version of these terms exists.` : "";
+}
+
+function approvalBlock(db: DB, token: string): string {
+  const { estimate } = publicEstimate(db, token);
+  if (!estimate.approval) return "";
+  return `<section class="option"><h2>Approval</h2><p>Signed by ${escapeHtml(estimate.approval.signerName)}<br>${escapeHtml(estimate.approval.signedAt)} ${escapeHtml(estimate.approval.timezone)}<br>IP ${escapeHtml(estimate.approval.ipAddress ?? "")}<br>${escapeHtml(estimate.approval.userAgent ?? "")}<br>Terms version ${estimate.approvedTermsVersion?.version ?? ""}</p></section>`;
+}
+
+function simplePdf(lines: string[], image?: { width: number; height: number; rgb: Buffer } | null): Uint8Array {
+  const commands = ["0 0 0 rg"];
+  if (image) commands.push("q 48 0 0 48 520 730 cm /Im1 Do Q");
+  lines.forEach((line, index) => {
+    commands.push(`BT /F1 11 Tf 48 ${700 - index * 14} Td (${pdfEscape(line.slice(0, 110))}) Tj ET`);
+  });
+  const stream = Buffer.from(commands.join("\n"));
+  const objects: Buffer[] = [];
+  const push = (body: string | Buffer) => {
+    objects.push(Buffer.isBuffer(body) ? body : Buffer.from(body));
+  };
+  push("1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n");
+  push("2 0 obj<< /Type /Pages /Count 1 /Kids [3 0 R] >>endobj\n");
+  const resources = image ? "/Resources<< /Font<< /F1 5 0 R >> /XObject<< /Im1 6 0 R >> >>" : "/Resources<< /Font<< /F1 5 0 R >> >>";
+  push(`3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R ${resources} >>endobj\n`);
+  push(Buffer.concat([Buffer.from(`4 0 obj<< /Length ${stream.length} >>stream\n`), stream, Buffer.from("\nendstream endobj\n")]));
+  push("5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n");
+  if (image) {
+    push(Buffer.concat([
+      Buffer.from(`6 0 obj<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${image.rgb.length} >>stream\n`),
+      image.rgb,
+      Buffer.from("\nendstream endobj\n"),
+    ]));
+  }
+  let body = Buffer.from("%PDF-1.4\n");
+  const offsets = [0];
+  for (const object of objects) {
+    offsets.push(body.length);
+    body = Buffer.concat([body, object]);
+  }
+  const xref = body.length;
+  let trailer = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let index = 1; index < offsets.length; index += 1) trailer += `${String(offsets[index]).padStart(10, "0")} 00000 n \n`;
+  trailer += `trailer<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return Buffer.concat([body, Buffer.from(trailer)]);
+}
+
+function pdfEscape(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+}
+
+export function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
+}
+
+export function listOutbox(db: DB, user: SessionUser) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can open the outbox.");
+  return many<{ id: string; channel: string; to_address: string | null; subject: string | null; body: string; html: string | null; attachment_name: string | null; status: string; reason: string | null; created_at: string; estimate_id: string | null }>(
+    db,
+    `SELECT id, channel, to_address, subject, body, html, attachment_name, status, reason, created_at, estimate_id FROM outbox_messages WHERE company_id = ? ORDER BY created_at DESC LIMIT 50`,
+    user.companyId,
+  ).map((row) => ({
+    id: row.id,
+    channel: row.channel,
+    to: row.to_address,
+    subject: row.subject,
+    body: row.body,
+    html: row.html,
+    attachmentName: row.attachment_name,
+    status: row.status,
+    reason: row.reason,
+    createdAt: row.created_at,
+    estimateId: row.estimate_id,
+  }));
+}
+
+export function calendarPayload(db: DB, user: SessionUser) {
+  const people = many<{ id: string; name: string; role: string; color: string | null }>(
+    db,
+    `SELECT id, name, role, color FROM users WHERE company_id = ? AND active = 1 ORDER BY name`,
+    user.companyId,
+  );
+  const jobs = many<{ id: string; number: string; title: string; status: string; scheduled_start: string | null; scheduled_end: string | null; assignee_user_id: string | null; crew_id: string | null; area_type: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null; recurrence: string | null; monetary_value: number | null; phone: string | null; first_name: string; last_name: string }>(
+    db,
+    `SELECT j.id, j.number, j.title, j.status, j.scheduled_start, j.scheduled_end, j.assignee_user_id, j.crew_id, j.area_type, j.address1, j.city, j.state, j.postal_code, j.recurrence, j.monetary_value, c.phone, c.first_name, c.last_name
+     FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.company_id = ?`,
+    user.companyId,
+  );
+  const estimates = many<{ id: string; number: string; status: string; scheduled_start: string | null; scheduled_end: string | null; assignee_user_id: string | null; first_name: string; last_name: string; address1: string | null; city: string | null; state: string | null; postal_code: string | null; total: number }>(
+    db,
+    `SELECT e.id, e.number, e.status, e.scheduled_start, e.scheduled_end, e.assignee_user_id, c.first_name, c.last_name, c.address1, c.city, c.state, c.postal_code,
+        (SELECT COALESCE(SUM(l.unit_price * l.qty), 0) FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = e.id) AS total
+     FROM estimates e JOIN customers c ON c.id = e.customer_id WHERE e.company_id = ?`,
+    user.companyId,
+  );
+  const events = many<{ id: string; name: string; note: string | null; location: string | null; assignee_user_id: string | null; starts_at: string; ends_at: string }>(
+    db,
+    `SELECT id, name, note, location, assignee_user_id, starts_at, ends_at FROM calendar_events WHERE company_id = ?`,
+    user.companyId,
+  );
+  const settings = one<{ business_hours_only: number; show_holidays: number; show_capacity: number; color_by: string; fields_json: string }>(
+    db,
+    `SELECT business_hours_only, show_holidays, show_capacity, color_by, fields_json FROM calendar_settings WHERE company_id = ?`,
+    user.companyId,
+  );
+  const areas = many<{ id: string; name: string; color: string }>(db, `SELECT id, name, color FROM areas WHERE company_id = ? ORDER BY name`, user.companyId);
+  const company = presentCompany(loadCompany(db, user.companyId));
+  return {
+    timezone: company.timezone,
+    businessHours: company.businessHours,
+    people: people.map((person) => ({ id: person.id, name: person.name, role: person.role, color: person.color })),
+    jobs: jobs.map((job) => ({
+      id: job.id,
+      number: job.number,
+      title: job.title,
+      status: job.status,
+      scheduledStart: job.scheduled_start,
+      scheduledEnd: job.scheduled_end,
+      assigneeUserId: job.assignee_user_id,
+      areaType: job.area_type,
+      address1: job.address1,
+      city: job.city,
+      state: job.state,
+      recurrence: job.recurrence,
+      customerName: `${job.first_name} ${job.last_name}`.trim(),
+      phone: job.phone,
+      postalCode: job.postal_code,
+      amount: job.monetary_value,
+      description: job.title,
+    })),
+    estimates: estimates.map((estimate) => ({
+      id: estimate.id,
+      number: estimate.number,
+      status: estimate.status,
+      scheduledStart: estimate.scheduled_start,
+      scheduledEnd: estimate.scheduled_end,
+      assigneeUserId: estimate.assignee_user_id,
+      customerName: `${estimate.first_name} ${estimate.last_name}`.trim(),
+      address1: estimate.address1,
+      city: estimate.city,
+      state: estimate.state,
+      postalCode: estimate.postal_code,
+      amount: estimate.total,
+    })),
+    events: events.map((event) => ({
+      id: event.id,
+      name: event.name,
+      note: event.note,
+      location: event.location,
+      assigneeUserId: event.assignee_user_id,
+      startsAt: event.starts_at,
+      endsAt: event.ends_at,
+    })),
+    areas,
+    settings: {
+      businessHoursOnly: Boolean(settings?.business_hours_only ?? 1),
+      showHolidays: Boolean(settings?.show_holidays ?? 1),
+      showCapacity: Boolean(settings?.show_capacity ?? 0),
+      colorBy: settings?.color_by ?? "employee",
+      fields: settings?.fields_json ? JSON.parse(settings.fields_json) : { customer: true, team: true, arrivalWindow: true },
+    },
+  };
+}
+
+export function updateCalendarSettings(db: DB, user: SessionUser, input: Record<string, unknown>) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can change the calendar.");
+  const current = one<{ business_hours_only: number; show_holidays: number; show_capacity: number; color_by: string; fields_json: string }>(
+    db,
+    `SELECT * FROM calendar_settings WHERE company_id = ?`,
+    user.companyId,
+  );
+  run(
+    db,
+    `UPDATE calendar_settings SET business_hours_only = ?, show_holidays = ?, show_capacity = ?, color_by = ?, fields_json = ? WHERE company_id = ?`,
+    input.businessHoursOnly === undefined ? current?.business_hours_only ?? 1 : input.businessHoursOnly ? 1 : 0,
+    input.showHolidays === undefined ? current?.show_holidays ?? 1 : input.showHolidays ? 1 : 0,
+    input.showCapacity === undefined ? current?.show_capacity ?? 0 : input.showCapacity ? 1 : 0,
+    input.colorBy === undefined ? current?.color_by ?? "employee" : String(input.colorBy),
+    input.fields === undefined ? current?.fields_json ?? "{}" : JSON.stringify(input.fields),
+    user.companyId,
+  );
+  return calendarPayload(db, user).settings;
+}
+
+export function createEvent(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can add events.");
+  const name = String(input.name ?? "").trim();
+  if (!name) throw new ApiError(400, "NAME_REQUIRED", "Event name is required.");
+  const starts = String(input.startsAt ?? "");
+  const ends = String(input.endsAt ?? "");
+  if (!starts || !ends) throw new ApiError(400, "TIME_REQUIRED", "From and to are required.");
+  const eventId = id("cev");
+  run(
+    deps.db,
+    `INSERT INTO calendar_events (id, company_id, name, note, location, assignee_user_id, starts_at, ends_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    eventId,
+    user.companyId,
+    name,
+    input.note ? String(input.note) : null,
+    input.location ? String(input.location) : null,
+    input.assigneeUserId ? String(input.assigneeUserId) : null,
+    starts,
+    ends,
+    deps.now().toISOString(),
+  );
+  return one(deps.db, `SELECT * FROM calendar_events WHERE id = ?`, eventId);
+}
+
+export function updateEvent(db: DB, user: SessionUser, eventId: string, input: Record<string, unknown>) {
+  const row = one<{ id: string; name: string; note: string | null; location: string | null; assignee_user_id: string | null; starts_at: string; ends_at: string }>(
+    db,
+    `SELECT * FROM calendar_events WHERE id = ? AND company_id = ?`,
+    eventId,
+    user.companyId,
+  );
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Event not found.");
+  run(
+    db,
+    `UPDATE calendar_events SET name = ?, note = ?, location = ?, assignee_user_id = ?, starts_at = ?, ends_at = ? WHERE id = ?`,
+    input.name === undefined ? row.name : String(input.name),
+    input.note === undefined ? row.note : String(input.note ?? ""),
+    input.location === undefined ? row.location : String(input.location ?? ""),
+    input.assigneeUserId === undefined ? row.assignee_user_id : input.assigneeUserId ? String(input.assigneeUserId) : null,
+    input.startsAt === undefined ? row.starts_at : String(input.startsAt),
+    input.endsAt === undefined ? row.ends_at : String(input.endsAt),
+    row.id,
+  );
+  return one(db, `SELECT * FROM calendar_events WHERE id = ?`, row.id);
+}
+
+export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string, unknown>) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can move the calendar.");
+  const kind = String(input.kind ?? "");
+  const itemId = String(input.id ?? "");
+  const start = input.startsAt ? String(input.startsAt) : null;
+  const end = input.endsAt ? String(input.endsAt) : null;
+  const assignee = input.assigneeUserId === null ? null : input.assigneeUserId ? String(input.assigneeUserId) : undefined;
+  if (assignee) {
+    const person = one(db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId);
+    if (!person) throw new ApiError(400, "BAD_ASSIGNEE", "That person is not on this company.");
+  }
+  if (kind === "job") {
+    const job = one(db, `SELECT id FROM jobs WHERE id = ? AND company_id = ?`, itemId, user.companyId);
+    if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+    run(
+      db,
+      `UPDATE jobs SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, updated_at = ? WHERE id = ?`,
+      start,
+      end,
+      assignee === undefined ? 0 : 1,
+      assignee ?? null,
+      new Date().toISOString(),
+      itemId,
+    );
+  } else if (kind === "estimate") {
+    const estimate = one(db, `SELECT id FROM estimates WHERE id = ? AND company_id = ?`, itemId, user.companyId);
+    if (!estimate) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+    run(
+      db,
+      `UPDATE estimates SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, status = 'scheduled', updated_at = ? WHERE id = ?`,
+      start,
+      end,
+      assignee === undefined ? 0 : 1,
+      assignee ?? null,
+      new Date().toISOString(),
+      itemId,
+    );
+  } else if (kind === "event") {
+    const event = one(db, `SELECT id FROM calendar_events WHERE id = ? AND company_id = ?`, itemId, user.companyId);
+    if (!event) throw new ApiError(404, "NOT_FOUND", "Event not found.");
+    if (start && end) run(db, `UPDATE calendar_events SET starts_at = ?, ends_at = ?, assignee_user_id = COALESCE(?, assignee_user_id) WHERE id = ?`, start, end, assignee ?? null, itemId);
+  } else throw new ApiError(400, "BAD_KIND", "Choose a job, estimate, or event.");
+  return { ok: true };
+}
+
+export function listTeam(db: DB, user: SessionUser) {
+  return many<{ id: string; name: string; email: string; phone: string | null; role: string; color: string | null; permissions_json: string | null; active: number }>(
+    db,
+    `SELECT id, name, email, phone, role, color, permissions_json, active FROM users WHERE company_id = ? ORDER BY name`,
+    user.companyId,
+  ).map((member) => ({
+    id: member.id,
+    name: member.name,
+    email: member.email,
+    phone: member.phone,
+    role: member.role,
+    color: member.color,
+    active: Boolean(member.active),
+    permissions: permissionsFor(member.role as Role, member.permissions_json),
+  }));
+}
+
+export function updateMemberAccess(db: DB, user: SessionUser, memberId: string, input: Record<string, unknown>) {
+  assertPermission(user, db, "update_company");
+  const member = one<{ id: string; role: string }>(db, `SELECT id, role FROM users WHERE id = ? AND company_id = ?`, memberId, user.companyId);
+  if (!member) throw new ApiError(404, "NOT_FOUND", "Team member not found.");
+  let role = member.role;
+  if (input.role === "owner" || input.role === "dispatcher" || input.role === "crew_member" || input.role === "crew_lead") role = String(input.role);
+  const permissions = input.permissions && typeof input.permissions === "object" ? JSON.stringify(input.permissions) : null;
+  run(db, `UPDATE users SET role = ?, permissions_json = COALESCE(?, permissions_json), color = COALESCE(?, color) WHERE id = ?`, role, permissions, input.color ? String(input.color) : null, member.id);
+  return listTeam(db, user).find((item) => item.id === member.id);
+}
+
+export const PRICE_BOOK = {
+  services: [
+    { name: "Garage floor coating", unit: "sq ft", unitPrice: 6.5, unitCost: 2.1 },
+    { name: "Patio coating", unit: "sq ft", unitPrice: 7, unitCost: 2.4 },
+    { name: "Pool deck coating", unit: "sq ft", unitPrice: 8, unitCost: 2.8 },
+    { name: "Crack and spall repair", unit: "each", unitPrice: 150, unitCost: 40 },
+  ],
+  materials: [
+    { name: "Flake broadcast", unit: "sq ft", unitPrice: 1.25, unitCost: 0.4 },
+    { name: "Topcoat", unit: "sq ft", unitPrice: 1.75, unitCost: 0.55 },
+  ],
+};
+
+export const US_HOLIDAYS_2026 = ["2026-01-01", "2026-01-19", "2026-02-16", "2026-05-25", "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25"];
