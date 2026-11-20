@@ -178,6 +178,32 @@ function seedWeek(db: DB, now: Date, stamp: string): void {
 
   run(
     db,
+    `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
+     VALUES ('cus_demo_1002', ?, NULL, 'Morgan', 'Hale', '+18505550135', 'morgan.hale@example.com', '55 Example St', 'Gulf Breeze', 'FL', '32563', 0, ?)
+     ON CONFLICT(id) DO NOTHING`,
+    IDS.company,
+    stamp,
+  );
+  run(
+    db,
+    `INSERT INTO estimates (
+      id, company_id, number, customer_id, status, assignee_user_id, expiration_date, customer_can_approve, layout, summary, lead_source,
+      tax_rate, discount_amount, deposit_amount, public_token, created_at, updated_at
+    ) VALUES ('est_demo_1002', ?, 'EST-1002', 'cus_demo_1002', 'unscheduled', 'usr_rick', '2027-12-31', 'one', 'simple',
+      'Wants 2 car garage coated. Domino flake. Sample estimate, not a real customer.', 'Office', 0, 0, 0, 'pubdemo1002', ?, ?)
+    ON CONFLICT(id) DO NOTHING`,
+    IDS.company,
+    stamp,
+    stamp,
+  );
+  run(db, `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES ('opt_demo_1002', 'est_demo_1002', 1, 'Option #1', 'Standard flake floor') ON CONFLICT(id) DO NOTHING`);
+  run(db, `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost) VALUES ('line_demo_1002_a', 'opt_demo_1002', 1, 'service', 'Garage floor coating', 400, 6.5, 2.1) ON CONFLICT(id) DO NOTHING`);
+  run(db, `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost) VALUES ('line_demo_1002_b', 'opt_demo_1002', 2, 'service', 'Flake broadcast', 400, 1.25, 0.4) ON CONFLICT(id) DO NOTHING`);
+  run(db, `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost) VALUES ('line_demo_1002_c', 'opt_demo_1002', 3, 'service', 'Topcoat', 400, 1.75, 0.55) ON CONFLICT(id) DO NOTHING`);
+  run(db, `UPDATE counters SET value = MAX(value, 1204) WHERE company_id = ? AND name = 'estimate'`, IDS.company);
+
+  run(
+    db,
     `INSERT INTO calendar_events (id, company_id, name, note, location, assignee_user_id, starts_at, ends_at, created_at)
      VALUES ('cev_demo_meeting', ?, 'Crew meeting', 'Sample calendar block.', 'Shop', 'usr_rick', ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET starts_at = excluded.starts_at, ends_at = excluded.ends_at`,

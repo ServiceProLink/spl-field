@@ -1,31 +1,89 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { SendDialog } from "@/components/estimate-send";
 import { API_URL, api } from "@/lib/api";
+
+type Estimate = {
+  id: string;
+  number: string;
+  status: string;
+  layout: string;
+  publicToken: string;
+  jobId: string | null;
+  customer: { firstName: string; lastName: string; phone: string | null; phoneType?: string; smsOptedOut?: boolean; email: string | null } | null;
+};
 
 export default function PresentPage() {
   const params = useParams<{ id: string }>();
-  const [token, setToken] = useState("");
+  const router = useRouter();
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [layout, setLayout] = useState("simple");
-  useEffect(() => {
-    api<{ estimate: { publicToken: string; layout: string } }>(`/estimates/${params.id}`).then((data) => {
-      setToken(data.estimate.publicToken);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [message, setMessage] = useState("");
+
+  function load() {
+    api<{ estimate: Estimate }>(`/estimates/${params.id}`).then((data) => {
+      setEstimate(data.estimate);
       setLayout(data.estimate.layout);
-    }).catch(() => setToken(""));
-  }, [params.id]);
-  if (!token) return <p className="text-xs text-muted">Loading the customer view…</p>;
+    }).catch(() => setEstimate(null));
+  }
+  useEffect(() => { load(); }, [params.id]);
+
+  if (!estimate) return <p className="text-xs text-muted">Loading the customer view…</p>;
+  const token = estimate.publicToken;
+  const sent = estimate.status === "awaiting_approval" || estimate.status === "customer_approved";
+  const approved = estimate.status === "customer_approved";
   return (
     <div>
-      <div className="mb-3 flex items-center justify-between">
-        <Link href={`/estimates/${params.id}`} className="text-[12px] text-accent">Close</Link>
-        <div className="flex gap-2 text-[12px]">
-          {["simple", "side", "stacked"].map((item) => <button key={item} className={layout === item ? "font-semibold text-accent" : ""} type="button" onClick={() => setLayout(item)}>{item}</button>)}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <Link href={`/estimates/${params.id}`} className="text-[12px] text-accent">Close</Link>
+          <h1 className="text-xl font-medium">Review & send</h1>
+          <p className="text-[12px] text-muted">This is the customer view. Unit cost and profit are never shown here, in the PDF, or in the message.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          {["simple", "side", "stacked"].map((item) => (
+            <button key={item} className={layout === item ? "font-semibold text-accent" : ""} type="button" onClick={() => setLayout(item)}>{item}</button>
+          ))}
           <a className="rounded-full border border-accent px-3 py-1 text-accent" href={`${API_URL}/public/estimates/${token}/document.pdf`}>Download PDF</a>
+          <Button type="button" onClick={() => setSendOpen(true)}>Send</Button>
         </div>
       </div>
+      <p className="mb-3 rounded bg-tint px-3 py-2 text-[12px] font-medium">
+        {approved
+          ? "The customer approved. Next: convert this estimate to a job."
+          : sent
+            ? "Waiting for customer approval. You can open their approval page or send again."
+            : "Step 2 of 3: Review this preview, then send by text or email (mocked). After they approve, convert it to a job."}
+      </p>
+      {message ? (
+        <p className="mb-3 rounded border border-line bg-white px-3 py-2 text-[12px]">
+          {message}{" "}
+          {sent || message.includes("outbox") ? (
+            <>
+              <a className="text-accent" href={`/e/${token}`} target="_blank" rel="noreferrer">Open customer approval page</a>
+              {approved || estimate.jobId ? null : "."}
+            </>
+          ) : null}
+        </p>
+      ) : null}
+      {approved && !estimate.jobId ? (
+        <div className="mb-3">
+          <Button type="button" onClick={() => void api<{ jobId: string }>(`/estimates/${estimate.id}/copy`, { method: "POST" }).then((result) => { if (result.jobId) router.push(`/jobs/${result.jobId}`); })}>Convert to job</Button>
+        </div>
+      ) : null}
       <iframe title="Customer estimate" className="min-h-[800px] w-full rounded-lg border border-line bg-white" src={`${API_URL}/public/estimates/${token}/page?layout=${layout}`} />
+      {sendOpen ? (
+        <SendDialog
+          estimate={estimate}
+          onClose={() => setSendOpen(false)}
+          onDone={(text) => { setMessage(text); setSendOpen(false); load(); }}
+        />
+      ) : null}
     </div>
   );
 }

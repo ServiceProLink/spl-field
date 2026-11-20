@@ -349,6 +349,16 @@ function usd(value: number): string {
   return `$${Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+export function formatQty(value: number): string {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "0";
+  return String(n);
+}
+
+function priceBookUnit(name: string): string | undefined {
+  return [...PRICE_BOOK.services, ...PRICE_BOOK.materials].find((item) => item.name === name)?.unit;
+}
+
 function prettyDay(value: string | null | undefined): string {
   if (!value) return "";
   const key = value.slice(0, 10);
@@ -380,9 +390,9 @@ export function presentEstimate(db: DB, row: EstimateRow) {
       position: line.position,
       kind: line.kind,
       name: line.name,
-      qty: line.qty,
-      unitPrice: line.unit_price,
-      unitCost: line.unit_cost,
+      qty: Number(line.qty) || 0,
+      unitPrice: Number(line.unit_price) || 0,
+      unitCost: Number(line.unit_cost) || 0,
       total: lineTotal(line.qty, line.unit_price),
     }));
     const subtotal = lines.reduce((sum, line) => sum + line.total, 0);
@@ -755,11 +765,60 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
   return { estimate: getEstimate(deps.db, user, row.id), jobId };
 }
 
+export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
+  return {
+    id: estimate.id,
+    number: estimate.number,
+    status: estimate.status,
+    expirationDate: estimate.expirationDate,
+    customerCanApprove: estimate.customerCanApprove,
+    layout: estimate.layout,
+    summary: estimate.summary,
+    taxRate: estimate.taxRate,
+    discountName: estimate.discountName,
+    discountAmount: estimate.discountAmount,
+    depositAmount: estimate.depositAmount,
+    subtotal: estimate.subtotal,
+    tax: estimate.tax,
+    total: estimate.total,
+    customer: estimate.customer
+      ? {
+          firstName: estimate.customer.firstName,
+          lastName: estimate.customer.lastName,
+          address1: estimate.customer.address1,
+          city: estimate.customer.city,
+          state: estimate.customer.state,
+          postalCode: estimate.customer.postalCode,
+        }
+      : null,
+    options: estimate.options.map((option) => ({
+      id: option.id,
+      position: option.position,
+      name: option.name,
+      description: option.description,
+      subtotal: option.subtotal,
+      lines: option.lines.map((line) => ({
+        id: line.id,
+        position: line.position,
+        kind: line.kind,
+        name: line.name,
+        qty: Number(line.qty) || 0,
+        unitPrice: line.unitPrice,
+        total: line.total,
+      })),
+    })),
+    termsSlug: estimate.termsSlug,
+    termsVersion: estimate.termsVersion,
+    approvedTermsVersion: estimate.approvedTermsVersion,
+    approval: estimate.approval,
+  };
+}
+
 export function publicEstimate(db: DB, token: string) {
   const row = one<EstimateRow>(db, `SELECT * FROM estimates WHERE public_token = ?`, token);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   const company = presentCompany(loadCompany(db, row.company_id));
-  return { company, estimate: presentEstimate(db, row) };
+  return { company, estimate: toPublicEstimate(presentEstimate(db, row)) };
 }
 
 export function approvePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {
@@ -839,14 +898,15 @@ export function renderEstimatePage(db: DB, token: string, layout = "simple"): st
   const address = [company.address1, company.city, company.state, company.postalCode].filter(Boolean).join(", ");
   const options = estimate.options
     .map((option) => {
+      const priceHeader = option.lines.every((line) => priceBookUnit(line.name) === "sq ft") ? "Price per sq ft" : "Unit price";
       const rows = option.lines
         .map(
           (line) =>
-            `<tr><td>${escapeHtml(line.name)}</td><td>${line.qty}</td><td>${usd(line.unitPrice)}</td><td>${usd(line.total)}</td></tr>`,
+            `<tr><td>${escapeHtml(line.name)}</td><td>${formatQty(line.qty)}</td><td>${usd(line.unitPrice)}</td><td>${usd(line.total)}</td></tr>`,
         )
         .join("");
       return `<section class="option"><h2>${escapeHtml(option.name)}</h2>${option.description ? `<p class="desc">${escapeHtml(option.description)}</p>` : ""}
-        <table class="lines"><thead><tr><th>Services</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
+        <table class="lines"><thead><tr><th>Services</th><th>Qty</th><th>${priceHeader}</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
         <table class="totals"><tr><td>Services subtotal</td><td>${usd(option.subtotal)}</td></tr></table></section>`;
     })
     .join("");
@@ -906,7 +966,7 @@ export function renderEstimatePdf(db: DB, token: string, publicApiUrl = "https:/
     `For: ${estimate.customer?.address1 ?? ""}`,
     `Expires on: ${prettyDay(estimate.expirationDate)}`,
     estimate.summary || "",
-    ...estimate.options.flatMap((option) => [option.name, ...option.lines.map((line) => `${line.name}  ${line.qty} x ${usd(line.unitPrice)} = ${usd(line.total)}`), `Option total ${usd(option.subtotal)}`]),
+    ...estimate.options.flatMap((option) => [option.name, ...option.lines.map((line) => `${line.name}  ${formatQty(line.qty)} x ${usd(line.unitPrice)} = ${usd(line.total)}`), `Option total ${usd(option.subtotal)}`]),
     `Total ${usd(estimate.total)}`,
     company.footerMessage || "",
     "Please make sure to read our Terms and Conditions",
