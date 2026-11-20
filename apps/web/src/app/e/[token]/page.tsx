@@ -15,23 +15,24 @@ type PublicEstimate = {
 
 export default function PublicEstimatePage() {
   const params = useParams<{ token: string }>();
-  const [html, setHtml] = useState("");
   const [estimate, setEstimate] = useState<PublicEstimate | null>(null);
   const [optionId, setOptionId] = useState("");
   const [name, setName] = useState("");
   const [done, setDone] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
-    fetch(`${API_URL}/public/estimates/${params.token}`).then((response) => response.json()).then((data: { estimate: PublicEstimate }) => {
-      setEstimate(data.estimate);
-      setOptionId(data.estimate.options[0]?.id ?? "");
-    }).catch(() => undefined);
-    fetch(`${API_URL}/public/estimates/${params.token}/page`).then((response) => response.text()).then(setHtml).catch(() => setHtml(""));
+    fetch(`${API_URL}/public/estimates/${params.token}`)
+      .then((response) => response.json())
+      .then((data: { estimate: PublicEstimate }) => {
+        setEstimate(data.estimate);
+        setOptionId((current) => current || data.estimate.options[0]?.id || "");
+      })
+      .catch(() => undefined);
   }, [params.token]);
   const approved = estimate?.status === "customer_approved" || Boolean(estimate?.approval) || done.startsWith("Approved");
   return (
     <div className="mx-auto max-w-3xl p-4">
-      <div dangerouslySetInnerHTML={{ __html: html.replace(/^[\s\S]*<main>/, "<div>").replace("</main>", "</div>") }} />
+      <iframe title="Customer estimate" className="min-h-[720px] w-full rounded-lg border border-line bg-white" src={`${API_URL}/public/estimates/${params.token}/page`} />
       {approved ? (
         <p className="mt-4 rounded-lg border border-line bg-white p-4 text-sm">This estimate has been approved{estimate?.approval?.signerName ? ` by ${estimate.approval.signerName}` : ""}.</p>
       ) : (
@@ -40,10 +41,11 @@ export default function PublicEstimatePage() {
           onSubmit={(event) => {
             event.preventDefault();
             setError("");
+            const chosen = optionId || estimate?.options[0]?.id || "";
             void fetch(`${API_URL}/public/estimates/${params.token}/approve`, {
               method: "POST",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ optionId, signerName: name }),
+              body: JSON.stringify({ optionId: chosen, signerName: name }),
             }).then(async (response) => {
               if (!response.ok) { setError("Choose an option and type your name."); return; }
               setDone("Approved. Nothing was emailed or texted.");

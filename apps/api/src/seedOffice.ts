@@ -148,7 +148,7 @@ export function seedOfficeLayer(db: DB, now = new Date()): void {
       "https://fortressfloorcoatings.example",
       "office@fortressfloorcoatings.example",
       "FF-860",
-      "Please review the written option before approving. This office copy does not text or email the customer while outbound is off.",
+      "Thank you for reviewing this estimate.",
       STARTER_TERMS,
       logo("FF", "#0D47A1"),
       "Concrete floor coatings for homes and shops.",

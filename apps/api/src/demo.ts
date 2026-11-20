@@ -59,7 +59,7 @@ export function applyDemoData(db: DB, now = new Date()): void {
 
   run(
     db,
-    `UPDATE companies SET name = ?, shop_phone = '(850) 555-0100', legal_name = 'Demo Floor Coatings LLC' WHERE id = ?`,
+    `UPDATE companies SET name = ?, shop_phone = '(850) 555-0100', legal_name = 'Demo Floor Coatings LLC', footer_message = 'Thank you for reviewing this estimate.' WHERE id = ?`,
     DEMO_COMPANY_NAME,
     IDS.company,
   );
