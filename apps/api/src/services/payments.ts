@@ -1,0 +1,1005 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { canDispatch } from "@serviceprolink/shared";
+import { id, many, one, run, tx, type DB } from "../db";
+import { withStopFooter } from "./compliance";
+import { ApiError } from "./errors";
+import { assertPermission, getEstimate, loadCompany, presentCompany, recordCustomerSend, listNotifications } from "./office";
+import type { AppDeps, SessionUser } from "./types";
+
+/**
+ * GB-6: payments, Housecall Pro style.
+ *
+ * Money always goes to the contractor's own Stripe account (Stripe Connect,
+ * direct charges, Accounts v2 with the full Stripe Dashboard). SPL can take an
+ * application fee per payment; it defaults to 0 and is a platform env setting,
+ * not something a contractor edits.
+ *
+ * Providers:
+ *  - "demo":   fake card form, no network, no money. Forced when DEMO_MODE=1.
+ *  - "stripe": real Stripe Checkout on the contractor's connected account. Only when
+ *              PAYMENTS_PROVIDER=stripe and STRIPE_SECRET_KEY are both set (never in the demo).
+ *  - "off":    no online payments; the office can still record cash and checks.
+ */
+
+export type PaymentMode = "demo" | "stripe" | "off";
+
+export const DEMO_CARD_SUCCESS = "4242424242424242";
+export const DEMO_CARD_DECLINE = "4000000000000002";
+const STRIPE_API = "https://api.stripe.com";
+
+export function paymentMode(): PaymentMode {
+  // Same check as demo.ts isDemoMode(); not imported to avoid a seed/demo import cycle.
+  if (process.env.DEMO_MODE === "1") return "demo";
+  if (process.env.PAYMENTS_PROVIDER === "stripe" && process.env.STRIPE_SECRET_KEY?.trim()) return "stripe";
+  if (process.env.NODE_ENV === "test") return "demo";
+  if (process.env.PAYMENTS_PROVIDER === "demo" && process.env.NODE_ENV !== "production") return "demo";
+  return "off";
+}
+
+/** SPL's platform fee in percent. 0 unless the platform sets SPL_APPLICATION_FEE_PERCENT. */
+export function applicationFeePercent(): number {
+  const value = Number(process.env.SPL_APPLICATION_FEE_PERCENT ?? 0);
+  return Number.isFinite(value) && value > 0 && value < 20 ? value : 0;
+}
+
+function round2(value: number): number {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function usd(value: number): string {
+  return `$${Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function publicWebUrl(deps: AppDeps): string {
+  const base = deps.publicWebUrl || process.env.PUBLIC_WEB_URL || deps.corsOrigins?.[0] || "http://127.0.0.1:4311";
+  return base.replace(/\/$/, "");
+}
+
+export function payLink(deps: AppDeps, token: string): string {
+  return `${publicWebUrl(deps)}/pay/${token}`;
+}
+
+export function statusFor(total: number, paid: number): "paid" | "partial" | "unpaid" {
+  if (total > 0 && paid >= total - 0.004) return "paid";
+  if (paid > 0.004) return "partial";
+  return "unpaid";
+}
+
+const METHOD_LABEL: Record<string, string> = {
+  card: "Card",
+  ach: "Bank transfer (ACH)",
+  cash: "Cash",
+  check: "Check",
+  other: "Other",
+  stripe: "Stripe",
+};
+
+// ---------------------------------------------------------------- accounts
+
+type AccountRow = {
+  company_id: string;
+  provider: string;
+  account_id: string | null;
+  dashboard: string;
+  charges_enabled: number;
+  accept_card: number;
+  accept_ach: number;
+  application_fee_percent: number;
+  updated_at: string;
+};
+
+function accountRow(db: DB, companyId: string): AccountRow | undefined {
+  return one<AccountRow>(db, `SELECT * FROM payment_accounts WHERE company_id = ?`, companyId);
+}
+
+function onlineReady(db: DB, companyId: string): boolean {
+  const mode = paymentMode();
+  if (mode === "off") return false;
+  const row = accountRow(db, companyId);
+  if (mode === "demo") return Boolean(row?.charges_enabled);
+  return Boolean(row?.account_id && row.charges_enabled && row.provider === "stripe");
+}
+
+export function presentPaymentSettings(db: DB, user: SessionUser) {
+  const mode = paymentMode();
+  const row = accountRow(db, user.companyId);
+  const accountId = row?.account_id ?? null;
+  return {
+    mode,
+    demo: mode === "demo",
+    connected: Boolean(accountId),
+    chargesEnabled: Boolean(row?.charges_enabled),
+    provider: row?.provider ?? null,
+    accountIdHint: accountId ? `${accountId.slice(0, 8)}…${accountId.slice(-4)}` : null,
+    dashboard: row?.dashboard ?? "full",
+    acceptCard: row ? Boolean(row.accept_card) : true,
+    acceptAch: row ? Boolean(row.accept_ach) : true,
+    applicationFeePercent: applicationFeePercent(),
+    onlineReady: onlineReady(db, user.companyId),
+    stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY?.trim()) && mode === "stripe",
+    webhookConfigured: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()) && mode === "stripe",
+  };
+}
+
+export async function connectPayments(deps: AppDeps, user: SessionUser) {
+  assertPermission(user, deps.db, "update_company");
+  const mode = paymentMode();
+  const now = deps.now().toISOString();
+  if (mode === "off") throw new ApiError(409, "PAYMENTS_OFF", "Online payments are not set up on this server yet.");
+  if (mode === "demo") {
+    const fake = `acct_demo_${randomBytes(6).toString("hex")}`;
+    run(
+      deps.db,
+      `INSERT INTO payment_accounts (company_id, provider, account_id, dashboard, charges_enabled, accept_card, accept_ach, application_fee_percent, updated_at)
+       VALUES (?, 'demo', ?, 'full', 1, 1, 1, 0, ?)
+       ON CONFLICT(company_id) DO UPDATE SET provider = 'demo', account_id = COALESCE(payment_accounts.account_id, excluded.account_id), charges_enabled = 1, updated_at = excluded.updated_at`,
+      user.companyId,
+      fake,
+      now,
+    );
+    return { settings: presentPaymentSettings(deps.db, user), onboardingUrl: null, note: "DEMO: a pretend Stripe account was connected. No Stripe account was created." };
+  }
+  // Real path: Accounts v2 connected account with the full Stripe Dashboard; the
+  // contractor pays Stripe fees and owns disputes (fees_collector/losses_collector = stripe).
+  const company = loadCompany(deps.db, user.companyId);
+  let row = accountRow(deps.db, user.companyId);
+  if (!row?.account_id) {
+    const account = await stripeJson<{ id: string }>("POST", "/v2/core/accounts", {
+      contact_email: company.support_email || user.email,
+      display_name: company.name,
+      dashboard: "full",
+      identity: { country: "us", business_details: { registered_name: company.legal_name || company.name } },
+      configuration: {
+        merchant: {
+          // ACH (us_bank_account) is turned on in the connected account's payment method settings during go-live.
+          capabilities: { card_payments: { requested: true } },
+        },
+      },
+      defaults: { currency: "usd", responsibilities: { fees_collector: "stripe", losses_collector: "stripe" }, locales: ["en-US"] },
+      metadata: { spl_company_id: user.companyId },
+    });
+    run(
+      deps.db,
+      `INSERT INTO payment_accounts (company_id, provider, account_id, dashboard, charges_enabled, accept_card, accept_ach, application_fee_percent, updated_at)
+       VALUES (?, 'stripe', ?, 'full', 0, 1, 1, 0, ?)
+       ON CONFLICT(company_id) DO UPDATE SET provider = 'stripe', account_id = excluded.account_id, charges_enabled = 0, updated_at = excluded.updated_at`,
+      user.companyId,
+      account.id,
+      now,
+    );
+    row = accountRow(deps.db, user.companyId);
+  }
+  const web = publicWebUrl(deps);
+  const link = await stripeJson<{ url: string }>("POST", "/v2/core/account_links", {
+    account: row!.account_id,
+    use_case: {
+      type: "account_onboarding",
+      account_onboarding: {
+        configurations: ["merchant"],
+        collection_options: { fields: "eventually_due" },
+        return_url: `${web}/settings/payments?onboarding=return`,
+        refresh_url: `${web}/settings/payments?onboarding=refresh`,
+      },
+    },
+  });
+  return { settings: presentPaymentSettings(deps.db, user), onboardingUrl: link.url, note: null };
+}
+
+export async function refreshPaymentAccount(deps: AppDeps, user: SessionUser) {
+  assertPermission(user, deps.db, "update_company");
+  const row = accountRow(deps.db, user.companyId);
+  if (paymentMode() === "stripe" && row?.account_id) {
+    const account = await stripeJson<{ configuration?: { merchant?: { capabilities?: { card_payments?: { status?: string } } } } }>(
+      "GET",
+      `/v2/core/accounts/${encodeURIComponent(row.account_id)}?include=configuration.merchant&include=requirements`,
+    );
+    const active = account.configuration?.merchant?.capabilities?.card_payments?.status === "active";
+    run(deps.db, `UPDATE payment_accounts SET charges_enabled = ?, updated_at = ? WHERE company_id = ?`, active ? 1 : 0, deps.now().toISOString(), user.companyId);
+  }
+  return presentPaymentSettings(deps.db, user);
+}
+
+export function updatePaymentSettings(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  assertPermission(user, deps.db, "update_company");
+  const row = accountRow(deps.db, user.companyId);
+  const mode = paymentMode();
+  const now = deps.now().toISOString();
+  if (!row) {
+    run(
+      deps.db,
+      `INSERT INTO payment_accounts (company_id, provider, account_id, dashboard, charges_enabled, accept_card, accept_ach, application_fee_percent, updated_at)
+       VALUES (?, ?, NULL, 'full', 0, 1, 1, 0, ?)`,
+      user.companyId,
+      mode,
+      now,
+    );
+  }
+  if (input.disconnect === true) {
+    run(deps.db, `UPDATE payment_accounts SET account_id = NULL, charges_enabled = 0, updated_at = ? WHERE company_id = ?`, now, user.companyId);
+  }
+  const current = accountRow(deps.db, user.companyId)!;
+  const card = input.acceptCard === undefined ? current.accept_card : input.acceptCard ? 1 : 0;
+  const ach = input.acceptAch === undefined ? current.accept_ach : input.acceptAch ? 1 : 0;
+  if (!card && !ach) throw new ApiError(400, "METHOD_REQUIRED", "Keep card or bank transfer on.");
+  run(deps.db, `UPDATE payment_accounts SET accept_card = ?, accept_ach = ?, updated_at = ? WHERE company_id = ?`, card, ach, now, user.companyId);
+  return presentPaymentSettings(deps.db, user);
+}
+
+// ---------------------------------------------------------------- ledger
+
+type PaymentRow = {
+  id: string;
+  company_id: string;
+  invoice_id: string | null;
+  estimate_id: string | null;
+  job_id: string | null;
+  purpose: string;
+  method: string;
+  provider: string;
+  provider_ref: string | null;
+  amount: number;
+  application_fee: number;
+  status: string;
+  note: string | null;
+  payer_name: string | null;
+  recorded_by: string | null;
+  created_at: string;
+};
+
+function presentPayment(db: DB, row: PaymentRow, internal: boolean) {
+  const recorder = internal && row.recorded_by ? one<{ name: string }>(db, `SELECT name FROM users WHERE id = ?`, row.recorded_by)?.name ?? null : null;
+  return {
+    id: row.id,
+    purpose: row.purpose,
+    purposeLabel: row.purpose === "deposit" ? "Deposit" : "Invoice payment",
+    method: row.method,
+    methodLabel: METHOD_LABEL[row.method] ?? row.method,
+    provider: row.provider,
+    amount: round2(row.amount),
+    status: row.status,
+    createdAt: row.created_at,
+    payerName: row.payer_name,
+    ...(internal ? { note: row.note, recordedBy: recorder, applicationFee: round2(row.application_fee), providerRef: row.provider_ref } : {}),
+  };
+}
+
+function depositPayments(db: DB, estimateId: string): PaymentRow[] {
+  return many<PaymentRow>(db, `SELECT * FROM payments WHERE estimate_id = ? AND purpose = 'deposit' ORDER BY created_at`, estimateId);
+}
+
+function succeededSum(rows: PaymentRow[]): number {
+  return round2(rows.filter((row) => row.status === "succeeded").reduce((sum, row) => sum + Number(row.amount), 0));
+}
+
+export function estimateDeposit(db: DB, estimateId: string, depositAmount: number) {
+  const rows = depositPayments(db, estimateId);
+  const paid = succeededSum(rows);
+  const amount = round2(depositAmount);
+  return {
+    amount,
+    paid,
+    balance: round2(Math.max(0, amount - paid)),
+    status: amount > 0 ? statusFor(amount, paid) : ("none" as const),
+    rows,
+  };
+}
+
+/** Customer-safe deposit summary for the public estimate payload. */
+export function publicDeposit(db: DB, estimateId: string, depositAmount: number) {
+  const deposit = estimateDeposit(db, estimateId, depositAmount);
+  return { amount: deposit.amount, paid: deposit.paid, balance: deposit.balance, status: deposit.status };
+}
+
+/** Office-side payment block for the estimate screen. */
+export function internalEstimatePayments(db: DB, estimateId: string, depositAmount: number) {
+  const deposit = estimateDeposit(db, estimateId, depositAmount);
+  return {
+    deposit: { amount: deposit.amount, paid: deposit.paid, balance: deposit.balance, status: deposit.status },
+    history: deposit.rows.map((row) => presentPayment(db, row, true)),
+  };
+}
+
+// ---------------------------------------------------------------- invoices
+
+type InvoiceRow = {
+  id: string;
+  company_id: string;
+  number: string;
+  job_id: string | null;
+  estimate_id: string | null;
+  customer_id: string;
+  title: string | null;
+  lines_json: string;
+  subtotal: number;
+  tax: number;
+  total: number;
+  due_date: string | null;
+  public_token: string;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type InvoiceLine = { name: string; description: string | null; qty: number; unit: string | null; unitPrice: number; total: number };
+
+function invoiceLines(row: InvoiceRow): InvoiceLine[] {
+  try {
+    const parsed = JSON.parse(row.lines_json || "[]") as InvoiceLine[];
+    // Only customer-safe keys are ever stored or returned.
+    return parsed.map((line) => ({
+      name: String(line.name ?? ""),
+      description: line.description ? String(line.description) : null,
+      qty: Number(line.qty) || 0,
+      unit: line.unit ? String(line.unit) : null,
+      unitPrice: Number(line.unitPrice) || 0,
+      total: Number(line.total) || 0,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+function invoiceLedger(db: DB, row: InvoiceRow) {
+  const own = many<PaymentRow>(db, `SELECT * FROM payments WHERE invoice_id = ? ORDER BY created_at`, row.id);
+  const deposits = row.estimate_id ? depositPayments(db, row.estimate_id).filter((item) => !item.invoice_id) : [];
+  const rows = [...deposits, ...own].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const paid = succeededSum(rows);
+  const total = round2(row.total);
+  return { rows, paid, total, balance: round2(Math.max(0, total - paid)), status: statusFor(total, paid) };
+}
+
+function customerBrief(db: DB, customerId: string) {
+  return one<{ first_name: string; last_name: string; phone: string | null; phone_type: string | null; sms_opted_out: number; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
+    db,
+    `SELECT first_name, last_name, phone, phone_type, sms_opted_out, email, address1, city, state, postal_code FROM customers WHERE id = ?`,
+    customerId,
+  );
+}
+
+function presentInvoice(db: DB, row: InvoiceRow) {
+  const ledger = invoiceLedger(db, row);
+  const customer = customerBrief(db, row.customer_id);
+  const job = row.job_id ? one<{ number: string }>(db, `SELECT number FROM jobs WHERE id = ?`, row.job_id) : null;
+  return {
+    id: row.id,
+    number: row.number,
+    title: row.title,
+    jobId: row.job_id,
+    jobNumber: job?.number ?? null,
+    estimateId: row.estimate_id,
+    customer: customer
+      ? { id: row.customer_id, firstName: customer.first_name, lastName: customer.last_name, phone: customer.phone, email: customer.email, address1: customer.address1, city: customer.city, state: customer.state }
+      : null,
+    lines: invoiceLines(row),
+    subtotal: round2(row.subtotal),
+    tax: round2(row.tax),
+    total: ledger.total,
+    paid: ledger.paid,
+    balance: ledger.balance,
+    status: ledger.status,
+    dueDate: row.due_date,
+    sentAt: row.sent_at,
+    publicToken: row.public_token,
+    payments: ledger.rows.map((item) => presentPayment(db, item, true)),
+    createdAt: row.created_at,
+  };
+}
+
+function loadInvoice(db: DB, companyId: string, invoiceId: string): InvoiceRow {
+  const row = one<InvoiceRow>(db, `SELECT * FROM invoices WHERE id = ? AND company_id = ?`, invoiceId, companyId);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Invoice not found.");
+  return row;
+}
+
+function assertOffice(user: SessionUser, what: string) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", `Only the office can ${what}.`);
+}
+
+export function listInvoices(db: DB, user: SessionUser) {
+  assertOffice(user, "see invoices");
+  const rows = many<InvoiceRow>(db, `SELECT * FROM invoices WHERE company_id = ? ORDER BY created_at DESC`, user.companyId);
+  const invoices = rows.map((row) => presentInvoice(db, row));
+  const invoiced = new Set(rows.map((row) => row.job_id).filter(Boolean));
+  const uninvoiced = many<{ id: string; number: string; title: string; monetary_value: number | null; first_name: string; last_name: string }>(
+    db,
+    `SELECT j.id, j.number, j.title, j.monetary_value, c.first_name, c.last_name FROM jobs j JOIN customers c ON c.id = j.customer_id
+     WHERE j.company_id = ? AND j.status = 'complete' ORDER BY j.updated_at DESC`,
+    user.companyId,
+  )
+    .filter((job) => !invoiced.has(job.id))
+    .map((job) => ({ id: job.id, number: job.number, title: job.title, amount: Number(job.monetary_value) || 0, customerName: `${job.first_name} ${job.last_name}`.trim() }));
+  return { invoices, uninvoicedJobs: uninvoiced };
+}
+
+export function getInvoice(db: DB, user: SessionUser, invoiceId: string) {
+  assertOffice(user, "see invoices");
+  return presentInvoice(db, loadInvoice(db, user.companyId, invoiceId));
+}
+
+export function invoiceForJob(db: DB, user: SessionUser, jobId: string) {
+  const row = one<InvoiceRow>(db, `SELECT * FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
+  const estimate = one<{ id: string; number: string; deposit_amount: number }>(db, `SELECT id, number, deposit_amount FROM estimates WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
+  return {
+    invoice: row && canDispatch(user.role) ? presentInvoice(db, row) : null,
+    invoiceStatus: row ? invoiceLedger(db, row).status : null,
+    deposit: estimate ? { estimateId: estimate.id, estimateNumber: estimate.number, ...internalEstimatePayments(db, estimate.id, estimate.deposit_amount).deposit } : null,
+  };
+}
+
+function nextInvoiceNumber(db: DB, companyId: string): string {
+  run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'invoice', 1000) ON CONFLICT(company_id, name) DO NOTHING`, companyId);
+  run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'invoice'`, companyId);
+  const row = one<{ value: number }>(db, `SELECT value FROM counters WHERE company_id = ? AND name = 'invoice'`, companyId);
+  return `INV-${row?.value ?? 1001}`;
+}
+
+export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: string) {
+  assertOffice(user, "create invoices");
+  const existing = one<{ id: string }>(deps.db, `SELECT id FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
+  if (existing) return getInvoice(deps.db, user, existing.id);
+  const job = one<{ id: string; number: string; title: string; customer_id: string; monetary_value: number | null }>(
+    deps.db,
+    `SELECT id, number, title, customer_id, monetary_value FROM jobs WHERE id = ? AND company_id = ?`,
+    jobId,
+    user.companyId,
+  );
+  if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+  const estimateRow = one<{ id: string }>(deps.db, `SELECT id FROM estimates WHERE job_id = ? AND company_id = ?`, job.id, user.companyId);
+  let lines: InvoiceLine[];
+  let subtotal: number;
+  let tax = 0;
+  let total: number;
+  if (estimateRow) {
+    const estimate = getEstimate(deps.db, user, estimateRow.id);
+    const option = estimate.options[0];
+    lines = (option?.lines ?? []).map((line) => ({
+      name: line.name,
+      description: (line as { description?: string | null }).description ?? null,
+      qty: line.qty,
+      unit: (line as { unit?: string | null }).unit ?? null,
+      unitPrice: line.unitPrice,
+      total: line.total,
+    }));
+    if (estimate.discountAmount > 0) lines.push({ name: estimate.discountName || "Discount", description: null, qty: 1, unit: null, unitPrice: -estimate.discountAmount, total: -estimate.discountAmount });
+    subtotal = round2(estimate.subtotal - estimate.discountAmount);
+    tax = estimate.tax;
+    total = estimate.total;
+  } else {
+    const amount = round2(Number(job.monetary_value) || 0);
+    lines = [{ name: job.title, description: null, qty: 1, unit: "each", unitPrice: amount, total: amount }];
+    subtotal = amount;
+    total = amount;
+  }
+  const now = deps.now();
+  const due = new Date(now);
+  due.setUTCDate(due.getUTCDate() + 14);
+  const invoiceId = id("inv");
+  tx(deps.db, () => {
+    run(
+      deps.db,
+      `INSERT INTO invoices (id, company_id, number, job_id, estimate_id, customer_id, title, lines_json, subtotal, tax, total, due_date, public_token, sent_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
+      invoiceId,
+      user.companyId,
+      nextInvoiceNumber(deps.db, user.companyId),
+      job.id,
+      estimateRow?.id ?? null,
+      job.customer_id,
+      job.title,
+      JSON.stringify(lines),
+      subtotal,
+      tax,
+      total,
+      due.toISOString().slice(0, 10),
+      `pay${randomBytes(12).toString("hex")}`,
+      now.toISOString(),
+      now.toISOString(),
+    );
+  });
+  return getInvoice(deps.db, user, invoiceId);
+}
+
+function fill(template: string, vars: Record<string, string>): string {
+  return template.replace(/\{([^{}]+)\}/g, (_, name: string) => vars[name.trim()] ?? "");
+}
+
+export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: string, input: Record<string, unknown>) {
+  assertOffice(user, "send invoices");
+  const row = loadInvoice(deps.db, user.companyId, invoiceId);
+  const invoice = presentInvoice(deps.db, row);
+  const company = presentCompany(loadCompany(deps.db, user.companyId));
+  const customer = customerBrief(deps.db, row.customer_id);
+  const url = payLink(deps, row.public_token);
+  const vars = {
+    "Customer First Name": customer?.first_name ?? "",
+    "Company Name": company.name,
+    "Invoice Number": invoice.number,
+  };
+  const templates = listNotifications(deps.db, user.companyId);
+  const emailTemplate = templates.find((item) => item.key === "invoice_sent" && item.channel === "email");
+  const results: Awaited<ReturnType<typeof recordCustomerSend>>[] = [];
+  const amountLine = `Amount due: ${usd(invoice.balance)} (invoice total ${usd(invoice.total)}).`;
+  if (input.email !== false) {
+    const body = `${fill(emailTemplate?.body ?? "Hi {Customer First Name}, here is invoice {Invoice Number} from {Company Name}.", vars).trim()}\n\n${amountLine}\nPay now: ${url}`;
+    const subject = fill(emailTemplate?.subject ?? "Invoice {Invoice Number} from {Company Name}", vars);
+    const html = invoiceEmailHtml(company, body, url);
+    const sent = await recordCustomerSend(deps, {
+      companyId: user.companyId,
+      estimateId: null,
+      channel: "email",
+      to: customer?.email ?? null,
+      subject,
+      body,
+      html,
+      attachmentName: `${invoice.number}.pdf`,
+      actorId: user.id,
+      reason: customer?.email ? undefined : "No email on the customer.",
+      forceStatus: customer?.email ? undefined : "blocked",
+    });
+    run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ?`, row.id, sent.id);
+    results.push(sent);
+  }
+  if (input.text !== false) {
+    const phoneType = customer?.phone_type ?? "mobile";
+    const block = !customer?.phone
+      ? "No phone number on the customer."
+      : customer.sms_opted_out
+        ? "This number is opted out. Texting stays off until they reply START."
+        : phoneType !== "mobile"
+          ? `Text is only sent to mobile numbers. This number is a ${phoneType}.`
+          : null;
+    const body = withStopFooter(`Hi ${customer?.first_name ?? ""}, invoice ${invoice.number} from ${company.name} is ready. ${amountLine} Pay now: ${url}`);
+    const sent = await recordCustomerSend(deps, {
+      companyId: user.companyId,
+      estimateId: null,
+      channel: "text",
+      to: customer?.phone ?? null,
+      subject: null,
+      body,
+      html: null,
+      attachmentName: null,
+      actorId: user.id,
+      reason: block,
+      forceStatus: block ? "blocked" : undefined,
+    });
+    run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ?`, row.id, sent.id);
+    results.push(sent);
+  }
+  const now = deps.now().toISOString();
+  run(deps.db, `UPDATE invoices SET sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?`, now, now, row.id);
+  if (row.job_id && invoice.status !== "paid") run(deps.db, `UPDATE jobs SET pipeline_stage = 'Invoice Sent' WHERE id = ? AND company_id = ?`, row.job_id, user.companyId);
+  return { invoice: getInvoice(deps.db, user, row.id), messages: results, payUrl: url, outbound: process.env.GHL_ALLOW_OUTBOUND === "1" ? "open" : "blocked" };
+}
+
+function invoiceEmailHtml(company: ReturnType<typeof presentCompany>, message: string, url: string): string {
+  const esc = (value: string) => value.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch);
+  const logo = company.logoDataUrl ? `<img alt="" src="${company.logoDataUrl}" width="56" height="56" />` : "";
+  return `<!doctype html><html><body style="font-family:Manrope,Inter,sans-serif;color:#1c2430;background:#f4f6fb;padding:24px">
+    <table style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e6eaf2;border-radius:8px;padding:24px">
+      <tr><td>${logo}</td><td style="text-align:right;font-size:12px;color:#5c6b7a">${esc(company.name)}<br>${esc(company.phone ?? "")}</td></tr>
+      <tr><td colspan="2" style="padding-top:16px;font-size:14px;white-space:pre-wrap">${esc(message)}</td></tr>
+      <tr><td colspan="2" style="padding-top:16px"><a href="${url}" style="background:#0057ff;color:#fff;text-decoration:none;border-radius:999px;padding:8px 14px;font-size:12px">Pay now</a></td></tr>
+      <tr><td colspan="2" style="padding-top:18px;font-size:11px;color:#5c6b7a">${esc(company.footerMessage ?? "")}</td></tr>
+    </table></body></html>`;
+}
+
+function markJobPaidIfSettled(db: DB, invoiceRow: InvoiceRow) {
+  if (!invoiceRow.job_id) return;
+  if (invoiceLedger(db, invoiceRow).status === "paid") {
+    run(db, `UPDATE jobs SET pipeline_stage = 'Paid' WHERE id = ? AND company_id = ?`, invoiceRow.job_id, invoiceRow.company_id);
+  }
+}
+
+function insertPayment(db: DB, input: Omit<PaymentRow, "id"> & { id?: string }): string {
+  const paymentId = input.id ?? id("pay");
+  run(
+    db,
+    `INSERT INTO payments (id, company_id, invoice_id, estimate_id, job_id, purpose, method, provider, provider_ref, amount, application_fee, status, note, payer_name, recorded_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    paymentId,
+    input.company_id,
+    input.invoice_id,
+    input.estimate_id,
+    input.job_id,
+    input.purpose,
+    input.method,
+    input.provider,
+    input.provider_ref,
+    round2(input.amount),
+    round2(input.application_fee),
+    input.status,
+    input.note,
+    input.payer_name,
+    input.recorded_by,
+    input.created_at,
+  );
+  return paymentId;
+}
+
+function manualAmount(value: unknown, balance: number): number {
+  const amount = round2(Number(value));
+  if (!Number.isFinite(amount) || amount <= 0) throw new ApiError(400, "BAD_AMOUNT", "Enter an amount above $0.");
+  if (amount > balance + 0.004) throw new ApiError(400, "OVERPAYMENT", `That is more than the ${usd(balance)} balance.`);
+  return amount;
+}
+
+function manualMethod(value: unknown): string {
+  const method = String(value ?? "");
+  if (!["cash", "check", "other"].includes(method)) throw new ApiError(400, "BAD_METHOD", "Record cash, check, or other.");
+  return method;
+}
+
+export function recordInvoicePayment(deps: AppDeps, user: SessionUser, invoiceId: string, input: Record<string, unknown>) {
+  assertOffice(user, "record payments");
+  const row = loadInvoice(deps.db, user.companyId, invoiceId);
+  const ledger = invoiceLedger(deps.db, row);
+  const method = manualMethod(input.method);
+  const amount = manualAmount(input.amount ?? ledger.balance, ledger.balance);
+  const checkNumber = String(input.checkNumber ?? "").trim();
+  const note = [checkNumber ? `Check #${checkNumber}` : "", String(input.note ?? "").trim()].filter(Boolean).join(" · ") || null;
+  insertPayment(deps.db, {
+    company_id: user.companyId,
+    invoice_id: row.id,
+    estimate_id: null,
+    job_id: row.job_id,
+    purpose: "invoice",
+    method,
+    provider: "manual",
+    provider_ref: null,
+    amount,
+    application_fee: 0,
+    status: "succeeded",
+    note,
+    payer_name: null,
+    recorded_by: user.id,
+    created_at: deps.now().toISOString(),
+  });
+  markJobPaidIfSettled(deps.db, row);
+  return getInvoice(deps.db, user, row.id);
+}
+
+type EstimateBrief = { id: string; company_id: string; number: string; status: string; deposit_amount: number; job_id: string | null; public_token: string; customer_id: string };
+
+export function recordDepositPayment(deps: AppDeps, user: SessionUser, estimateId: string, input: Record<string, unknown>) {
+  assertOffice(user, "record payments");
+  const estimate = one<EstimateBrief>(deps.db, `SELECT id, company_id, number, status, deposit_amount, job_id, public_token, customer_id FROM estimates WHERE id = ? AND company_id = ?`, estimateId, user.companyId);
+  if (!estimate) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  const deposit = estimateDeposit(deps.db, estimate.id, estimate.deposit_amount);
+  if (deposit.amount <= 0) throw new ApiError(400, "NO_DEPOSIT", "Set a deposit amount on the estimate first.");
+  const method = manualMethod(input.method);
+  const amount = manualAmount(input.amount ?? deposit.balance, deposit.balance);
+  insertPayment(deps.db, {
+    company_id: user.companyId,
+    invoice_id: null,
+    estimate_id: estimate.id,
+    job_id: estimate.job_id,
+    purpose: "deposit",
+    method,
+    provider: "manual",
+    provider_ref: null,
+    amount,
+    application_fee: 0,
+    status: "succeeded",
+    note: [String(input.checkNumber ?? "").trim() ? `Check #${String(input.checkNumber).trim()}` : "", String(input.note ?? "").trim()].filter(Boolean).join(" · ") || null,
+    payer_name: null,
+    recorded_by: user.id,
+    created_at: deps.now().toISOString(),
+  });
+  return getEstimate(deps.db, user, estimate.id);
+}
+
+// ---------------------------------------------------------------- public (customer) side
+
+function brandFor(db: DB, companyId: string) {
+  const company = presentCompany(loadCompany(db, companyId));
+  return {
+    name: company.name,
+    logoDataUrl: company.logoDataUrl,
+    phone: company.phone,
+    email: company.email,
+    website: company.website,
+    address: [company.address1, company.city, company.state, company.postalCode].filter(Boolean).join(", "),
+    footerMessage: company.footerMessage,
+  };
+}
+
+export function publicPaymentOptions(db: DB, companyId: string) {
+  const mode = paymentMode();
+  const row = accountRow(db, companyId);
+  return {
+    mode,
+    demo: mode === "demo",
+    enabled: onlineReady(db, companyId),
+    acceptCard: row ? Boolean(row.accept_card) : true,
+    acceptAch: row ? Boolean(row.accept_ach) : true,
+  };
+}
+
+function loadPublicInvoice(db: DB, token: string): InvoiceRow {
+  const row = one<InvoiceRow>(db, `SELECT * FROM invoices WHERE public_token = ?`, token);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Invoice not found.");
+  return row;
+}
+
+/** Customer-facing invoice. Only customer-safe fields: no unit cost, profit, notes, or staff names. */
+export function publicInvoice(db: DB, token: string) {
+  const row = loadPublicInvoice(db, token);
+  const ledger = invoiceLedger(db, row);
+  const customer = customerBrief(db, row.customer_id);
+  return {
+    company: brandFor(db, row.company_id),
+    invoice: {
+      number: row.number,
+      title: row.title,
+      customer: customer ? { firstName: customer.first_name, lastName: customer.last_name, address1: customer.address1, city: customer.city, state: customer.state } : null,
+      lines: invoiceLines(row),
+      subtotal: round2(row.subtotal),
+      tax: round2(row.tax),
+      total: ledger.total,
+      paid: ledger.paid,
+      balance: ledger.balance,
+      status: ledger.status,
+      dueDate: row.due_date,
+      payments: ledger.rows.filter((item) => item.status === "succeeded").map((item) => presentPayment(db, item, false)),
+    },
+    payments: publicPaymentOptions(db, row.company_id),
+  };
+}
+
+type Payable = {
+  companyId: string;
+  purpose: "invoice" | "deposit";
+  invoiceId: string | null;
+  estimateId: string | null;
+  jobId: string | null;
+  label: string;
+  balance: number;
+  token: string;
+  returnPath: string;
+  customerEmail: string | null;
+  allowPartial: boolean;
+};
+
+function invoicePayable(db: DB, token: string): Payable {
+  const row = loadPublicInvoice(db, token);
+  const ledger = invoiceLedger(db, row);
+  return {
+    companyId: row.company_id,
+    purpose: "invoice",
+    invoiceId: row.id,
+    estimateId: null,
+    jobId: row.job_id,
+    label: `Invoice ${row.number}`,
+    balance: ledger.balance,
+    token,
+    returnPath: `/pay/${token}`,
+    customerEmail: customerBrief(db, row.customer_id)?.email ?? null,
+    allowPartial: true,
+  };
+}
+
+function depositPayable(db: DB, token: string): Payable {
+  const estimate = one<EstimateBrief>(db, `SELECT id, company_id, number, status, deposit_amount, job_id, public_token, customer_id FROM estimates WHERE public_token = ?`, token);
+  if (!estimate) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  const approved = estimate.status === "customer_approved" || Boolean(one(db, `SELECT id FROM estimate_approvals WHERE estimate_id = ? LIMIT 1`, estimate.id));
+  if (!approved) throw new ApiError(409, "APPROVE_FIRST", "Approve the estimate first, then pay the deposit.");
+  const deposit = estimateDeposit(db, estimate.id, estimate.deposit_amount);
+  if (deposit.amount <= 0) throw new ApiError(400, "NO_DEPOSIT", "This estimate has no deposit.");
+  return {
+    companyId: estimate.company_id,
+    purpose: "deposit",
+    invoiceId: null,
+    estimateId: estimate.id,
+    jobId: estimate.job_id,
+    label: `Deposit for estimate ${estimate.number}`,
+    balance: deposit.balance,
+    token,
+    returnPath: `/e/${token}`,
+    customerEmail: customerBrief(db, estimate.customer_id)?.email ?? null,
+    allowPartial: false,
+  };
+}
+
+function payableAmount(payable: Payable, value: unknown): number {
+  if (payable.balance <= 0) throw new ApiError(409, "ALREADY_PAID", "This is already paid in full.");
+  if (value === undefined || value === null || value === "" || !payable.allowPartial) return payable.balance;
+  const amount = round2(Number(value));
+  if (!Number.isFinite(amount) || amount < 1) throw new ApiError(400, "BAD_AMOUNT", "Enter at least $1.00.");
+  if (amount > payable.balance + 0.004) throw new ApiError(400, "OVERPAYMENT", `That is more than the ${usd(payable.balance)} balance.`);
+  return amount;
+}
+
+function feeFor(amount: number): number {
+  return round2((amount * applicationFeePercent()) / 100);
+}
+
+/** Starts a payment. Demo mode returns a fake session; Stripe mode returns a Checkout URL on the contractor's account. */
+export async function startCheckout(deps: AppDeps, kind: "invoice" | "deposit", token: string, input: Record<string, unknown>) {
+  const payable = kind === "invoice" ? invoicePayable(deps.db, token) : depositPayable(deps.db, token);
+  const amount = payableAmount(payable, input.amount);
+  const mode = paymentMode();
+  if (!onlineReady(deps.db, payable.companyId)) {
+    throw new ApiError(409, "ONLINE_PAY_OFF", "Online payment isn't turned on for this company yet. Please call the office to pay.");
+  }
+  if (mode === "demo") return { mode, amount, demo: true, url: null };
+  const account = accountRow(deps.db, payable.companyId)!;
+  const web = publicWebUrl(deps);
+  const form = new URLSearchParams();
+  form.set("mode", "payment");
+  form.set("line_items[0][quantity]", "1");
+  form.set("line_items[0][price_data][currency]", "usd");
+  form.set("line_items[0][price_data][unit_amount]", String(Math.round(amount * 100)));
+  form.set("line_items[0][price_data][product_data][name]", payable.label);
+  form.set("success_url", `${web}${payable.returnPath}?paid=1&session_id={CHECKOUT_SESSION_ID}`);
+  form.set("cancel_url", `${web}${payable.returnPath}?cancelled=1`);
+  if (payable.customerEmail) form.set("customer_email", payable.customerEmail);
+  const fee = feeFor(amount);
+  if (fee > 0) form.set("payment_intent_data[application_fee_amount]", String(Math.round(fee * 100)));
+  const excluded: string[] = [];
+  if (!account.accept_card) excluded.push("card");
+  if (!account.accept_ach) excluded.push("us_bank_account");
+  excluded.forEach((method, index) => form.set(`excluded_payment_method_types[${index}]`, method));
+  const meta = { spl_company_id: payable.companyId, spl_purpose: payable.purpose, spl_invoice_id: payable.invoiceId ?? "", spl_estimate_id: payable.estimateId ?? "" };
+  for (const [key, value] of Object.entries(meta)) {
+    form.set(`metadata[${key}]`, value);
+    form.set(`payment_intent_data[metadata][${key}]`, value);
+  }
+  form.set("integration_identifier", `spl_field_${payable.purpose}_${randomLetters(8)}`);
+  const session = await stripeForm<{ id: string; url: string }>("/v1/checkout/sessions", form, account.account_id!);
+  return { mode, amount, demo: false, url: session.url };
+}
+
+function randomLetters(count: number): string {
+  const letters = "abcdefghijklmnopqrstuvwxyz";
+  return Array.from(randomBytes(count), (byte) => letters[byte % letters.length]).join("");
+}
+
+/** DEMO ONLY. Simulates a card payment. Refused unless the payment mode is "demo". */
+export function demoPay(deps: AppDeps, kind: "invoice" | "deposit", token: string, input: Record<string, unknown>) {
+  if (paymentMode() !== "demo") throw new ApiError(404, "NOT_FOUND", "Not available.");
+  const payable = kind === "invoice" ? invoicePayable(deps.db, token) : depositPayable(deps.db, token);
+  if (!onlineReady(deps.db, payable.companyId)) throw new ApiError(409, "ONLINE_PAY_OFF", "Online payment isn't turned on for this company yet.");
+  const amount = payableAmount(payable, input.amount);
+  const card = String(input.cardNumber ?? "").replace(/\D/g, "");
+  const name = String(input.name ?? "").trim().slice(0, 80) || null;
+  const method = input.method === "ach" ? "ach" : "card";
+  let outcome: "succeeded" | "failed";
+  let message: string;
+  if (method === "ach") {
+    outcome = "succeeded";
+    message = "DEMO bank transfer approved. No money moved.";
+  } else if (card === DEMO_CARD_SUCCESS) {
+    outcome = "succeeded";
+    message = "DEMO payment approved. No card was charged.";
+  } else if (card === DEMO_CARD_DECLINE) {
+    outcome = "failed";
+    message = "DEMO card declined. Try 4242 4242 4242 4242.";
+  } else {
+    throw new ApiError(400, "DEMO_CARD_ONLY", "This is a demo. Use test card 4242 4242 4242 4242 (approve) or 4000 0000 0000 0002 (decline).");
+  }
+  insertPayment(deps.db, {
+    company_id: payable.companyId,
+    invoice_id: payable.invoiceId,
+    estimate_id: payable.estimateId,
+    job_id: payable.jobId,
+    purpose: payable.purpose,
+    method,
+    provider: "demo",
+    provider_ref: `demo_${randomBytes(8).toString("hex")}`,
+    amount,
+    application_fee: feeFor(amount),
+    status: outcome,
+    note: outcome === "failed" ? "Demo decline" : method === "ach" ? "Demo bank transfer" : `Demo card ending ${card.slice(-4)}`,
+    payer_name: name,
+    recorded_by: null,
+    created_at: deps.now().toISOString(),
+  });
+  if (payable.invoiceId && outcome === "succeeded") markJobPaidIfSettled(deps.db, loadPublicInvoice(deps.db, token));
+  return { ok: outcome === "succeeded", message, amount };
+}
+
+// ---------------------------------------------------------------- Stripe (real path, env-gated)
+
+function stripeHeaders(extra?: Record<string, string>): Record<string, string> {
+  const key = process.env.STRIPE_SECRET_KEY?.trim();
+  if (!key || paymentMode() !== "stripe") throw new ApiError(409, "STRIPE_OFF", "Stripe is not configured on this server.");
+  return {
+    Authorization: `Bearer ${key}`,
+    "Stripe-Version": process.env.STRIPE_API_VERSION?.trim() || "2026-11-18.endive",
+    ...extra,
+  };
+}
+
+async function stripeJson<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${STRIPE_API}${path}`, {
+    method,
+    headers: stripeHeaders(body ? { "content-type": "application/json" } : undefined),
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = (await response.json().catch(() => ({}))) as T & { error?: { message?: string } };
+  if (!response.ok) throw new ApiError(502, "STRIPE_ERROR", data.error?.message || "Stripe request failed.");
+  return data;
+}
+
+async function stripeForm<T>(path: string, form: URLSearchParams, connectedAccount: string): Promise<T> {
+  const response = await fetch(`${STRIPE_API}${path}`, {
+    method: "POST",
+    // Stripe-Account makes this a direct charge on the contractor's own account.
+    headers: stripeHeaders({ "content-type": "application/x-www-form-urlencoded", "Stripe-Account": connectedAccount }),
+    body: form.toString(),
+  });
+  const data = (await response.json().catch(() => ({}))) as T & { error?: { message?: string } };
+  if (!response.ok) throw new ApiError(502, "STRIPE_ERROR", data.error?.message || "Stripe request failed.");
+  return data;
+}
+
+export function verifyStripeSignature(payload: string, header: string, secret: string, nowSeconds: number, toleranceSeconds = 300): boolean {
+  const parts = Object.fromEntries(
+    header.split(",").map((part) => {
+      const [key, ...rest] = part.split("=");
+      return [key.trim(), rest.join("=")];
+    }),
+  ) as Record<string, string>;
+  const timestamp = Number(parts.t);
+  const signatures = header
+    .split(",")
+    .filter((part) => part.trim().startsWith("v1="))
+    .map((part) => part.trim().slice(3));
+  if (!Number.isFinite(timestamp) || signatures.length === 0) return false;
+  if (Math.abs(nowSeconds - timestamp) > toleranceSeconds) return false;
+  const expected = createHmac("sha256", secret).update(`${timestamp}.${payload}`).digest("hex");
+  return signatures.some((sig) => sig.length === expected.length && timingSafeEqual(Buffer.from(sig), Buffer.from(expected)));
+}
+
+type CheckoutSession = {
+  id: string;
+  amount_total: number | null;
+  payment_status: string;
+  metadata?: Record<string, string>;
+  customer_details?: { name?: string | null } | null;
+};
+
+/** Connect webhook: checkout.session.completed / async_payment_succeeded / async_payment_failed. Idempotent on session id. */
+export function handleStripeWebhook(deps: AppDeps, payload: string, signature: string) {
+  const secret = process.env.STRIPE_WEBHOOK_SECRET?.trim();
+  if (paymentMode() !== "stripe" || !secret) throw new ApiError(404, "NOT_FOUND", "Not available.");
+  if (!verifyStripeSignature(payload, signature, secret, Math.floor(deps.now().getTime() / 1000))) {
+    throw new ApiError(400, "BAD_SIGNATURE", "Signature check failed.");
+  }
+  const event = JSON.parse(payload) as { type: string; account?: string; data: { object: CheckoutSession } };
+  const handled = ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed"];
+  if (!handled.includes(event.type)) return { received: true, recorded: false };
+  const session = event.data.object;
+  const meta = session.metadata ?? {};
+  const companyId = meta.spl_company_id;
+  const account = companyId ? accountRow(deps.db, companyId) : undefined;
+  if (!account || !event.account || account.account_id !== event.account) return { received: true, recorded: false };
+  const failed = event.type === "checkout.session.async_payment_failed";
+  if (!failed && session.payment_status !== "paid") return { received: true, recorded: false };
+  const existing = one<{ id: string; status: string }>(deps.db, `SELECT id, status FROM payments WHERE provider = 'stripe' AND provider_ref = ?`, session.id);
+  if (existing) {
+    if (existing.status !== "succeeded" && !failed) run(deps.db, `UPDATE payments SET status = 'succeeded' WHERE id = ?`, existing.id);
+    return { received: true, recorded: false };
+  }
+  const amount = round2((session.amount_total ?? 0) / 100);
+  const invoiceRow = meta.spl_invoice_id ? one<InvoiceRow>(deps.db, `SELECT * FROM invoices WHERE id = ? AND company_id = ?`, meta.spl_invoice_id, companyId) : undefined;
+  insertPayment(deps.db, {
+    company_id: companyId,
+    invoice_id: invoiceRow?.id ?? null,
+    estimate_id: meta.spl_estimate_id || null,
+    job_id: invoiceRow?.job_id ?? null,
+    purpose: meta.spl_purpose === "deposit" ? "deposit" : "invoice",
+    method: "stripe",
+    provider: "stripe",
+    provider_ref: session.id,
+    amount,
+    application_fee: feeFor(amount),
+    status: failed ? "failed" : "succeeded",
+    note: null,
+    payer_name: session.customer_details?.name ?? null,
+    recorded_by: null,
+    created_at: deps.now().toISOString(),
+  });
+  if (invoiceRow && !failed) markJobPaidIfSettled(deps.db, invoiceRow);
+  return { received: true, recorded: true };
+}

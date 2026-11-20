@@ -76,6 +76,12 @@ Local development seeds the password `pilot-demo` and requires a new password at
 | `NEXT_PUBLIC_DEMO_HINT` | Set to `0` to hide the local password on the sign-in page. Production images set this to `0`. |
 | `EXPO_PUBLIC_API_URL` | API origin the crew app calls. Use the machine's LAN address for a physical phone. |
 | `EXPO_PUBLIC_DEMO_HINT` | Set to `0` on store builds so the local password is not prefilled. |
+| `PUBLIC_WEB_URL` | Web origin used in customer Pay now links (`/pay/:token`). Defaults to the first `CORS_ORIGINS` entry. |
+| `PAYMENTS_PROVIDER` | `stripe` turns on real Stripe (also needs `STRIPE_SECRET_KEY`). `demo` uses the fake card form, outside production only. Unset means online payments are off; cash and check can still be recorded. `DEMO_MODE=1` always forces `demo`. |
+| `STRIPE_SECRET_KEY` | Platform restricted key (`rk_...` preferred). Never set in the public demo. |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret of the Connect webhook endpoint `POST /webhooks/stripe` (listens to connected-account events). |
+| `STRIPE_API_VERSION` | Optional override. Default `2026-11-18.endive`. |
+| `SPL_APPLICATION_FEE_PERCENT` | ServiceProLink platform fee per online payment. Default 0 (no fee). |
 
 ## What the pilot does
 
@@ -114,3 +120,12 @@ The office can turn a Google AI Mode request preference on or off under Booking.
 4. Host the API and dispatcher with `docs/hosting.md`. Keep `GHL_MODE=mock` until the webhook, stage id, and one test contact are confirmed.
 
 Not in this slice: customer portal, PDF completion packets (the share link is HTML), push notifications, S3, a self-serve account-deletion screen, and a live Google booking connection.
+
+
+## Price book and payments (GB-3, GB-6)
+
+- Price book: Settings > Price book (`/price-book`). Each company has its own services and materials with category, unit (sq ft, linear ft, each, hour), customer price, owner-only unit cost, and optional color/flake options. Items can be added, edited, archived, and reordered, and they show up in the estimate "Add from price book" picker. Line prices stay editable on the estimate. Unit cost is returned only to roles with `see_margins`.
+- Payments: each contractor connects its own Stripe account (Stripe Connect, Accounts v2, full Stripe Dashboard, direct charges on the connected account with `Stripe-Account`). The contractor pays Stripe fees and owns disputes. ServiceProLink can take an application fee through `SPL_APPLICATION_FEE_PERCENT` (default 0).
+- Deposits: set a deposit on the estimate. After the customer approves on `/e/:token`, they can pay it right away or later from the same link.
+- Invoices: Create invoice from a job or from the Invoices list. Send pay link texts and emails a link to `/pay/:token`, a branded public pay page with partial payments. While `GHL_ALLOW_OUTBOUND` is unset, those messages stay in the outbox. The office can record cash, check, or other payments. Status (paid, partial, unpaid) and payment history show on the estimate, job, and invoice.
+- Stripe webhook: `POST /webhooks/stripe` handles `checkout.session.completed`, `checkout.session.async_payment_succeeded`, and `checkout.session.async_payment_failed`. It is idempotent on the Checkout Session id and does nothing unless `PAYMENTS_PROVIDER=stripe`.

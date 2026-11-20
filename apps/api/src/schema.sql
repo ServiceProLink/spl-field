@@ -540,3 +540,78 @@ CREATE INDEX IF NOT EXISTS jobs_company_start ON jobs(company_id, scheduled_star
 CREATE INDEX IF NOT EXISTS jobs_crew ON jobs(crew_id);
 CREATE INDEX IF NOT EXISTS messages_job ON messages(job_id, created_at);
 CREATE INDEX IF NOT EXISTS sync_log_company ON sync_log(company_id, created_at);
+
+-- GB-3: per-company price book (services and materials). unit_cost is owner-only.
+CREATE TABLE IF NOT EXISTS price_book_items (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  kind TEXT NOT NULL DEFAULT 'service',
+  category TEXT NOT NULL DEFAULT 'other',
+  name TEXT NOT NULL,
+  description TEXT,
+  unit TEXT NOT NULL DEFAULT 'sq ft',
+  unit_price REAL NOT NULL DEFAULT 0,
+  unit_cost REAL NOT NULL DEFAULT 0,
+  options_json TEXT NOT NULL DEFAULT '[]',
+  position INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS price_book_company ON price_book_items(company_id, kind, position);
+
+-- GB-6: invoices, payments, and per-contractor payout accounts (Stripe Connect).
+CREATE TABLE IF NOT EXISTS invoices (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  number TEXT NOT NULL,
+  job_id TEXT,
+  estimate_id TEXT,
+  customer_id TEXT NOT NULL REFERENCES customers(id),
+  title TEXT,
+  lines_json TEXT NOT NULL DEFAULT '[]',
+  subtotal REAL NOT NULL DEFAULT 0,
+  tax REAL NOT NULL DEFAULT 0,
+  total REAL NOT NULL DEFAULT 0,
+  due_date TEXT,
+  public_token TEXT NOT NULL UNIQUE,
+  sent_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(company_id, number)
+);
+CREATE INDEX IF NOT EXISTS invoices_company ON invoices(company_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  invoice_id TEXT,
+  estimate_id TEXT,
+  job_id TEXT,
+  purpose TEXT NOT NULL,
+  method TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  provider_ref TEXT,
+  amount REAL NOT NULL,
+  application_fee REAL NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  note TEXT,
+  payer_name TEXT,
+  recorded_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS payments_invoice ON payments(invoice_id);
+CREATE INDEX IF NOT EXISTS payments_estimate ON payments(estimate_id);
+CREATE UNIQUE INDEX IF NOT EXISTS payments_provider_ref ON payments(provider, provider_ref) WHERE provider_ref IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS payment_accounts (
+  company_id TEXT PRIMARY KEY REFERENCES companies(id),
+  provider TEXT NOT NULL,
+  account_id TEXT,
+  dashboard TEXT NOT NULL DEFAULT 'full',
+  charges_enabled INTEGER NOT NULL DEFAULT 0,
+  accept_card INTEGER NOT NULL DEFAULT 1,
+  accept_ach INTEGER NOT NULL DEFAULT 1,
+  application_fee_percent REAL NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);

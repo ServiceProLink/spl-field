@@ -55,8 +55,25 @@ import {
   updateLeadStage,
   verifySignature,
 } from "./services/leads";
+import { createPriceBookItem, listPriceBook, reorderPriceBook, updatePriceBookItem } from "./services/priceBook";
 import {
-  PRICE_BOOK,
+  connectPayments,
+  createInvoiceForJob,
+  demoPay,
+  getInvoice,
+  handleStripeWebhook,
+  invoiceForJob,
+  listInvoices,
+  presentPaymentSettings,
+  publicInvoice,
+  recordDepositPayment,
+  recordInvoicePayment,
+  refreshPaymentAccount,
+  sendInvoice,
+  startCheckout,
+  updatePaymentSettings,
+} from "./services/payments";
+import {
   approvePublicEstimate,
   calendarPayload,
   copyEstimateToJob,
@@ -243,6 +260,27 @@ export function createApp(deps: AppDeps) {
   app.post("/public/estimates/:token/approve", async (c) => {
     const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
     return c.json(await approvePublicEstimate(deps, c.req.param("token"), await readJson(c), { ip, userAgent: c.req.header("user-agent") || "" }));
+  });
+
+  app.get("/public/invoices/:token", (c) => c.json(publicInvoice(deps.db, c.req.param("token"))));
+
+  app.post("/public/invoices/:token/checkout", async (c) => c.json(await startCheckout(deps, "invoice", c.req.param("token"), await readJson(c))));
+
+  app.post("/public/invoices/:token/demo-pay", async (c) => {
+    const result = demoPay(deps, "invoice", c.req.param("token"), await readJson(c));
+    return c.json({ ...result, ...publicInvoice(deps.db, c.req.param("token")) }, result.ok ? 200 : 402);
+  });
+
+  app.post("/public/estimates/:token/deposit/checkout", async (c) => c.json(await startCheckout(deps, "deposit", c.req.param("token"), await readJson(c))));
+
+  app.post("/public/estimates/:token/deposit/demo-pay", async (c) => {
+    const result = demoPay(deps, "deposit", c.req.param("token"), await readJson(c));
+    return c.json({ ...result, ...publicEstimate(deps.db, c.req.param("token")) }, result.ok ? 200 : 402);
+  });
+
+  app.post("/webhooks/stripe", async (c) => {
+    const payload = await c.req.text();
+    return c.json(handleStripeWebhook(deps, payload, c.req.header("stripe-signature") ?? ""));
   });
 
   app.get("/public/jobs/:token/photos/:photoId", (c) => {
@@ -938,7 +976,35 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/estimates/:id/copy", (c) => c.json(copyEstimateToJob(deps, c.get("user"), c.req.param("id"))));
 
-  authed.get("/price-book", (c) => c.json(PRICE_BOOK));
+  authed.get("/price-book", (c) => c.json(listPriceBook(deps.db, c.get("user"), c.req.query("archived") === "1")));
+
+  authed.post("/price-book/items", async (c) => c.json({ item: createPriceBookItem(deps.db, c.get("user"), await readJson(c)) }, 201));
+
+  authed.patch("/price-book/items/:id", async (c) => c.json({ item: updatePriceBookItem(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+
+  authed.post("/price-book/reorder", async (c) => c.json(reorderPriceBook(deps.db, c.get("user"), await readJson(c))));
+
+  authed.get("/invoices", (c) => c.json(listInvoices(deps.db, c.get("user"))));
+
+  authed.get("/invoices/:id", (c) => c.json({ invoice: getInvoice(deps.db, c.get("user"), c.req.param("id")) }));
+
+  authed.post("/invoices/:id/send", async (c) => c.json(await sendInvoice(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+
+  authed.post("/invoices/:id/payments", async (c) => c.json({ invoice: recordInvoicePayment(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
+
+  authed.post("/estimates/:id/payments", async (c) => c.json({ estimate: recordDepositPayment(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
+
+  authed.get("/jobs/:id/invoice", (c) => c.json(invoiceForJob(deps.db, c.get("user"), c.req.param("id"))));
+
+  authed.post("/jobs/:id/invoice", (c) => c.json({ invoice: createInvoiceForJob(deps, c.get("user"), c.req.param("id")) }, 201));
+
+  authed.get("/settings/payments", (c) => c.json({ settings: presentPaymentSettings(deps.db, c.get("user")) }));
+
+  authed.patch("/settings/payments", async (c) => c.json({ settings: updatePaymentSettings(deps, c.get("user"), await readJson(c)) }));
+
+  authed.post("/settings/payments/connect", async (c) => c.json(await connectPayments(deps, c.get("user"))));
+
+  authed.post("/settings/payments/refresh", async (c) => c.json({ settings: await refreshPaymentAccount(deps, c.get("user")) }));
 
   authed.get("/team", (c) => c.json({ members: listTeam(deps.db, c.get("user")) }));
 

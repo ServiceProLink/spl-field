@@ -6,9 +6,12 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DecimalInput } from "@/components/decimal-input";
 import { api } from "@/lib/api";
+import { PaymentBadge } from "@/components/demo-pay-form";
 import { money, prettyDate } from "@/lib/palette";
 
-type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost: number; unit?: string; total?: number };
+type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null };
+type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
+type Payment = { id: string; purposeLabel: string; methodLabel: string; amount: number; status: string; createdAt: string; note?: string | null; recordedBy?: string | null; payerName?: string | null };
 type Option = { id: string; name: string; description: string | null; lines: Line[]; subtotal: number };
 type Estimate = {
   id: string;
@@ -37,8 +40,9 @@ type Estimate = {
   assignee: { name: string } | null;
   options: Option[];
   activity: { id: string; detail: string; createdAt: string; actorName: string | null; type: string }[];
+  payments?: { deposit: { amount: number; paid: number; balance: number; status: string }; history: Payment[] };
 };
-type Book = { services: Line[]; materials: Line[] };
+type Book = { services: BookItem[]; materials: BookItem[]; canSeeCosts?: boolean };
 
 function unitForLine(line: Line, book: Book): string {
   if (line.unit) return line.unit;
@@ -72,6 +76,10 @@ export default function EstimateDetailPage() {
   const [book, setBook] = useState<Book>({ services: [], materials: [] });
   const [message, setMessage] = useState("");
   const [showCosts, setShowCosts] = useState(false);
+  const [pickId, setPickId] = useState("");
+  const [pickOption, setPickOption] = useState("");
+  const [deposit, setDeposit] = useState("");
+  const [manual, setManual] = useState({ method: "cash", amount: "", checkNumber: "" });
 
   function load() {
     api<{ estimate: Estimate }>(`/estimates/${params.id}`).then((data) => {
@@ -79,11 +87,14 @@ export default function EstimateDetailPage() {
       const option = data.estimate.options.find((item) => item.id === optionId) ?? data.estimate.options[0];
       setOptionId(option?.id ?? "");
       setLines(option?.lines ?? []);
+      setDeposit(String(data.estimate.depositAmount || 0));
     }).catch(() => setEstimate(null));
   }
   useEffect(() => { load(); api<Book>("/price-book").then(setBook).catch(() => undefined); }, [params.id]);
 
   if (!estimate) return <p className="text-xs text-muted">Loading the estimate…</p>;
+  const picked = [...book.services, ...book.materials].find((item) => item.id === pickId) ?? null;
+  const depositInfo = estimate.payments?.deposit;
   const customer = estimate.customer;
   const liveSubtotal = Math.round(lines.reduce((sum, line) => sum + lineTotal(line), 0) * 100) / 100;
   const liveTax = Math.round((liveSubtotal - estimate.discountAmount) * (estimate.taxRate / 100) * 100) / 100;
@@ -171,7 +182,7 @@ export default function EstimateDetailPage() {
             <p className="text-sm font-medium">{customer ? `${customer.firstName} ${customer.lastName}` : "Customer"}</p>
             <p className="mt-1 text-[12px]">{customer?.address1}<br />{customer?.city} {customer?.state}</p>
             <p className="mt-1 text-[12px]">{customer?.phone}<br />{customer?.email}</p>
-            <p className="mt-2 text-[11px] text-muted">Notifications on · No payment method</p>
+            <p className="mt-2 text-[11px] text-muted">Notifications on · Deposit {estimate.payments && estimate.payments.deposit.amount > 0 ? <PaymentBadge status={estimate.payments.deposit.status} /> : "none"}</p>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-[12px]">
             <div className="grid h-28 place-items-center rounded bg-paper text-muted">Map</div>
@@ -219,15 +230,28 @@ export default function EstimateDetailPage() {
               <p className="text-sm font-medium">Line items</p>
               <p className="text-[11px] text-muted">{estimate.assignee?.name ?? "Unassigned"}</p>
             </div>
-            <div className="mt-2 flex gap-2 text-[11px]">
-              <select className="h-7 rounded-full border border-line px-2" onChange={(event) => { const item = book.services.find((line) => line.name === event.target.value); if (item) setLines([...lines, { ...item, kind: "service", qty: 1 }]); }}>
-                <option>Add service</option>
-                {book.services.map((item) => <option key={item.name}>{item.name}</option>)}
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+              <select aria-label="Add from price book" className="h-8 rounded-full border border-accent bg-white px-2" value={pickId} onChange={(event) => { setPickId(event.target.value); setPickOption(""); }}>
+                <option value="">Add from price book…</option>
+                {(["services", "materials"] as const).map((group) => (
+                  <optgroup key={group} label={group === "services" ? "Services" : "Materials"}>
+                    {book[group].map((item) => <option key={item.id} value={item.id}>{item.categoryLabel} · {item.name} ({money(item.unitPrice)} / {item.unit})</option>)}
+                  </optgroup>
+                ))}
               </select>
-              <select className="h-7 rounded-full border border-line px-2" onChange={(event) => { const item = book.materials.find((line) => line.name === event.target.value); if (item) setLines([...lines, { ...item, kind: "material", qty: 1 }]); }}>
-                <option>Add material</option>
-                {book.materials.map((item) => <option key={item.name}>{item.name}</option>)}
-              </select>
+              {picked && picked.options.length > 0 ? (
+                <select aria-label="Color or flake option" className="h-8 rounded-full border border-line bg-white px-2" value={pickOption} onChange={(event) => setPickOption(event.target.value)}>
+                  <option value="">Color / flake (optional)</option>
+                  {picked.options.map((option) => <option key={option}>{option}</option>)}
+                </select>
+              ) : null}
+              <Button type="button" size="sm" disabled={!picked} onClick={() => {
+                if (!picked) return;
+                setLines([...lines, { kind: picked.kind, itemId: picked.id, name: pickOption ? `${picked.name} – ${pickOption}` : picked.name, description: picked.description, unit: picked.unit, qty: 1, unitPrice: picked.unitPrice, ...(picked.unitCost !== undefined ? { unitCost: picked.unitCost } : {}) }]);
+                setPickId("");
+                setPickOption("");
+              }}>Add line</Button>
+              <Link className="text-accent" href="/price-book">Edit price book</Link>
             </div>
             <table className="mt-2 w-full text-left text-[12px]">
               <thead className="text-[10px] uppercase text-muted">
@@ -268,7 +292,7 @@ export default function EstimateDetailPage() {
                       </label>
                     </td>
                     <td className="font-medium">{money(lineTotal(line))}</td>
-                    {showCosts ? <td className="text-muted">{money(line.unitCost)}</td> : null}
+                    {showCosts ? <td className="text-muted">{money(line.unitCost ?? 0)}</td> : null}
                     <td><button type="button" onClick={() => setLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></td>
                   </tr>
                   );
@@ -294,7 +318,46 @@ export default function EstimateDetailPage() {
               <p>Discount {estimate.discountName || "none"} {money(estimate.discountAmount)}</p>
               <p>Tax rate {estimate.taxRate}% {money(liveTax)}</p>
               <p className="font-semibold">Total {money(liveTotal)}</p>
-              <p>Deposit {money(estimate.depositAmount)}</p>
+            </div>
+            <div className="mt-3 rounded border border-line p-3 text-[12px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-medium">Deposit at approval {depositInfo && depositInfo.amount > 0 ? <PaymentBadge status={depositInfo.status} /> : null}</p>
+                <div className="flex items-center gap-1">
+                  <span className="text-muted">$</span>
+                  <input aria-label="Deposit amount" className="h-8 w-24 rounded border border-line px-2" inputMode="decimal" value={deposit} onChange={(event) => setDeposit(event.target.value)} />
+                  {[0, 25, 50].map((pct) => (
+                    <button key={pct} type="button" className="rounded-full bg-tint px-2 py-0.5 text-[10px]" onClick={() => setDeposit(String(Math.round(liveTotal * pct) / 100))}>{pct === 0 ? "None" : `${pct}%`}</button>
+                  ))}
+                  <Button type="button" size="sm" variant="outline" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ depositAmount: Number(deposit) || 0 }) }).then(() => { setMessage("Deposit saved. The customer pays it on the approval page."); load(); })}>Save deposit</Button>
+                </div>
+              </div>
+              <p className="mt-1 text-[11px] text-muted">Optional. The customer is asked to pay it online right after approving. {depositInfo && depositInfo.amount > 0 ? `Paid ${money(depositInfo.paid)} of ${money(depositInfo.amount)}.` : "No deposit set."}</p>
+              {depositInfo && depositInfo.amount > 0 && depositInfo.balance > 0 ? (
+                <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(event) => {
+                  event.preventDefault();
+                  void api(`/estimates/${estimate.id}/payments`, { method: "POST", body: JSON.stringify({ method: manual.method, amount: Number(manual.amount || depositInfo.balance), checkNumber: manual.checkNumber }) })
+                    .then(() => { setManual({ method: "cash", amount: "", checkNumber: "" }); setMessage("Deposit payment recorded."); load(); })
+                    .catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't record that."));
+                }}>
+                  <span className="text-[11px] text-muted">Record deposit received:</span>
+                  <select aria-label="Deposit payment method" className="h-7 rounded-full border border-line bg-white px-2 text-[11px]" value={manual.method} onChange={(event) => setManual({ ...manual, method: event.target.value })}>
+                    <option value="cash">Cash</option><option value="check">Check</option><option value="other">Other</option>
+                  </select>
+                  {manual.method === "check" ? <input aria-label="Check number" className="h-7 w-20 rounded-full border border-line px-2 text-[11px]" placeholder="Check #" value={manual.checkNumber} onChange={(event) => setManual({ ...manual, checkNumber: event.target.value })} /> : null}
+                  <input aria-label="Deposit amount received" className="h-7 w-24 rounded-full border border-line px-2 text-[11px]" placeholder={depositInfo.balance.toFixed(2)} value={manual.amount} onChange={(event) => setManual({ ...manual, amount: event.target.value })} />
+                  <Button type="submit" size="sm" variant="outline">Record</Button>
+                </form>
+              ) : null}
+              {estimate.payments && estimate.payments.history.length > 0 ? (
+                <ul className="mt-2 space-y-1 text-[11px]">
+                  {estimate.payments.history.map((payment) => (
+                    <li key={payment.id} className="flex justify-between border-t border-line pt-1">
+                      <span>{payment.purposeLabel} · {payment.methodLabel}{payment.note ? ` · ${payment.note}` : ""}{payment.recordedBy ? ` · by ${payment.recordedBy}` : ""} · {prettyDate(payment.createdAt)}</span>
+                      <span className={payment.status === "succeeded" ? "font-medium" : "text-attention"}>{payment.status === "succeeded" ? money(payment.amount) : `Declined ${money(payment.amount)}`}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
             <label className="mt-3 flex items-start gap-2 rounded border border-line bg-paper px-3 py-2 text-[11px]">
               <input className="mt-0.5" type="checkbox" checked={showCosts} onChange={(event) => setShowCosts(event.target.checked)} />

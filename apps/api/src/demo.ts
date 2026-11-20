@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { dateKeyInZone, zonedTimeToUtc } from "@serviceprolink/shared";
 import { many, one, run, type DB } from "./db";
 import { IDS } from "./seed";
+import { seedPriceBook, type SeedItem } from "./services/priceBook";
 
 /**
  * Public demo mode. Off unless DEMO_MODE=1. When on, the API seeds only made-up
@@ -28,6 +29,12 @@ export function lockDownDemoEnv(): void {
   delete process.env.GHL_ALLOW_OUTBOUND;
   delete process.env.FEATURE_PHASE2;
   delete process.env.GHL_IN_PROGRESS_STAGE_ID;
+  // Payments: the demo only ever uses the fake DEMO provider. No Stripe keys, ever.
+  delete process.env.STRIPE_SECRET_KEY;
+  delete process.env.STRIPE_WEBHOOK_SECRET;
+  delete process.env.STRIPE_API_VERSION;
+  delete process.env.SPL_APPLICATION_FEE_PERCENT;
+  process.env.PAYMENTS_PROVIDER = "demo";
   process.env.FORTRESS_FROM_NUMBER = "+18505550100";
   if (!process.env.GHL_WEBHOOK_SECRET?.trim()) process.env.GHL_WEBHOOK_SECRET = randomBytes(24).toString("hex");
   // Seeded passwords are never shared; the demo enters through /auth/demo.
@@ -98,6 +105,75 @@ export function applyDemoData(db: DB, now = new Date()): void {
   run(db, `UPDATE crews SET name = 'Gulf Breeze Crew' WHERE id = ?`, IDS.crew);
 
   seedWeek(db, now, stamp);
+  seedDemoPayments(db, now, stamp);
+}
+
+/** Made-up "Demo Floor Coatings" catalog. Prices are samples, not anyone's real pricing. */
+export const DEMO_PRICE_BOOK: SeedItem[] = [
+  { kind: "service", category: "flake", name: "Full-broadcast flake system", unit: "sq ft", unitPrice: 6.5, unitCost: 2.1, description: "Grind, crack fill, base coat, full flake broadcast, polyaspartic clear.", options: ["Domino", "Gravel", "Nightfall", "Tidal Wave", "Saddle Tan"] },
+  { kind: "service", category: "metallic", name: "Metallic epoxy system", unit: "sq ft", unitPrice: 9.5, unitCost: 3.4, description: "Primer, metallic epoxy pour, clear topcoat.", options: ["Silver Storm", "Copper Penny", "Ocean Blue", "Charcoal"] },
+  { kind: "service", category: "quartz", name: "Quartz broadcast system", unit: "sq ft", unitPrice: 8.25, unitCost: 3, description: "Double broadcast quartz for high-traffic floors.", options: ["Graphite", "Sandstone"] },
+  { kind: "service", category: "polyaspartic_topcoat", name: "Extra polyaspartic topcoat", unit: "sq ft", unitPrice: 1.75, unitCost: 0.55, description: "Additional UV-stable clear coat." },
+  { kind: "service", category: "crack_repair", name: "Crack repair", unit: "linear ft", unitPrice: 8, unitCost: 2.25, description: "Route and fill with polyurea." },
+  { kind: "service", category: "moisture_mitigation", name: "Moisture vapor barrier primer", unit: "sq ft", unitPrice: 2.25, unitCost: 0.9, description: "For slabs that test high for moisture." },
+  { kind: "service", category: "stairs", name: "Stair tread and riser", unit: "each", unitPrice: 85, unitCost: 22 },
+  { kind: "service", category: "cove_base", name: "4 in. cove base", unit: "linear ft", unitPrice: 12, unitCost: 3.5 },
+  { kind: "service", category: "prep", name: "Diamond grinding prep", unit: "sq ft", unitPrice: 1, unitCost: 0.3 },
+  { kind: "service", category: "other", name: "Extra crew hour", unit: "hour", unitPrice: 75, unitCost: 35 },
+  { kind: "material", category: "flake", name: "Flake chips, 1/4 in. blend (40 lb box)", unit: "each", unitPrice: 95, unitCost: 48, options: ["Domino", "Gravel", "Nightfall"] },
+  { kind: "material", category: "polyaspartic_topcoat", name: "Polyaspartic topcoat kit", unit: "each", unitPrice: 165, unitCost: 92 },
+  { kind: "material", category: "metallic", name: "Metallic pigment pack", unit: "each", unitPrice: 45, unitCost: 18 },
+  { kind: "material", category: "crack_repair", name: "Polyurea crack filler", unit: "each", unitPrice: 38, unitCost: 16 },
+];
+
+function seedDemoPayments(db: DB, now: Date, stamp: string): void {
+  const count = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM price_book_items WHERE company_id = ?`, IDS.company);
+  if (!count?.n) seedPriceBook(db, IDS.company, DEMO_PRICE_BOOK, stamp);
+
+  // Pretend Stripe account so the DEMO card form works. No real Stripe account exists.
+  run(
+    db,
+    `INSERT INTO payment_accounts (company_id, provider, account_id, dashboard, charges_enabled, accept_card, accept_ach, application_fee_percent, updated_at)
+     VALUES (?, 'demo', 'acct_demo_floorcoatings', 'full', 1, 1, 1, 0, ?) ON CONFLICT(company_id) DO NOTHING`,
+    IDS.company,
+    stamp,
+  );
+  // 25% deposit on the walkthrough estimate.
+  run(db, `UPDATE estimates SET deposit_amount = 950 WHERE id = 'est_demo_1002' AND deposit_amount = 0`);
+
+  const day = (offset: number) => {
+    const value = new Date(now);
+    value.setUTCDate(value.getUTCDate() + offset);
+    return value.toISOString();
+  };
+  const invoices = [
+    ["inv_demo_1105", "INV-1001", "job_board_5", "cus_reese", "Garage flake floor", 2200, "paydemo1105", -2],
+    ["inv_demo_1106", "INV-1002", "job_board_6", "cus_parker", "Patio coating", 4100, "paydemo1106", -5],
+    ["inv_demo_1107", "INV-1003", "job_board_7", "cus_skyler", "Garage flake floor", 3900, "paydemo1107", -9],
+  ] as const;
+  for (const [invoiceId, number, jobId, customerId, title, amount, token, offset] of invoices) {
+    if (!one(db, `SELECT id FROM jobs WHERE id = ?`, jobId) || !one(db, `SELECT id FROM customers WHERE id = ?`, customerId)) continue;
+    const lines = JSON.stringify([{ name: title, description: "Sample line. Not a real customer.", qty: 1, unit: "each", unitPrice: amount, total: amount }]);
+    run(
+      db,
+      `INSERT INTO invoices (id, company_id, number, job_id, estimate_id, customer_id, title, lines_json, subtotal, tax, total, due_date, public_token, sent_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+      invoiceId, IDS.company, number, jobId, customerId, title, lines, amount, amount, day(offset + 14).slice(0, 10), token, day(offset), day(offset), day(offset),
+    );
+  }
+  run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'invoice', 1003) ON CONFLICT(company_id, name) DO UPDATE SET value = MAX(value, 1003)`, IDS.company);
+  run(
+    db,
+    `INSERT INTO payments (id, company_id, invoice_id, estimate_id, job_id, purpose, method, provider, provider_ref, amount, application_fee, status, note, payer_name, recorded_by, created_at)
+     VALUES ('pay_demo_1106', ?, 'inv_demo_1106', NULL, 'job_board_6', 'invoice', 'check', 'manual', NULL, 1000, 0, 'succeeded', 'Check #1042 · Sample payment', NULL, ?, ?) ON CONFLICT(id) DO NOTHING`,
+    IDS.company, IDS.dawn, day(-4),
+  );
+  run(
+    db,
+    `INSERT INTO payments (id, company_id, invoice_id, estimate_id, job_id, purpose, method, provider, provider_ref, amount, application_fee, status, note, payer_name, recorded_by, created_at)
+     VALUES ('pay_demo_1107', ?, 'inv_demo_1107', NULL, 'job_board_7', 'invoice', 'card', 'demo', 'demo_seed_1107', 3900, 0, 'succeeded', 'Demo card ending 4242', 'Skyler Sample', NULL, ?) ON CONFLICT(id) DO NOTHING`,
+    IDS.company, day(-8),
+  );
 }
 
 function seedWeek(db: DB, now: Date, stamp: string): void {

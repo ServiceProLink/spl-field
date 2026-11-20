@@ -1,0 +1,260 @@
+import { canDispatch } from "@serviceprolink/shared";
+import { id, many, one, run, tx, type DB } from "../db";
+import { ApiError } from "./errors";
+import { permissionsFor } from "./office";
+import type { SessionUser } from "./types";
+
+/**
+ * GB-3: per-company price book. Every contractor login reads and edits only its
+ * own company's rows. unit_cost is internal: it is returned only to roles with
+ * the see_margins permission (owners by default) and never on customer pages.
+ */
+
+export const PRICE_BOOK_UNITS = ["sq ft", "linear ft", "each", "hour"] as const;
+export type PriceBookUnit = (typeof PRICE_BOOK_UNITS)[number];
+
+export const PRICE_BOOK_CATEGORIES = [
+  { key: "flake", label: "Flake" },
+  { key: "metallic", label: "Metallic" },
+  { key: "quartz", label: "Quartz" },
+  { key: "polyaspartic_topcoat", label: "Polyaspartic topcoat" },
+  { key: "crack_repair", label: "Crack repair" },
+  { key: "moisture_mitigation", label: "Moisture mitigation" },
+  { key: "stairs", label: "Stairs" },
+  { key: "cove_base", label: "Cove base" },
+  { key: "prep", label: "Surface prep" },
+  { key: "other", label: "Other" },
+] as const;
+
+const CATEGORY_KEYS = new Set<string>(PRICE_BOOK_CATEGORIES.map((item) => item.key));
+
+type ItemRow = {
+  id: string;
+  company_id: string;
+  kind: string;
+  category: string;
+  name: string;
+  description: string | null;
+  unit: string;
+  unit_price: number;
+  unit_cost: number;
+  options_json: string;
+  position: number;
+  archived: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SeedItem = {
+  kind: "service" | "material";
+  category: string;
+  name: string;
+  description?: string;
+  unit: PriceBookUnit;
+  unitPrice: number;
+  unitCost: number;
+  options?: string[];
+};
+
+/** Starter rows for a company with an empty price book (same prices the old fixed list used). */
+export const DEFAULT_PRICE_BOOK: SeedItem[] = [
+  { kind: "service", category: "flake", name: "Garage floor coating", unit: "sq ft", unitPrice: 6.5, unitCost: 2.1 },
+  { kind: "service", category: "flake", name: "Patio coating", unit: "sq ft", unitPrice: 7, unitCost: 2.4 },
+  { kind: "service", category: "flake", name: "Pool deck coating", unit: "sq ft", unitPrice: 8, unitCost: 2.8 },
+  { kind: "service", category: "crack_repair", name: "Crack and spall repair", unit: "each", unitPrice: 150, unitCost: 40 },
+  { kind: "material", category: "flake", name: "Flake broadcast", unit: "sq ft", unitPrice: 1.25, unitCost: 0.4 },
+  { kind: "material", category: "polyaspartic_topcoat", name: "Topcoat", unit: "sq ft", unitPrice: 1.75, unitCost: 0.55 },
+];
+
+export function canSeeCosts(db: DB, user: SessionUser): boolean {
+  const row = one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, user.id);
+  return permissionsFor(user.role, row?.permissions_json ?? null).see_margins;
+}
+
+function canManage(db: DB, user: SessionUser): boolean {
+  if (!canDispatch(user.role)) return false;
+  const row = one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, user.id);
+  return permissionsFor(user.role, row?.permissions_json ?? null).manage_price_book;
+}
+
+export function seedPriceBook(db: DB, companyId: string, items: SeedItem[], now = new Date().toISOString()): void {
+  const counts: Record<string, number> = {};
+  for (const item of items) {
+    counts[item.kind] = (counts[item.kind] ?? 0) + 1;
+    run(
+      db,
+      `INSERT INTO price_book_items (id, company_id, kind, category, name, description, unit, unit_price, unit_cost, options_json, position, archived, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      id("pbi"),
+      companyId,
+      item.kind,
+      item.category,
+      item.name,
+      item.description ?? null,
+      item.unit,
+      item.unitPrice,
+      item.unitCost,
+      JSON.stringify(item.options ?? []),
+      counts[item.kind],
+      now,
+      now,
+    );
+  }
+}
+
+export function ensurePriceBook(db: DB, companyId: string): void {
+  const existing = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM price_book_items WHERE company_id = ?`, companyId);
+  if ((existing?.n ?? 0) > 0) return;
+  seedPriceBook(db, companyId, DEFAULT_PRICE_BOOK);
+}
+
+function present(row: ItemRow, withCost: boolean) {
+  let options: string[] = [];
+  try {
+    const parsed = JSON.parse(row.options_json || "[]");
+    if (Array.isArray(parsed)) options = parsed.map(String).filter(Boolean);
+  } catch {
+    options = [];
+  }
+  return {
+    id: row.id,
+    kind: row.kind === "material" ? "material" : "service",
+    category: row.category,
+    categoryLabel: PRICE_BOOK_CATEGORIES.find((item) => item.key === row.category)?.label ?? "Other",
+    name: row.name,
+    description: row.description,
+    unit: row.unit,
+    unitPrice: Number(row.unit_price) || 0,
+    ...(withCost ? { unitCost: Number(row.unit_cost) || 0 } : {}),
+    options,
+    position: row.position,
+    archived: Boolean(row.archived),
+  };
+}
+
+export function listPriceBook(db: DB, user: SessionUser, includeArchived = false) {
+  ensurePriceBook(db, user.companyId);
+  const withCost = canSeeCosts(db, user);
+  const rows = many<ItemRow>(
+    db,
+    `SELECT * FROM price_book_items WHERE company_id = ? ${includeArchived ? "" : "AND archived = 0"} ORDER BY kind DESC, position, created_at`,
+    user.companyId,
+  );
+  const items = rows.map((row) => present(row, withCost));
+  return {
+    items,
+    services: items.filter((item) => item.kind === "service" && !item.archived),
+    materials: items.filter((item) => item.kind === "material" && !item.archived),
+    categories: PRICE_BOOK_CATEGORIES,
+    units: PRICE_BOOK_UNITS,
+    canSeeCosts: withCost,
+    canManage: canManage(db, user),
+  };
+}
+
+function loadItem(db: DB, companyId: string, itemId: string): ItemRow {
+  const row = one<ItemRow>(db, `SELECT * FROM price_book_items WHERE id = ? AND company_id = ?`, itemId, companyId);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Price book item not found.");
+  return row;
+}
+
+function money(value: unknown, field: string): number {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) throw new ApiError(400, "BAD_PRICE", `${field} must be zero or more.`);
+  return Math.round(n * 10000) / 10000;
+}
+
+function cleanOptions(value: unknown): string {
+  if (value === undefined || value === null) return "[]";
+  const list = Array.isArray(value) ? value : String(value).split(",");
+  return JSON.stringify([...new Set(list.map((item) => String(item).trim()).filter(Boolean))].slice(0, 40));
+}
+
+export function createPriceBookItem(db: DB, user: SessionUser, input: Record<string, unknown>) {
+  if (!canManage(db, user)) throw new ApiError(403, "FORBIDDEN", "Your role can't edit the price book.");
+  ensurePriceBook(db, user.companyId);
+  const name = String(input.name ?? "").trim();
+  if (!name) throw new ApiError(400, "NAME_REQUIRED", "Give the item a name.");
+  const kind = input.kind === "material" ? "material" : "service";
+  const unit = PRICE_BOOK_UNITS.includes(String(input.unit) as PriceBookUnit) ? String(input.unit) : "sq ft";
+  const category = CATEGORY_KEYS.has(String(input.category)) ? String(input.category) : "other";
+  const withCost = canSeeCosts(db, user);
+  const last = one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) AS n FROM price_book_items WHERE company_id = ? AND kind = ?`, user.companyId, kind);
+  const now = new Date().toISOString();
+  const itemId = id("pbi");
+  run(
+    db,
+    `INSERT INTO price_book_items (id, company_id, kind, category, name, description, unit, unit_price, unit_cost, options_json, position, archived, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+    itemId,
+    user.companyId,
+    kind,
+    category,
+    name,
+    String(input.description ?? "").trim() || null,
+    unit,
+    money(input.unitPrice ?? 0, "Customer price"),
+    withCost ? money(input.unitCost ?? 0, "Unit cost") : 0,
+    cleanOptions(input.options),
+    (last?.n ?? 0) + 1,
+    now,
+    now,
+  );
+  return present(loadItem(db, user.companyId, itemId), withCost);
+}
+
+export function updatePriceBookItem(db: DB, user: SessionUser, itemId: string, input: Record<string, unknown>) {
+  if (!canManage(db, user)) throw new ApiError(403, "FORBIDDEN", "Your role can't edit the price book.");
+  const row = loadItem(db, user.companyId, itemId);
+  const withCost = canSeeCosts(db, user);
+  const name = input.name === undefined ? row.name : String(input.name).trim();
+  if (!name) throw new ApiError(400, "NAME_REQUIRED", "Give the item a name.");
+  const unit = input.unit !== undefined && PRICE_BOOK_UNITS.includes(String(input.unit) as PriceBookUnit) ? String(input.unit) : row.unit;
+  const category = input.category !== undefined && CATEGORY_KEYS.has(String(input.category)) ? String(input.category) : row.category;
+  const kind = input.kind === "material" || input.kind === "service" ? String(input.kind) : row.kind;
+  run(
+    db,
+    `UPDATE price_book_items SET kind = ?, category = ?, name = ?, description = ?, unit = ?, unit_price = ?, unit_cost = ?, options_json = ?, archived = ?, updated_at = ?
+     WHERE id = ? AND company_id = ?`,
+    kind,
+    category,
+    name,
+    input.description === undefined ? row.description : String(input.description ?? "").trim() || null,
+    unit,
+    input.unitPrice === undefined ? row.unit_price : money(input.unitPrice, "Customer price"),
+    // Roles without see_margins never read or overwrite the internal cost.
+    withCost && input.unitCost !== undefined ? money(input.unitCost, "Unit cost") : row.unit_cost,
+    input.options === undefined ? row.options_json : cleanOptions(input.options),
+    input.archived === undefined ? row.archived : input.archived ? 1 : 0,
+    new Date().toISOString(),
+    row.id,
+    user.companyId,
+  );
+  return present(loadItem(db, user.companyId, row.id), withCost);
+}
+
+export function reorderPriceBook(db: DB, user: SessionUser, input: Record<string, unknown>) {
+  if (!canManage(db, user)) throw new ApiError(403, "FORBIDDEN", "Your role can't edit the price book.");
+  const ids = Array.isArray(input.ids) ? input.ids.map(String) : [];
+  if (ids.length === 0) throw new ApiError(400, "IDS_REQUIRED", "Send the item ids in the new order.");
+  const owned = many<{ id: string }>(db, `SELECT id FROM price_book_items WHERE company_id = ?`, user.companyId).map((row) => row.id);
+  const ownedSet = new Set(owned);
+  if (ids.some((itemId) => !ownedSet.has(itemId))) throw new ApiError(404, "NOT_FOUND", "One of those items is not in this price book.");
+  tx(db, () => {
+    ids.forEach((itemId, index) => run(db, `UPDATE price_book_items SET position = ? WHERE id = ? AND company_id = ?`, index + 1, itemId, user.companyId));
+  });
+  return listPriceBook(db, user, true);
+}
+
+/** Internal cost and unit for an estimate line picked from this company's price book. */
+export function priceBookLookup(db: DB, companyId: string, itemId: string | null | undefined): { unit: string; unitCost: number } | null {
+  if (!itemId) return null;
+  const row = one<{ unit: string; unit_cost: number }>(db, `SELECT unit, unit_cost FROM price_book_items WHERE id = ? AND company_id = ?`, itemId, companyId);
+  return row ? { unit: row.unit, unitCost: Number(row.unit_cost) || 0 } : null;
+}
+
+export function priceBookUnitByName(db: DB, companyId: string, name: string): string | undefined {
+  const exact = one<{ unit: string }>(db, `SELECT unit FROM price_book_items WHERE company_id = ? AND name = ? ORDER BY archived LIMIT 1`, companyId, name);
+  if (exact) return exact.unit;
+  return DEFAULT_PRICE_BOOK.find((item) => item.name === name)?.unit;
+}

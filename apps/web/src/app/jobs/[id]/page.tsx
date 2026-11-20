@@ -7,6 +7,7 @@ import { JOB_STATUS_LABEL, displayPhone, formatTimeInZone, type JobStatus } from
 import { Button } from "@/components/ui/button";
 import { API_URL, api, getToken, type Crew, type Job } from "@/lib/api";
 import { money } from "@/lib/palette";
+import { PaymentBadge } from "@/components/demo-pay-form";
 
 const TZ = "America/Chicago";
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
@@ -32,11 +33,13 @@ export default function JobPage() {
   const [crews, setCrews] = useState<Crew[]>([]);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [billing, setBilling] = useState<{ invoice: { id: string; number: string; total: number; paid: number; balance: number; status: string } | null; invoiceStatus: string | null; deposit: { estimateId: string; estimateNumber: string; amount: number; paid: number; status: string } | null } | null>(null);
 
   async function load() {
     const [jobRes, crewRes] = await Promise.all([api<{ job: Detail }>(`/jobs/${params.id}`), api<{ crews: Crew[] }>("/crews")]);
     setJob(jobRes.job);
     setCrews(crewRes.crews);
+    api<NonNullable<typeof billing>>(`/jobs/${params.id}/invoice`).then(setBilling).catch(() => setBilling(null));
   }
 
   useEffect(() => {
@@ -129,6 +132,26 @@ export default function JobPage() {
               <span>{money(subtotal)}</span>
             </div>
             <p className="mt-2 text-right text-sm font-semibold">Total {money(subtotal)}</p>
+          </section>
+          <section className="rounded-lg border border-line bg-white p-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-medium">Invoice and payments</h2>
+              {billing?.invoice ? <PaymentBadge status={billing.invoice.status} /> : null}
+            </div>
+            {billing?.deposit && billing.deposit.amount > 0 ? (
+              <p className="mt-2">Deposit on <Link className="text-accent" href={`/estimates/${billing.deposit.estimateId}`}>{billing.deposit.estimateNumber}</Link>: {money(billing.deposit.paid)} of {money(billing.deposit.amount)} <PaymentBadge status={billing.deposit.status} /></p>
+            ) : null}
+            {billing?.invoice ? (
+              <div className="mt-2 flex items-center justify-between">
+                <span>{billing.invoice.number} · paid {money(billing.invoice.paid)} of {money(billing.invoice.total)} · balance {money(billing.invoice.balance)}</span>
+                <Link className="rounded-full border border-accent px-3 py-1 text-[11px] text-accent" href={`/invoices/${billing.invoice.id}`}>Open invoice</Link>
+              </div>
+            ) : (
+              <div className="mt-2 flex items-center justify-between">
+                <span className="text-muted">No invoice yet.</span>
+                <Button type="button" size="sm" variant="outline" onClick={() => void api<{ invoice: { id: string } }>(`/jobs/${job.id}/invoice`, { method: "POST" }).then((data) => { window.location.href = `/invoices/${data.invoice.id}`; }).catch((err) => setError(err instanceof Error ? err.message : "Couldn't create the invoice."))}>Create invoice</Button>
+              </div>
+            )}
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Notes</h2>

@@ -7,6 +7,8 @@ export function SettingsNav() {
     <nav className="rounded-lg border border-line bg-white p-2 text-[12px]">
       <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">Settings</p>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings">Company</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/price-book">Price book</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/payments">Payments</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/notifications">Notifications</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/roles">Team and permissions</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/automations">Pipeline automations</Link>

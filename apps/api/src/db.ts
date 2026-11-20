@@ -37,6 +37,10 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimates", "pipeline_stage", "TEXT");
   ensureColumn(db, "jobs", "pipeline_stage", "TEXT");
   ensureColumn(db, "outbox_messages", "reason", "TEXT");
+  ensureColumn(db, "estimate_lines", "unit", "TEXT");
+  ensureColumn(db, "estimate_lines", "item_id", "TEXT");
+  ensureColumn(db, "estimate_lines", "description", "TEXT");
+  ensureColumn(db, "outbox_messages", "invoice_id", "TEXT");
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

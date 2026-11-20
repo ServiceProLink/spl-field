@@ -41,7 +41,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [jobs, setJobs] = useState<Job[]>([]);
 
   useEffect(() => {
-    if (path === "/login" || path === "/privacy" || path.startsWith("/e/") || path.startsWith("/terms/")) return;
+    if (path === "/login" || path === "/privacy" || path.startsWith("/e/") || path.startsWith("/pay/") || path.startsWith("/terms/")) return;
     if (!getToken()) {
       router.replace("/login");
       return;
@@ -67,7 +67,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       .slice(0, 6);
   }, [jobs, query]);
 
-  if (path === "/login" || path === "/privacy" || path.startsWith("/e/") || path.startsWith("/terms/")) return <>{children}</>;
+  if (path === "/login" || path === "/privacy" || path.startsWith("/e/") || path.startsWith("/pay/") || path.startsWith("/terms/")) return <>{children}</>;
 
   return (
     <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "64px 1fr" : "168px 1fr" }}>

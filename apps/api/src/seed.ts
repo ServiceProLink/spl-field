@@ -424,7 +424,9 @@ export function copyDefaultChecklist(db: DB, jobId: string, areaType?: string | 
     : undefined;
   const template =
     specific ??
-    (db.prepare(`SELECT id FROM checklist_templates WHERE company_id = ? AND is_default = 1 LIMIT 1`).get(company.company_id) as { id: string });
+    (db.prepare(`SELECT id FROM checklist_templates WHERE company_id = ? AND is_default = 1 LIMIT 1`).get(company.company_id) as { id: string } | undefined);
+  // A contractor company without a checklist template still gets its job; it just starts with no checklist.
+  if (!template) return;
   const items = db
     .prepare(
       `SELECT step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit, position

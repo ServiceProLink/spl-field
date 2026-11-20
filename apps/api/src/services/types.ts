@@ -9,6 +9,8 @@ export type AppDeps = {
   uploadDir: string;
   authSecret: string;
   publicApiUrl: string;
+  /** Web origin for customer links such as /pay/:token. Falls back to PUBLIC_WEB_URL, then the first CORS origin. */
+  publicWebUrl?: string;
   /** Allowed browser origins. Empty means the local wildcard used outside production. */
   corsOrigins?: string[];
 };

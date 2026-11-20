@@ -5,6 +5,8 @@ import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import type { AppDeps, SessionUser } from "./types";
+import { priceBookLookup, priceBookUnitByName } from "./priceBook";
+import { internalEstimatePayments, publicDeposit, publicPaymentOptions } from "./payments";
 
 export const PERMISSIONS = [
   "add_edit_jobs",
@@ -355,8 +357,8 @@ export function formatQty(value: number): string {
   return String(n);
 }
 
-function priceBookUnit(name: string): string | undefined {
-  return [...PRICE_BOOK.services, ...PRICE_BOOK.materials].find((item) => item.name === name)?.unit;
+function priceBookUnit(db: DB, companyId: string, name: string): string | undefined {
+  return priceBookUnitByName(db, companyId, name);
 }
 
 function prettyDay(value: string | null | undefined): string {
@@ -381,15 +383,18 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     `SELECT id, position, name, description FROM estimate_options WHERE estimate_id = ? ORDER BY position`,
     row.id,
   ).map((option) => {
-    const lines = many<{ id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number }>(
+    const lines = many<{ id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number; unit: string | null; item_id: string | null; description: string | null }>(
       db,
-      `SELECT id, position, kind, name, qty, unit_price, unit_cost FROM estimate_lines WHERE option_id = ? ORDER BY position`,
+      `SELECT id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description FROM estimate_lines WHERE option_id = ? ORDER BY position`,
       option.id,
     ).map((line) => ({
       id: line.id,
       position: line.position,
       kind: line.kind,
       name: line.name,
+      unit: line.unit || priceBookUnit(db, row.company_id, line.name) || null,
+      itemId: line.item_id,
+      description: line.description,
       qty: Number(line.qty) || 0,
       unitPrice: Number(line.unit_price) || 0,
       unitCost: Number(line.unit_cost) || 0,
@@ -458,6 +463,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     termsVersion: versionBrief(db, row.company_id, row.terms_version_id),
     approvedTermsVersion: versionBrief(db, row.company_id, row.approved_terms_version_id),
     approval: approvalBrief(db, row.id),
+    payments: internalEstimatePayments(db, row.id, row.deposit_amount),
     createdAt: row.created_at,
   };
 }
@@ -607,9 +613,13 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     run(db, `DELETE FROM estimate_lines WHERE option_id = ?`, String(input.optionId));
     input.lines.forEach((line, index) => {
       const item = line as Record<string, unknown>;
+      const itemId = typeof item.itemId === "string" && item.itemId ? item.itemId : null;
+      const picked = priceBookLookup(db, user.companyId, itemId);
+      // Lines picked from the price book keep the internal cost even when the editor can't see costs.
+      const unitCost = item.unitCost === undefined || item.unitCost === null ? picked?.unitCost ?? 0 : Number(item.unitCost) || 0;
       run(
         db,
-        `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id("line"),
         String(input.optionId),
         index + 1,
@@ -617,7 +627,10 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
         String(item.name ?? "Service"),
         Number(item.qty) || 0,
         Number(item.unitPrice) || 0,
-        Number(item.unitCost) || 0,
+        unitCost,
+        typeof item.unit === "string" && item.unit ? item.unit : picked?.unit ?? null,
+        picked ? itemId : null,
+        typeof item.description === "string" && item.description.trim() ? item.description.trim() : null,
       );
     });
   }
@@ -802,6 +815,8 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
         position: line.position,
         kind: line.kind,
         name: line.name,
+        description: line.description,
+        unit: line.unit,
         qty: Number(line.qty) || 0,
         unitPrice: line.unitPrice,
         total: line.total,
@@ -814,11 +829,15 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
   };
 }
 
+function withDeposit(db: DB, row: EstimateRow, estimate: ReturnType<typeof toPublicEstimate>) {
+  return { ...estimate, deposit: publicDeposit(db, row.id, row.deposit_amount) };
+}
+
 export function publicEstimate(db: DB, token: string) {
   const row = one<EstimateRow>(db, `SELECT * FROM estimates WHERE public_token = ?`, token);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   const company = presentCompany(loadCompany(db, row.company_id));
-  return { company, estimate: toPublicEstimate(presentEstimate(db, row)) };
+  return { company, estimate: withDeposit(db, row, toPublicEstimate(presentEstimate(db, row))), payments: publicPaymentOptions(db, row.company_id) };
 }
 
 export function approvePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {
@@ -898,7 +917,7 @@ export function renderEstimatePage(db: DB, token: string, layout = "simple"): st
   const address = [company.address1, company.city, company.state, company.postalCode].filter(Boolean).join(", ");
   const options = estimate.options
     .map((option) => {
-      const priceHeader = option.lines.every((line) => priceBookUnit(line.name) === "sq ft") ? "Price per sq ft" : "Unit price";
+      const priceHeader = option.lines.every((line) => line.unit === "sq ft") ? "Price per sq ft" : "Unit price";
       const rows = option.lines
         .map(
           (line) =>
@@ -949,6 +968,7 @@ export function renderEstimatePage(db: DB, token: string, layout = "simple"): st
         <tr><td>Discount</td><td>${usd(estimate.discountAmount)}</td></tr>
         <tr><td>Tax</td><td>${usd(estimate.tax)}</td></tr>
         <tr class="grand"><td>Total</td><td>${usd(estimate.total)}</td></tr>
+        ${estimate.deposit.amount > 0 ? `<tr><td>Deposit due at approval</td><td>${usd(estimate.deposit.amount)}</td></tr>${estimate.deposit.paid > 0 ? `<tr><td>Deposit paid</td><td>${usd(estimate.deposit.paid)}</td></tr>` : ""}` : ""}
       </table>
       <footer>${escapeHtml(company.footerMessage ?? "")}<br><a href="${termsHref(db, token)}">Please make sure to read our Terms and Conditions</a>${termsNote(db, token)}</footer>
       ${approvalBlock(db, token)}
@@ -968,6 +988,7 @@ export function renderEstimatePdf(db: DB, token: string, publicApiUrl = "https:/
     estimate.summary || "",
     ...estimate.options.flatMap((option) => [option.name, ...option.lines.map((line) => `${line.name}  ${formatQty(line.qty)} x ${usd(line.unitPrice)} = ${usd(line.total)}`), `Option total ${usd(option.subtotal)}`]),
     `Total ${usd(estimate.total)}`,
+    estimate.deposit.amount > 0 ? `Deposit due at approval ${usd(estimate.deposit.amount)}` : "",
     company.footerMessage || "",
     "Please make sure to read our Terms and Conditions",
     termsLink({ publicApiUrl } as AppDeps, company.slug, estimate.termsVersion?.version),

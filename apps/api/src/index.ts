@@ -71,6 +71,7 @@ const deps: AppDeps = {
   uploadDir,
   authSecret,
   publicApiUrl: process.env.PUBLIC_API_URL || `http://127.0.0.1:${port}`,
+  publicWebUrl: process.env.PUBLIC_WEB_URL || corsOrigins[0] || "http://127.0.0.1:4311",
   corsOrigins,
 };
 
