@@ -3,7 +3,7 @@ import path from "node:path";
 import { one, run, type DB } from "./db";
 import { IDS } from "./seed";
 import { loadUser } from "./services/access";
-import { ensureAiSettings, receiveLeadMessage, startAiConversation, takeOver, staffReply, queueAiReviewRequests } from "./services/ai/rep";
+import { ensureAiSettings, receiveLeadMessage, resolveHold, startAiConversation, takeOver, staffReply, queueReviewRequests } from "./services/ai/rep";
 import { ingestLead } from "./services/leads";
 import { copyEstimateToJob } from "./services/office";
 import type { AppDeps } from "./services/types";
@@ -142,6 +142,11 @@ const SCRIPTS: Script[] = [
   { key: "reviewed", first: "Riley", last: "Testlead", source: "Email", channel: "email", city: "Navarre", postal: "32566", notes: "Want a metallic floor in my 3 car garage", replies: ["ASAP", "1"] },
 ];
 
+/** Leads that arrive after the demo switches to "Office approves each reply": their first AI reply is a pending draft. */
+const APPROVE_SCRIPTS: Script[] = [
+  { key: "draft", first: "Morgan", last: "Testlead", source: "Website", channel: "text", city: "Pace", postal: "32571", notes: "Hi, can I get a quote for a 2 car garage floor?", replies: [] },
+];
+
 /** Runs the real AI rep engine on fake leads. Idempotent: skips once the seed leads exist. */
 export async function seedDemoAi(deps: AppDeps): Promise<void> {
   ensureAiSettings(deps.db, IDS.company);
@@ -149,7 +154,15 @@ export async function seedDemoAi(deps: AppDeps): Promise<void> {
   if (one(deps.db, `SELECT id FROM leads WHERE company_id = ? AND external_id = 'demo-ai-seed-booked'`, IDS.company)) return;
   const owner = loadUser(deps.db, IDS.rick);
   const dawn = loadUser(deps.db, IDS.dawn);
-  for (const script of SCRIPTS) {
+  // History runs in auto-send mode; the demo then switches to "Office approves each reply" (below).
+  run(deps.db, `UPDATE ai_rep_settings SET reply_mode = 'auto' WHERE company_id = ?`, IDS.company);
+  const ids: Record<string, string> = {};
+  for (const script of [...SCRIPTS, ...APPROVE_SCRIPTS]) {
+    if (script === APPROVE_SCRIPTS[0]) {
+      run(deps.db, `UPDATE ai_rep_settings SET reply_mode = 'approve' WHERE company_id = ?`, IDS.company);
+      // Casey answers the timeline question; the AI's slot offer now waits for the office as a draft.
+      if (ids.active) await receiveLeadMessage(deps, IDS.company, ids.active, "Sometime next month");
+    }
     const { leadId } = ingestLead(
       deps,
       IDS.company,
@@ -168,6 +181,7 @@ export async function seedDemoAi(deps: AppDeps): Promise<void> {
     );
     const conversationId = await startAiConversation(deps, IDS.company, leadId, script.channel);
     if (!conversationId) continue;
+    ids[script.key] = conversationId;
     for (const reply of script.replies) await receiveLeadMessage(deps, IDS.company, conversationId, reply);
     if (script.key === "human" && dawn) {
       takeOver(deps, dawn, conversationId);
@@ -176,12 +190,14 @@ export async function seedDemoAi(deps: AppDeps): Promise<void> {
     if (script.key === "reviewed" && owner) {
       const estimate = one<{ estimate_id: string | null }>(deps.db, `SELECT estimate_id FROM ai_conversations WHERE id = ?`, conversationId);
       if (estimate?.estimate_id) {
+        // The office confirmed the AI's hold, then the job ran.
+        resolveHold(deps, dawn ?? owner, estimate.estimate_id, "confirm", {});
         const { jobId } = copyEstimateToJob(deps, owner, estimate.estimate_id) as { jobId: string };
         const stamp = deps.now().toISOString();
         run(deps.db, `INSERT INTO job_costs (id, company_id, job_id, kind, description, qty, unit_cost, amount, created_by, created_at) VALUES ('jc_demo_ai_m', ?, ?, 'materials', 'Metallic system, 650 sq ft (sample)', 1, 1480, 1480, ?, ?) ON CONFLICT(id) DO NOTHING`, IDS.company, jobId, IDS.rick, deps.now().toISOString());
         run(deps.db, `INSERT INTO job_costs (id, company_id, job_id, kind, description, qty, unit_cost, amount, created_by, created_at) VALUES ('jc_demo_ai_l', ?, ?, 'labor', 'Crew labor, 3 techs x 10 h (sample)', 30, 30, 900, ?, ?) ON CONFLICT(id) DO NOTHING`, IDS.company, jobId, IDS.rick, deps.now().toISOString());
         run(deps.db, `UPDATE jobs SET status = 'complete', pipeline_stage = 'Completed', monetary_value = 5850, started_at = ?, completed_at = ?, updated_at = ? WHERE id = ?`, stamp, stamp, stamp, jobId);
-        queueAiReviewRequests(deps, IDS.company);
+        queueReviewRequests(deps, IDS.company);
       }
     }
   }

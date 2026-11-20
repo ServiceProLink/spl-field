@@ -17,6 +17,7 @@ type Settings = {
   minSqft: number;
   estimatorUserId: string | null;
   reviewAfterComplete: boolean;
+  replyMode: "auto" | "approve";
 };
 type Overview = { available: boolean; settings: Settings; team: { id: string; name: string; role: string }[]; nextSlots: { label: string }[]; provider: { note: string } };
 
@@ -74,6 +75,23 @@ export default function AiRepSettingsPage() {
               <Button type="button" variant={draft.enabled ? "outline" : "default"} onClick={() => void save({ enabled: !draft.enabled })}>{draft.enabled ? "Turn off" : "Turn on"}</Button>
             </section>
 
+            <section className="rounded-lg border border-line bg-white p-4 text-[12px]">
+              <h2 className="text-sm font-medium">AI replies</h2>
+              <p className="text-[11px] text-muted">Each business picks how the AI answers leads. Either way, messages only go out through the outbox, and nothing is sent while outbound is off.</p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {([
+                  ["auto", "Auto-send", "The AI replies on its own within seconds. The office can take over any conversation."],
+                  ["approve", "Office approves each reply", "The AI writes each reply as a draft. Someone in the office approves, edits or discards it in the AI rep inbox before it goes out."],
+                ] as const).map(([value, label, hint]) => (
+                  <label key={value} className={`flex cursor-pointer gap-2 rounded-lg border p-3 ${draft.replyMode === value ? "border-accent bg-tint" : "border-line"}`}>
+                    <input type="radio" name="replyMode" checked={draft.replyMode === value} onChange={() => void save({ replyMode: value })} />
+                    <span><b>{label}</b><span className="block text-[11px] text-muted">{hint}</span></span>
+                  </label>
+                ))}
+              </div>
+              <p className="mt-2 text-[11px] text-muted">Booking: the AI holds the time the lead picks as &quot;Pending confirmation&quot; on the estimator&apos;s calendar. The office confirms, reschedules or declines it before it&apos;s booked and before the lead is marked Won.</p>
+            </section>
+
             <section className="grid gap-3 rounded-lg border border-line bg-white p-4 text-[12px] sm:grid-cols-2">
               <label className="grid gap-1">Name the AI uses
                 <input className="h-8 rounded border border-line px-2" value={draft.agentName} onChange={(event) => set("agentName", event.target.value)} />
@@ -91,7 +109,7 @@ export default function AiRepSettingsPage() {
                   <option value="business_hours">After hours: acknowledge only, office follows up</option>
                 </select>
               </label>
-              <label className="grid gap-1">Estimates booked with
+              <label className="grid gap-1">Estimate holds go on the calendar of
                 <select className="h-8 rounded border border-line px-2" value={draft.estimatorUserId ?? ""} onChange={(event) => set("estimatorUserId", event.target.value || null)}>
                   {data.team.map((person) => <option key={person.id} value={person.id}>{person.name} ({person.role})</option>)}
                 </select>
@@ -104,7 +122,7 @@ export default function AiRepSettingsPage() {
               </label>
               <label className="flex items-center gap-2 pt-5">
                 <input type="checkbox" checked={draft.reviewAfterComplete} onChange={(event) => set("reviewAfterComplete", event.target.checked)} />
-                Queue a review request when the job is complete
+                Send a review request when a job is complete (sent by the app, one per job, using the Review request template)
               </label>
             </section>
 

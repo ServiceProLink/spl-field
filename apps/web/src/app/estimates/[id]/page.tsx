@@ -35,6 +35,8 @@ type Estimate = {
   profit: number;
   jobId: string | null;
   publicToken: string;
+  scheduledStart?: string | null;
+  bookingHold?: string | null;
   customer: { firstName: string; lastName: string; phone: string | null; phoneType?: string; smsOptedOut?: boolean; email: string | null; address1: string | null; city: string | null; state: string | null } | null;
   termsVersion?: { version: number; newer: boolean } | null;
   termsSlug?: string;
@@ -76,6 +78,7 @@ export default function EstimateDetailPage() {
   const [lines, setLines] = useState<Line[]>([]);
   const [book, setBook] = useState<Book>({ services: [], materials: [] });
   const [message, setMessage] = useState("");
+  const [holdMessage, setHoldMessage] = useState("");
   const [showCosts, setShowCosts] = useState(false);
   const [pickId, setPickId] = useState("");
   const [pickOption, setPickOption] = useState("");
@@ -161,9 +164,31 @@ export default function EstimateDetailPage() {
     }
   }
 
+  async function resolveHold(action: "confirm" | "decline") {
+    if (!estimate) return;
+    if (action === "decline" && !window.confirm("Decline this held time? The slot is freed and the lead goes back to the office.")) return;
+    try {
+      await api(`/ai/holds/${estimate.id}/${action}`, { method: "POST", body: "{}" });
+      setHoldMessage(action === "confirm" ? "Confirmed. The estimate is booked and the lead is marked Won. The confirmation went to the outbox (not sent, outbound is off)." : "Declined. The time is free again and the AI rep handed the lead to the office.");
+      load();
+    } catch (err) {
+      setHoldMessage(err instanceof Error ? err.message : "That didn't work.");
+    }
+  }
+
   return (
     <div>
       <p className="text-[11px] text-muted"><Link href="/estimates">Estimates</Link> / {estimate.number}</p>
+      {estimate.bookingHold === "pending" ? (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-dashed border-[#c98a00] bg-[#fffbea] px-3 py-2 text-[12px] text-[#5c4300]">
+          <span><b>Pending confirmation.</b> The AI rep is holding {estimate.scheduledStart ? new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago", timeZoneName: "short" }).format(new Date(estimate.scheduledStart)) : "a time"} for this estimate. It isn&apos;t booked, and the lead isn&apos;t Won, until the office confirms. <Link href="/ai-rep">Reschedule from the AI rep inbox</Link>.</span>
+          <span className="flex gap-1.5">
+            <Button type="button" size="sm" onClick={() => void resolveHold("confirm")}>Confirm</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void resolveHold("decline")}>Decline</Button>
+          </span>
+        </div>
+      ) : null}
+      {holdMessage ? <p className="mt-2 rounded bg-tint px-3 py-2 text-[12px]">{holdMessage}</p> : null}
       <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
         <h1 className="text-2xl font-medium">Estimate</h1>
         <div className="flex items-center gap-2">

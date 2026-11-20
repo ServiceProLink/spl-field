@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { fromZonedInput, toZonedInput } from "@/lib/zoned";
 
 type Summary = {
   id: string;
@@ -18,14 +19,16 @@ type Summary = {
   firstResponseMs: number | null;
   lastMessage: { body: string; author: string; at: string } | null;
   messageCount: number;
+  pendingDrafts: number;
   updatedAt: string;
 };
+type Hold = { estimateId: string; number: string; customerName: string; start: string | null; end: string | null; label: string | null; estimatorName: string | null; conversationId: string | null };
 type Detail = Summary & {
   takenOverBy: string | null;
-  estimate: { id: string; number: string; scheduledStart: string | null; status: string } | null;
+  estimate: { id: string; number: string; scheduledStart: string | null; status: string; hold: string | null; holdLabel: string | null } | null;
   job: { id: string; number: string; status: string } | null;
   pipeline: { key: string; label: string; done: boolean }[];
-  messages: { id: string; direction: string; author: string; authorName: string; body: string; delivery: string; createdAt: string }[];
+  messages: { id: string; direction: string; author: string; authorName: string; body: string; delivery: string; originalBody: string | null; approvedBy: string | null; createdAt: string }[];
   offeredSlots: { start: string; label: string }[];
   suggestions: string[];
   simulator: boolean;
@@ -35,19 +38,23 @@ type Overview = {
   simulator: boolean;
   provider: { provider: string; live: boolean; note: string };
   outbound: string;
-  settings: { enabled: boolean; agentName: string };
+  settings: { enabled: boolean; agentName: string; replyMode: "auto" | "approve"; reviewAfterComplete: boolean };
+  holds: Hold[];
   conversations: Summary[];
-  stats: { total: number; active: number; booked: number; needsOffice: number; takenOver: number; avgFirstResponseMs: number | null };
+  stats: { total: number; active: number; booked: number; pendingConfirmation: number; pendingDrafts: number; needsOffice: number; takenOver: number; avgFirstResponseMs: number | null };
 };
 
 const CHANNEL: Record<string, string> = { text: "Text", email: "Email", chat: "Web chat", dm: "Social DM", call: "Call" };
 const TONE: Record<string, string> = {
   active: "bg-tint text-accent",
   booked: "bg-[#e8f5e9] text-[#1b5e20]",
+  pending_confirmation: "bg-[#fff3e0] text-[#8a4b00] ring-1 ring-[#e0a000]",
   handed_off: "bg-[#fff3e0] text-[#8a4b00]",
   taken_over: "bg-[#ede7f6] text-[#4527a0]",
   closed: "bg-search text-muted",
 };
+const DELIVERY: Record<string, string> = { pending_approval: "Draft · needs approval", discarded: "Discarded", blocked: "Blocked (outbound off)", draft: "Draft" };
+const TZ = "America/Chicago";
 const time = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" }).format(new Date(iso));
 
 export default function AiRepPage() {
@@ -60,6 +67,8 @@ export default function AiRepPage() {
   const [leadSays, setLeadSays] = useState("");
   const [busy, setBusy] = useState(false);
   const [testOpen, setTestOpen] = useState(false);
+  const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
+  const [moving, setMoving] = useState<{ estimateId: string; at: string } | null>(null);
   const [test, setTest] = useState({ channel: "text", firstName: "Sam", message: "Hi, I'd like a quote for my garage floor" });
 
   const load = useCallback(async (focus?: string | null) => {
@@ -101,6 +110,39 @@ export default function AiRepPage() {
     }
   }
 
+  async function holdAct(estimateId: string, action: "confirm" | "reschedule" | "decline", body: Record<string, unknown> = {}) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await api(`/ai/holds/${estimateId}/${action}`, { method: "POST", body: JSON.stringify(body) });
+      setMoving(null);
+      setMessage(action === "decline" ? "Hold declined. The time is free again and the lead is marked Needs office." : "Confirmed. The estimate is booked, the lead is Won, and the confirmation went to the outbox.");
+      await load(selected);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "That didn't work.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function HoldActions({ hold }: { hold: { estimateId: string; start: string | null } }) {
+    const isMoving = moving?.estimateId === hold.estimateId;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button type="button" size="sm" disabled={busy} onClick={() => void holdAct(hold.estimateId, "confirm")}>Confirm</Button>
+        {isMoving ? (
+          <>
+            <input aria-label="New time" type="datetime-local" className="h-7 rounded border border-line px-1 text-[11px]" value={moving.at} onChange={(event) => setMoving({ estimateId: hold.estimateId, at: event.target.value })} />
+            <Button type="button" size="sm" variant="outline" disabled={busy || !moving.at} onClick={() => void holdAct(hold.estimateId, "reschedule", { start: fromZonedInput(moving.at, TZ) })}>Book new time</Button>
+          </>
+        ) : (
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setMoving({ estimateId: hold.estimateId, at: toZonedInput(hold.start, TZ) })}>Reschedule</Button>
+        )}
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { if (window.confirm("Decline this time? The slot is freed and the office follows up with the lead.")) void holdAct(hold.estimateId, "decline"); }}>Decline</Button>
+      </div>
+    );
+  }
+
   async function startTest() {
     setBusy(true);
     setMessage("");
@@ -124,7 +166,7 @@ export default function AiRepPage() {
     );
   }
 
-  const list = (overview?.conversations ?? []).filter((item) => filter === "all" || item.status === filter);
+  const list = (overview?.conversations ?? []).filter((item) => filter === "all" || (filter === "drafts" ? item.pendingDrafts > 0 : item.status === filter));
 
   return (
     <div>
@@ -132,7 +174,7 @@ export default function AiRepPage() {
         <div>
           <h1 className="text-2xl font-medium">AI rep</h1>
           <p className="mt-1 text-xs text-muted">
-            Answers new leads in seconds by text, email, web chat, social DM and phone, qualifies them and books the estimate. Take over any conversation at any time.
+            Answers new leads in seconds by text, email, web chat, social DM and phone, qualifies them and holds an estimate time for the office to confirm. Take over any conversation at any time.
           </p>
         </div>
         <div className="flex gap-2">
@@ -143,7 +185,7 @@ export default function AiRepPage() {
 
       {overview ? (
         <p className="mt-2 rounded border border-dashed border-[#e0b000] bg-[#fffbea] px-3 py-2 text-[12px] text-[#5c4300]">
-          <b>{overview.settings.enabled ? `${overview.settings.agentName} is on.` : "The AI rep is off for this company."}</b> Every AI message goes to the outbox as <b>{overview.outbound}</b>: nothing reaches GoHighLevel or a real person.
+          <b>{overview.settings.enabled ? `${overview.settings.agentName} is on.` : "The AI rep is off for this company."}</b> Replies: <b>{overview.settings.replyMode === "approve" ? "office approves each reply" : "auto-send"}</b> (change in Rules and hours). Every AI message goes to the outbox as <b>{overview.outbound}</b>: nothing reaches GoHighLevel or a real person.
           {overview.simulator ? " Leads here are fake and their replies are simulated." : ""} Engine: {overview.provider.live ? "AI model" : "built-in demo engine (no AI key, no cost)"}.
         </p>
       ) : null}
@@ -166,10 +208,12 @@ export default function AiRepPage() {
       ) : null}
 
       {overview ? (
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-7">
           {[
             ["Conversations", String(overview.stats.total)],
             ["AI handling", String(overview.stats.active)],
+            ["Replies to approve", String(overview.stats.pendingDrafts)],
+            ["Holds to confirm", String(overview.stats.pendingConfirmation)],
             ["Estimates booked", String(overview.stats.booked)],
             ["Needs office", String(overview.stats.needsOffice + overview.stats.takenOver)],
             ["Avg first reply", overview.stats.avgFirstResponseMs === null ? "–" : `${(overview.stats.avgFirstResponseMs / 1000).toFixed(1)}s`],
@@ -182,12 +226,31 @@ export default function AiRepPage() {
         </div>
       ) : null}
 
-      {message ? <p className="mt-2 text-xs text-attention">{message}</p> : null}
+      {message ? <p className="mt-2 rounded bg-tint px-3 py-2 text-xs">{message}</p> : null}
+
+      {overview?.holds.length ? (
+        <section className="mt-3 rounded-lg border border-[#e0a000] bg-[#fffbea] p-3">
+          <h2 className="text-sm font-semibold text-[#5c4300]">Pending confirmation ({overview.holds.length})</h2>
+          <p className="text-[11px] text-[#5c4300]">The AI rep is holding these times on the estimator&apos;s calendar. They aren&apos;t booked, and the lead isn&apos;t Won, until the office confirms.</p>
+          <ul className="mt-2 space-y-2">
+            {overview.holds.map((hold) => (
+              <li key={hold.estimateId} className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-white px-3 py-2 text-[12px]">
+                <span>
+                  <b>{hold.customerName}</b> · {hold.label ?? "no time"} · {hold.estimatorName ?? "no estimator"} ·{" "}
+                  <Link href={`/estimates/${hold.estimateId}`}>{hold.number}</Link>
+                  {hold.conversationId ? <> · <button type="button" className="text-accent" onClick={() => void open(hold.conversationId!)}>Conversation</button></> : null}
+                </span>
+                <HoldActions hold={hold} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <div className="mt-3 grid gap-3 lg:grid-cols-[320px_1fr]">
         <div className="rounded-lg border border-line bg-white">
           <div className="flex flex-wrap gap-1 border-b border-line p-2">
-            {[["all", "All"], ["active", "AI handling"], ["handed_off", "Needs office"], ["taken_over", "Taken over"], ["booked", "Booked"]].map(([value, label]) => (
+            {[["all", "All"], ["drafts", "Replies to approve"], ["pending_confirmation", "Holds"], ["active", "AI handling"], ["handed_off", "Needs office"], ["taken_over", "Taken over"], ["booked", "Booked"]].map(([value, label]) => (
               <button key={value} type="button" className={`rounded-full px-2.5 py-1 text-[11px] ${filter === value ? "bg-tint font-semibold" : "text-muted hover:bg-search"}`} onClick={() => setFilter(value)}>{label}</button>
             ))}
           </div>
@@ -200,6 +263,7 @@ export default function AiRepPage() {
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${TONE[item.status] ?? ""}`}>{item.statusLabel}</span>
                   </div>
                   <p className="text-[11px] text-muted">{CHANNEL[item.channel] ?? item.channel} · {item.lead?.number} · {time(item.updatedAt)}</p>
+                  {item.pendingDrafts ? <p className="mt-0.5 inline-block rounded-full bg-[#fffbea] px-2 text-[10px] font-semibold text-[#8a4b00] ring-1 ring-[#e0b000]">{item.pendingDrafts} reply to approve</p> : null}
                   <p className="mt-0.5 line-clamp-2 text-[11px]">{item.lastMessage?.body}</p>
                 </button>
               </li>
@@ -218,7 +282,7 @@ export default function AiRepPage() {
                 {detail.takenOverBy ? <p className="mt-1 text-[11px] font-semibold text-[#4527a0]">{detail.takenOverBy} took over. The AI rep is paused.</p> : null}
               </div>
               <div className="flex gap-2">
-                {detail.status === "active" || detail.status === "handed_off" || detail.status === "booked" ? (
+                {detail.status === "active" || detail.status === "handed_off" || detail.status === "booked" || detail.status === "pending_confirmation" ? (
                   <Button type="button" variant="danger" disabled={busy} onClick={() => void act("takeover")}>Take over</Button>
                 ) : null}
                 {detail.status === "taken_over" || detail.status === "handed_off" ? (
@@ -235,6 +299,13 @@ export default function AiRepPage() {
               {detail.job ? <li><Link className="font-semibold text-accent" href={`/jobs/${detail.job.id}`}>Open job {detail.job.number}</Link></li> : null}
             </ol>
 
+            {detail.estimate?.hold === "pending" ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e0a000] bg-[#fffbea] px-3 py-2 text-[12px] text-[#5c4300]">
+                <span><b>Pending confirmation:</b> the AI is holding {detail.estimate.holdLabel} for {detail.estimate.number}. Confirm to book it and mark the lead Won.</span>
+                <HoldActions hold={{ estimateId: detail.estimate.id, start: detail.estimate.scheduledStart }} />
+              </div>
+            ) : null}
+
             <div className="grid gap-0 md:grid-cols-[1fr_220px]">
               <div className="max-h-[520px] space-y-2 overflow-y-auto p-3">
                 {detail.messages.map((item) =>
@@ -242,12 +313,34 @@ export default function AiRepPage() {
                     <p key={item.id} className="text-center text-[11px] text-muted">{item.body}</p>
                   ) : (
                     <div key={item.id} className={`flex ${item.direction === "out" ? "justify-end" : "justify-start"}`}>
-                      <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-[12px] ${item.direction === "out" ? (item.author === "staff" ? "bg-[#ede7f6]" : "bg-tint") : "bg-search"}`}>
-                        <p className="whitespace-pre-wrap">{item.body}</p>
+                      <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-[12px] ${item.delivery === "pending_approval" ? "border-2 border-dashed border-[#e0a000] bg-[#fffbea]" : item.delivery === "discarded" ? "bg-search text-muted line-through" : item.direction === "out" ? (item.author === "staff" ? "bg-[#ede7f6]" : "bg-tint") : "bg-search"}`}>
+                        {editing?.id === item.id ? (
+                          <textarea aria-label="Edit reply" className="h-24 w-72 max-w-full rounded border border-line bg-white p-2 text-[12px]" value={editing.body} onChange={(event) => setEditing({ id: item.id, body: event.target.value })} />
+                        ) : (
+                          <p className="whitespace-pre-wrap">{item.body}</p>
+                        )}
                         <p className="mt-1 text-[10px] text-muted">
                           {item.authorName} · {time(item.createdAt)}
-                          {item.direction === "out" ? <span className="ml-1 rounded bg-white px-1 font-semibold uppercase text-attention">{item.delivery}</span> : null}
+                          {item.direction === "out" ? <span className={`ml-1 rounded bg-white px-1 font-semibold uppercase ${item.delivery === "pending_approval" ? "text-[#8a4b00]" : "text-attention"}`}>{DELIVERY[item.delivery] ?? item.delivery}</span> : null}
+                          {item.approvedBy && item.delivery !== "discarded" ? <span className="ml-1">· approved by {item.approvedBy}{item.originalBody ? " (edited)" : ""}</span> : null}
+                          {item.approvedBy && item.delivery === "discarded" ? <span className="ml-1 no-underline">· discarded by {item.approvedBy}</span> : null}
                         </p>
+                        {item.delivery === "pending_approval" ? (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {editing?.id === item.id ? (
+                              <>
+                                <Button type="button" size="sm" disabled={busy || !editing.body.trim()} onClick={() => void act(`drafts/${item.id}`, { action: "approve", body: editing.body }).then(() => setEditing(null))}>Approve edited</Button>
+                                <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                              </>
+                            ) : (
+                              <>
+                                <Button type="button" size="sm" disabled={busy} onClick={() => void act(`drafts/${item.id}`, { action: "approve" })}>Approve</Button>
+                                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setEditing({ id: item.id, body: item.body })}>Edit</Button>
+                                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void act(`drafts/${item.id}`, { action: "discard" })}>Discard</Button>
+                              </>
+                            )}
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   ),

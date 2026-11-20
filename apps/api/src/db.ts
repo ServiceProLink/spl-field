@@ -43,6 +43,16 @@ export function migrate(db: DB): void {
   ensureColumn(db, "outbox_messages", "invoice_id", "TEXT");
   // GB-9 time clock, lead sources and reporting.
   ensureColumn(db, "users", "hourly_rate", "REAL");
+  // GB-7 decisions: reply approval mode, app-sent review requests, AI booking holds.
+  ensureColumn(db, "ai_rep_settings", "reply_mode", "TEXT NOT NULL DEFAULT 'approve'");
+  ensureColumn(db, "ai_rep_settings", "review_since", "TEXT");
+  ensureColumn(db, "ai_messages", "original_body", "TEXT");
+  ensureColumn(db, "ai_messages", "approved_by", "TEXT");
+  ensureColumn(db, "ai_messages", "approved_at", "TEXT");
+  ensureColumn(db, "jobs", "review_requested_at", "TEXT");
+  ensureColumn(db, "estimates", "booking_hold", "TEXT");
+  // Review requests only go out for jobs completed after the setting was on, never for old history.
+  db.prepare(`UPDATE ai_rep_settings SET review_since = ? WHERE review_since IS NULL`).run(new Date().toISOString());
   ensureColumn(db, "users", "pay_type", "TEXT");
   ensureColumn(db, "jobs", "lead_source", "TEXT");
   ensureColumn(db, "jobs", "service_type", "TEXT");

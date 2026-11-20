@@ -48,7 +48,7 @@ test("AI rep: off by default, answers a new lead, qualifies, books the estimate;
   assert.equal(off.status, 409);
   assert.equal((await ctx.app.request("/ai/rep", { headers: auth(crew.token) })).status, 403);
 
-  const on = await ctx.app.request("/ai/rep/settings", { method: "PATCH", headers: auth(owner.token), body: JSON.stringify({ enabled: true, estimatorUserId: "usr_rick" }) });
+  const on = await ctx.app.request("/ai/rep/settings", { method: "PATCH", headers: auth(owner.token), body: JSON.stringify({ enabled: true, estimatorUserId: "usr_rick", replyMode: "auto" }) });
   assert.equal(on.status, 200);
 
   const started = await json<{ conversation: Conversation }>(
@@ -71,16 +71,27 @@ test("AI rep: off by default, answers a new lead, qualifies, books the estimate;
   assert.equal(convo.step, "offer");
   assert.match(convo.messages.at(-1)?.body ?? "", /1\) .* 2\) /);
   await say("2");
-  assert.equal(convo.status, "booked");
-  assert.ok(convo.estimate?.scheduledStart, "estimate is on the calendar");
+  assert.equal(convo.status, "pending_confirmation", "the AI holds the time; the office confirms");
+  assert.ok(convo.estimate?.scheduledStart, "the hold is on the calendar");
+  assert.match(convo.messages.at(-1)?.body ?? "", /penciled you in/);
 
-  const estimate = ctx.db.prepare(`SELECT status, assignee_user_id, scheduled_start FROM estimates WHERE id = ?`).get(convo.estimate?.id ?? "") as { status: string; assignee_user_id: string };
+  const estimate = ctx.db.prepare(`SELECT status, assignee_user_id, scheduled_start, booking_hold, pipeline_stage FROM estimates WHERE id = ?`).get(convo.estimate?.id ?? "") as { status: string; assignee_user_id: string; booking_hold: string; pipeline_stage: string };
   assert.equal(estimate.status, "scheduled");
   assert.equal(estimate.assignee_user_id, "usr_rick");
-  const lead = ctx.db.prepare(`SELECT l.status FROM leads l JOIN ai_conversations a ON a.lead_id = l.id WHERE a.id = ?`).get(convo.id) as { status: string };
-  assert.equal(lead.status, "Won");
+  assert.equal(estimate.booking_hold, "pending");
+  assert.equal(estimate.pipeline_stage, "Pending confirmation");
+  const leadStatus = () => (ctx.db.prepare(`SELECT l.status FROM leads l JOIN ai_conversations a ON a.lead_id = l.id WHERE a.id = ?`).get(convo.id) as { status: string }).status;
+  assert.notEqual(leadStatus(), "Won", "not Won until the office confirms");
+  assert.equal((await ctx.app.request(`/ai/holds/${convo.estimate?.id}/confirm`, { method: "POST", headers: auth(crew.token), body: "{}" })).status, 403);
+  const confirmed = await ctx.app.request(`/ai/holds/${convo.estimate?.id}/confirm`, { method: "POST", headers: auth(owner.token), body: "{}" });
+  assert.equal(confirmed.status, 200);
+  assert.equal(leadStatus(), "Won");
+  convo = (await json<{ conversation: Conversation }>(await ctx.app.request(`/ai/conversations/${convo.id}`, { headers: auth(owner.token) }))).conversation;
+  assert.equal(convo.status, "booked");
+  assert.match(convo.messages.at(-1)?.body ?? "", /confirmed/);
+  assert.equal((await ctx.app.request(`/ai/holds/${convo.estimate?.id}/confirm`, { method: "POST", headers: auth(owner.token), body: "{}" })).status, 409);
 
-  const outbox = ctx.db.prepare(`SELECT status FROM outbox_messages WHERE reason LIKE 'AI rep%'`).all() as { status: string }[];
+  const outbox = ctx.db.prepare(`SELECT status FROM outbox_messages WHERE reason LIKE 'AI rep%' OR reason LIKE 'Office%'`).all() as { status: string }[];
   assert.ok(outbox.length >= 4);
   assert.ok(outbox.every((row) => row.status === "blocked"), "nothing leaves the app");
   assert.equal(ctx.ghl.calls.filter((call) => /send|message/i.test(call.op)).length, 0, "no GHL send calls");

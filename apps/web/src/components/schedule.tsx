@@ -41,6 +41,7 @@ type Block = {
   area?: string | null;
   recurrence?: string | null;
   status?: string;
+  hold?: boolean;
 };
 type Settings = {
   businessHoursOnly: boolean;
@@ -125,7 +126,7 @@ export function ScheduleBoard() {
       const data = await api<{
         people: Person[];
         jobs: { id: string; number: string; title: string; status: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; areaType: string | null; address1?: string | null; city: string | null; state: string | null; postalCode?: string | null; phone?: string | null; amount?: number | null; description?: string | null; recurrence: string | null; customerName: string }[];
-        estimates: { id: string; number: string; status: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; customerName: string; address1?: string | null; city: string | null; state: string | null; postalCode?: string | null; amount?: number | null }[];
+        estimates: { id: string; number: string; status: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; customerName: string; address1?: string | null; city: string | null; state: string | null; postalCode?: string | null; amount?: number | null; hold?: boolean }[];
         events: { id: string; name: string; startsAt: string; endsAt: string; assigneeUserId: string | null; location: string | null }[];
         settings: Settings;
         businessHours: Hours;
@@ -137,7 +138,7 @@ export function ScheduleBoard() {
       setAreas(data.areas);
       setBlocks([
         ...data.jobs.map((job) => ({ id: job.id, kind: "job" as const, href: `/jobs/${job.id}`, name: job.customerName, number: job.number, assigneeUserId: job.assigneeUserId, start: job.scheduledStart, end: job.scheduledEnd, address: job.address1, city: job.city, state: job.state, postal: job.postalCode, phone: job.phone, amount: job.amount, description: job.description, area: job.areaType, recurrence: job.recurrence, status: job.status })),
-        ...data.estimates.map((estimate) => ({ id: estimate.id, kind: "estimate" as const, href: `/estimates/${estimate.id}`, name: estimate.customerName, assigneeUserId: estimate.assigneeUserId, start: estimate.scheduledStart, end: estimate.scheduledEnd, address: estimate.address1, city: estimate.city, state: estimate.state, postal: estimate.postalCode, amount: estimate.amount, status: estimate.status })),
+        ...data.estimates.map((estimate) => ({ id: estimate.id, kind: "estimate" as const, href: `/estimates/${estimate.id}`, name: estimate.customerName, assigneeUserId: estimate.assigneeUserId, start: estimate.scheduledStart, end: estimate.scheduledEnd, address: estimate.address1, city: estimate.city, state: estimate.state, postal: estimate.postalCode, amount: estimate.amount, status: estimate.hold ? "Pending confirmation" : estimate.status, hold: Boolean(estimate.hold) })),
         ...data.events.map((event) => ({ id: event.id, kind: "event" as const, href: `/events/${event.id}`, name: event.name, assigneeUserId: event.assigneeUserId, start: event.startsAt, end: event.endsAt, city: event.location })),
       ]);
       setError("");
@@ -449,7 +450,7 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
                   key={block.id}
                   href={block.href}
                   draggable
-                  title={block.name}
+                  title={block.hold ? `${block.name}: pending confirmation (AI hold, office to confirm)` : block.name}
                   onDragStart={(event) => event.dataTransfer.setData("text/plain", `${block.kind}:${block.id}`)}
                   onClick={(event) => event.stopPropagation()}
                   className="absolute z-20 overflow-hidden rounded px-1 py-0.5 text-[10px] leading-tight"
@@ -458,11 +459,12 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
                     left: `calc(${place.lane * width}% + 2px)`,
                     width: `calc(${width}% - 4px)`,
                     height: span * 48 - 6,
-                    background: block.kind === "estimate" ? "#fff" : block.kind === "event" ? "#e8f5e9" : tint,
+                    background: block.hold ? "repeating-linear-gradient(135deg,#fffbea 0 6px,#fff3c4 6px 12px)" : block.kind === "estimate" ? "#fff" : block.kind === "event" ? "#e8f5e9" : tint,
                     color: block.kind === "job" ? "#fff" : "#1c2430",
-                    border: block.kind === "estimate" ? `1px solid ${tint}` : "0",
+                    border: block.hold ? "2px dashed #c98a00" : block.kind === "estimate" ? `1px solid ${tint}` : "0",
                   }}
                 >
+                  {block.hold ? <span className="block truncate font-semibold uppercase text-[#8a4b00]">Pending confirmation</span> : null}
                   <span className="block truncate">{settings.fields.customer !== false ? block.name : block.kind}</span>
                   {settings.fields.arrivalWindow ? <span className="block truncate opacity-80">{windowText}</span> : null}
                   {settings.fields.cityState && block.city ? <span className="block truncate">{block.city}{block.state ? `, ${block.state}` : ""}</span> : null}

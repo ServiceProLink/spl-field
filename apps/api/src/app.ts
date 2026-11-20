@@ -59,6 +59,8 @@ import {
   getConversation,
   queueAiReviewRequests,
   releaseToAi,
+  resolveHold,
+  reviewDraft,
   simulateLeadReply,
   simulateNewLead,
   staffReply,
@@ -1119,6 +1121,8 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/ai/conversations/:id/reply", async (c) => c.json({ conversation: staffReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
 
+  authed.post("/ai/conversations/:id/drafts/:messageId", async (c) => c.json({ conversation: reviewDraft(deps, c.get("user"), c.req.param("id"), c.req.param("messageId"), await readJson(c)) }));
+  authed.post("/ai/holds/:estimateId/:action", async (c) => c.json(resolveHold(deps, c.get("user"), c.req.param("estimateId"), c.req.param("action"), await readJson(c))));
   authed.post("/ai/conversations/:id/simulate", async (c) => c.json({ conversation: await simulateLeadReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
 
   authed.get("/ask", (c) => c.json({ available: aiFeaturesAvailable(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus() }));

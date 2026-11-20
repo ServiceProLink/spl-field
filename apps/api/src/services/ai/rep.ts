@@ -46,6 +46,8 @@ export type AiSettings = {
   minSqft: number;
   estimatorUserId: string | null;
   reviewAfterComplete: boolean;
+  /** "auto": AI replies go straight to the outbox. "approve": AI replies wait as drafts until the office approves each one. */
+  replyMode: "auto" | "approve";
 };
 
 const DEFAULT_BOOKING: Booking = { weekdays: [1, 2, 3, 4, 5], startHour: 9, endHour: 16, slotMinutes: 60, minNoticeHours: 18, maxDays: 14, slotsToOffer: 3 };
@@ -92,6 +94,8 @@ type SettingsRow = {
   min_sqft: number;
   estimator_user_id: string | null;
   review_after_complete: number;
+  reply_mode: string | null;
+  review_since: string | null;
   updated_at: string;
 };
 
@@ -101,14 +105,15 @@ export function ensureAiSettings(db: DB, companyId: string, now = new Date()): S
   const owner = one<{ id: string }>(db, `SELECT id FROM users WHERE company_id = ? AND role = 'owner' AND active = 1 ORDER BY name LIMIT 1`, companyId);
   run(
     db,
-    `INSERT INTO ai_rep_settings (company_id, enabled, tone, agent_name, hours_mode, service_area_json, services_json, booking_json, channels_json, min_sqft, estimator_user_id, review_after_complete, updated_at)
-     VALUES (?, 0, 'friendly', 'Avery', 'always', ?, ?, ?, ?, 0, ?, 0, ?)`,
+    `INSERT INTO ai_rep_settings (company_id, enabled, tone, agent_name, hours_mode, service_area_json, services_json, booking_json, channels_json, min_sqft, estimator_user_id, review_after_complete, reply_mode, review_since, updated_at)
+     VALUES (?, 0, 'friendly', 'Avery', 'always', ?, ?, ?, ?, 0, ?, 1, 'approve', ?, ?)`,
     companyId,
     JSON.stringify(DEFAULT_AREA),
     JSON.stringify(DEFAULT_SERVICES),
     JSON.stringify(DEFAULT_BOOKING),
     JSON.stringify(Object.fromEntries(AI_CHANNELS.map((channel) => [channel, true]))),
     owner?.id ?? null,
+    now.toISOString(),
     now.toISOString(),
   );
   return one<SettingsRow>(db, `SELECT * FROM ai_rep_settings WHERE company_id = ?`, companyId) as SettingsRow;
@@ -129,6 +134,7 @@ export function loadAiSettings(db: DB, companyId: string): AiSettings {
     minSqft: Number(row.min_sqft ?? 0),
     estimatorUserId: row.estimator_user_id,
     reviewAfterComplete: row.review_after_complete === 1,
+    replyMode: row.reply_mode === "auto" ? "auto" : "approve",
   };
 }
 
@@ -169,10 +175,12 @@ export function updateAiSettings(deps: AppDeps, user: SessionUser, input: Record
     estimator = candidate;
   }
   const tone = typeof input.tone === "string" && (AI_TONES as readonly string[]).includes(input.tone) ? input.tone : current.tone;
+  const replyMode = input.replyMode === "auto" || input.replyMode === "approve" ? input.replyMode : current.replyMode;
+  const reviewOn = input.reviewAfterComplete === undefined ? current.reviewAfterComplete : Boolean(input.reviewAfterComplete);
   run(
     deps.db,
     `UPDATE ai_rep_settings SET enabled = ?, tone = ?, agent_name = ?, hours_mode = ?, service_area_json = ?, services_json = ?, booking_json = ?, channels_json = ?,
-       min_sqft = ?, estimator_user_id = ?, review_after_complete = ?, updated_at = ?, updated_by = ? WHERE company_id = ?`,
+       min_sqft = ?, estimator_user_id = ?, review_after_complete = ?, reply_mode = ?, review_since = CASE WHEN ? = 1 AND review_after_complete = 0 THEN ? ELSE review_since END, updated_at = ?, updated_by = ? WHERE company_id = ?`,
     input.enabled === undefined ? (current.enabled ? 1 : 0) : input.enabled ? 1 : 0,
     tone,
     typeof input.agentName === "string" && input.agentName.trim() ? input.agentName.trim().slice(0, 40) : current.agentName,
@@ -183,7 +191,10 @@ export function updateAiSettings(deps: AppDeps, user: SessionUser, input: Record
     JSON.stringify(channels),
     input.minSqft === undefined ? current.minSqft : Math.max(0, Math.round(Number(input.minSqft) || 0)),
     estimator,
-    input.reviewAfterComplete === undefined ? (current.reviewAfterComplete ? 1 : 0) : input.reviewAfterComplete ? 1 : 0,
+    reviewOn ? 1 : 0,
+    replyMode,
+    reviewOn ? 1 : 0,
+    deps.now().toISOString(),
     deps.now().toISOString(),
     user.id,
     user.companyId,
@@ -365,7 +376,7 @@ function offerText(settings: AiSettings, slots: Slot[], estimatorName: string): 
   const list = slots.map((slot, index) => `${index + 1}) ${slot.label}`).join("  ");
   return voice(
     settings.tone,
-    `Great, that's everything I need. I can book your free estimate with ${estimatorName}: ${list}. Reply with 1${slots.length > 1 ? `-${slots.length}` : ""}, or tell me a better day.`,
+    `Great, that's everything I need. I can hold a time for your free estimate with ${estimatorName}: ${list}. Reply with 1${slots.length > 1 ? `-${slots.length}` : ""}, or tell me a better day.`,
     `Thank you. ${estimatorName} is available for a complimentary on-site estimate at: ${list}. Please reply with the number that suits you, or suggest another day.`,
     `Free estimate times: ${list}. Reply with a number.`,
   );
@@ -482,34 +493,43 @@ function logMessage(
   );
 }
 
-/** Writes an outbound message to the outbox. Blocked while outbound is off; a draft otherwise. Never sent from here. */
-function deliver(deps: AppDeps, conversation: ConversationRow, body: string, author: "ai" | "staff", userId: string | null, options: { stopFooter: boolean }): void {
+/** Writes one outbound message to the outbox. Blocked while outbound is off; a draft otherwise. Never sent from here. */
+function writeOutbox(deps: AppDeps, conversation: Pick<ConversationRow, "company_id" | "lead_id" | "channel" | "estimate_id">, text: string, kind: string): { outboxId: string; status: string } {
   const lead = conversation.lead_id ? one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ?`, conversation.lead_id) : undefined;
   const channel = conversation.channel;
   const to = channel === "email" ? lead?.email ?? null : channel === "text" || channel === "call" ? lead?.phone ?? null : `${channel}:${lead?.number ?? "lead"}`;
-  const text = channel === "text" && options.stopFooter ? withStopFooter(body) : body;
+  return writeOutboxTo(deps, conversation.company_id, conversation.estimate_id, channel, to, text, kind);
+}
+
+function writeOutboxTo(deps: AppDeps, companyId: string, estimateId: string | null, channel: string, to: string | null, text: string, kind: string): { outboxId: string; status: string } {
   const blocked = process.env.GHL_ALLOW_OUTBOUND !== "1" || process.env.DEMO_MODE === "1";
   const status = blocked ? "blocked" : "draft";
   const reason = blocked
-    ? `AI rep ${channel === "call" ? "call script" : channel} message. Outbound is off, so nothing was sent.`
-    : "AI rep message stored as a draft. A live AI rep send path is not wired yet.";
+    ? `${kind} ${channel === "call" ? "call script" : channel} message. Outbound is off, so nothing was sent.`
+    : `${kind} message stored as a draft. A live send path is not wired yet.`;
   const outboxId = id("out");
-  const company = loadCompany(deps.db, conversation.company_id);
+  const company = loadCompany(deps.db, companyId);
   run(
     deps.db,
     `INSERT INTO outbox_messages (id, company_id, estimate_id, channel, to_address, subject, body, html, attachment_name, status, reason, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
     outboxId,
-    conversation.company_id,
-    conversation.estimate_id,
+    companyId,
+    estimateId,
     channel === "call" ? "call" : channel,
     to,
-    channel === "email" ? `Your floor coating request with ${company.name}` : null,
+    channel === "email" ? (kind === "Review request" ? `How did your floor turn out? ${company.name}` : `Your floor coating request with ${company.name}`) : null,
     text,
     status,
     reason,
     deps.now().toISOString(),
   );
+  return { outboxId, status };
+}
+
+function deliver(deps: AppDeps, conversation: ConversationRow, body: string, author: "ai" | "staff", userId: string | null, options: { stopFooter: boolean }): void {
+  const text = conversation.channel === "text" && options.stopFooter ? withStopFooter(body) : body;
+  const { outboxId, status } = writeOutbox(deps, conversation, text, author === "staff" ? "Office" : "AI rep");
   logMessage(deps, { companyId: conversation.company_id, conversationId: conversation.id, direction: "out", author, body: text, delivery: status, outboxId, userId });
 }
 
@@ -524,7 +544,17 @@ async function say(deps: AppDeps, conversation: ConversationRow, settings: AiSet
   const history = many<{ author: string; body: string }>(deps.db, `SELECT author, body FROM ai_messages WHERE conversation_id = ? ORDER BY created_at, rowid`, conversation.id);
   const company = loadCompany(deps.db, conversation.company_id);
   const text = await provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history });
+  if (settings.replyMode === "approve") {
+    // Office approves each reply: keep it as a draft in the conversation. Nothing reaches the outbox yet.
+    const body = conversation.channel === "text" && first ? withStopFooter(text) : text;
+    logMessage(deps, { companyId: conversation.company_id, conversationId: conversation.id, direction: "out", author: "ai", body, delivery: "pending_approval" });
+    return;
+  }
   deliver(deps, conversation, text, "ai", null, { stopFooter: first });
+}
+
+function discardPendingDrafts(deps: AppDeps, conversationId: string, userId: string | null): void {
+  run(deps.db, `UPDATE ai_messages SET delivery = 'discarded', approved_by = ?, approved_at = ? WHERE conversation_id = ? AND delivery = 'pending_approval'`, userId, deps.now().toISOString(), conversationId);
 }
 
 function notifyOffice(deps: AppDeps, companyId: string, leadId: string | null, body: string): void {
@@ -559,6 +589,7 @@ async function respond(deps: AppDeps, conversationId: string, options: { first?:
   const inbound = options.inbound ?? "";
   if (inbound && optedOut(inbound)) {
     set({ status: "closed", handoff_reason: "Lead opted out (STOP). AI rep stopped." });
+    discardPendingDrafts(deps, row.id, null);
     if (row.customer_id) run(deps.db, `UPDATE customers SET sms_opted_out = 1 WHERE id = ?`, row.customer_id);
     return;
   }
@@ -647,14 +678,15 @@ async function book(deps: AppDeps, row: ConversationRow, settings: AiSettings, l
     privateNotes: `AI rep qualified this lead (${lead.number}) over ${row.channel}. ${facts.inArea ? "In service area." : ""}`,
   }) as { id: string; number: string };
   const stamp = deps.now().toISOString();
-  run(deps.db, `UPDATE estimates SET pipeline_stage = 'Scheduled' WHERE id = ?`, estimate.id);
+  // Held, not booked: the office confirms (or reschedules/declines) before it counts.
+  run(deps.db, `UPDATE estimates SET pipeline_stage = 'Pending confirmation', booking_hold = 'pending' WHERE id = ?`, estimate.id);
   if (!lead.customer_id) {
     const created = one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM estimates WHERE id = ?`, estimate.id);
     if (created) run(deps.db, `UPDATE leads SET customer_id = ? WHERE id = ?`, created.customer_id, lead.id);
   }
-  run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'ai_booked', ?, ?)`, id("eact"), row.company_id, estimate.id, `AI rep booked this estimate for ${slot.label} from lead ${lead.number}.`, stamp);
-  run(deps.db, `UPDATE leads SET status = 'Won', notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, `\nAI rep booked ${estimate.number} for ${slot.label}.`, stamp, stamp, lead.id);
-  run(deps.db, `UPDATE ai_conversations SET status = 'booked', step = 'booked', estimate_id = ?, updated_at = ? WHERE id = ?`, estimate.id, stamp, row.id);
+  run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'ai_hold', ?, ?)`, id("eact"), row.company_id, estimate.id, `AI rep is holding ${slot.label} for lead ${lead.number}. Waiting for the office to confirm.`, stamp);
+  run(deps.db, `UPDATE leads SET notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, `\nAI rep is holding ${estimate.number} for ${slot.label} (office to confirm).`, stamp, stamp, lead.id);
+  run(deps.db, `UPDATE ai_conversations SET status = 'pending_confirmation', step = 'hold', estimate_id = ?, updated_at = ? WHERE id = ?`, estimate.id, stamp, row.id);
   row.estimate_id = estimate.id;
   await say(
     deps,
@@ -662,12 +694,12 @@ async function book(deps: AppDeps, row: ConversationRow, settings: AiSettings, l
     settings,
     voice(
       settings.tone,
-      `You're all set for ${slot.label}. ${estimatorName} will come by${facts.city ? ` in ${facts.city}` : ""} for your free estimate. We'll send a reminder the day before. Reply here anytime with questions!`,
-      `Your estimate is confirmed for ${slot.label}. ${estimatorName} will meet you on site. You will receive a reminder the day before.`,
-      `Booked: ${slot.label}. Reminder the day before.`,
+      `Great, I've penciled you in for ${slot.label} with ${estimatorName}${facts.city ? ` in ${facts.city}` : ""}. The office will confirm shortly and you'll get a message once it's locked in.`,
+      `I have reserved ${slot.label} with ${estimatorName}. Our office will confirm the appointment shortly.`,
+      `Holding ${slot.label}. The office will confirm shortly.`,
     ),
   );
-  notifyOffice(deps, row.company_id, lead.id, `AI rep booked ${estimate.number} for ${lead.first_name} ${lead.last_name} on ${slot.label}.`);
+  notifyOffice(deps, row.company_id, lead.id, `AI rep is holding ${estimate.number} for ${lead.first_name} ${lead.last_name} on ${slot.label}. Confirm, reschedule or decline it in the AI rep inbox.`);
 }
 
 function ownerOf(db: DB, companyId: string): SessionUser | null {
@@ -684,8 +716,11 @@ export async function receiveLeadMessage(deps: AppDeps, companyId: string, conve
   run(deps.db, `UPDATE ai_conversations SET updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
   if (row.lead_id) run(deps.db, `UPDATE leads SET last_activity_at = ? WHERE id = ?`, deps.now().toISOString(), row.lead_id);
   if (row.status === "active") await respond(deps, row.id, { inbound: text });
-  else if (row.status === "booked" && optedOut(text)) run(deps.db, `UPDATE ai_conversations SET status = 'closed', handoff_reason = 'Lead opted out (STOP).' WHERE id = ?`, row.id);
-  else if (row.status === "booked") notifyOffice(deps, companyId, row.lead_id, `New reply on a booked AI rep conversation. Check the inbox.`);
+  else if ((row.status === "booked" || row.status === "pending_confirmation") && optedOut(text)) {
+    run(deps.db, `UPDATE ai_conversations SET status = 'closed', handoff_reason = 'Lead opted out (STOP).' WHERE id = ?`, row.id);
+    discardPendingDrafts(deps, row.id, null);
+    if (row.status === "pending_confirmation" && row.estimate_id) releaseHold(deps, companyId, row.estimate_id, "Lead opted out (STOP). Hold released.");
+  } else if (row.status === "booked" || row.status === "pending_confirmation") notifyOffice(deps, companyId, row.lead_id, `New reply on an AI rep conversation with an estimate. Check the inbox.`);
 }
 
 /* ---------------- office actions ---------------- */
@@ -696,6 +731,7 @@ export function takeOver(deps: AppDeps, user: SessionUser, conversationId: strin
   const row = load(deps.db, user.companyId, conversationId);
   const stamp = deps.now().toISOString();
   run(deps.db, `UPDATE ai_conversations SET status = 'taken_over', taken_over_by = ?, taken_over_at = ?, updated_at = ? WHERE id = ?`, user.id, stamp, stamp, row.id);
+  discardPendingDrafts(deps, row.id, user.id);
   logMessage(deps, { companyId: user.companyId, conversationId, direction: "out", author: "system", body: `${user.name} took over. The AI rep is paused on this conversation.`, delivery: "internal", userId: user.id });
   return getConversation(deps, user, conversationId);
 }
@@ -705,7 +741,8 @@ export function releaseToAi(deps: AppDeps, user: SessionUser, conversationId: st
   requireOffice(user);
   const row = load(deps.db, user.companyId, conversationId);
   if (row.status === "closed") throw new ApiError(409, "CLOSED", "This lead opted out. The AI rep cannot resume.");
-  const status = row.estimate_id ? "booked" : "active";
+  const hold = row.estimate_id ? one<{ booking_hold: string | null }>(deps.db, `SELECT booking_hold FROM estimates WHERE id = ?`, row.estimate_id)?.booking_hold : null;
+  const status = row.estimate_id ? (hold === "pending" ? "pending_confirmation" : hold === "declined" ? "handed_off" : "booked") : "active";
   run(deps.db, `UPDATE ai_conversations SET status = ?, taken_over_by = NULL, handoff_reason = NULL, updated_at = ? WHERE id = ?`, status, deps.now().toISOString(), row.id);
   logMessage(deps, { companyId: user.companyId, conversationId, direction: "out", author: "system", body: `${user.name} handed the conversation back to the AI rep.`, delivery: "internal", userId: user.id });
   return getConversation(deps, user, conversationId);
@@ -757,40 +794,189 @@ export async function simulateNewLead(deps: AppDeps, user: SessionUser, input: R
   return getConversation(deps, user, conversationId);
 }
 
-/** Step 3 of the hand-off: once the job from an AI-booked estimate is complete, queue a review request (outbox only). */
-export function queueAiReviewRequests(deps: AppDeps, companyId: string): number {
+/**
+ * Review requests are sent by the app (not GHL). Setting: Settings > AI rep > "Send review requests", on by default.
+ * Every job completed after the setting was turned on gets one review request, once, by text (or email if the
+ * customer has no phone or opted out of texts). It goes to the outbox; nothing is sent while outbound is off.
+ */
+export function queueReviewRequests(deps: AppDeps, companyId: string): number {
   if (!aiFeaturesAvailable()) return 0;
   const settings = loadAiSettings(deps.db, companyId);
   if (!settings.reviewAfterComplete) return 0;
-  const due = many<ConversationRow & { job_id_live: string }>(
+  const since = ensureAiSettings(deps.db, companyId).review_since ?? deps.now().toISOString();
+  const due = many<{ id: string; number: string; completed_at: string; first_name: string; phone: string | null; email: string | null; sms_opted_out: number }>(
     deps.db,
-    `SELECT a.*, e.job_id AS job_id_live FROM ai_conversations a JOIN estimates e ON e.id = a.estimate_id JOIN jobs j ON j.id = e.job_id
-     WHERE a.company_id = ? AND a.review_requested_at IS NULL AND j.status = 'complete' AND a.status != 'closed'`,
+    `SELECT j.id, j.number, j.completed_at, c.first_name, c.phone, c.email, c.sms_opted_out FROM jobs j JOIN customers c ON c.id = j.customer_id
+     WHERE j.company_id = ? AND j.status = 'complete' AND j.review_requested_at IS NULL AND j.completed_at IS NOT NULL AND j.completed_at >= ?`,
     companyId,
+    since,
   );
   const company = loadCompany(deps.db, companyId);
   const template = one<{ body: string }>(deps.db, `SELECT body FROM notification_settings WHERE company_id = ? AND key = 'review_request' AND channel = 'text' LIMIT 1`, companyId);
-  for (const row of due) {
-    const lead = row.lead_id ? one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ?`, row.lead_id) : undefined;
+  let queued = 0;
+  for (const job of due) {
+    const stamp = deps.now().toISOString();
+    const channel = job.phone && !job.sms_opted_out ? "text" : job.email ? "email" : null;
+    run(deps.db, `UPDATE jobs SET review_requested_at = ? WHERE id = ?`, stamp, job.id);
+    if (!channel) continue;
     const body = (template?.body ?? "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out.")
       .replace(/\{Company Name\}/g, company.name)
-      .replace(/\{Customer First Name\}/g, lead?.first_name ?? "there");
-    deliver(deps, { ...row, channel: row.channel === "call" || row.channel === "dm" || row.channel === "chat" ? (lead?.phone ? "text" : "email") : row.channel }, body, "ai", null, { stopFooter: false });
-    run(deps.db, `UPDATE ai_conversations SET review_requested_at = ?, job_id = ?, updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.job_id_live, deps.now().toISOString(), row.id);
+      .replace(/\{Customer First Name\}/g, job.first_name || "there");
+    const estimate = one<{ id: string }>(deps.db, `SELECT id FROM estimates WHERE job_id = ? LIMIT 1`, job.id);
+    const { outboxId, status } = writeOutboxTo(deps, companyId, estimate?.id ?? null, channel, channel === "text" ? job.phone : job.email, body, "Review request");
+    queued += 1;
+    // AI-booked jobs: show it in the conversation too, so the hand-off pipeline reaches "Review request".
+    const conversation = estimate ? one<ConversationRow>(deps.db, `SELECT * FROM ai_conversations WHERE estimate_id = ? AND company_id = ?`, estimate.id, companyId) : undefined;
+    if (conversation && conversation.status !== "closed") {
+      logMessage(deps, { companyId, conversationId: conversation.id, direction: "out", author: "ai", body, delivery: status, outboxId });
+      run(deps.db, `UPDATE ai_conversations SET review_requested_at = ?, job_id = ?, updated_at = ? WHERE id = ?`, stamp, job.id, stamp, conversation.id);
+    }
   }
-  return due.length;
+  return queued;
+}
+
+/** Kept for existing callers. */
+export const queueAiReviewRequests = queueReviewRequests;
+
+/* ---------------- office: approve AI replies ---------------- */
+
+export function reviewDraft(deps: AppDeps, user: SessionUser, conversationId: string, messageId: string, input: Record<string, unknown>) {
+  requireAvailable();
+  requireOffice(user);
+  const row = load(deps.db, user.companyId, conversationId);
+  const message = one<{ id: string; body: string; delivery: string }>(deps.db, `SELECT id, body, delivery FROM ai_messages WHERE id = ? AND conversation_id = ?`, messageId, row.id);
+  if (!message) throw new ApiError(404, "NOT_FOUND", "Draft not found.");
+  if (message.delivery !== "pending_approval") throw new ApiError(409, "NOT_PENDING", "This reply was already approved or discarded.");
+  const stamp = deps.now().toISOString();
+  if (input.action === "discard") {
+    run(deps.db, `UPDATE ai_messages SET delivery = 'discarded', approved_by = ?, approved_at = ? WHERE id = ?`, user.id, stamp, message.id);
+    return getConversation(deps, user, conversationId);
+  }
+  if (input.action !== "approve") throw new ApiError(400, "BAD_ACTION", "Approve or discard.");
+  if (row.status === "closed") throw new ApiError(409, "OPTED_OUT", "This lead opted out. Do not message them.");
+  const edited = typeof input.body === "string" && input.body.trim() ? input.body.trim().slice(0, 1000) : null;
+  let body = edited ?? message.body;
+  // The first text to a lead always carries the opt-out line, even after an edit.
+  const firstOut = !one(deps.db, `SELECT id FROM ai_messages WHERE conversation_id = ? AND direction = 'out' AND delivery IN ('blocked', 'draft', 'sent')`, row.id);
+  if (row.channel === "text" && firstOut) body = withStopFooter(body);
+  const { outboxId, status } = writeOutbox(deps, row, body, "AI rep (approved by office)");
+  run(
+    deps.db,
+    `UPDATE ai_messages SET body = ?, original_body = CASE WHEN ? <> body THEN body ELSE NULL END, delivery = ?, outbox_id = ?, approved_by = ?, approved_at = ? WHERE id = ?`,
+    body,
+    body,
+    status,
+    outboxId,
+    user.id,
+    stamp,
+    message.id,
+  );
+  return getConversation(deps, user, conversationId);
+}
+
+/* ---------------- office: confirm AI booking holds ---------------- */
+
+function releaseHold(deps: AppDeps, companyId: string, estimateId: string, why: string): void {
+  const stamp = deps.now().toISOString();
+  run(deps.db, `UPDATE estimates SET booking_hold = 'declined', scheduled_start = NULL, scheduled_end = NULL, pipeline_stage = 'Needs scheduling', updated_at = ? WHERE id = ? AND company_id = ?`, stamp, estimateId, companyId);
+  run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'hold_released', ?, ?)`, id("eact"), companyId, estimateId, why, stamp);
+}
+
+export function resolveHold(deps: AppDeps, user: SessionUser, estimateId: string, action: string, input: Record<string, unknown>) {
+  requireAvailable();
+  requireOffice(user);
+  const estimate = one<{ id: string; number: string; booking_hold: string | null; scheduled_start: string | null; scheduled_end: string | null; assignee_user_id: string | null }>(
+    deps.db,
+    `SELECT id, number, booking_hold, scheduled_start, scheduled_end, assignee_user_id FROM estimates WHERE id = ? AND company_id = ?`,
+    estimateId,
+    user.companyId,
+  );
+  if (!estimate) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  if (estimate.booking_hold !== "pending") throw new ApiError(409, "NOT_HELD", "This estimate isn't waiting for confirmation.");
+  const conversation = one<ConversationRow>(deps.db, `SELECT * FROM ai_conversations WHERE estimate_id = ? AND company_id = ?`, estimate.id, user.companyId);
+  const lead = conversation?.lead_id ? one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ?`, conversation.lead_id) : undefined;
+  const settings = loadAiSettings(deps.db, user.companyId);
+  const zone = loadCompany(deps.db, user.companyId).timezone || "America/Chicago";
+  const estimator = estimate.assignee_user_id ? one<{ name: string }>(deps.db, `SELECT name FROM users WHERE id = ?`, estimate.assignee_user_id)?.name ?? "our estimator" : "our estimator";
+  const stamp = deps.now().toISOString();
+  const activity = (type: string, detail: string) =>
+    run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("eact"), user.companyId, estimate.id, user.id, type, detail, stamp);
+  const tell = (text: string) => {
+    if (conversation && conversation.status !== "closed") deliver(deps, conversation, text, "staff", user.id, { stopFooter: false });
+  };
+
+  if (action === "decline") {
+    releaseHold(deps, user.companyId, estimate.id, `${user.name} declined the held time.${input.reason ? ` ${String(input.reason).slice(0, 200)}` : ""}`);
+    if (conversation) {
+      run(deps.db, `UPDATE ai_conversations SET status = CASE WHEN status = 'closed' THEN status ELSE 'handed_off' END, handoff_reason = ?, updated_at = ? WHERE id = ?`, "Office declined the held time. Call the lead to find another time.", stamp, conversation.id);
+      tell(voice(settings.tone, `Sorry${lead ? `, ${lead.first_name}` : ""}, that time ended up not working on our side. Someone from the office will reach out to find a better time.`, "We apologize, that time is no longer available. Our office will contact you to arrange another time.", "That time no longer works. The office will reach out with another time."));
+    }
+    return { ok: true, status: "declined" };
+  }
+
+  let start = estimate.scheduled_start;
+  let end = estimate.scheduled_end;
+  if (action === "reschedule") {
+    const at = new Date(String(input.start ?? ""));
+    if (Number.isNaN(at.getTime())) throw new ApiError(400, "BAD_TIME", "Pick the new date and time.");
+    if (at.getTime() < deps.now().getTime()) throw new ApiError(400, "BAD_TIME", "Pick a time in the future.");
+    start = at.toISOString();
+    end = new Date(at.getTime() + settings.booking.slotMinutes * 60_000).toISOString();
+    run(deps.db, `UPDATE estimates SET scheduled_start = ?, scheduled_end = ? WHERE id = ?`, start, end, estimate.id);
+  } else if (action !== "confirm") {
+    throw new ApiError(400, "BAD_ACTION", "Confirm, reschedule or decline.");
+  }
+  if (!start) throw new ApiError(409, "NO_TIME", "This hold has no time. Reschedule it.");
+  const label = slotLabel(start, zone);
+  run(deps.db, `UPDATE estimates SET booking_hold = 'confirmed', pipeline_stage = 'Scheduled', updated_at = ? WHERE id = ?`, stamp, estimate.id);
+  activity(action === "reschedule" ? "hold_rescheduled" : "hold_confirmed", `${user.name} ${action === "reschedule" ? "moved the hold to" : "confirmed"} ${label}.`);
+  if (lead) run(deps.db, `UPDATE leads SET status = 'Won', notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, `\n${user.name} confirmed ${estimate.number} for ${label}.`, stamp, stamp, lead.id);
+  if (conversation) {
+    run(deps.db, `UPDATE ai_conversations SET status = CASE WHEN status IN ('closed', 'taken_over') THEN status ELSE 'booked' END, step = 'booked', updated_at = ? WHERE id = ?`, stamp, conversation.id);
+    tell(
+      voice(
+        settings.tone,
+        `You're all set${lead ? `, ${lead.first_name}` : ""}! Your free estimate is confirmed for ${label} with ${estimator}. We'll send a reminder the day before.`,
+        `Your estimate is confirmed for ${label} with ${estimator}. You will receive a reminder the day before.`,
+        `Confirmed: ${label}. Reminder the day before.`,
+      ),
+    );
+  }
+  return { ok: true, status: "confirmed", start, end, label };
+}
+
+export function pendingHolds(db: DB, companyId: string) {
+  const zone = loadCompany(db, companyId).timezone || "America/Chicago";
+  return many<{ id: string; number: string; scheduled_start: string | null; scheduled_end: string | null; first_name: string; last_name: string; estimator: string | null; conversation_id: string | null }>(
+    db,
+    `SELECT e.id, e.number, e.scheduled_start, e.scheduled_end, c.first_name, c.last_name, u.name AS estimator, a.id AS conversation_id
+     FROM estimates e JOIN customers c ON c.id = e.customer_id LEFT JOIN users u ON u.id = e.assignee_user_id LEFT JOIN ai_conversations a ON a.estimate_id = e.id
+     WHERE e.company_id = ? AND e.booking_hold = 'pending' ORDER BY e.scheduled_start`,
+    companyId,
+  ).map((row) => ({
+    estimateId: row.id,
+    number: row.number,
+    customerName: `${row.first_name} ${row.last_name}`.trim(),
+    start: row.scheduled_start,
+    end: row.scheduled_end,
+    label: row.scheduled_start ? slotLabel(row.scheduled_start, zone) : null,
+    estimatorName: row.estimator,
+    conversationId: row.conversation_id,
+  }));
 }
 
 /* ---------------- reading ---------------- */
 
-const STATUS_LABEL: Record<string, string> = { active: "AI handling", booked: "Estimate booked", handed_off: "Needs office", taken_over: "Office took over", closed: "Closed" };
+const STATUS_LABEL: Record<string, string> = { active: "AI handling", pending_confirmation: "Hold: office to confirm", booked: "Estimate booked", handed_off: "Needs office", taken_over: "Office took over", closed: "Closed" };
 
 function presentSummary(db: DB, row: ConversationRow) {
   const lead = row.lead_id ? one<LeadRow>(db, `SELECT * FROM leads WHERE id = ?`, row.lead_id) : undefined;
   const last = one<{ body: string; author: string; created_at: string }>(db, `SELECT body, author, created_at FROM ai_messages WHERE conversation_id = ? AND author != 'system' ORDER BY created_at DESC, rowid DESC LIMIT 1`, row.id);
   const count = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM ai_messages WHERE conversation_id = ? AND author != 'system'`, row.id)?.n ?? 0;
+  const pendingDrafts = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM ai_messages WHERE conversation_id = ? AND delivery = 'pending_approval'`, row.id)?.n ?? 0;
   const facts = parse<Facts>(row.facts_json, {});
   return {
+    pendingDrafts,
     id: row.id,
     leadId: row.lead_id,
     lead: lead ? { number: lead.number, name: `${lead.first_name} ${lead.last_name}`.trim(), phone: lead.phone, email: lead.email, source: lead.source } : null,
@@ -820,13 +1006,13 @@ export function getConversation(deps: AppDeps, user: SessionUser, conversationId
   requireAvailable();
   requireOffice(user);
   const row = load(deps.db, user.companyId, conversationId);
-  const messages = many<{ id: string; direction: string; author: string; author_user_id: string | null; body: string; delivery: string; created_at: string; user_name: string | null }>(
+  const messages = many<{ id: string; direction: string; author: string; author_user_id: string | null; body: string; delivery: string; created_at: string; user_name: string | null; original_body: string | null; approver_name: string | null; approved_at: string | null }>(
     deps.db,
-    `SELECT m.*, u.name AS user_name FROM ai_messages m LEFT JOIN users u ON u.id = m.author_user_id WHERE m.conversation_id = ? ORDER BY m.created_at, m.rowid`,
+    `SELECT m.*, u.name AS user_name, ap.name AS approver_name FROM ai_messages m LEFT JOIN users u ON u.id = m.author_user_id LEFT JOIN users ap ON ap.id = m.approved_by WHERE m.conversation_id = ? ORDER BY m.created_at, m.rowid`,
     row.id,
   );
   const estimate = row.estimate_id
-    ? one<{ id: string; number: string; scheduled_start: string | null; job_id: string | null; status: string }>(deps.db, `SELECT id, number, scheduled_start, job_id, status FROM estimates WHERE id = ?`, row.estimate_id)
+    ? one<{ id: string; number: string; scheduled_start: string | null; job_id: string | null; status: string; booking_hold: string | null }>(deps.db, `SELECT id, number, scheduled_start, job_id, status, booking_hold FROM estimates WHERE id = ?`, row.estimate_id)
     : undefined;
   const job = estimate?.job_id ? one<{ id: string; number: string; status: string }>(deps.db, `SELECT id, number, status FROM jobs WHERE id = ?`, estimate.job_id) : undefined;
   const takenBy = row.taken_over_by ? one<{ name: string }>(deps.db, `SELECT name FROM users WHERE id = ?`, row.taken_over_by) : undefined;
@@ -836,13 +1022,18 @@ export function getConversation(deps: AppDeps, user: SessionUser, conversationId
     ...summary,
     offeredSlots: parse<Slot[]>(row.offered_slots_json, []),
     takenOverBy: takenBy?.name ?? null,
-    estimate: estimate ? { id: estimate.id, number: estimate.number, scheduledStart: estimate.scheduled_start, status: estimate.status } : null,
+    estimate: estimate ? { id: estimate.id, number: estimate.number, scheduledStart: estimate.scheduled_start, status: estimate.status, hold: estimate.booking_hold, holdLabel: estimate.scheduled_start ? slotLabel(estimate.scheduled_start, loadCompany(deps.db, user.companyId).timezone || "America/Chicago") : null } : null,
     job: job ? { id: job.id, number: job.number, status: job.status } : null,
     reviewRequestedAt: row.review_requested_at,
     pipeline: [
-      { key: "replied", label: `Replied${row.first_response_ms !== null ? ` in ${(row.first_response_ms / 1000).toFixed(1)}s` : ""}`, done: messages.some((m) => m.author === "ai") },
+      ((): { key: string; label: string; done: boolean } => {
+        const speed = row.first_response_ms !== null ? ` in ${(row.first_response_ms / 1000).toFixed(1)}s` : "";
+        const sent = messages.some((m) => m.author === "ai" && m.delivery !== "discarded" && m.delivery !== "pending_approval");
+        const waiting = messages.some((m) => m.author === "ai" && m.delivery === "pending_approval");
+        return sent ? { key: "replied", label: `Replied${speed}`, done: true } : { key: "replied", label: waiting ? `Reply drafted${speed}, waiting for approval` : "Replied", done: false };
+      })(),
       { key: "qualified", label: "Qualified", done: Boolean(facts.service && facts.sqft && facts.inArea && facts.timeline) },
-      { key: "estimate", label: estimate ? `Estimate ${estimate.number}` : "Estimate booked", done: Boolean(estimate) },
+      { key: "estimate", label: estimate ? (estimate.booking_hold === "pending" ? `Hold ${estimate.number} (confirm)` : `Estimate ${estimate.number}`) : "Estimate booked", done: Boolean(estimate) && estimate?.booking_hold !== "pending" && estimate?.booking_hold !== "declined" },
       { key: "job", label: job ? `Job ${job.number}` : "Job", done: Boolean(job) },
       { key: "complete", label: "Job complete", done: job?.status === "complete" },
       { key: "review", label: "Review request", done: Boolean(row.review_requested_at) },
@@ -854,6 +1045,9 @@ export function getConversation(deps: AppDeps, user: SessionUser, conversationId
       authorName: message.author === "ai" ? "AI rep" : message.author === "lead" ? summary.lead?.name ?? "Lead" : message.user_name ?? "Office",
       body: message.body,
       delivery: message.delivery,
+      originalBody: message.original_body,
+      approvedBy: message.approver_name,
+      approvedAt: message.approved_at,
       createdAt: message.created_at,
     })),
     suggestions: simulatorAvailable() && row.status === "active" ? suggestedLeadReplies(row.step) : [],
@@ -893,11 +1087,14 @@ export function aiRepOverview(deps: AppDeps, user: SessionUser) {
     settings,
     team: team.map((person) => ({ id: person.id, name: person.name, role: person.role })),
     nextSlots: available ? availableSlots(deps.db, user.companyId, settings, deps.now()) : [],
+    holds: available ? pendingHolds(deps.db, user.companyId) : [],
     conversations,
     stats: {
       total: conversations.length,
       active: conversations.filter((item) => item.status === "active").length,
       booked: conversations.filter((item) => item.status === "booked").length,
+      pendingConfirmation: conversations.filter((item) => item.status === "pending_confirmation").length,
+      pendingDrafts: conversations.reduce((sum, item) => sum + item.pendingDrafts, 0),
       needsOffice: conversations.filter((item) => item.status === "handed_off").length,
       takenOver: conversations.filter((item) => item.status === "taken_over").length,
       avgFirstResponseMs: responses.length ? Math.round(responses.reduce((sum, value) => sum + value, 0) / responses.length) : null,

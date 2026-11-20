@@ -160,3 +160,13 @@ Time clock, timesheets and the reporting dashboard are phase-2 features (`DEMO_M
 - Estimators: assign a team member on the estimate (or when creating it). Win rate = won ÷ assigned; close rate = won ÷ (won + lost).
 - Lead sources (Settings > Lead sources): add, rename (carries over to every lead, estimate and job that used the name), archive or restore, reorder. Pickers on leads, estimates (new and detail) and jobs (new and detail). Any new source name that arrives on a webhook lead joins the list. Jobs also have a service type (auto-filled from estimate lines when an estimate is copied to a job).
 - Demo only: `/login?as=dispatcher` and `/login?as=crew` sign in as the sample dispatcher or crew member to show role views.
+
+## GB-7 decisions: review requests, reply approval, booking holds
+
+- **Review requests come from the app.** Settings › AI rep › "Send a review request when a job is complete" is on by default. Each job completed after the setting was turned on gets one request (never past history). It goes by text, or by email when the customer opted out of texts, and uses the Review request template. It goes to the outbox, where it is blocked while outbound is off. It doesn't need approval and is sent even when the AI rep is off. It stays behind the Phase 2 gate.
+- **AI replies: Auto-send or Office approves each reply**, set per business. New businesses start in approve mode. In approve mode each AI reply is a draft in the conversation, with Approve, Edit and Discard. Only approved replies reach the outbox, and edits keep the AI's original wording. Taking over a conversation, or the lead texting STOP, discards any waiting drafts. Dispatchers and owners can approve; crew get 403.
+- **Bookings are holds.** When the lead picks a time, the AI creates the estimate as "Pending confirmation" (`estimates.booking_hold = 'pending'`) on the estimator's calendar. The slot stays blocked, and the lead is not marked Won.
+  - The office can Confirm, Reschedule (books the new time) or Decline (frees the slot and hands the lead to the office). These actions are in the AI rep inbox hold panel, the conversation banner, and the estimate page.
+  - The schedule shows a hold as a dashed amber block labeled "Pending confirmation".
+  - Routes: `POST /ai/conversations/:id/drafts/:messageId` and `POST /ai/holds/:estimateId/confirm|reschedule|decline`.
+- Unchanged: estimate line costs stay visible to dispatchers and crew, and night hours stay 7 AM–8 PM CT. No paid AI account; the demo uses the built-in engine.

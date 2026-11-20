@@ -428,6 +428,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     layout: row.layout,
     summary: row.summary,
     leadSource: row.lead_source,
+    bookingHold: (row as { booking_hold?: string | null }).booking_hold ?? null,
     privateNotes: row.private_notes,
     taxRate: row.tax_rate,
     discountName: row.discount_name,
@@ -1112,9 +1113,9 @@ export function calendarPayload(db: DB, user: SessionUser) {
      FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.company_id = ?`,
     user.companyId,
   );
-  const estimates = many<{ id: string; number: string; status: string; scheduled_start: string | null; scheduled_end: string | null; assignee_user_id: string | null; first_name: string; last_name: string; address1: string | null; city: string | null; state: string | null; postal_code: string | null; total: number }>(
+  const estimates = many<{ id: string; number: string; status: string; scheduled_start: string | null; scheduled_end: string | null; assignee_user_id: string | null; first_name: string; last_name: string; address1: string | null; city: string | null; state: string | null; postal_code: string | null; total: number; booking_hold: string | null }>(
     db,
-    `SELECT e.id, e.number, e.status, e.scheduled_start, e.scheduled_end, e.assignee_user_id, c.first_name, c.last_name, c.address1, c.city, c.state, c.postal_code,
+    `SELECT e.id, e.number, e.status, e.booking_hold, e.scheduled_start, e.scheduled_end, e.assignee_user_id, c.first_name, c.last_name, c.address1, c.city, c.state, c.postal_code,
         (SELECT COALESCE(SUM(l.unit_price * l.qty), 0) FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = e.id) AS total
      FROM estimates e JOIN customers c ON c.id = e.customer_id WHERE e.company_id = ?`,
     user.companyId,
@@ -1167,6 +1168,7 @@ export function calendarPayload(db: DB, user: SessionUser) {
       state: estimate.state,
       postalCode: estimate.postal_code,
       amount: estimate.total,
+      hold: estimate.booking_hold === "pending",
     })),
     events: events.map((event) => ({
       id: event.id,
