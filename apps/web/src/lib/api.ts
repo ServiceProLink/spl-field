@@ -4,8 +4,9 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4310
 /** Public demo build only. Live images build with this unset. */
 export const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
 
-export async function enterDemo(): Promise<string> {
-  const response = await fetch(`${API_URL}/auth/demo`, { method: "POST" });
+export async function enterDemo(as?: string | null): Promise<string> {
+  const role = as === "dispatcher" || as === "crew" ? `?as=${as}` : "";
+  const response = await fetch(`${API_URL}/auth/demo${role}`, { method: "POST" });
   const data = (await response.json().catch(() => ({}))) as { token?: string; error?: { message?: string } };
   if (!response.ok || !data.token) throw new Error(data.error?.message || "The demo is not available right now.");
   localStorage.setItem("spl.token", data.token);
@@ -26,6 +27,7 @@ export type Job = {
   monetaryValue: number | null;
   pipelineStage?: string | null;
   assigneeName?: string | null;
+  assigneeUserId?: string | null;
   address1: string | null;
   city: string | null;
   state: string | null;
@@ -35,6 +37,8 @@ export type Job = {
   startedAt: string | null;
   completedAt: string | null;
   source: string;
+  leadSource?: string | null;
+  serviceType?: string | null;
   needsAttentionReason: string | null;
   ghlOpportunityId: string | null;
   ghlAppointmentId: string | null;
@@ -66,7 +70,7 @@ export type Session = {
   user: { id: string; name: string; email: string; role: string; mustChangePassword?: boolean };
   company: { name: string; timezone: string };
   ghlMode: "mock" | "live";
-  features?: { ai: boolean; finance: boolean; office: boolean };
+  features?: { ai: boolean; phase2?: boolean; finance: boolean; office: boolean };
 };
 
 export class ApiError extends Error {

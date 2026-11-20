@@ -4,12 +4,15 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { ServiceTypeSelect, SourceSelect } from "@/components/pickers";
 import { api } from "@/lib/api";
 
 function Form() {
   const router = useRouter();
   const params = useSearchParams();
   const [error, setError] = useState("");
+  const [leadSource, setLeadSource] = useState("");
+  const [serviceType, setServiceType] = useState("");
 
   return (
     <form
@@ -32,6 +35,8 @@ function Form() {
             salesNotes: params.get("recurring") ? "Repeats weekly." : undefined,
             recurrence: params.get("recurring"),
             assigneeUserId: params.get("assignee"),
+            leadSource: leadSource || null,
+            serviceType: serviceType || null,
           }),
         })
           .then((result) => router.push(`/jobs/${result.job.id}`))
@@ -54,6 +59,8 @@ function Form() {
             <option value="pool_deck">Pool deck</option>
           </select>
         </div>
+        <div className="grid gap-1"><Label htmlFor="leadSource">Lead source</Label><SourceSelect value={leadSource} onChange={setLeadSource} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
+        <div className="grid gap-1"><Label htmlFor="serviceType">Service type</Label><ServiceTypeSelect value={serviceType} onChange={setServiceType} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
       </div>
       {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
       <Button className="mt-4" type="submit">Save job</Button>

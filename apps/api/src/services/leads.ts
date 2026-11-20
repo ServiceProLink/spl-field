@@ -21,8 +21,20 @@ const DEFAULT_AUTOMATIONS = [
 
 const CONNECTORS = ["gohighlevel", "webhook", "email"] as const;
 
+/** Starting list for every company. Companies edit it under Settings > Lead sources. */
+export const DEFAULT_SOURCES = ["Office", "Website", "Google Local Services", "Angi", "Facebook", "Referral", "Repeat customer", "Phone call", "GoHighLevel", "Webhook"];
+
+/** Any source name that arrives on a lead (webhook, GHL, AI rep) joins the picker list so reports and pickers agree. */
+export function rememberSource(db: DB, companyId: string, name: string | null | undefined): void {
+  const clean = String(name ?? "").trim().slice(0, 60);
+  if (!clean) return;
+  if (one(db, `SELECT id FROM lead_sources WHERE company_id = ? AND lower(name) = lower(?)`, companyId, clean)) return;
+  const position = (one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) + 1 AS n FROM lead_sources WHERE company_id = ?`, companyId)?.n ?? 1) as number;
+  run(db, `INSERT INTO lead_sources (id, company_id, name, position) VALUES (?, ?, ?, ?)`, id("src"), companyId, clean, position);
+}
+
 export function ensureLeadSetup(db: DB, companyId: string): void {
-  for (const source of ["Office", "Website", "Angi", "Google Local Services", "GoHighLevel", "Webhook"]) {
+  for (const source of DEFAULT_SOURCES) {
     const existing = one(db, `SELECT id FROM lead_sources WHERE company_id = ? AND name = ?`, companyId, source);
     if (!existing) run(db, `INSERT INTO lead_sources (id, company_id, name) VALUES (?, ?, ?)`, id("src"), companyId, source);
   }
@@ -166,6 +178,7 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
     now,
     now,
   );
+  rememberSource(deps.db, companyId, input.source ?? connector);
   run(deps.db, `UPDATE lead_connectors SET last_received_at = ?, last_error = NULL WHERE company_id = ? AND kind = ?`, now, companyId, connector);
   const office = many<{ id: string }>(deps.db, `SELECT id FROM users WHERE company_id = ? AND role IN ('owner','dispatcher') AND active = 1`, companyId);
   for (const person of office) {
@@ -393,9 +406,84 @@ export function listIntake(db: DB, companyId: string) {
   }));
 }
 
-export function listSources(db: DB, companyId: string) {
+export function listSources(db: DB, companyId: string, includeArchived = false) {
   ensureLeadSetup(db, companyId);
-  return many<{ id: string; name: string }>(db, `SELECT id, name FROM lead_sources WHERE company_id = ? ORDER BY name`, companyId);
+  return many<{ id: string; name: string; archived: number; position: number }>(
+    db,
+    `SELECT id, name, archived, position FROM lead_sources WHERE company_id = ?${includeArchived ? "" : " AND archived = 0"} ORDER BY archived, position, name`,
+    companyId,
+  ).map((row) => ({ id: row.id, name: row.name, archived: Boolean(row.archived), position: row.position }));
+}
+
+/* GB-9 editable lead source list (Settings > Lead sources). Archiving keeps history; names stay on old records. */
+function requireSourceAdmin(user: SessionUser) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can change lead sources.");
+}
+
+function cleanSourceName(value: unknown): string {
+  const name = String(value ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!name) throw new ApiError(400, "NAME_REQUIRED", "Enter a lead source name.");
+  return name;
+}
+
+export function createSource(db: DB, user: SessionUser, input: Record<string, unknown>) {
+  requireSourceAdmin(user);
+  const name = cleanSourceName(input.name);
+  const existing = one<{ id: string; archived: number }>(db, `SELECT id, archived FROM lead_sources WHERE company_id = ? AND lower(name) = lower(?)`, user.companyId, name);
+  if (existing) {
+    if (!existing.archived) throw new ApiError(409, "DUPLICATE", "That lead source already exists.");
+    run(db, `UPDATE lead_sources SET archived = 0 WHERE id = ?`, existing.id);
+    return listSources(db, user.companyId, true).find((item) => item.id === existing.id);
+  }
+  const position = (one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) + 1 AS n FROM lead_sources WHERE company_id = ?`, user.companyId)?.n ?? 1) as number;
+  const sourceId = id("src");
+  run(db, `INSERT INTO lead_sources (id, company_id, name, position) VALUES (?, ?, ?, ?)`, sourceId, user.companyId, name, position);
+  return listSources(db, user.companyId, true).find((item) => item.id === sourceId);
+}
+
+export function updateSource(db: DB, user: SessionUser, sourceId: string, input: Record<string, unknown>) {
+  requireSourceAdmin(user);
+  const row = one<{ id: string; name: string }>(db, `SELECT id, name FROM lead_sources WHERE id = ? AND company_id = ?`, sourceId, user.companyId);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Lead source not found.");
+  if (input.name !== undefined) {
+    const name = cleanSourceName(input.name);
+    if (name !== row.name) {
+      if (one(db, `SELECT id FROM lead_sources WHERE company_id = ? AND lower(name) = lower(?) AND id <> ?`, user.companyId, name, row.id)) throw new ApiError(409, "DUPLICATE", "That lead source already exists.");
+      // Renaming carries over to every record that used the old name, so conversion reports stay together.
+      run(db, `UPDATE lead_sources SET name = ? WHERE id = ?`, name, row.id);
+      run(db, `UPDATE leads SET source = ? WHERE company_id = ? AND source = ?`, name, user.companyId, row.name);
+      run(db, `UPDATE estimates SET lead_source = ? WHERE company_id = ? AND lead_source = ?`, name, user.companyId, row.name);
+      run(db, `UPDATE jobs SET lead_source = ? WHERE company_id = ? AND lead_source = ?`, name, user.companyId, row.name);
+    }
+  }
+  if (input.archived !== undefined) run(db, `UPDATE lead_sources SET archived = ? WHERE id = ?`, input.archived ? 1 : 0, row.id);
+  if (input.position !== undefined && Number.isFinite(Number(input.position))) run(db, `UPDATE lead_sources SET position = ? WHERE id = ?`, Number(input.position), row.id);
+  return listSources(db, user.companyId, true).find((item) => item.id === row.id);
+}
+
+/** Validate a picked source: must be on the company list (archived names are still accepted on old records). */
+export function resolveSourceName(db: DB, companyId: string, value: unknown): string | null {
+  if (value === null || value === "") return null;
+  const name = String(value ?? "").trim();
+  if (!name) return null;
+  const row = one<{ name: string }>(db, `SELECT name FROM lead_sources WHERE company_id = ? AND lower(name) = lower(?)`, companyId, name);
+  if (!row) throw new ApiError(400, "BAD_SOURCE", `"${name.slice(0, 40)}" isn't on your lead source list. Add it under Settings > Lead sources.`);
+  return row.name;
+}
+
+export function updateLeadDetails(db: DB, user: SessionUser, leadId: string, input: Record<string, unknown>) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit leads.");
+  const lead = one<{ id: string; source: string | null; assignee_user_id: string | null }>(db, `SELECT id, source, assignee_user_id FROM leads WHERE id = ? AND company_id = ?`, leadId, user.companyId);
+  if (!lead) throw new ApiError(404, "NOT_FOUND", "Lead not found.");
+  const source = input.source === undefined ? lead.source : resolveSourceName(db, user.companyId, input.source);
+  let assignee = lead.assignee_user_id;
+  if (input.assigneeUserId !== undefined) {
+    assignee = input.assigneeUserId ? String(input.assigneeUserId) : null;
+    if (assignee && !one(db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId)) throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
+  }
+  const now = new Date().toISOString();
+  run(db, `UPDATE leads SET source = ?, assignee_user_id = ?, updated_at = ? WHERE id = ?`, source, assignee, now, lead.id);
+  return presentLead(one<Record<string, unknown>>(db, `SELECT * FROM leads WHERE id = ?`, lead.id) as Record<string, unknown>);
 }
 
 export async function pollGhlReadonly(deps: AppDeps, user: SessionUser): Promise<{ imported: number; note: string }> {

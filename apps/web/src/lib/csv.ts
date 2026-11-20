@@ -13,3 +13,14 @@ export async function downloadCsv(query: string) {
   link.click();
   URL.revokeObjectURL(url);
 }
+
+/** Build a CSV in the browser from rows and save it. */
+export function saveCsv(name: string, rows: (string | number)[][]) {
+  const text = rows.map((row) => row.map((cell) => { const value = String(cell ?? ""); return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value; }).join(",")).join("\n");
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}

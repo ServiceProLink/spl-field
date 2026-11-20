@@ -6,6 +6,8 @@ import { ApiError } from "./errors";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import type { AppDeps, SessionUser } from "./types";
 import { priceBookLookup, priceBookUnitByName } from "./priceBook";
+import { rememberSource, resolveSourceName } from "./leads";
+import { classifyService } from "./serviceTypes";
 import { internalEstimatePayments, publicDeposit, publicPaymentOptions } from "./payments";
 
 export const PERMISSIONS = [
@@ -515,6 +517,7 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
   const now = deps.now().toISOString();
   const customerId = typeof input.customerId === "string" ? input.customerId : id("cus");
   const estimateId = id("est");
+  if (input.leadSource) rememberSource(deps.db, user.companyId, String(input.leadSource));
   const optionId = id("opt");
   if (typeof input.customerId === "string") {
     const owned = one(deps.db, `SELECT id FROM customers WHERE id = ? AND company_id = ?`, input.customerId, user.companyId);
@@ -559,7 +562,7 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
       expiration.toISOString().slice(0, 10),
       input.layout ? String(input.layout) : "simple",
       input.summary ? String(input.summary) : null,
-      input.leadSource ? String(input.leadSource) : "Office",
+      input.leadSource ? String(input.leadSource).trim().slice(0, 60) : "Office",
       input.privateNotes ? String(input.privateNotes) : null,
       id("pub").replace(/_/g, ""),
       now,
@@ -583,6 +586,9 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
 export function updateEstimate(db: DB, user: SessionUser, estimateId: string, input: Record<string, unknown>) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit estimates.");
   const row = loadEstimate(db, user.companyId, estimateId);
+  if (input.assigneeUserId && !one(db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, String(input.assigneeUserId), user.companyId)) {
+    throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
+  }
   const now = new Date().toISOString();
   run(
     db,
@@ -597,7 +603,7 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     input.customerCanApprove === undefined ? row.customer_can_approve : String(input.customerCanApprove),
     input.layout === undefined ? row.layout : String(input.layout),
     input.summary === undefined ? row.summary : String(input.summary ?? ""),
-    input.leadSource === undefined ? row.lead_source : String(input.leadSource ?? ""),
+    input.leadSource === undefined ? row.lead_source : resolveSourceName(db, user.companyId, input.leadSource),
     input.privateNotes === undefined ? row.private_notes : String(input.privateNotes ?? ""),
     input.taxRate === undefined ? row.tax_rate : Number(input.taxRate) || 0,
     input.discountName === undefined ? row.discount_name : String(input.discountName ?? ""),
@@ -763,6 +769,9 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
       now,
     );
     copyDefaultChecklist(deps.db, jobId);
+    // GB-9: the job keeps the estimate's lead source and gets a service type for reporting.
+    const lineNames = many<{ name: string }>(deps.db, `SELECT l.name FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = ? ORDER BY o.position, l.position`, row.id).map((line) => line.name).join(" ");
+    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, row.lead_source, classifyService(`${lineNames} ${estimate.summary ?? ""}`), jobId);
     run(deps.db, `UPDATE estimates SET job_id = ?, status = 'customer_approved', updated_at = ? WHERE id = ?`, jobId, now, row.id);
     run(
       deps.db,

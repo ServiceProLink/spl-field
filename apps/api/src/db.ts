@@ -41,6 +41,14 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimate_lines", "item_id", "TEXT");
   ensureColumn(db, "estimate_lines", "description", "TEXT");
   ensureColumn(db, "outbox_messages", "invoice_id", "TEXT");
+  // GB-9 time clock, lead sources and reporting.
+  ensureColumn(db, "users", "hourly_rate", "REAL");
+  ensureColumn(db, "users", "pay_type", "TEXT");
+  ensureColumn(db, "jobs", "lead_source", "TEXT");
+  ensureColumn(db, "jobs", "service_type", "TEXT");
+  ensureColumn(db, "leads", "service_type", "TEXT");
+  ensureColumn(db, "lead_sources", "archived", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "lead_sources", "position", "INTEGER NOT NULL DEFAULT 0");
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

@@ -34,9 +34,6 @@ const EXPENSES: [string, number, string | null, string, string, number, string, 
 ];
 
 const JOB_COSTS: [string, string, "materials" | "labor", string, number, number][] = [
-  ["jc_demo_01", "job_board_5", "labor", "Crew labor, 2 techs x 7 h", 14, 28],
-  ["jc_demo_02", "job_board_6", "labor", "Crew labor, 3 techs x 8 h", 24, 28],
-  ["jc_demo_03", "job_board_7", "labor", "Crew labor, 2 techs x 9 h", 18, 28],
   ["jc_demo_04", "job_board_7", "materials", "Shop stock: crack filler", 2, 22.5],
 ];
 
@@ -138,11 +135,11 @@ export function seedDemoProfit(db: DB, now: Date, uploadDir: string): void {
 type Script = { key: string; first: string; last: string; source: string; channel: "text" | "email" | "chat" | "dm" | "call"; city?: string; postal?: string; notes?: string; replies: string[] };
 
 const SCRIPTS: Script[] = [
-  { key: "booked", first: "Jordan", last: "Testlead", source: "Website form (demo)", channel: "text", city: "Gulf Breeze", postal: "32563", notes: "Looking to get my garage floor done with the flake look", replies: ["It's a 2-car garage", "Next couple weeks", "2"] },
-  { key: "active", first: "Casey", last: "Testlead", source: "Facebook DM (demo)", channel: "dm", notes: "How much for a pool deck?", replies: ["Around 600 sq ft", "Pensacola 32503"] },
-  { key: "outside", first: "Drew", last: "Testlead", source: "Website chat (demo)", channel: "chat", notes: "Need my shop floor coated", replies: ["About 1500 sq ft", "Mobile, AL 36602"] },
-  { key: "human", first: "Taylor", last: "Testlead", source: "Missed call (demo)", channel: "call", replies: ["Garage and a patio. Can a person call me back?"] },
-  { key: "reviewed", first: "Riley", last: "Testlead", source: "Email inquiry (demo)", channel: "email", city: "Navarre", postal: "32566", notes: "Want a metallic floor in my 3 car garage", replies: ["ASAP", "1"] },
+  { key: "booked", first: "Jordan", last: "Testlead", source: "Website", channel: "text", city: "Gulf Breeze", postal: "32563", notes: "Looking to get my garage floor done with the flake look", replies: ["It's a 2-car garage", "Next couple weeks", "2"] },
+  { key: "active", first: "Casey", last: "Testlead", source: "Facebook", channel: "dm", notes: "How much for a pool deck?", replies: ["Around 600 sq ft", "Pensacola 32503"] },
+  { key: "outside", first: "Drew", last: "Testlead", source: "Website", channel: "chat", notes: "Need my shop floor coated", replies: ["About 1500 sq ft", "Mobile, AL 36602"] },
+  { key: "human", first: "Taylor", last: "Testlead", source: "Phone call", channel: "call", replies: ["Garage and a patio. Can a person call me back?"] },
+  { key: "reviewed", first: "Riley", last: "Testlead", source: "Email", channel: "email", city: "Navarre", postal: "32566", notes: "Want a metallic floor in my 3 car garage", replies: ["ASAP", "1"] },
 ];
 
 /** Runs the real AI rep engine on fake leads. Idempotent: skips once the seed leads exist. */

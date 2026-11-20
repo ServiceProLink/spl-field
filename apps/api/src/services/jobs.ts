@@ -5,6 +5,9 @@ import { id, many, one, run, tx, type DB } from "../db";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import { assertJobAccess, requireDispatch } from "./access";
 import { ApiError } from "./errors";
+import { resolveSourceName } from "./leads";
+import { cleanServiceType } from "./serviceTypes";
+import { mirrorJobClock } from "./timeclock";
 import { sendJobMessage } from "./messages";
 import { pushAppointment, syncJobToGhl } from "./stageSync";
 import type { AppDeps, CustomerRow, JobRow, SessionUser } from "./types";
@@ -93,6 +96,8 @@ function presentJob(row: Record<string, unknown>) {
     startedAt: row.started_at ? String(row.started_at) : null,
     completedAt: row.completed_at ? String(row.completed_at) : null,
     source: String(row.source),
+    leadSource: row.lead_source ? String(row.lead_source) : null,
+    serviceType: row.service_type ? String(row.service_type) : null,
     needsAttentionReason: row.needs_attention_reason ? String(row.needs_attention_reason) : null,
     ghlOpportunityId: row.ghl_opportunity_id ? String(row.ghl_opportunity_id) : null,
     ghlAppointmentId: row.ghl_appointment_id ? String(row.ghl_appointment_id) : null,
@@ -110,6 +115,7 @@ function presentJob(row: Record<string, unknown>) {
     checklist: { total: Number(row.check_total ?? 0), complete: Number(row.check_done ?? 0) },
     pipelineStage: row.pipeline_stage ? String(row.pipeline_stage) : null,
     assigneeName: row.assignee_name ? String(row.assignee_name) : null,
+    assigneeUserId: row.assignee_user_id ? String(row.assignee_user_id) : null,
     updatedAt: String(row.updated_at),
   };
 }
@@ -301,6 +307,7 @@ export async function createManualJob(deps: AppDeps, user: SessionUser, input: R
     if (typeof input.assigneeUserId === "string" && input.assigneeUserId.trim()) {
       run(deps.db, `UPDATE jobs SET assignee_user_id = ? WHERE id = ?`, input.assigneeUserId.trim(), jobId);
     }
+    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), cleanServiceType(input.serviceType), jobId);
   });
   const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, jobId) as JobRow;
   event(deps.db, user, job, "created", null, "scheduled", "Created by the office.", now);
@@ -331,6 +338,13 @@ export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: str
     now.toISOString(),
     job.id,
   );
+  if (input.leadSource !== undefined) run(deps.db, `UPDATE jobs SET lead_source = ? WHERE id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), job.id);
+  if (input.serviceType !== undefined) run(deps.db, `UPDATE jobs SET service_type = ? WHERE id = ?`, cleanServiceType(input.serviceType), job.id);
+  if (input.assigneeUserId !== undefined) {
+    const assignee = input.assigneeUserId ? String(input.assigneeUserId) : null;
+    if (assignee && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId)) throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
+    run(deps.db, `UPDATE jobs SET assignee_user_id = ? WHERE id = ?`, assignee, job.id);
+  }
   event(deps.db, user, job, "scheduled", job.status, job.status, "Schedule or crew updated.", now);
   const updated = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;
   if (input.scheduledStart !== undefined || input.scheduledEnd !== undefined) await pushAppointment(deps, updated);
@@ -571,6 +585,8 @@ export function clock(deps: AppDeps, user: SessionUser, jobId: string, direction
   const job = assertJobAccess(deps.db, user, jobId);
   const now = deps.now();
   const open = one<{ id: string }>(deps.db, `SELECT id FROM time_entries WHERE job_id = ? AND user_id = ? AND clock_out IS NULL`, job.id, user.id);
+  // GB-9: the job clock also runs the company time clock (timesheets, approval, labor cost).
+  mirrorJobClock(deps, user, job.id, direction, lat ?? null, lng ?? null);
   if (direction === "in") {
     if (open) return getJobDetail(deps.db, user, job.id);
     run(

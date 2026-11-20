@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { MemberSelect, SourceSelect } from "@/components/pickers";
 import { DecimalInput } from "@/components/decimal-input";
 import { api } from "@/lib/api";
 import { PaymentBadge } from "@/components/demo-pay-form";
@@ -37,7 +38,7 @@ type Estimate = {
   customer: { firstName: string; lastName: string; phone: string | null; phoneType?: string; smsOptedOut?: boolean; email: string | null; address1: string | null; city: string | null; state: string | null } | null;
   termsVersion?: { version: number; newer: boolean } | null;
   termsSlug?: string;
-  assignee: { name: string } | null;
+  assignee: { id: string; name: string } | null;
   options: Option[];
   activity: { id: string; detail: string; createdAt: string; actorName: string | null; type: string }[];
   payments?: { deposit: { amount: number; paid: number; balance: number; status: string }; history: Payment[] };
@@ -195,7 +196,14 @@ export default function EstimateDetailPage() {
             <p className="font-medium">Private notes</p>
             <p className="mt-1 text-muted">{estimate.privateNotes || "None yet."}</p>
           </section>
-          <section className="rounded-lg border border-line bg-white p-3 text-[12px]">Lead source · {estimate.leadSource || "Office"}</section>
+          <section className="space-y-2 rounded-lg border border-line bg-white p-3 text-[12px]">
+            <label className="grid gap-1"><span className="font-medium">Estimator</span>
+              <MemberSelect label="Estimator" value={estimate.assignee?.id ?? ""} onChange={(value) => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ assigneeUserId: value || null }) }).then(() => { setMessage(value ? "Estimator saved. Reporting tracks their win rate." : "Estimator removed."); load(); }).catch((err: Error) => setMessage(err.message))} />
+            </label>
+            <label className="grid gap-1"><span className="font-medium">Lead source</span>
+              <SourceSelect value={estimate.leadSource} onChange={(value) => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ leadSource: value || null }) }).then(() => { setMessage("Lead source saved."); load(); }).catch((err: Error) => setMessage(err.message))} />
+            </label>
+          </section>
         </aside>
         <div className="space-y-3">
           <section className="rounded-lg border border-line bg-white p-3">
@@ -228,7 +236,7 @@ export default function EstimateDetailPage() {
             <p className="mt-3 text-[12px]">{estimate.summary}</p>
             <div className="mt-3 flex items-center justify-between">
               <p className="text-sm font-medium">Line items</p>
-              <p className="text-[11px] text-muted">{estimate.assignee?.name ?? "Unassigned"}</p>
+              <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
               <select aria-label="Add from price book" className="h-8 rounded-full border border-accent bg-white px-2" value={pickId} onChange={(event) => { setPickId(event.target.value); setPickOption(""); }}>

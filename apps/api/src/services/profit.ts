@@ -7,6 +7,7 @@ import { ApiError } from "./errors";
 import { loadCompany } from "./office";
 import { invoiceBalances } from "./payments";
 import { canSeeCosts } from "./priceBook";
+import { approvedLabor } from "./timeclock";
 import type { AppDeps, SessionUser } from "./types";
 
 /**
@@ -113,6 +114,8 @@ type JobFin = {
   revenueSource: "invoice" | "job value";
   materials: number;
   labor: number;
+  clockHours: number;
+  clockLabor: number;
   otherCosts: number;
   totalCost: number;
   profit: number;
@@ -148,13 +151,16 @@ export function jobFinancials(db: DB, companyId: string): JobFin[] {
     else prior.other += Number(row.amount);
     expenses.set(row.job_id, prior);
   }
+  const clock = approvedLabor(db, companyId, new Date()).byJob;
   return jobs.map((job) => {
     const invoice = invoices.get(job.id);
+    const timeClock = clock.get(job.id);
     const revenue = round2(invoice ? invoice.total : Number(job.monetary_value) || 0);
     const cost = costs.get(job.id) ?? { materials: 0, labor: 0 };
     const spent = expenses.get(job.id) ?? { materials: 0, labor: 0, other: 0 };
     const materials = round2(cost.materials + spent.materials);
-    const labor = round2(cost.labor + spent.labor);
+    const clockLabor = round2(timeClock?.amount ?? 0);
+    const labor = round2(cost.labor + spent.labor + clockLabor);
     const otherCosts = round2(spent.other);
     const totalCost = round2(materials + labor + otherCosts);
     const profit = round2(revenue - totalCost);
@@ -169,6 +175,8 @@ export function jobFinancials(db: DB, companyId: string): JobFin[] {
       revenueSource: invoice ? "invoice" : "job value",
       materials,
       labor,
+      clockHours: round2(timeClock?.hours ?? 0),
+      clockLabor,
       otherCosts,
       totalCost,
       profit,
@@ -187,7 +195,9 @@ export function profitSummary(db: DB, companyId: string, period: Period) {
   const materials = sum(jobs.map((job) => job.materials));
   const labor = sum(jobs.map((job) => job.labor));
   const jobExpenses = sum(jobs.map((job) => job.otherCosts));
-  const overhead = sum(overheadRows.map((row) => Number(row.amount)));
+  // Approved time-clock hours not on a job (shop time, travel, training) are overhead labor on the day worked.
+  const shopLabor = sum(approvedLabor(db, companyId, new Date()).unassigned.filter((row) => inPeriod(row.day, period)).map((row) => row.amount));
+  const overhead = round2(sum(overheadRows.map((row) => Number(row.amount))) + shopLabor);
   const profit = round2(revenue - materials - labor - jobExpenses - overhead);
   const collected = sum(
     many<{ amount: number; created_at: string }>(db, `SELECT amount, created_at FROM payments WHERE company_id = ? AND status = 'succeeded'`, companyId)
@@ -204,6 +214,7 @@ export function profitSummary(db: DB, companyId: string, period: Period) {
     labor,
     jobExpenses,
     overhead,
+    shopLabor,
     totalCosts: round2(materials + labor + jobExpenses + overhead),
     profit,
     margin: revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : null,
@@ -246,8 +257,11 @@ export function jobProfit(deps: AppDeps, user: SessionUser, jobId: string) {
   const fin = jobFinancials(deps.db, user.companyId).find((job) => job.jobId === jobId);
   const costs = many<{ id: string; kind: string; description: string; qty: number; unit_cost: number; amount: number; created_at: string }>(deps.db, `SELECT * FROM job_costs WHERE job_id = ? AND company_id = ? ORDER BY created_at`, jobId, user.companyId);
   const expenses = listExpenses(deps, user, { jobId }).expenses;
+  const timeClock = approvedLabor(deps.db, user.companyId, deps.now()).byJob.get(jobId);
+  const pendingHours = many<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM time_shifts WHERE job_id = ? AND company_id = ? AND status IN ('open', 'closed')`, jobId, user.companyId)[0]?.n ?? 0;
   return {
     financials: fin ?? null,
+    timeClock: { lines: timeClock?.lines ?? [], hours: timeClock?.hours ?? 0, amount: timeClock?.amount ?? 0, unapprovedEntries: Number(pendingHours) },
     costs: costs.map((row) => ({ id: row.id, kind: row.kind, description: row.description, qty: row.qty, unitCost: row.unit_cost, amount: row.amount, createdAt: row.created_at })),
     expenses,
   };
@@ -297,26 +311,6 @@ export function importEstimateMaterials(deps: AppDeps, user: SessionUser, jobId:
   );
   if (!lines.length) throw new ApiError(404, "NO_COSTS", `Estimate ${estimate.number} has no unit costs.`);
   for (const line of lines) addJobCost(deps, user, jobId, { kind: "materials", description: `${line.name} (from ${estimate.number})`, qty: line.qty, unitCost: line.unit_cost });
-  return jobProfit(deps, user, jobId);
-}
-
-/** Labor from the time clock at an hourly rate the owner types in. */
-export function importTimeClockLabor(deps: AppDeps, user: SessionUser, jobId: string, input: Record<string, unknown>) {
-  assertFinance(deps.db, user);
-  assertJobAccess(deps.db, user, jobId);
-  const rate = Number(input.hourlyRate);
-  if (!Number.isFinite(rate) || rate <= 0) throw new ApiError(400, "BAD_RATE", "Enter an hourly labor rate.");
-  const entries = many<{ name: string; clock_in: string; clock_out: string }>(
-    deps.db,
-    `SELECT u.name, t.clock_in, t.clock_out FROM time_entries t JOIN users u ON u.id = t.user_id WHERE t.job_id = ? AND t.company_id = ? AND t.clock_out IS NOT NULL`,
-    jobId,
-    user.companyId,
-  );
-  if (!entries.length) throw new ApiError(404, "NO_TIME", "No finished time clock entries on this job.");
-  for (const entry of entries) {
-    const hours = Math.round(((new Date(entry.clock_out).getTime() - new Date(entry.clock_in).getTime()) / 3600_000) * 100) / 100;
-    if (hours > 0) addJobCost(deps, user, jobId, { kind: "labor", description: `${entry.name} time clock`, qty: hours, unitCost: rate });
-  }
   return jobProfit(deps, user, jobId);
 }
 

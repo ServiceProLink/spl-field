@@ -1,14 +1,18 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { MemberSelect, SourceSelect } from "@/components/pickers";
 import { api } from "@/lib/api";
 
 function Form() {
   const router = useRouter();
   const params = useSearchParams();
+  const [leadSource, setLeadSource] = useState("");
+  const [assignee, setAssignee] = useState(params.get("assignee") ?? "");
+  const [error, setError] = useState("");
   return (
     <form
       className="mx-auto max-w-3xl rounded-lg border border-line bg-white p-4"
@@ -26,9 +30,12 @@ function Form() {
             summary: form.get("summary"),
             scheduledStart: params.get("start"),
             scheduledEnd: params.get("end"),
-            assigneeUserId: params.get("assignee"),
+            assigneeUserId: assignee || null,
+            leadSource: leadSource || undefined,
           }),
-        }).then((result) => router.push(`/estimates/${result.estimate.id}`));
+        })
+          .then((result) => router.push(`/estimates/${result.estimate.id}`))
+          .catch((err) => setError(err instanceof Error ? err.message : "Couldn't save the estimate."));
       }}
     >
       <h1 className="text-2xl font-medium">New estimate</h1>
@@ -41,7 +48,10 @@ function Form() {
         <div><Label htmlFor="email">Email</Label><Input id="email" name="email" /></div>
         <div className="sm:col-span-2"><Label htmlFor="address1">Address</Label><Input id="address1" name="address1" /></div>
         <div className="sm:col-span-2"><Label htmlFor="summary">Summary</Label><Input id="summary" name="summary" /></div>
+        <div className="grid gap-1"><Label htmlFor="leadSource">Lead source</Label><SourceSelect value={leadSource} onChange={setLeadSource} emptyLabel="Office (default)" className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
+        <div className="grid gap-1"><Label htmlFor="estimator">Estimator</Label><MemberSelect label="Estimator" value={assignee} onChange={setAssignee} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
       </div>
+      {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
       <Button className="mt-4" type="submit">Save estimate</Button>
     </form>
   );

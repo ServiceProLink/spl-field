@@ -8,6 +8,7 @@ import { IDS, fortressFromNumber, seedFortress } from "./seed";
 import { seedOfficeLayer } from "./seedOffice";
 import { applyDemoData, isDemoMode, lockDownDemoEnv } from "./demo";
 import { seedDemoAi, seedDemoProfit } from "./demoAiProfit";
+import { seedDemoTimeReports } from "./demoTimeReports";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
 import type { AppDeps } from "./services/types";
@@ -86,6 +87,7 @@ try {
 if (isDemoMode()) {
   seedDemoProfit(db, new Date(), uploadDir);
   await seedDemoAi(deps).catch((error: unknown) => console.error("Demo AI seed failed", error instanceof Error ? error.message : error));
+  seedDemoTimeReports(db, new Date());
 }
 
 const app = createApp(deps);

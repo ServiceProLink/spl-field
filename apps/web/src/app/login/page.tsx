@@ -18,7 +18,7 @@ export default function LoginPage() {
     setPending(true);
     setError("");
     try {
-      await enterDemo();
+      await enterDemo(new URLSearchParams(window.location.search).get("as"));
       router.replace("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The demo is not available right now.");

@@ -738,7 +738,7 @@ export async function simulateNewLead(deps: AppDeps, user: SessionUser, input: R
   const channel = (AI_CHANNELS as readonly string[]).includes(String(input.channel)) ? (String(input.channel) as AiChannel) : "text";
   const settings = loadAiSettings(deps.db, user.companyId);
   if (!settings.enabled) throw new ApiError(409, "AI_OFF", "Turn the AI rep on first.");
-  const sourceByChannel: Record<AiChannel, string> = { text: "Website form (demo)", email: "Email inquiry (demo)", chat: "Website chat (demo)", dm: "Facebook DM (demo)", call: "Missed call (demo)" };
+  const sourceByChannel: Record<AiChannel, string> = { text: "Website", email: "Email", chat: "Website", dm: "Facebook", call: "Phone call" };
   const stamp = Date.now().toString(36).slice(-4).toUpperCase();
   const firstName = String(input.firstName ?? "").trim() || "Sample";
   const { leadId } = ingest({

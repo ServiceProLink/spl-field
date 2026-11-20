@@ -9,6 +9,7 @@ type Data = {
   financials: { revenue: number; revenueSource: string; materials: number; labor: number; otherCosts: number; totalCost: number; profit: number; margin: number | null } | null;
   costs: { id: string; kind: string; description: string; qty: number; unitCost: number; amount: number }[];
   expenses: { id: string; vendor: string; category: string; amount: number; spentOn: string }[];
+  timeClock?: { lines: { userId: string; userName: string; hours: number; rate: number | null; amount: number }[]; hours: number; amount: number; unapprovedEntries: number };
 };
 
 /** Owner/admin only. Renders nothing for anyone without the "see margins" permission (the API returns 403). */
@@ -16,7 +17,6 @@ export function JobProfitPanel({ jobId }: { jobId: string }) {
   const [data, setData] = useState<Data | null>(null);
   const [allowed, setAllowed] = useState(true);
   const [form, setForm] = useState({ kind: "materials", description: "", qty: "1", unitCost: "" });
-  const [rate, setRate] = useState("30");
   const [message, setMessage] = useState("");
 
   const load = useCallback(() => {
@@ -50,7 +50,24 @@ export function JobProfitPanel({ jobId }: { jobId: string }) {
           ))}
         </div>
       ) : null}
-      {fin ? <p className="mt-1 text-[10px] text-muted">Revenue from the {fin.revenueSource}. Job-linked expenses: materials count as materials, subcontractors as labor, the rest as other.</p> : null}
+      {fin ? <p className="mt-1 text-[10px] text-muted">Revenue from the {fin.revenueSource}. Labor = approved time clock hours + labor lines + subcontractor expenses. Job-linked expenses: materials count as materials, the rest as other.</p> : null}
+      {data.timeClock ? (
+        <div className="mt-2 rounded border border-line bg-paper p-2">
+          <div className="flex items-center justify-between">
+            <p className="font-medium">Time clock labor <span className="font-normal text-muted">· approved hours × each person's rate</span></p>
+            <a className="text-[11px]" href="/timesheets">Timesheets ›</a>
+          </div>
+          {data.timeClock.lines.length ? (
+            <ul className="mt-1 divide-y divide-line">
+              {data.timeClock.lines.map((line) => (
+                <li key={line.userId} className="flex justify-between py-1"><span>{line.userName} <span className="text-muted">· {line.hours.toFixed(2)} h × {line.rate == null ? "no rate" : money(line.rate)}</span></span><span>{money(line.amount)}</span></li>
+              ))}
+              <li className="flex justify-between py-1 font-semibold"><span>{data.timeClock.hours.toFixed(2)} h</span><span>{money(data.timeClock.amount)}</span></li>
+            </ul>
+          ) : <p className="mt-1 text-muted">No approved hours on this job yet.</p>}
+          {data.timeClock.unapprovedEntries ? <p className="mt-1 text-[11px] text-amber-800">{data.timeClock.unapprovedEntries} time {data.timeClock.unapprovedEntries === 1 ? "entry is" : "entries are"} waiting for approval and not counted yet.</p> : null}
+        </div>
+      ) : null}
       <ul className="mt-2 divide-y divide-line">
         {data.costs.map((cost) => (
           <li key={cost.id} className="flex items-center justify-between py-1">
@@ -74,10 +91,6 @@ export function JobProfitPanel({ jobId }: { jobId: string }) {
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="outline" onClick={() => void post(`/jobs/${jobId}/costs/from-estimate`)}>Pull material cost from estimate</Button>
-        <span className="text-[11px] text-muted">Labor from time clock at $</span>
-        <input className="h-7 w-14 rounded border border-line px-2" value={rate} onChange={(event) => setRate(event.target.value)} aria-label="Hourly rate" />
-        <span className="text-[11px] text-muted">/h</span>
-        <Button type="button" size="sm" variant="outline" onClick={() => void post(`/jobs/${jobId}/costs/from-time`, { hourlyRate: Number(rate) })}>Add labor</Button>
       </div>
       {message ? <p className="mt-1 text-[11px] text-attention">{message}</p> : null}
     </section>

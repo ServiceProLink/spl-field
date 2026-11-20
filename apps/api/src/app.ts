@@ -1,3 +1,22 @@
+import {
+  approveShifts,
+  clockIn,
+  clockOut,
+  clockStatus,
+  endBreak,
+  listEditRequests,
+  managerAddShift,
+  managerEditShift,
+  requestEdit,
+  reviewEditRequest,
+  setMemberPay,
+  shiftHistory,
+  startBreak,
+  timesheet,
+  unapproveShift,
+} from "./services/timeclock";
+import { reports } from "./services/reports";
+import { SERVICE_TYPES } from "./services/serviceTypes";
 import { readFileSync } from "node:fs";
 import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, type Role } from "@serviceprolink/shared";
 import { Hono } from "hono";
@@ -53,7 +72,6 @@ import {
   deleteExpense,
   deleteJobCost,
   importEstimateMaterials,
-  importTimeClockLabor,
   jobProfit,
   listExpenses,
   profitReport,
@@ -75,6 +93,9 @@ import {
   listIntake,
   listLeads,
   listSources,
+  createSource,
+  updateSource,
+  updateLeadDetails,
   parseLeadEmail,
   pollGhlReadonly,
   recordIntake,
@@ -354,7 +375,9 @@ export function createApp(deps: AppDeps) {
 
   if (isDemoMode()) {
     app.post("/auth/demo", (c) => {
-      const user = loadUser(deps.db, DEMO_USER_ID);
+      // Demo only: ?as=dispatcher or ?as=crew signs in as a sample office or crew user to show role views.
+      const as = c.req.query("as");
+      const user = loadUser(deps.db, as === "dispatcher" ? "usr_dawn" : as === "crew" ? "usr_justin" : DEMO_USER_ID);
       if (!user) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The demo user is missing." } }, 503);
       const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 24 * 7);
       return c.json({ token, mustChangePassword: false, user: publicUser(user) });
@@ -379,6 +402,15 @@ export function createApp(deps: AppDeps) {
     await next();
   });
 
+  // Phase 2 (GB-7/8/9) stays hidden unless DEMO_MODE=1 or FEATURE_PHASE2=1. FEATURE_PHASE2 is never set on live.
+  const PHASE2_PATHS = [/^\/profit/, /^\/expenses/, /^\/accounting/, /^\/jobs\/[^/]+\/(profit|costs)/, /^\/time\//, /^\/reports/, /^\/ai\//, /^\/ask/];
+  authed.use("*", async (c, next) => {
+    if (!aiFeaturesAvailable() && PHASE2_PATHS.some((pattern) => pattern.test(c.req.path))) {
+      return c.json({ error: { code: "NOT_AVAILABLE", message: "This feature is not turned on for this install." } }, 404);
+    }
+    await next();
+  });
+
   authed.get("/auth/me", (c) => {
     const user = c.get("user");
     const company = one<{ id: string; name: string; timezone: string }>(deps.db, `SELECT id, name, timezone FROM companies WHERE id = ?`, user.companyId);
@@ -398,7 +430,7 @@ export function createApp(deps: AppDeps) {
       company,
       crews: crews.map((crew) => ({ id: crew.id, name: crew.name, leadName: crew.lead_name, officeName: crew.office_name })),
       ghlMode: deps.ghl.mode,
-      features: { ai: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role) },
+      features: { ai: aiFeaturesAvailable(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role) },
     });
   });
 
@@ -936,7 +968,11 @@ export function createApp(deps: AppDeps) {
 
   authed.patch("/leads/:id", async (c) => {
     const body = await readJson(c);
-    return c.json({ lead: updateLeadStage(deps.db, c.get("user"), c.req.param("id"), String(body.status ?? "")) });
+    let lead = null;
+    if (body.source !== undefined || body.assigneeUserId !== undefined) lead = updateLeadDetails(deps.db, c.get("user"), c.req.param("id"), body);
+    if (body.status !== undefined) lead = updateLeadStage(deps.db, c.get("user"), c.req.param("id"), String(body.status ?? ""));
+    if (!lead) throw new ApiError(400, "NO_CHANGE", "Nothing to update.");
+    return c.json({ lead });
   });
 
   authed.get("/pipeline", (c) => {
@@ -980,7 +1016,9 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/integrations/gohighlevel/poll", async (c) => c.json(await pollGhlReadonly(deps, c.get("user"))));
 
-  authed.get("/lead-sources", (c) => c.json({ sources: listSources(deps.db, c.get("user").companyId) }));
+  authed.get("/lead-sources", (c) => c.json({ sources: listSources(deps.db, c.get("user").companyId, c.req.query("all") === "1"), serviceTypes: SERVICE_TYPES }));
+  authed.post("/lead-sources", async (c) => c.json({ source: createSource(deps.db, c.get("user"), await readJson(c)) }, 201));
+  authed.patch("/lead-sources/:id", async (c) => c.json({ source: updateSource(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
 
   authed.patch("/customers/:id", async (c) => {
     const user = c.get("user");
@@ -1087,6 +1125,26 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/ask", async (c) => c.json(await ask(deps, c.get("user"), String((await readJson(c)).question ?? ""))));
 
+  // GB-9 time clock. Anyone clocks their own time; managers (owner/dispatcher) approve and edit; pay rates are owner-only.
+  authed.get("/time/clock", (c) => c.json(clockStatus(deps, c.get("user"))));
+  authed.post("/time/clock-in", async (c) => c.json(clockIn(deps, c.get("user"), await readJson(c))));
+  authed.post("/time/clock-out", async (c) => c.json(clockOut(deps, c.get("user"), await readJson(c))));
+  authed.post("/time/break/start", (c) => c.json(startBreak(deps, c.get("user"))));
+  authed.post("/time/break/end", (c) => c.json(endBreak(deps, c.get("user"))));
+  authed.get("/time/timesheet", (c) => c.json(timesheet(deps, c.get("user"), { week: c.req.query("week") ?? null, userId: c.req.query("userId") ?? null })));
+  authed.post("/time/approve", async (c) => c.json(approveShifts(deps, c.get("user"), await readJson(c))));
+  authed.post("/time/shifts", async (c) => c.json(managerAddShift(deps, c.get("user"), await readJson(c)), 201));
+  authed.patch("/time/shifts/:id", async (c) => c.json(managerEditShift(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/time/shifts/:id/unapprove", (c) => c.json(unapproveShift(deps, c.get("user"), c.req.param("id"))));
+  authed.get("/time/shifts/:id/history", (c) => c.json(shiftHistory(deps, c.get("user"), c.req.param("id"))));
+  authed.get("/time/requests", (c) => c.json(listEditRequests(deps, c.get("user"), { status: c.req.query("status") ?? null, from: null })));
+  authed.post("/time/requests", async (c) => c.json(requestEdit(deps, c.get("user"), await readJson(c)), 201));
+  authed.post("/time/requests/:id/review", async (c) => c.json(reviewEditRequest(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.patch("/time/pay/:userId", async (c) => c.json(setMemberPay(deps, c.get("user"), c.req.param("userId"), await readJson(c))));
+
+  // GB-9 reporting. Office only; dollar amounts only for see_margins.
+  authed.get("/reports", (c) => c.json(reports(deps, c.get("user"), c.req.query("period") ?? null)));
+
   // GB-8 profit, expenses, accounting connectors. Owner/admin only except logging your own expense.
   authed.get("/profit", (c) => c.json(profitReport(deps, c.get("user"), c.req.query("period") ?? null)));
 
@@ -1095,8 +1153,6 @@ export function createApp(deps: AppDeps) {
   authed.post("/jobs/:id/costs", async (c) => c.json(addJobCost(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
 
   authed.post("/jobs/:id/costs/from-estimate", (c) => c.json(importEstimateMaterials(deps, c.get("user"), c.req.param("id"))));
-
-  authed.post("/jobs/:id/costs/from-time", async (c) => c.json(importTimeClockLabor(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
   authed.delete("/jobs/:id/costs/:costId", (c) => c.json(deleteJobCost(deps, c.get("user"), c.req.param("id"), c.req.param("costId"))));
 

@@ -744,3 +744,71 @@ CREATE TABLE IF NOT EXISTS accounting_links (
   synced_at TEXT NOT NULL,
   PRIMARY KEY (company_id, provider, entity, local_id)
 );
+
+-- GB-9 time clock. One row per clock-in session. job_id is optional (shop time, travel, etc).
+-- status: open (clocked in) -> closed (clocked out, waiting for approval) -> approved.
+-- hourly_rate is copied from the user when a manager approves, so later raises don't rewrite old labor cost.
+CREATE TABLE IF NOT EXISTS time_shifts (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  job_id TEXT REFERENCES jobs(id),
+  clock_in TEXT NOT NULL,
+  clock_out TEXT,
+  in_lat REAL,
+  in_lng REAL,
+  in_accuracy REAL,
+  out_lat REAL,
+  out_lng REAL,
+  out_accuracy REAL,
+  note TEXT,
+  origin TEXT NOT NULL DEFAULT 'clock',
+  status TEXT NOT NULL DEFAULT 'open',
+  hourly_rate REAL,
+  approved_by TEXT,
+  approved_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS time_shifts_user ON time_shifts(company_id, user_id, clock_in);
+CREATE INDEX IF NOT EXISTS time_shifts_job ON time_shifts(job_id);
+
+CREATE TABLE IF NOT EXISTS time_breaks (
+  id TEXT PRIMARY KEY,
+  shift_id TEXT NOT NULL REFERENCES time_shifts(id) ON DELETE CASCADE,
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  paid INTEGER NOT NULL DEFAULT 0
+);
+
+-- Changes a team member asks for (fix a time, add missed time, delete). A manager approves or rejects.
+CREATE TABLE IF NOT EXISTS time_edit_requests (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  shift_id TEXT,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  requested_by TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  proposed_clock_in TEXT,
+  proposed_clock_out TEXT,
+  proposed_job_id TEXT,
+  proposed_break_minutes INTEGER,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Audit trail of every change to a time entry (who, when, before/after).
+CREATE TABLE IF NOT EXISTS time_audit (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  shift_id TEXT NOT NULL,
+  actor_id TEXT,
+  action TEXT NOT NULL,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);

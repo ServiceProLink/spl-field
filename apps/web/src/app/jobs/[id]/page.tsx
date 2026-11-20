@@ -9,6 +9,7 @@ import { API_URL, api, getToken, type Crew, type Job } from "@/lib/api";
 import { money } from "@/lib/palette";
 import { PaymentBadge } from "@/components/demo-pay-form";
 import { JobProfitPanel } from "@/components/job-profit";
+import { MemberSelect, ServiceTypeSelect, SourceSelect } from "@/components/pickers";
 
 const TZ = "America/Chicago";
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
@@ -34,6 +35,8 @@ export default function JobPage() {
   const [crews, setCrews] = useState<Crew[]>([]);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [office, setOffice] = useState(false);
+  const [saved, setSaved] = useState("");
   const [billing, setBilling] = useState<{ invoice: { id: string; number: string; total: number; paid: number; balance: number; status: string } | null; invoiceStatus: string | null; deposit: { estimateId: string; estimateNumber: string; amount: number; paid: number; status: string } | null } | null>(null);
 
   async function load() {
@@ -45,6 +48,7 @@ export default function JobPage() {
 
   useEffect(() => {
     void load().catch((err) => setError(err instanceof Error ? err.message : "Job didn't load."));
+    api<{ features?: { office: boolean } }>("/auth/me").then((me) => setOffice(Boolean(me.features?.office))).catch(() => setOffice(false));
   }, [params.id]);
 
   async function act(path: string) {
@@ -54,6 +58,17 @@ export default function JobPage() {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "That step didn't save.");
+    }
+  }
+
+  async function patchJob(body: Record<string, unknown>, done: string) {
+    setError("");
+    try {
+      await api(`/jobs/${params.id}`, { method: "PATCH", body: JSON.stringify(body) });
+      setSaved(done);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That didn't save.");
     }
   }
 
@@ -69,6 +84,7 @@ export default function JobPage() {
         {job.number} <span className="rounded-full bg-tint px-2 py-0.5">{JOB_STATUS_LABEL[job.status]}</span>
       </p>
       {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
+      {saved ? <p className="mt-2 text-xs text-accent">{saved}</p> : null}
       <div className="mt-4 grid gap-4 lg:grid-cols-[280px_1fr]">
         <aside className="space-y-3">
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
@@ -76,6 +92,17 @@ export default function JobPage() {
             <p className="mt-1">{[job.address1, job.city, job.state, job.postalCode].filter(Boolean).join(", ") || "No address"}</p>
             <p className="mt-1">{job.customer.phone ? displayPhone(job.customer.phone) : "No phone"}</p>
             <Link className="mt-2 inline-block font-semibold text-accent" href={`/customers/${job.customer.id}`}>Customer profile</Link>
+          </section>
+          <section className="space-y-2 rounded-lg border border-line bg-white p-3 text-xs">
+            <label className="grid gap-1"><span className="font-semibold">Lead source</span>
+              <SourceSelect value={job.leadSource} disabled={!office} onChange={(value) => void patchJob({ leadSource: value || null }, "Lead source saved.")} />
+            </label>
+            <label className="grid gap-1"><span className="font-semibold">Service type</span>
+              <ServiceTypeSelect value={job.serviceType} disabled={!office} onChange={(value) => void patchJob({ serviceType: value || null }, "Service type saved.")} />
+            </label>
+            <label className="grid gap-1"><span className="font-semibold">Job lead (for reporting)</span>
+              {office ? <MemberSelect label="Job lead" value={job.assigneeUserId ?? ""} onChange={(value) => void patchJob({ assigneeUserId: value || null }, "Job lead saved.")} /> : <span>{job.assigneeName ?? "Unassigned"}</span>}
+            </label>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <p className="font-semibold">Checklist {job.checklist.complete}/{job.checklist.total}</p>
