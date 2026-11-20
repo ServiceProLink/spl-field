@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { API_URL, api, getToken, type Crew, type Job } from "@/lib/api";
 import { money } from "@/lib/palette";
 import { PaymentBadge } from "@/components/demo-pay-form";
+import { JobProfitPanel } from "@/components/job-profit";
 
 const TZ = "America/Chicago";
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
@@ -153,6 +154,7 @@ export default function JobPage() {
               </div>
             )}
           </section>
+          <JobProfitPanel jobId={job.id} />
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Notes</h2>
             <ul className="mt-2 space-y-1">

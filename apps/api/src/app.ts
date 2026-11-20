@@ -32,6 +32,35 @@ import type { AppDeps, SessionUser } from "./services/types";
 import { connectionFieldIds } from "./services/types";
 import { readToken, signToken } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
+import { ask, askSuggestions } from "./services/ai/ask";
+import { aiProviderStatus } from "./services/ai/provider";
+import {
+  aiFeaturesAvailable,
+  aiRepOverview,
+  getConversation,
+  queueAiReviewRequests,
+  releaseToAi,
+  simulateLeadReply,
+  simulateNewLead,
+  staffReply,
+  takeOver,
+  updateAiSettings,
+} from "./services/ai/rep";
+import { connectAccounting, disconnectAccounting, exportCsv, finishAccountingOAuth, listAccounting, syncAccounting } from "./services/accounting";
+import {
+  addJobCost,
+  createExpense,
+  deleteExpense,
+  deleteJobCost,
+  importEstimateMaterials,
+  importTimeClockLabor,
+  jobProfit,
+  listExpenses,
+  profitReport,
+  readReceipt,
+  updateExpense,
+} from "./services/profit";
+import { canSeeCosts } from "./services/priceBook";
 import { ingestWebhook } from "./services/webhooks";
 import { listTermsVersions } from "./services/compliance";
 import { geocodeAddress } from "./services/geocode";
@@ -129,6 +158,27 @@ export function createApp(deps: AppDeps) {
       ghlMode: deps.ghl.mode,
     }),
   );
+
+  app.get("/expenses/:id/receipt", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const receipt = readReceipt(deps, user, c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(receipt.path)), 200, { "Content-Type": receipt.contentType, "Cache-Control": "private, max-age=600" });
+  });
+
+  // OAuth redirect from Intuit / Wave. Public: the state value ties it to the company that started connect.
+  app.get("/integrations/accounting/:provider/callback", async (c) => {
+    const target = await finishAccountingOAuth(deps, c.req.param("provider"), {
+      code: c.req.query("code"),
+      state: c.req.query("state"),
+      realmId: c.req.query("realmId"),
+      error: c.req.query("error"),
+    });
+    return c.redirect(target, 302);
+  });
 
   app.get("/photos/:id/content", (c) => {
     const header = c.req.header("authorization") ?? "";
@@ -348,6 +398,7 @@ export function createApp(deps: AppDeps) {
       company,
       crews: crews.map((crew) => ({ id: crew.id, name: crew.name, leadName: crew.lead_name, officeName: crew.office_name })),
       ghlMode: deps.ghl.mode,
+      features: { ai: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role) },
     });
   });
 
@@ -413,6 +464,7 @@ export function createApp(deps: AppDeps) {
   authed.post("/jobs/:id/complete", async (c) => {
     const body = await readJson(c);
     const result = await completeJob(deps, c.get("user"), c.req.param("id"), Boolean(body.override));
+    queueAiReviewRequests(deps, c.get("user").companyId);
     return c.json(result);
   });
 
@@ -1009,6 +1061,67 @@ export function createApp(deps: AppDeps) {
   authed.get("/team", (c) => c.json({ members: listTeam(deps.db, c.get("user")) }));
 
   authed.patch("/team/:id", async (c) => c.json({ member: updateMemberAccess(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+
+  // GB-7 AI rep (demo / Phase 2 only) and Ask.
+  authed.get("/ai/rep", (c) => c.json(aiRepOverview(deps, c.get("user"))));
+
+  authed.patch("/ai/rep/settings", async (c) => c.json(updateAiSettings(deps, c.get("user"), await readJson(c))));
+
+  authed.post("/ai/simulate-lead", async (c) => {
+    const user = c.get("user");
+    const body = await readJson(c);
+    return c.json({ conversation: await simulateNewLead(deps, user, body, (input) => ingestLead(deps, user.companyId, input as Parameters<typeof ingestLead>[2], "webhook")) }, 201);
+  });
+
+  authed.get("/ai/conversations/:id", (c) => c.json({ conversation: getConversation(deps, c.get("user"), c.req.param("id")) }));
+
+  authed.post("/ai/conversations/:id/takeover", (c) => c.json({ conversation: takeOver(deps, c.get("user"), c.req.param("id")) }));
+
+  authed.post("/ai/conversations/:id/release", (c) => c.json({ conversation: releaseToAi(deps, c.get("user"), c.req.param("id")) }));
+
+  authed.post("/ai/conversations/:id/reply", async (c) => c.json({ conversation: staffReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
+
+  authed.post("/ai/conversations/:id/simulate", async (c) => c.json({ conversation: await simulateLeadReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
+
+  authed.get("/ask", (c) => c.json({ available: aiFeaturesAvailable(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus() }));
+
+  authed.post("/ask", async (c) => c.json(await ask(deps, c.get("user"), String((await readJson(c)).question ?? ""))));
+
+  // GB-8 profit, expenses, accounting connectors. Owner/admin only except logging your own expense.
+  authed.get("/profit", (c) => c.json(profitReport(deps, c.get("user"), c.req.query("period") ?? null)));
+
+  authed.get("/jobs/:id/profit", (c) => c.json(jobProfit(deps, c.get("user"), c.req.param("id"))));
+
+  authed.post("/jobs/:id/costs", async (c) => c.json(addJobCost(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
+
+  authed.post("/jobs/:id/costs/from-estimate", (c) => c.json(importEstimateMaterials(deps, c.get("user"), c.req.param("id"))));
+
+  authed.post("/jobs/:id/costs/from-time", async (c) => c.json(importTimeClockLabor(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+
+  authed.delete("/jobs/:id/costs/:costId", (c) => c.json(deleteJobCost(deps, c.get("user"), c.req.param("id"), c.req.param("costId"))));
+
+  authed.get("/expenses", (c) =>
+    c.json(listExpenses(deps, c.get("user"), { from: c.req.query("from") ?? null, to: c.req.query("to") ?? null, jobId: c.req.query("jobId") ?? null, category: c.req.query("category") ?? null })),
+  );
+
+  authed.post("/expenses", async (c) => c.json({ expense: createExpense(deps, c.get("user"), await readJson(c)) }, 201));
+
+  authed.patch("/expenses/:id", async (c) => c.json({ expense: updateExpense(deps, c.get("user"), c.req.param("id"), await readJson(c)) }));
+
+  authed.delete("/expenses/:id", (c) => c.json(deleteExpense(deps, c.get("user"), c.req.param("id"))));
+
+  authed.get("/accounting", (c) => c.json(listAccounting(deps, c.get("user"))));
+
+  authed.get("/accounting/export.csv", (c) => {
+    const file = exportCsv(deps, c.get("user"), { period: c.req.query("period"), type: c.req.query("type"), format: c.req.query("format") });
+    return c.body(file.body, 200, { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${file.filename}"`, "Cache-Control": "no-store" });
+  });
+
+  authed.post("/accounting/:provider/connect", (c) => c.json(connectAccounting(deps, c.get("user"), c.req.param("provider"))));
+
+  authed.post("/accounting/:provider/disconnect", (c) => c.json(disconnectAccounting(deps, c.get("user"), c.req.param("provider"))));
+
+  authed.post("/accounting/:provider/sync", async (c) => c.json(await syncAccounting(deps, c.get("user"), c.req.param("provider"))));
 
   app.route("/", authed);
   return app;

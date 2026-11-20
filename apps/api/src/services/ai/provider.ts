@@ -1,0 +1,148 @@
+/**
+ * LLM provider interface for the AI rep and the Ask assistant.
+ *
+ * The rules (what to ask next, when to book, who may see what) never depend on the model.
+ * The model only (a) rewords an AI rep reply in the company's tone and (b) picks which
+ * read-only Ask tools to call and writes the answer from their results.
+ *
+ * Providers:
+ *   demo               Deterministic. No network, no key, no cost. Always used in DEMO_MODE.
+ *   openai_compatible  Any OpenAI-style /chat/completions endpoint with tool calling
+ *                      (OpenAI, xAI, Groq, Together, a self-hosted gateway...). Needs
+ *                      AI_PROVIDER=openai_compatible, AI_API_KEY, AI_MODEL, optional AI_BASE_URL.
+ */
+
+export type ToolSpec = {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+};
+
+export type ToolCallRecord = { name: string; args: Record<string, unknown>; result: unknown };
+
+export type AnswerInput = {
+  system: string;
+  question: string;
+  tools: ToolSpec[];
+  callTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
+};
+
+export type AnswerOutput = { text: string; toolCalls: ToolCallRecord[] };
+
+export interface AiProvider {
+  readonly name: "demo" | "openai_compatible";
+  readonly live: boolean;
+  phraseReply(input: { draft: string; tone: string; companyName: string; history: { author: string; body: string }[] }): Promise<string>;
+  answer(input: AnswerInput, fallback: (input: AnswerInput) => Promise<AnswerOutput>): Promise<AnswerOutput>;
+}
+
+class DemoProvider implements AiProvider {
+  readonly name = "demo" as const;
+  readonly live = false;
+  async phraseReply(input: { draft: string }): Promise<string> {
+    return input.draft;
+  }
+  async answer(input: AnswerInput, fallback: (input: AnswerInput) => Promise<AnswerOutput>): Promise<AnswerOutput> {
+    return fallback(input);
+  }
+}
+
+type ChatMessage =
+  | { role: "system" | "user"; content: string }
+  | { role: "assistant"; content: string | null; tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[] }
+  | { role: "tool"; tool_call_id: string; content: string };
+
+class OpenAiCompatibleProvider implements AiProvider {
+  readonly name = "openai_compatible" as const;
+  readonly live = true;
+  constructor(
+    private readonly apiKey: string,
+    private readonly model: string,
+    private readonly baseUrl: string,
+  ) {}
+
+  private async chat(messages: ChatMessage[], tools?: ToolSpec[]) {
+    const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
+      body: JSON.stringify({
+        model: this.model,
+        temperature: 0.2,
+        messages,
+        ...(tools?.length ? { tools: tools.map((tool) => ({ type: "function", function: tool })), tool_choice: "auto" } : {}),
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) throw new Error(`LLM request failed (${response.status}).`);
+    const data = (await response.json()) as { choices?: { message?: ChatMessage & { tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[] };
+    const message = data.choices?.[0]?.message;
+    if (!message) throw new Error("LLM returned no message.");
+    return message as Extract<ChatMessage, { role: "assistant" }>;
+  }
+
+  async phraseReply(input: { draft: string; tone: string; companyName: string; history: { author: string; body: string }[] }): Promise<string> {
+    try {
+      const message = await this.chat([
+        {
+          role: "system",
+          content: `You reword text messages for ${input.companyName}, a floor coating contractor. Tone: ${input.tone}. Keep every fact, time, price and question in the draft. Do not add promises, prices, discounts or new questions. Max 320 characters. Reply with the message only.`,
+        },
+        { role: "user", content: `Conversation so far:\n${input.history.slice(-6).map((item) => `${item.author}: ${item.body}`).join("\n")}\n\nDraft to reword:\n${input.draft}` },
+      ]);
+      const text = (message.content ?? "").trim();
+      return text && text.length <= 480 ? text : input.draft;
+    } catch {
+      return input.draft;
+    }
+  }
+
+  async answer(input: AnswerInput, fallback: (input: AnswerInput) => Promise<AnswerOutput>): Promise<AnswerOutput> {
+    const toolCalls: ToolCallRecord[] = [];
+    const messages: ChatMessage[] = [
+      { role: "system", content: input.system },
+      { role: "user", content: input.question },
+    ];
+    try {
+      for (let round = 0; round < 4; round += 1) {
+        const message = await this.chat(messages, input.tools);
+        messages.push({ role: "assistant", content: message.content ?? null, tool_calls: message.tool_calls });
+        if (!message.tool_calls?.length) return { text: (message.content ?? "").trim() || "I could not find that.", toolCalls };
+        for (const call of message.tool_calls) {
+          let args: Record<string, unknown> = {};
+          try {
+            args = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
+          } catch {
+            args = {};
+          }
+          // Tool permissions are enforced inside callTool, never by the model.
+          const result = await input.callTool(call.function.name, args).catch((error: unknown) => ({ error: error instanceof Error ? error.message : "Tool failed." }));
+          toolCalls.push({ name: call.function.name, args, result });
+          messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result).slice(0, 12_000) });
+        }
+      }
+      return { text: "That needed too many lookups. Try a narrower question.", toolCalls };
+    } catch {
+      return fallback(input);
+    }
+  }
+}
+
+export function aiProviderStatus(): { provider: "demo" | "openai_compatible"; live: boolean; model: string | null; note: string } {
+  const provider = getAiProvider();
+  return {
+    provider: provider.name,
+    live: provider.live,
+    model: provider.live ? process.env.AI_MODEL ?? null : null,
+    note: provider.live
+      ? "Answers are written by the configured model. Tool access and permissions are still enforced by ServiceProLink."
+      : "Built-in demo engine. Rules-based, no AI key, no cost. Set AI_PROVIDER, AI_API_KEY and AI_MODEL on the API to use a model.",
+  };
+}
+
+export function getAiProvider(): AiProvider {
+  const kind = (process.env.AI_PROVIDER || "demo").toLowerCase();
+  const key = process.env.AI_API_KEY?.trim();
+  const model = process.env.AI_MODEL?.trim();
+  if (process.env.DEMO_MODE === "1" || kind === "demo" || !key || !model) return new DemoProvider();
+  return new OpenAiCompatibleProvider(key, model, process.env.AI_BASE_URL?.trim() || "https://api.openai.com/v1");
+}

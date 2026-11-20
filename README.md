@@ -82,6 +82,13 @@ Local development seeds the password `pilot-demo` and requires a new password at
 | `STRIPE_WEBHOOK_SECRET` | Signing secret of the Connect webhook endpoint `POST /webhooks/stripe` (listens to connected-account events). |
 | `STRIPE_API_VERSION` | Optional override. Default `2026-11-18.endive`. |
 | `SPL_APPLICATION_FEE_PERCENT` | ServiceProLink platform fee per online payment. Default 0 (no fee). |
+| `FEATURE_PHASE2` | `1` turns on the AI rep, Ask, expenses, profit, and accounting outside the demo. Unset on live. `DEMO_MODE=1` and tests always have them on. |
+| `AI_PROVIDER` | `openai_compatible` uses a real LLM for Ask (tool-calling over `/chat/completions`). Unset uses the built-in rules-based demo provider. Removed in the demo. |
+| `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | Key, model id, and base URL for that provider. Never set in the public demo. |
+| `AI_REP_SIMULATOR` | `1` shows the "play the lead" simulator outside demo and test. |
+| `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QBO_REDIRECT_URI`, `QBO_ENVIRONMENT` | Intuit developer app. Redirect URI is `{PUBLIC_API_URL}/integrations/accounting/quickbooks/callback`. `QBO_ENVIRONMENT=sandbox` uses the sandbox host. Unset means QuickBooks runs as a mock. |
+| `WAVE_CLIENT_ID`, `WAVE_CLIENT_SECRET`, `WAVE_REDIRECT_URI` | Wave OAuth app. Redirect URI is `{PUBLIC_API_URL}/integrations/accounting/wave/callback`. Unset means Wave runs as a mock. |
+| `ACCOUNTING_TOKEN_KEY` | Key used to encrypt QuickBooks and Wave tokens at rest (AES-256-GCM). Defaults to one derived from `AUTH_SECRET`. |
 
 ## What the pilot does
 
@@ -129,3 +136,14 @@ Not in this slice: customer portal, PDF completion packets (the share link is HT
 - Deposits: set a deposit on the estimate. After the customer approves on `/e/:token`, they can pay it right away or later from the same link.
 - Invoices: Create invoice from a job or from the Invoices list. Send pay link texts and emails a link to `/pay/:token`, a branded public pay page with partial payments. While `GHL_ALLOW_OUTBOUND` is unset, those messages stay in the outbox. The office can record cash, check, or other payments. Status (paid, partial, unpaid) and payment history show on the estimate, job, and invoice.
 - Stripe webhook: `POST /webhooks/stripe` handles `checkout.session.completed`, `checkout.session.async_payment_succeeded`, and `checkout.session.async_payment_failed`. It is idempotent on the Checkout Session id and does nothing unless `PAYMENTS_PROVIDER=stripe`.
+
+## AI rep, Ask, profit and accounting (GB-7, GB-8)
+
+These features are on only when `DEMO_MODE=1` or `FEATURE_PHASE2=1`.
+
+- AI rep (`/ai-rep`, rules under Settings > AI rep): each company turns it on or off. It sets hours, service area (cities and ZIPs), minimum sq ft, booking window, tone, estimator, and channels. A new lead gets a first reply right away. The AI asks for service, size, location, and timeline, then offers estimate slots from the estimator's free time and books the estimate. The flow continues as estimate, job, then a review request after completion (if turned on). "Talk to a person", an out-of-area address, or a call hands off to the office. STOP closes the thread. Take over stops the AI, and Hand back resumes it. Every AI or office message is written to the outbox. Nothing is sent: messages are `blocked` while `GHL_ALLOW_OUTBOUND` is unset. The live inbound webhook and the live send path are not wired yet.
+- Ask (`/ask` and the Ask button in the header): typed or browser-voice questions about schedule, open jobs, customers, leads, unpaid invoices, revenue, profit, job profit, and expenses. It is read-only. Suggested actions are links, or an action that needs an Approve tap. Tools enforce the role: crew see only their crew's jobs, and revenue, profit, and costs need `see_margins` (owner). The demo uses the rules-based provider. Set `AI_PROVIDER` to use an LLM through the same tools.
+- Expenses (`/expenses`): anyone can log an expense with a receipt photo, vendor, category, and optional job. People without `see_margins` see only their own.
+- Job costs and profit: the job page has a Costs and profit panel (owner only). Materials can come from the estimate and labor from time clock entries. `/profit` shows profit by period, the last 6 months, overall, expenses by category, and profit per job. Revenue is the invoiced amount (or the job value) of completed jobs. This is not bookkeeping: no tax, payroll, or bank reconciliation.
+- Accounting (Settings > Accounting): each contractor connects its own QuickBooks Online (OAuth2; syncs customers, invoices, payments, expenses) or Wave (OAuth2 + GraphQL; customers, invoices, expenses. Wave's API cannot record invoice payments). A connector runs as a mock until its env vars are set. CSV export comes in three forms: full ledger, bank-style (Date, Description, Amount), and expenses.
+- Costs and profit never appear on customer pages, PDFs, messages, or the public pay page.

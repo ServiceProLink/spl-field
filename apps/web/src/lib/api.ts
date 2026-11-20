@@ -66,6 +66,7 @@ export type Session = {
   user: { id: string; name: string; email: string; role: string; mustChangePassword?: boolean };
   company: { name: string; timezone: string };
   ghlMode: "mock" | "live";
+  features?: { ai: boolean; finance: boolean; office: boolean };
 };
 
 export class ApiError extends Error {

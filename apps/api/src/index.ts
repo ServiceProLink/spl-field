@@ -7,6 +7,7 @@ import { createGhlClient, ghlMode } from "./ghl/factory";
 import { IDS, fortressFromNumber, seedFortress } from "./seed";
 import { seedOfficeLayer } from "./seedOffice";
 import { applyDemoData, isDemoMode, lockDownDemoEnv } from "./demo";
+import { seedDemoAi, seedDemoProfit } from "./demoAiProfit";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
 import type { AppDeps } from "./services/types";
@@ -80,6 +81,11 @@ try {
   console.log(`GHL lookup (${deps.ghl.mode}): ${lookedUp.notice}`);
 } catch (error) {
   console.error("GHL lookup failed", error instanceof Error ? error.message : error);
+}
+
+if (isDemoMode()) {
+  seedDemoProfit(db, new Date(), uploadDir);
+  await seedDemoAi(deps).catch((error: unknown) => console.error("Demo AI seed failed", error instanceof Error ? error.message : error));
 }
 
 const app = createApp(deps);

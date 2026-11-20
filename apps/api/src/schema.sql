@@ -615,3 +615,132 @@ CREATE TABLE IF NOT EXISTS payment_accounts (
   application_fee_percent REAL NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
+
+-- GB-7 AI rep. Off per company until the owner turns it on.
+CREATE TABLE IF NOT EXISTS ai_rep_settings (
+  company_id TEXT PRIMARY KEY REFERENCES companies(id),
+  enabled INTEGER NOT NULL DEFAULT 0,
+  tone TEXT NOT NULL DEFAULT 'friendly',
+  agent_name TEXT NOT NULL DEFAULT 'Avery',
+  hours_mode TEXT NOT NULL DEFAULT 'always',
+  service_area_json TEXT NOT NULL DEFAULT '[]',
+  services_json TEXT NOT NULL DEFAULT '[]',
+  booking_json TEXT NOT NULL DEFAULT '{}',
+  channels_json TEXT NOT NULL DEFAULT '{}',
+  min_sqft INTEGER NOT NULL DEFAULT 0,
+  estimator_user_id TEXT,
+  review_after_complete INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ai_conversations (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  lead_id TEXT,
+  customer_id TEXT,
+  channel TEXT NOT NULL,
+  status TEXT NOT NULL,
+  step TEXT NOT NULL DEFAULT 'service',
+  facts_json TEXT NOT NULL DEFAULT '{}',
+  offered_slots_json TEXT NOT NULL DEFAULT '[]',
+  estimate_id TEXT,
+  job_id TEXT,
+  taken_over_by TEXT,
+  taken_over_at TEXT,
+  handoff_reason TEXT,
+  first_response_ms INTEGER,
+  review_requested_at TEXT,
+  provider TEXT NOT NULL DEFAULT 'demo',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai_conversations_company ON ai_conversations(company_id, updated_at);
+CREATE UNIQUE INDEX IF NOT EXISTS ai_conversations_lead ON ai_conversations(company_id, lead_id) WHERE lead_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS ai_messages (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  conversation_id TEXT NOT NULL REFERENCES ai_conversations(id),
+  direction TEXT NOT NULL,
+  author TEXT NOT NULL,
+  author_user_id TEXT,
+  body TEXT NOT NULL,
+  delivery TEXT NOT NULL,
+  outbox_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai_messages_conversation ON ai_messages(conversation_id, created_at);
+
+CREATE TABLE IF NOT EXISTS ask_log (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  user_id TEXT NOT NULL,
+  question TEXT NOT NULL,
+  tools_json TEXT NOT NULL DEFAULT '[]',
+  provider TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- GB-8 profit and expenses. Owner-only reporting. Never on customer pages.
+CREATE TABLE IF NOT EXISTS expenses (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT,
+  spent_on TEXT NOT NULL,
+  vendor TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount REAL NOT NULL,
+  description TEXT,
+  payment_method TEXT,
+  receipt_path TEXT,
+  receipt_content_type TEXT,
+  created_by TEXT,
+  external_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS expenses_company ON expenses(company_id, spent_on);
+
+CREATE TABLE IF NOT EXISTS job_costs (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  kind TEXT NOT NULL,
+  description TEXT NOT NULL,
+  qty REAL NOT NULL DEFAULT 1,
+  unit_cost REAL NOT NULL DEFAULT 0,
+  amount REAL NOT NULL,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS job_costs_job ON job_costs(job_id);
+
+CREATE TABLE IF NOT EXISTS accounting_connections (
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  provider TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  status TEXT NOT NULL,
+  external_company_id TEXT,
+  external_company_name TEXT,
+  tokens_enc TEXT,
+  token_expires_at TEXT,
+  oauth_state TEXT,
+  connected_at TEXT,
+  connected_by TEXT,
+  last_sync_at TEXT,
+  last_sync_json TEXT,
+  last_error TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (company_id, provider)
+);
+
+CREATE TABLE IF NOT EXISTS accounting_links (
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  provider TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  local_id TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  synced_at TEXT NOT NULL,
+  PRIMARY KEY (company_id, provider, entity, local_id)
+);

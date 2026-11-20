@@ -3,6 +3,7 @@ import { canDispatch } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { recordCustomerSend } from "./office";
+import { aiStatusByLead, startAiConversation } from "./ai/rep";
 import type { AppDeps, SessionUser } from "./types";
 
 export const LEAD_STAGES = ["New Lead", "First Contact", "Second Contact", "Third Contact", "On Hold", "Won", "Lost"] as const;
@@ -179,6 +180,10 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
       now,
     );
   }
+  // GB-7: the AI rep answers brand-new leads right away when the company has it on (demo / Phase 2 only).
+  void startAiConversation(deps, companyId, leadId).catch((error: unknown) => {
+    console.error("AI rep start failed", error instanceof Error ? error.message : error);
+  });
   return { leadId, deduped: false };
 }
 
@@ -212,11 +217,15 @@ export function connectorOrThrow(db: DB, companyId: string, kind: string) {
 
 export function listLeads(db: DB, user: SessionUser) {
   ensureLeadSetup(db, user.companyId);
+  const ai = aiStatusByLead(db, user.companyId);
   return many<Record<string, unknown>>(
     db,
     `SELECT l.*, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.company_id = ? ORDER BY l.created_at DESC`,
     user.companyId,
-  ).map(presentLead);
+  ).map((row) => {
+    const lead = presentLead(row);
+    return { ...lead, ai: ai.get(lead.id) ?? null };
+  });
 }
 
 export function updateLeadStage(db: DB, user: SessionUser, leadId: string, status: string) {

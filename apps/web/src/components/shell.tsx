@@ -13,10 +13,14 @@ const NAV = [
   { href: "/pipeline", label: "Pipeline" },
   { href: "/customers", label: "Customers" },
   { href: "/leads", label: "Leads" },
+  { href: "/ai-rep", label: "AI rep", needs: "aiOffice" },
   { href: "/estimates", label: "Estimates" },
   { href: "/jobs", label: "Jobs" },
   { href: "/invoices", label: "Invoices" },
+  { href: "/expenses", label: "Expenses" },
+  { href: "/profit", label: "Profit", needs: "finance" },
   { href: "/reporting", label: "Reporting" },
+  { href: "/ask", label: "Ask", needs: "ai" },
   { href: "/team", label: "Team" },
   { href: "/price-book", label: "Price book" },
   { href: "/settings", label: "Settings" },
@@ -69,6 +73,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   if (path === "/login" || path === "/privacy" || path.startsWith("/e/") || path.startsWith("/pay/") || path.startsWith("/terms/")) return <>{children}</>;
 
+  const features = session?.features;
+  const nav = NAV.filter((item) => {
+    const needs = (item as { needs?: string }).needs;
+    if (!needs) return true;
+    if (!features) return false;
+    if (needs === "ai") return features.ai;
+    if (needs === "aiOffice") return features.ai && features.office;
+    if (needs === "finance") return features.finance;
+    return true;
+  });
+
   return (
     <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "64px 1fr" : "168px 1fr" }}>
       <aside className="sticky top-0 hidden h-screen flex-col border-r border-line bg-white md:flex">
@@ -93,7 +108,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           ) : null}
         </div>
         <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-2">
-          {NAV.map((item) => {
+          {nav.map((item) => {
             const active = item.href === "/" ? path === "/" : path.startsWith(item.href);
             return (
               <Link key={item.href} href={item.href} className={`block rounded-full px-3 py-1.5 text-[12px] ${active ? "bg-tint font-semibold text-ink" : "text-ink hover:bg-search"}`}>
@@ -148,12 +163,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </div>
             ) : null}
           </div>
+          {features?.ai ? (
+            <Link href="/ask" className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-white" aria-label="Ask a question">Ask</Link>
+          ) : null}
           {process.env.NEXT_PUBLIC_DEMO_HINT !== "0" ? (
             <span className="hidden rounded-full border border-accent px-3 py-1 text-[11px] font-semibold text-accent sm:inline">{session?.ghlMode === "live" ? "Live" : "Mock"} GoHighLevel</span>
           ) : null}
         </header>
         <nav className="flex gap-2 overflow-x-auto border-b border-line bg-white px-3 py-2 md:hidden">
-          {NAV.slice(0, 6).map((item) => (
+          {nav.slice(0, 6).map((item) => (
             <Link key={item.href} href={item.href} className="rounded-full bg-tint px-3 py-1 text-[11px] font-semibold">
               {item.label}
             </Link>

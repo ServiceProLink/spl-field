@@ -1,0 +1,542 @@
+import { canDispatch, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
+import { id, many, one, run, type DB } from "../../db";
+import { ApiError } from "../errors";
+import { loadCompany, permissionsFor } from "../office";
+import { invoiceBalances } from "../payments";
+import { canSeeCosts } from "../priceBook";
+import { jobFinancials, profitSummary, resolvePeriod, type Period } from "../profit";
+import type { AppDeps, SessionUser } from "../types";
+import { aiFeaturesAvailable } from "./rep";
+import { aiProviderStatus, getAiProvider, type AnswerInput, type AnswerOutput, type ToolCallRecord, type ToolSpec } from "./provider";
+
+/**
+ * GB-7 Ask assistant. Plain-English questions answered from app data through read-only tools.
+ *
+ * - Read-only. Tools only SELECT. Anything that would change data comes back as a suggested
+ *   action the person has to tap (and that tap goes through the normal API and its permissions).
+ * - Role-based. Crew see only their own jobs and schedule, no prices. Revenue, profit, costs and
+ *   expenses are owner/admin only (the "see margins" permission). Enforced here, not by a model.
+ */
+
+type Scope = { user: SessionUser; office: boolean; finance: boolean; prices: boolean; contact: boolean };
+
+export type Block =
+  | { type: "stats"; title: string; items: { label: string; value: string }[] }
+  | { type: "table"; title: string; columns: string[]; rows: string[][]; links?: (string | null)[] };
+
+export type SuggestedAction = { id: string; label: string; kind: "navigate" | "api"; href?: string; method?: "POST"; path?: string; body?: Record<string, unknown>; confirm?: string };
+
+const money = (value: number) => `$${Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function scopeFor(db: DB, user: SessionUser): Scope {
+  const row = one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, user.id);
+  const permissions = permissionsFor(user.role, row?.permissions_json ?? null);
+  return { user, office: canDispatch(user.role), finance: canSeeCosts(db, user), prices: canDispatch(user.role) || permissions.see_prices, contact: permissions.see_contact };
+}
+
+function denied(what: string) {
+  return { denied: true, message: `${what} is owner/admin only.` };
+}
+
+function crewJobClause(scope: Scope, alias = "j"): { sql: string; params: string[] } {
+  if (scope.office) return { sql: "", params: [] };
+  // Same rule as the rest of the app (assertJobAccess): crew see jobs on their own crew.
+  const crews = scope.user.crewIds;
+  if (!crews.length) return { sql: " AND 0", params: [] };
+  return { sql: ` AND ${alias}.crew_id IN (${crews.map(() => "?").join(",")})`, params: [...crews] };
+}
+
+function when(iso: string | null, zone: string): string {
+  if (!iso) return "Unscheduled";
+  return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: zone }).format(new Date(iso));
+}
+
+/* ---------------- tools (read-only) ---------------- */
+
+export const ASK_TOOLS: ToolSpec[] = [
+  { name: "customer_lookup", description: "Find customers by name, phone, email or street. Returns contact, address, past jobs, quotes (estimates), invoices and recent messages.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "open_jobs", description: "Open jobs (not complete) and their status. Optional status filter or a job number like FT-1104.", parameters: { type: "object", properties: { status: { type: "string" }, query: { type: "string" } } } },
+  { name: "schedule", description: "Jobs, estimate visits and calendar events in a range.", parameters: { type: "object", properties: { range: { type: "string", enum: ["today", "tomorrow", "this_week", "next_week"] } } } },
+  { name: "lead_stats", description: "Lead counts by source and booking rate for a period. Office only.", parameters: { type: "object", properties: { period: { type: "string" } } } },
+  { name: "revenue", description: "Revenue earned and cash collected for a period. Owner/admin only.", parameters: { type: "object", properties: { period: { type: "string" } } } },
+  { name: "unpaid_invoices", description: "Invoices with a balance due. Office only.", parameters: { type: "object", properties: {} } },
+  { name: "profit", description: "Profit = revenue - materials - labor - expenses for a period, with best and worst jobs. Owner/admin only.", parameters: { type: "object", properties: { period: { type: "string" } } } },
+  { name: "job_profit", description: "Revenue, cost and profit for one job by number (e.g. FT-1107). Owner/admin only.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "expenses", description: "Expenses by category for a period. Owner/admin only.", parameters: { type: "object", properties: { period: { type: "string" }, category: { type: "string" } } } },
+];
+
+type ToolContext = { deps: AppDeps; scope: Scope; zone: string };
+
+function toolCustomerLookup(ctx: ToolContext, args: Record<string, unknown>) {
+  const { db } = ctx.deps;
+  const { scope } = ctx;
+  const query = String(args.query ?? "").trim().toLowerCase();
+  if (query.length < 2) return { matches: [] };
+  const terms = query.split(/\s+/).filter((term) => term.length >= 2).slice(0, 4);
+  const digits = query.replace(/\D/g, "");
+  const where = terms.map(() => `(lower(c.first_name) LIKE ? OR lower(c.last_name) LIKE ? OR lower(COALESCE(c.email,'')) LIKE ? OR lower(COALESCE(c.address1,'')) LIKE ?)`).join(" AND ");
+  const params = terms.flatMap((term) => [`${term}%`, `${term}%`, `%${term}%`, `%${term}%`]);
+  const crew = crewJobClause(scope);
+  let rows = many<{ id: string; first_name: string; last_name: string; phone: string | null; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
+    db,
+    `SELECT c.* FROM customers c WHERE c.company_id = ? AND (${where || "0"}${digits.length >= 7 ? ` OR replace(replace(replace(COALESCE(c.phone,''),'+',''),'-',''),' ','') LIKE ?` : ""})
+     ${scope.office ? "" : `AND EXISTS (SELECT 1 FROM jobs j WHERE j.customer_id = c.id${crew.sql})`} ORDER BY c.updated_at DESC LIMIT 5`,
+    scope.user.companyId,
+    ...params,
+    ...(digits.length >= 7 ? [`%${digits.slice(-10)}%`] : []),
+    ...crew.params,
+  );
+  if (!rows.length && terms.length > 1) rows = [];
+  return {
+    matches: rows.map((customer) => {
+      const jobs = many<{ id: string; number: string; title: string; status: string; scheduled_start: string | null; monetary_value: number | null }>(
+        db,
+        `SELECT j.id, j.number, j.title, j.status, j.scheduled_start, j.monetary_value FROM jobs j WHERE j.customer_id = ? AND j.company_id = ?${crew.sql} ORDER BY COALESCE(j.scheduled_start, j.created_at) DESC LIMIT 10`,
+        customer.id,
+        scope.user.companyId,
+        ...crew.params,
+      );
+      const estimates = scope.office
+        ? many<{ id: string; number: string; status: string; pipeline_stage: string | null; scheduled_start: string | null; total: number }>(
+            db,
+            `SELECT e.id, e.number, e.status, e.pipeline_stage, e.scheduled_start,
+               (SELECT COALESCE(SUM(l.unit_price * l.qty), 0) FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = e.id AND o.position = 1) AS total
+             FROM estimates e WHERE e.customer_id = ? AND e.company_id = ? ORDER BY e.created_at DESC LIMIT 10`,
+            customer.id,
+            scope.user.companyId,
+          )
+        : [];
+      const invoices = scope.office ? invoiceBalances(db, scope.user.companyId).filter((invoice) => invoice.customerId === customer.id) : [];
+      const jobIds = jobs.map((job) => job.id);
+      const messages = [
+        ...(jobIds.length
+          ? many<{ body: string; direction: string; created_at: string }>(db, `SELECT body, direction, created_at FROM messages WHERE job_id IN (${jobIds.map(() => "?").join(",")}) ORDER BY created_at DESC LIMIT 5`, ...jobIds)
+          : []),
+        ...(scope.office
+          ? many<{ body: string; direction: string; created_at: string }>(
+              db,
+              `SELECT m.body, m.direction, m.created_at FROM ai_messages m JOIN ai_conversations a ON a.id = m.conversation_id WHERE a.customer_id = ? AND m.author != 'system' ORDER BY m.created_at DESC LIMIT 5`,
+              customer.id,
+            )
+          : []),
+      ]
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .slice(0, 5);
+      return {
+        id: customer.id,
+        name: `${customer.first_name} ${customer.last_name}`.trim(),
+        phone: scope.contact ? customer.phone : null,
+        email: scope.contact ? customer.email : null,
+        address: [customer.address1, customer.city, customer.state, customer.postal_code].filter(Boolean).join(", ") || null,
+        jobs: jobs.map((job) => ({ id: job.id, number: job.number, title: job.title, status: JOB_STATUS_LABEL[job.status as JobStatus] ?? job.status, when: when(job.scheduled_start, ctx.zone), value: scope.prices ? job.monetary_value : null })),
+        quotes: estimates.map((estimate) => ({ id: estimate.id, number: estimate.number, status: estimate.pipeline_stage || estimate.status, when: estimate.scheduled_start ? when(estimate.scheduled_start, ctx.zone) : null, total: estimate.total })),
+        invoices: invoices.map((invoice) => ({ id: invoice.id, number: invoice.number, total: invoice.total, balance: invoice.balance, status: invoice.status })),
+        messages: messages.map((message) => ({ direction: message.direction, body: message.body.slice(0, 160), at: message.created_at })),
+      };
+    }),
+  };
+}
+
+function toolOpenJobs(ctx: ToolContext, args: Record<string, unknown>) {
+  const { scope } = ctx;
+  const crew = crewJobClause(scope);
+  const number = String(args.query ?? "").match(/\b(?:ft-?)?(\d{4})\b/i);
+  const status = String(args.status ?? "").toLowerCase().replace(/\s+/g, "_");
+  const rows = many<{ id: string; number: string; title: string; status: string; pipeline_stage: string | null; scheduled_start: string | null; monetary_value: number | null; first_name: string; last_name: string; city: string | null; assignee: string | null }>(
+    ctx.deps.db,
+    `SELECT j.id, j.number, j.title, j.status, j.pipeline_stage, j.scheduled_start, j.monetary_value, c.first_name, c.last_name, j.city, u.name AS assignee
+     FROM jobs j JOIN customers c ON c.id = j.customer_id LEFT JOIN users u ON u.id = j.assignee_user_id
+     WHERE j.company_id = ?${number ? " AND j.number LIKE ?" : " AND j.status != 'complete'"}${status && (Object.keys(JOB_STATUS_LABEL) as string[]).includes(status) ? " AND j.status = ?" : ""}${crew.sql}
+     ORDER BY COALESCE(j.scheduled_start, '9999') LIMIT 25`,
+    scope.user.companyId,
+    ...(number ? [`%${number[1]}`] : []),
+    ...(status && (Object.keys(JOB_STATUS_LABEL) as string[]).includes(status) ? [status] : []),
+    ...crew.params,
+  );
+  return {
+    jobs: rows.map((job) => ({
+      id: job.id,
+      number: job.number,
+      title: job.title,
+      customer: `${job.first_name} ${job.last_name}`.trim(),
+      city: job.city,
+      status: JOB_STATUS_LABEL[job.status as JobStatus] ?? job.status,
+      stage: job.pipeline_stage,
+      when: when(job.scheduled_start, ctx.zone),
+      assignee: job.assignee,
+      value: scope.prices ? job.monetary_value : null,
+    })),
+  };
+}
+
+function toolSchedule(ctx: ToolContext, args: Record<string, unknown>) {
+  const { scope } = ctx;
+  const range = ["today", "tomorrow", "this_week", "next_week"].includes(String(args.range)) ? String(args.range) : "today";
+  const period = resolvePeriod(ctx.deps.db, scope.user.companyId, range, ctx.deps.now());
+  const crew = crewJobClause(scope);
+  const jobs = many<{ id: string; number: string; title: string; status: string; scheduled_start: string; first_name: string; last_name: string; city: string | null; assignee: string | null }>(
+    ctx.deps.db,
+    `SELECT j.id, j.number, j.title, j.status, j.scheduled_start, c.first_name, c.last_name, j.city, u.name AS assignee
+     FROM jobs j JOIN customers c ON c.id = j.customer_id LEFT JOIN users u ON u.id = j.assignee_user_id
+     WHERE j.company_id = ? AND j.scheduled_start >= ? AND j.scheduled_start < ?${crew.sql} ORDER BY j.scheduled_start`,
+    scope.user.companyId,
+    period.from ?? "",
+    period.to ?? "",
+    ...crew.params,
+  );
+  const estimates = scope.office
+    ? many<{ id: string; number: string; scheduled_start: string; first_name: string; last_name: string; city: string | null; assignee: string | null }>(
+        ctx.deps.db,
+        `SELECT e.id, e.number, e.scheduled_start, c.first_name, c.last_name, c.city, u.name AS assignee FROM estimates e JOIN customers c ON c.id = e.customer_id LEFT JOIN users u ON u.id = e.assignee_user_id
+         WHERE e.company_id = ? AND e.scheduled_start >= ? AND e.scheduled_start < ? ORDER BY e.scheduled_start`,
+        scope.user.companyId,
+        period.from ?? "",
+        period.to ?? "",
+      )
+    : [];
+  const events = many<{ id: string; name: string; starts_at: string; location: string | null; assignee: string | null }>(
+    ctx.deps.db,
+    `SELECT e.id, e.name, e.starts_at, e.location, u.name AS assignee FROM calendar_events e LEFT JOIN users u ON u.id = e.assignee_user_id
+     WHERE e.company_id = ? AND e.starts_at >= ? AND e.starts_at < ?${scope.office ? "" : " AND (e.assignee_user_id = ? OR e.assignee_user_id IS NULL)"} ORDER BY e.starts_at`,
+    scope.user.companyId,
+    period.from ?? "",
+    period.to ?? "",
+    ...(scope.office ? [] : [scope.user.id]),
+  );
+  const items = [
+    ...jobs.map((job) => ({ kind: "Job", id: job.id, ref: job.number, at: job.scheduled_start, what: `${job.title} · ${job.first_name} ${job.last_name}`.trim(), where: job.city, who: job.assignee, status: JOB_STATUS_LABEL[job.status as JobStatus] ?? job.status, href: `/jobs/${job.id}` })),
+    ...estimates.map((estimate) => ({ kind: "Estimate", id: estimate.id, ref: estimate.number, at: estimate.scheduled_start, what: `Estimate visit · ${estimate.first_name} ${estimate.last_name}`.trim(), where: estimate.city, who: estimate.assignee, status: "Scheduled", href: `/estimates/${estimate.id}` })),
+    ...events.map((event) => ({ kind: "Event", id: event.id, ref: "", at: event.starts_at, what: event.name, where: event.location, who: event.assignee, status: "", href: "/schedule" })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  return { range: period.label, items: items.map((item) => ({ ...item, when: when(item.at, ctx.zone) })) };
+}
+
+function toolLeadStats(ctx: ToolContext, args: Record<string, unknown>) {
+  if (!ctx.scope.office) return { denied: true, message: "Lead numbers are for the office." };
+  const period = resolvePeriod(ctx.deps.db, ctx.scope.user.companyId, String(args.period ?? "this_month"), ctx.deps.now());
+  const leads = many<{ id: string; status: string; source: string | null; created_at: string; customer_id: string | null }>(ctx.deps.db, `SELECT id, status, source, created_at, customer_id FROM leads WHERE company_id = ?`, ctx.scope.user.companyId).filter(
+    (lead) => (!period.from || lead.created_at >= period.from) && (!period.to || lead.created_at < period.to),
+  );
+  const booked = leads.filter(
+    (lead) =>
+      lead.status === "Won" ||
+      Boolean(lead.customer_id && one(ctx.deps.db, `SELECT id FROM estimates WHERE customer_id = ? AND scheduled_start IS NOT NULL AND created_at >= ? LIMIT 1`, lead.customer_id, lead.created_at)),
+  );
+  const bySource = new Map<string, { leads: number; booked: number }>();
+  for (const lead of leads) {
+    const key = lead.source || "Unknown";
+    const entry = bySource.get(key) ?? { leads: 0, booked: 0 };
+    entry.leads += 1;
+    if (booked.includes(lead)) entry.booked += 1;
+    bySource.set(key, entry);
+  }
+  const ai = aiFeaturesAvailable()
+    ? many<{ status: string; created_at: string; first_response_ms: number | null }>(ctx.deps.db, `SELECT status, created_at, first_response_ms FROM ai_conversations WHERE company_id = ?`, ctx.scope.user.companyId).filter(
+        (row) => (!period.from || row.created_at >= period.from) && (!period.to || row.created_at < period.to),
+      )
+    : [];
+  return {
+    period: period.label,
+    leads: leads.length,
+    booked: booked.length,
+    bookingRate: leads.length ? Math.round((booked.length / leads.length) * 1000) / 10 : null,
+    lost: leads.filter((lead) => lead.status === "Lost").length,
+    open: leads.filter((lead) => !["Won", "Lost"].includes(lead.status)).length,
+    bySource: [...bySource.entries()].map(([source, value]) => ({ source, ...value })).sort((a, b) => b.leads - a.leads),
+    aiRep: ai.length ? { conversations: ai.length, booked: ai.filter((row) => row.status === "booked").length, handedOff: ai.filter((row) => row.status === "handed_off" || row.status === "taken_over").length } : null,
+  };
+}
+
+function periodArg(ctx: ToolContext, args: Record<string, unknown>, fallback = "this_month"): Period {
+  return resolvePeriod(ctx.deps.db, ctx.scope.user.companyId, String(args.period ?? fallback), ctx.deps.now());
+}
+
+function toolRevenue(ctx: ToolContext, args: Record<string, unknown>) {
+  if (!ctx.scope.finance) return denied("Revenue");
+  const summary = profitSummary(ctx.deps.db, ctx.scope.user.companyId, periodArg(ctx, args));
+  return { period: summary.period.label, revenue: summary.revenue, jobsCompleted: summary.jobsCompleted, collected: summary.collected, unpaidBalance: summary.unpaidBalance };
+}
+
+function toolUnpaid(ctx: ToolContext) {
+  if (!ctx.scope.office) return { denied: true, message: "Invoices are for the office." };
+  const unpaid = invoiceBalances(ctx.deps.db, ctx.scope.user.companyId).filter((invoice) => invoice.balance > 0);
+  return {
+    count: unpaid.length,
+    balance: Math.round(unpaid.reduce((sum, invoice) => sum + invoice.balance, 0) * 100) / 100,
+    invoices: unpaid.map((invoice) => ({ id: invoice.id, number: invoice.number, customer: invoice.customerName, total: invoice.total, balance: invoice.balance, status: invoice.status, dueDate: invoice.dueDate, sent: Boolean(invoice.sentAt) })),
+  };
+}
+
+function toolProfit(ctx: ToolContext, args: Record<string, unknown>) {
+  if (!ctx.scope.finance) return denied("Profit");
+  const summary = profitSummary(ctx.deps.db, ctx.scope.user.companyId, periodArg(ctx, args));
+  const ranked = [...summary.jobs].sort((a, b) => b.profit - a.profit);
+  return {
+    period: summary.period.label,
+    revenue: summary.revenue,
+    materials: summary.materials,
+    labor: summary.labor,
+    jobExpenses: summary.jobExpenses,
+    overhead: summary.overhead,
+    profit: summary.profit,
+    margin: summary.margin,
+    jobsCompleted: summary.jobsCompleted,
+    best: ranked.slice(0, 3).map((job) => ({ id: job.jobId, number: job.number, customer: job.customerName, revenue: job.revenue, profit: job.profit, margin: job.margin })),
+    worst: ranked.slice(-3).reverse().map((job) => ({ id: job.jobId, number: job.number, customer: job.customerName, revenue: job.revenue, profit: job.profit, margin: job.margin })),
+  };
+}
+
+function toolJobProfit(ctx: ToolContext, args: Record<string, unknown>) {
+  if (!ctx.scope.finance) return denied("Job profit");
+  const number = String(args.query ?? "").match(/\b(?:ft-?)?(\d{4})\b/i)?.[1];
+  const job = jobFinancials(ctx.deps.db, ctx.scope.user.companyId).find((item) => number && item.number.endsWith(number));
+  return job ? { job } : { job: null };
+}
+
+function toolExpenses(ctx: ToolContext, args: Record<string, unknown>) {
+  if (!ctx.scope.finance) return denied("Expense totals");
+  const summary = profitSummary(ctx.deps.db, ctx.scope.user.companyId, periodArg(ctx, args));
+  const category = args.category ? String(args.category).toLowerCase() : null;
+  const rows = summary.expensesByCategory.filter((row) => !category || row.category.toLowerCase().includes(category));
+  return { period: summary.period.label, total: Math.round(rows.reduce((sum, row) => sum + row.amount, 0) * 100) / 100, byCategory: rows };
+}
+
+async function callTool(ctx: ToolContext, name: string, args: Record<string, unknown>): Promise<unknown> {
+  switch (name) {
+    case "customer_lookup":
+      return toolCustomerLookup(ctx, args);
+    case "open_jobs":
+      return toolOpenJobs(ctx, args);
+    case "schedule":
+      return toolSchedule(ctx, args);
+    case "lead_stats":
+      return toolLeadStats(ctx, args);
+    case "revenue":
+      return toolRevenue(ctx, args);
+    case "unpaid_invoices":
+      return toolUnpaid(ctx);
+    case "profit":
+      return toolProfit(ctx, args);
+    case "job_profit":
+      return toolJobProfit(ctx, args);
+    case "expenses":
+      return toolExpenses(ctx, args);
+    default:
+      return { error: `Unknown tool ${name}.` };
+  }
+}
+
+/* ---------------- built-in (demo) understanding ---------------- */
+
+const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+export function periodFromText(text: string, now: Date, fallback = "this_month"): string {
+  const lower = text.toLowerCase();
+  if (/\b(all time|overall|ever|lifetime|total to date|so far)\b/.test(lower)) return "all";
+  if (/\btoday\b/.test(lower)) return "today";
+  if (/\byesterday\b/.test(lower)) return "yesterday";
+  if (/\btomorrow\b/.test(lower)) return "tomorrow";
+  if (/\bnext week\b/.test(lower)) return "next_week";
+  if (/\blast week\b/.test(lower)) return "last_week";
+  if (/\bthis week\b|\bweek\b/.test(lower)) return "this_week";
+  if (/\blast month\b/.test(lower)) return "last_month";
+  if (/\bthis month\b|\bmonth\b|\bmtd\b/.test(lower)) return "this_month";
+  if (/\blast year\b/.test(lower)) return "last_year";
+  if (/\bthis year\b|\bytd\b|\byear\b/.test(lower)) return "this_year";
+  if (/\blast 30\b|\bpast 30\b/.test(lower)) return "last_30";
+  const month = MONTH_NAMES.findIndex((name) => new RegExp(`\\b${name}\\b|\\b${name.slice(0, 3)}\\b`).test(lower));
+  if (month >= 0) {
+    const year = now.getUTCFullYear() - (month > now.getUTCMonth() ? 1 : 0);
+    return `${year}-${String(month + 1).padStart(2, "0")}`;
+  }
+  return fallback;
+}
+
+type Plan = { name: string; args: Record<string, unknown> }[];
+
+function planFor(db: DB, companyId: string, question: string, now: Date): Plan {
+  const q = question.toLowerCase();
+  const plan: Plan = [];
+  const jobNumber = q.match(/\bft-?\d{4}\b/);
+  if (/profit|margin|net\b|make money|made money|how much did we make|bottom line/.test(q)) {
+    plan.push(jobNumber ? { name: "job_profit", args: { query: jobNumber[0] } } : { name: "profit", args: { period: periodFromText(q, now) } });
+  }
+  if (/expense|spent|spend|costs?\b/.test(q) && !plan.length) {
+    const category = ["materials", "fuel", "insurance", "marketing", "tools", "equipment", "subcontractor", "vehicle", "software", "meals", "office", "permits"].find((word) => q.includes(word.replace(/s$/, "")));
+    plan.push({ name: "expenses", args: { period: periodFromText(q, now), ...(category ? { category } : {}) } });
+  }
+  if (/revenue|sales|income|earned|brought in|collected|gross/.test(q)) plan.push({ name: "revenue", args: { period: periodFromText(q, now) } });
+  if (/unpaid|owe|owes|outstanding|overdue|balance due|receivable|not paid|haven.?t paid/.test(q)) plan.push({ name: "unpaid_invoices", args: {} });
+  if (/lead|booking rate|conversion|close rate|book(ed)? rate/.test(q)) plan.push({ name: "lead_stats", args: { period: periodFromText(q, now, "this_month") } });
+  if (/schedule|on deck|calendar|agenda|what.?s (on|happening)|who.?s (working|out)|appointments?|booked today|my day/.test(q) || (/\b(today|tomorrow|this week|next week)\b/.test(q) && !plan.length)) {
+    const period = periodFromText(q, now, "today");
+    plan.push({ name: "schedule", args: { range: ["today", "tomorrow", "this_week", "next_week"].includes(period) ? period : "today" } });
+  }
+  if (!plan.length && (jobNumber || /open jobs?|job status|status of|in progress|which jobs|jobs (are|that)|active jobs|my jobs|unfinished/.test(q))) {
+    const status = /in progress/.test(q) ? "in_progress" : /en route|on (my|the) way/.test(q) ? "en_route" : /needs attention/.test(q) ? "needs_attention" : undefined;
+    plan.push({ name: "open_jobs", args: { query: jobNumber?.[0], status } });
+  }
+  const lookup = q.match(/(?:look ?up|find|who is|tell me about|info on|details for|contact for|history for|pull up|show me)\s+(?:customer\s+)?([a-z][a-z' .-]{1,40})/);
+  if (lookup) plan.push({ name: "customer_lookup", args: { query: lookup[1].replace(/['’]s\b.*$/, "").replace(/\b(address|phone|number|email|jobs?|quotes?|history|messages?)\b.*$/, "").trim() } });
+  if (!plan.length) {
+    const words = q.replace(/['’]s\b/g, "").split(/[^a-z]+/).filter((word) => word.length >= 3);
+    const names = new Set(many<{ name: string }>(db, `SELECT lower(first_name) AS name FROM customers WHERE company_id = ? UNION SELECT lower(last_name) FROM customers WHERE company_id = ?`, companyId, companyId).map((row) => row.name));
+    const hit = words.filter((word) => names.has(word));
+    if (hit.length) plan.push({ name: "customer_lookup", args: { query: hit.slice(0, 2).join(" ") } });
+  }
+  return plan;
+}
+
+function compose(calls: ToolCallRecord[], scope: Scope): { text: string; blocks: Block[]; actions: SuggestedAction[] } {
+  const parts: string[] = [];
+  const blocks: Block[] = [];
+  const actions: SuggestedAction[] = [];
+  for (const call of calls) {
+    const result = call.result as Record<string, any>;
+    if (result?.denied) {
+      parts.push(result.message);
+      continue;
+    }
+    switch (call.name) {
+      case "customer_lookup": {
+        const matches = (result.matches ?? []) as any[];
+        if (!matches.length) {
+          parts.push(`I couldn't find a customer matching "${call.args.query}".`);
+          break;
+        }
+        const top = matches[0];
+        const others = matches.length > 1 ? ` I also found ${matches.slice(1).map((item: any) => item.name).join(", ")}.` : "";
+        parts.push(`${top.name}${top.address ? `, ${top.address}` : ""}.${top.phone ? ` Phone ${top.phone}.` : ""}${top.email ? ` Email ${top.email}.` : ""} ${top.jobs.length} job${top.jobs.length === 1 ? "" : "s"}${scope.office ? `, ${top.quotes.length} quote${top.quotes.length === 1 ? "" : "s"}, ${top.invoices.length} invoice${top.invoices.length === 1 ? "" : "s"}` : ""}.${others}`);
+        if (top.jobs.length) blocks.push({ type: "table", title: `${top.name}: jobs`, columns: scope.prices ? ["Job", "What", "Status", "When", "Value"] : ["Job", "What", "Status", "When"], rows: top.jobs.map((job: any) => [job.number, job.title, job.status, job.when, ...(scope.prices ? [job.value === null ? "" : money(job.value)] : [])]), links: top.jobs.map((job: any) => `/jobs/${job.id}`) });
+        if (top.quotes.length) blocks.push({ type: "table", title: `${top.name}: quotes`, columns: ["Estimate", "Status", "Visit", "Total"], rows: top.quotes.map((quote: any) => [quote.number, quote.status, quote.when ?? "", money(quote.total)]), links: top.quotes.map((quote: any) => `/estimates/${quote.id}`) });
+        if (top.invoices.length) blocks.push({ type: "table", title: `${top.name}: invoices`, columns: ["Invoice", "Total", "Balance", "Status"], rows: top.invoices.map((invoice: any) => [invoice.number, money(invoice.total), money(invoice.balance), invoice.status]), links: top.invoices.map((invoice: any) => `/invoices/${invoice.id}`) });
+        if (top.messages.length) blocks.push({ type: "table", title: `${top.name}: recent messages`, columns: ["When", "Dir", "Message"], rows: top.messages.map((message: any) => [message.at.slice(0, 10), message.direction, message.body]) });
+        if (top.jobs[0]) actions.push({ id: `open-job-${top.jobs[0].id}`, label: `Open job ${top.jobs[0].number}`, kind: "navigate", href: `/jobs/${top.jobs[0].id}` });
+        if (scope.office) actions.push({ id: `open-customer-${top.id}`, label: `Open ${top.name}`, kind: "navigate", href: `/customers/${top.id}` });
+        break;
+      }
+      case "open_jobs": {
+        const jobs = (result.jobs ?? []) as any[];
+        if (!jobs.length) {
+          parts.push(call.args.query ? `No job matches ${call.args.query}.` : scope.office ? "No open jobs right now." : "You have no open jobs.");
+          break;
+        }
+        if (call.args.query && jobs.length === 1) {
+          const job = jobs[0];
+          parts.push(`${job.number} (${job.title}) for ${job.customer} is ${job.status}${job.stage && job.stage.toLowerCase() !== String(job.status).toLowerCase() ? ` · ${job.stage}` : ""}. ${job.when}${job.assignee ? ` with ${job.assignee}` : ""}.`);
+        } else {
+          const counts = new Map<string, number>();
+          for (const job of jobs) counts.set(job.status, (counts.get(job.status) ?? 0) + 1);
+          parts.push(`${scope.office ? "" : "You have "}${jobs.length} open job${jobs.length === 1 ? "" : "s"}: ${[...counts.entries()].map(([status, count]) => `${count} ${status.toLowerCase()}`).join(", ")}.`);
+        }
+        blocks.push({ type: "table", title: "Open jobs", columns: ["Job", "Customer", "Status", "When", "Assignee"], rows: jobs.map((job) => [job.number, job.customer, job.status, job.when, job.assignee ?? ""]), links: jobs.map((job) => `/jobs/${job.id}`) });
+        break;
+      }
+      case "schedule": {
+        const items = (result.items ?? []) as any[];
+        parts.push(items.length ? `${result.range}: ${items.filter((item) => item.kind === "Job").length} job${items.filter((item) => item.kind === "Job").length === 1 ? "" : "s"}, ${items.filter((item) => item.kind === "Estimate").length} estimate visit${items.filter((item) => item.kind === "Estimate").length === 1 ? "" : "s"}, ${items.filter((item) => item.kind === "Event").length} other.` : `Nothing on the schedule ${String(result.range).toLowerCase()}.`);
+        if (items.length) blocks.push({ type: "table", title: `Schedule · ${result.range}`, columns: ["When", "Type", "What", "Where", "Who"], rows: items.map((item) => [item.when, `${item.kind}${item.ref ? ` ${item.ref}` : ""}`, item.what, item.where ?? "", item.who ?? ""]), links: items.map((item) => item.href) });
+        actions.push({ id: "open-schedule", label: "Open the schedule", kind: "navigate", href: "/schedule" });
+        break;
+      }
+      case "lead_stats": {
+        parts.push(`${result.period}: ${result.leads} lead${result.leads === 1 ? "" : "s"}, ${result.booked} booked${result.bookingRate === null ? "" : ` (${result.bookingRate}% booking rate)`}. ${result.open} still open, ${result.lost} lost.${result.aiRep ? ` The AI rep handled ${result.aiRep.conversations} and booked ${result.aiRep.booked}.` : ""}`);
+        blocks.push({ type: "table", title: `Leads by source · ${result.period}`, columns: ["Source", "Leads", "Booked", "Rate"], rows: (result.bySource as any[]).map((row) => [row.source, String(row.leads), String(row.booked), row.leads ? `${Math.round((row.booked / row.leads) * 100)}%` : ""]) });
+        actions.push({ id: "open-leads", label: "Open leads", kind: "navigate", href: "/leads" });
+        break;
+      }
+      case "revenue":
+        parts.push(`${result.period}: ${money(result.revenue)} earned on ${result.jobsCompleted} completed job${result.jobsCompleted === 1 ? "" : "s"}. ${money(result.collected)} collected. ${money(result.unpaidBalance)} still unpaid across all invoices.`);
+        blocks.push({ type: "stats", title: `Revenue · ${result.period}`, items: [{ label: "Earned", value: money(result.revenue) }, { label: "Collected", value: money(result.collected) }, { label: "Unpaid (all)", value: money(result.unpaidBalance) }] });
+        break;
+      case "unpaid_invoices": {
+        const invoices = (result.invoices ?? []) as any[];
+        parts.push(invoices.length ? `${invoices.length} invoice${invoices.length === 1 ? "" : "s"} unpaid, ${money(result.balance)} total due.` : "Every invoice is paid.");
+        if (invoices.length) blocks.push({ type: "table", title: "Unpaid invoices", columns: ["Invoice", "Customer", "Total", "Balance", "Due"], rows: invoices.map((invoice) => [invoice.number, invoice.customer, money(invoice.total), money(invoice.balance), invoice.dueDate ?? ""]), links: invoices.map((invoice) => `/invoices/${invoice.id}`) });
+        for (const invoice of invoices.slice(0, 3)) {
+          actions.push({ id: `remind-${invoice.id}`, label: `Send ${invoice.number} pay link again`, kind: "api", method: "POST", path: `/invoices/${invoice.id}/send`, body: {}, confirm: `Queue a pay-link reminder for ${invoice.number} (${invoice.customer}, ${money(invoice.balance)} due)? It goes to the outbox; outbound is off, so nothing is sent.` });
+        }
+        break;
+      }
+      case "profit":
+        parts.push(`${result.period}: ${money(result.profit)} profit on ${money(result.revenue)} revenue${result.margin === null ? "" : ` (${result.margin}% margin)`}. Materials ${money(result.materials)}, labor ${money(result.labor)}, job expenses ${money(result.jobExpenses)}, overhead ${money(result.overhead)}.`);
+        blocks.push({ type: "stats", title: `Profit · ${result.period}`, items: [{ label: "Revenue", value: money(result.revenue) }, { label: "Materials", value: money(result.materials) }, { label: "Labor", value: money(result.labor) }, { label: "Expenses", value: money(result.jobExpenses + result.overhead) }, { label: "Profit", value: money(result.profit) }, { label: "Margin", value: result.margin === null ? "-" : `${result.margin}%` }] });
+        if ((result.best as any[]).length) blocks.push({ type: "table", title: "Most profitable jobs", columns: ["Job", "Customer", "Revenue", "Profit", "Margin"], rows: (result.best as any[]).map((job) => [job.number, job.customer, money(job.revenue), money(job.profit), job.margin === null ? "" : `${job.margin}%`]), links: (result.best as any[]).map((job) => `/jobs/${job.id}`) });
+        actions.push({ id: "open-profit", label: "Open profit report", kind: "navigate", href: "/profit" });
+        break;
+      case "job_profit": {
+        const job = result.job as any;
+        if (!job) {
+          parts.push("I couldn't find that job.");
+          break;
+        }
+        parts.push(`${job.number} for ${job.customerName}: ${money(job.revenue)} revenue (${job.revenueSource}), ${money(job.totalCost)} cost, ${money(job.profit)} profit${job.margin === null ? "" : ` (${job.margin}%)`}.`);
+        blocks.push({ type: "stats", title: `Job ${job.number}`, items: [{ label: "Revenue", value: money(job.revenue) }, { label: "Materials", value: money(job.materials) }, { label: "Labor", value: money(job.labor) }, { label: "Other", value: money(job.otherCosts) }, { label: "Profit", value: money(job.profit) }] });
+        actions.push({ id: `open-job-${job.jobId}`, label: `Open job ${job.number}`, kind: "navigate", href: `/jobs/${job.jobId}` });
+        break;
+      }
+      case "expenses":
+        parts.push(`${result.period}: ${money(result.total)} in ${call.args.category ? `${String(call.args.category)} ` : ""}expenses${(result.byCategory as any[])[0] ? `, most on ${(result.byCategory as any[])[0].category.toLowerCase()} (${money((result.byCategory as any[])[0].amount)})` : ""}.`);
+        if ((result.byCategory as any[]).length) blocks.push({ type: "table", title: `Expenses · ${result.period}`, columns: ["Category", "Amount"], rows: (result.byCategory as any[]).map((row) => [row.category, money(row.amount)]) });
+        actions.push({ id: "open-expenses", label: "Open expenses", kind: "navigate", href: "/expenses" });
+        break;
+    }
+  }
+  return { text: parts.join("\n\n"), blocks, actions };
+}
+
+const HELP = (scope: Scope) =>
+  [
+    "I can answer questions like:",
+    "• Look up Morgan Sample",
+    "• What's on the schedule today? / this week?",
+    "• Which jobs are open? / Status of FT-1104",
+    ...(scope.office ? ["• How many leads this month and what's our booking rate?", "• Who has unpaid invoices?"] : []),
+    ...(scope.finance ? ["• What was revenue last month?", "• What's our profit this month? / Profit on FT-1107", "• What did we spend on materials this year?"] : []),
+  ].join("\n");
+
+export function askSuggestions(db: DB, user: SessionUser): string[] {
+  const scope = scopeFor(db, user);
+  return [
+    "What's on the schedule today?",
+    scope.office ? "Which jobs are open?" : "What are my open jobs?",
+    ...(scope.office ? ["How many leads this month and what's our booking rate?", "Who has unpaid invoices?", "Look up Morgan Sample"] : []),
+    ...(scope.finance ? ["What's our profit this month?", "What was revenue last month?", "What did we spend on materials this year?"] : []),
+  ];
+}
+
+export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string) {
+  if (!aiFeaturesAvailable()) throw new ApiError(404, "NOT_AVAILABLE", "Ask is not turned on for this install.");
+  const question = questionRaw.trim().slice(0, 500);
+  if (!question) throw new ApiError(400, "EMPTY", "Ask a question.");
+  const scope = scopeFor(deps.db, user);
+  const zone = loadCompany(deps.db, user.companyId).timezone || "America/Chicago";
+  const ctx: ToolContext = { deps, scope, zone };
+  const tools = ASK_TOOLS.filter((tool) => {
+    if (["revenue", "profit", "job_profit", "expenses"].includes(tool.name)) return scope.finance;
+    if (["lead_stats", "unpaid_invoices"].includes(tool.name)) return scope.office;
+    return true;
+  });
+  const provider = getAiProvider();
+  const builtIn = async (input: AnswerInput): Promise<AnswerOutput> => {
+    const plan = planFor(deps.db, user.companyId, input.question, deps.now());
+    const toolCalls: ToolCallRecord[] = [];
+    for (const step of plan) toolCalls.push({ name: step.name, args: step.args, result: await callTool(ctx, step.name, step.args) });
+    return { text: "", toolCalls };
+  };
+  const system = `You answer questions for ${user.name} (${user.role}) at a floor coating contractor using only the tools. Be brief and specific. You cannot change anything; suggest next steps instead. Money is USD. Today is ${new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: zone }).format(deps.now())}.`;
+  const output = await provider.answer({ system, question, tools, callTool: (name, args) => callTool(ctx, name, args) }, builtIn);
+  const composed = compose(output.toolCalls, scope);
+  const text = output.text || composed.text || HELP(scope);
+  run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, question, JSON.stringify(output.toolCalls.map((call) => ({ name: call.name, args: call.args }))), provider.name, deps.now().toISOString());
+  return {
+    question,
+    answer: text,
+    blocks: composed.blocks,
+    actions: composed.actions,
+    toolsUsed: output.toolCalls.map((call) => ({ name: call.name, args: call.args })),
+    provider: aiProviderStatus(),
+    readOnly: true,
+    role: { office: scope.office, finance: scope.finance },
+  };
+}

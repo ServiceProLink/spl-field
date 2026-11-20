@@ -1003,3 +1003,29 @@ export function handleStripeWebhook(deps: AppDeps, payload: string, signature: s
   if (invoiceRow && !failed) markJobPaidIfSettled(deps.db, invoiceRow);
   return { received: true, recorded: true };
 }
+
+/** Internal ledger for reports and Ask. Office/owner only callers. Never sent to customers. */
+export function invoiceBalances(db: DB, companyId: string) {
+  const rows = many<InvoiceRow & { first_name: string; last_name: string; customer_phone: string | null }>(
+    db,
+    `SELECT i.*, c.first_name, c.last_name, c.phone AS customer_phone FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.company_id = ? ORDER BY i.created_at DESC`,
+    companyId,
+  );
+  return rows.map((row) => {
+    const ledger = invoiceLedger(db, row);
+    return {
+      id: row.id,
+      number: row.number,
+      jobId: row.job_id,
+      customerId: row.customer_id,
+      customerName: `${row.first_name} ${row.last_name}`.trim(),
+      total: ledger.total,
+      paid: ledger.paid,
+      balance: ledger.balance,
+      status: ledger.status,
+      dueDate: row.due_date,
+      sentAt: row.sent_at,
+      createdAt: row.created_at,
+    };
+  });
+}

@@ -17,7 +17,7 @@ export default function ReportingPage() {
   return (
     <div>
       <h1 className="text-2xl font-medium">Reporting</h1>
-      <p className="mt-1 text-xs text-muted">Completed-job dollars are revenue recorded in ServiceProLink, not profit. QuickBooks is not connected.</p>
+      <p className="mt-1 text-xs text-muted">Completed-job dollars are revenue recorded in ServiceProLink, not profit. Owners see profit, costs and the QuickBooks / Wave connectors on the Profit page.</p>
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
         <Card label="Job revenue earned" value={money(revenue)} />
         <Card label="Job count" value={String(jobs.length)} />

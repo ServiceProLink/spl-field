@@ -1,0 +1,916 @@
+import { canDispatch, canManageWorkspace, dateKeyInZone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
+import { id, many, one, run, type DB } from "../../db";
+import { loadUser } from "../access";
+import { withStopFooter } from "../compliance";
+import { ApiError } from "../errors";
+import { createEstimate, loadCompany, presentCompany } from "../office";
+import type { AppDeps, SessionUser } from "../types";
+import { aiProviderStatus, getAiProvider } from "./provider";
+
+/**
+ * GB-7 AI rep. Answers a new lead within seconds, qualifies it (service, size, location in the
+ * service area, timeline), offers estimate slots from the company's booking window and books the
+ * estimate on the calendar. The office sees every conversation and can take over at any time.
+ *
+ * Safety: the AI rep is a Phase 2 feature. It runs only in DEMO_MODE, in tests, or when
+ * FEATURE_PHASE2=1 (never set on live). Every outbound message is written to the outbox. While
+ * GHL_ALLOW_OUTBOUND is unset (always, today) the outbox row is "blocked" and nothing is sent.
+ * Even with outbound open, AI rep messages are stored as drafts: no live send path is wired yet.
+ */
+
+export const AI_CHANNELS = ["text", "email", "chat", "dm", "call"] as const;
+export type AiChannel = (typeof AI_CHANNELS)[number];
+export const AI_TONES = ["friendly", "professional", "brief"] as const;
+
+export type Slot = { start: string; end: string; label: string };
+type Facts = {
+  service?: string;
+  sqft?: number;
+  sqftNote?: string;
+  city?: string;
+  postalCode?: string;
+  inArea?: boolean;
+  locationTries?: number;
+  timeline?: string;
+};
+type Booking = { weekdays: number[]; startHour: number; endHour: number; slotMinutes: number; minNoticeHours: number; maxDays: number; slotsToOffer: number };
+export type AiSettings = {
+  enabled: boolean;
+  tone: (typeof AI_TONES)[number];
+  agentName: string;
+  hoursMode: "always" | "business_hours";
+  serviceArea: string[];
+  services: string[];
+  booking: Booking;
+  channels: Record<AiChannel, boolean>;
+  minSqft: number;
+  estimatorUserId: string | null;
+  reviewAfterComplete: boolean;
+};
+
+const DEFAULT_BOOKING: Booking = { weekdays: [1, 2, 3, 4, 5], startHour: 9, endHour: 16, slotMinutes: 60, minNoticeHours: 18, maxDays: 14, slotsToOffer: 3 };
+const DEFAULT_SERVICES = ["Garage floor coating", "Patio or porch coating", "Pool deck coating", "Driveway coating", "Commercial floor", "Metallic epoxy"];
+const DEFAULT_AREA = ["Gulf Breeze", "Pensacola", "Navarre", "Pace", "Milton", "Pensacola Beach", "32561", "32563", "32566", "32501", "32502", "32503", "32504", "32505", "32507", "32514", "32571"];
+
+export function aiFeaturesAvailable(): boolean {
+  return process.env.DEMO_MODE === "1" || process.env.FEATURE_PHASE2 === "1" || process.env.NODE_ENV === "test";
+}
+
+function simulatorAvailable(): boolean {
+  return process.env.DEMO_MODE === "1" || process.env.NODE_ENV === "test" || process.env.AI_REP_SIMULATOR === "1";
+}
+
+function requireOffice(user: SessionUser): void {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can see AI rep conversations.");
+}
+
+function requireAvailable(): void {
+  if (!aiFeaturesAvailable()) throw new ApiError(404, "NOT_AVAILABLE", "The AI rep is not turned on for this install.");
+}
+
+function parse<T>(json: string | null | undefined, fallback: T): T {
+  if (!json) return fallback;
+  try {
+    return JSON.parse(json) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/* ---------------- settings ---------------- */
+
+type SettingsRow = {
+  company_id: string;
+  enabled: number;
+  tone: string;
+  agent_name: string;
+  hours_mode: string;
+  service_area_json: string;
+  services_json: string;
+  booking_json: string;
+  channels_json: string;
+  min_sqft: number;
+  estimator_user_id: string | null;
+  review_after_complete: number;
+  updated_at: string;
+};
+
+export function ensureAiSettings(db: DB, companyId: string, now = new Date()): SettingsRow {
+  const existing = one<SettingsRow>(db, `SELECT * FROM ai_rep_settings WHERE company_id = ?`, companyId);
+  if (existing) return existing;
+  const owner = one<{ id: string }>(db, `SELECT id FROM users WHERE company_id = ? AND role = 'owner' AND active = 1 ORDER BY name LIMIT 1`, companyId);
+  run(
+    db,
+    `INSERT INTO ai_rep_settings (company_id, enabled, tone, agent_name, hours_mode, service_area_json, services_json, booking_json, channels_json, min_sqft, estimator_user_id, review_after_complete, updated_at)
+     VALUES (?, 0, 'friendly', 'Avery', 'always', ?, ?, ?, ?, 0, ?, 0, ?)`,
+    companyId,
+    JSON.stringify(DEFAULT_AREA),
+    JSON.stringify(DEFAULT_SERVICES),
+    JSON.stringify(DEFAULT_BOOKING),
+    JSON.stringify(Object.fromEntries(AI_CHANNELS.map((channel) => [channel, true]))),
+    owner?.id ?? null,
+    now.toISOString(),
+  );
+  return one<SettingsRow>(db, `SELECT * FROM ai_rep_settings WHERE company_id = ?`, companyId) as SettingsRow;
+}
+
+export function loadAiSettings(db: DB, companyId: string): AiSettings {
+  const row = ensureAiSettings(db, companyId);
+  const channels = parse<Record<string, boolean>>(row.channels_json, {});
+  return {
+    enabled: row.enabled === 1,
+    tone: (AI_TONES as readonly string[]).includes(row.tone) ? (row.tone as AiSettings["tone"]) : "friendly",
+    agentName: row.agent_name,
+    hoursMode: row.hours_mode === "business_hours" ? "business_hours" : "always",
+    serviceArea: parse<string[]>(row.service_area_json, DEFAULT_AREA),
+    services: parse<string[]>(row.services_json, DEFAULT_SERVICES),
+    booking: { ...DEFAULT_BOOKING, ...parse<Partial<Booking>>(row.booking_json, {}) },
+    channels: Object.fromEntries(AI_CHANNELS.map((channel) => [channel, channels[channel] !== false])) as Record<AiChannel, boolean>,
+    minSqft: Number(row.min_sqft ?? 0),
+    estimatorUserId: row.estimator_user_id,
+    reviewAfterComplete: row.review_after_complete === 1,
+  };
+}
+
+export function updateAiSettings(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  requireAvailable();
+  if (!canManageWorkspace(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can change AI rep rules.");
+  const current = loadAiSettings(deps.db, user.companyId);
+  const list = (value: unknown, fallback: string[]) =>
+    Array.isArray(value) ? [...new Set(value.map((item) => String(item).trim()).filter(Boolean))].slice(0, 80) : fallback;
+  const booking: Booking = { ...current.booking };
+  if (input.booking && typeof input.booking === "object") {
+    const raw = input.booking as Record<string, unknown>;
+    const intIn = (value: unknown, min: number, max: number, fallback: number) => {
+      const number = Math.round(Number(value));
+      return Number.isFinite(number) && number >= min && number <= max ? number : fallback;
+    };
+    if (Array.isArray(raw.weekdays)) booking.weekdays = [...new Set(raw.weekdays.map(Number).filter((day) => day >= 0 && day <= 6))].sort();
+    booking.startHour = intIn(raw.startHour, 5, 20, booking.startHour);
+    booking.endHour = intIn(raw.endHour, booking.startHour + 1, 22, Math.max(booking.endHour, booking.startHour + 1));
+    booking.slotMinutes = intIn(raw.slotMinutes, 30, 240, booking.slotMinutes);
+    booking.minNoticeHours = intIn(raw.minNoticeHours, 0, 168, booking.minNoticeHours);
+    booking.maxDays = intIn(raw.maxDays, 1, 60, booking.maxDays);
+    booking.slotsToOffer = intIn(raw.slotsToOffer, 1, 5, booking.slotsToOffer);
+  }
+  const channels = { ...current.channels };
+  if (input.channels && typeof input.channels === "object") {
+    for (const channel of AI_CHANNELS) {
+      const value = (input.channels as Record<string, unknown>)[channel];
+      if (typeof value === "boolean") channels[channel] = value;
+    }
+  }
+  let estimator = current.estimatorUserId;
+  if (input.estimatorUserId !== undefined) {
+    const candidate = input.estimatorUserId ? String(input.estimatorUserId) : null;
+    if (candidate && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, candidate, user.companyId)) {
+      throw new ApiError(400, "BAD_ESTIMATOR", "Pick an active team member for estimates.");
+    }
+    estimator = candidate;
+  }
+  const tone = typeof input.tone === "string" && (AI_TONES as readonly string[]).includes(input.tone) ? input.tone : current.tone;
+  run(
+    deps.db,
+    `UPDATE ai_rep_settings SET enabled = ?, tone = ?, agent_name = ?, hours_mode = ?, service_area_json = ?, services_json = ?, booking_json = ?, channels_json = ?,
+       min_sqft = ?, estimator_user_id = ?, review_after_complete = ?, updated_at = ?, updated_by = ? WHERE company_id = ?`,
+    input.enabled === undefined ? (current.enabled ? 1 : 0) : input.enabled ? 1 : 0,
+    tone,
+    typeof input.agentName === "string" && input.agentName.trim() ? input.agentName.trim().slice(0, 40) : current.agentName,
+    input.hoursMode === "business_hours" || input.hoursMode === "always" ? input.hoursMode : current.hoursMode,
+    JSON.stringify(list(input.serviceArea, current.serviceArea)),
+    JSON.stringify(list(input.services, current.services)),
+    JSON.stringify(booking),
+    JSON.stringify(channels),
+    input.minSqft === undefined ? current.minSqft : Math.max(0, Math.round(Number(input.minSqft) || 0)),
+    estimator,
+    input.reviewAfterComplete === undefined ? (current.reviewAfterComplete ? 1 : 0) : input.reviewAfterComplete ? 1 : 0,
+    deps.now().toISOString(),
+    user.id,
+    user.companyId,
+  );
+  return aiRepOverview(deps, user);
+}
+
+/* ---------------- understanding a message (rules, no model) ---------------- */
+
+const SERVICE_WORDS: [RegExp, string][] = [
+  [/metallic|marble|swirl/i, "Metallic epoxy"],
+  [/pool/i, "Pool deck coating"],
+  [/patio|porch|lanai|sunroom|deck/i, "Patio or porch coating"],
+  [/driveway|walkway|sidewalk/i, "Driveway coating"],
+  [/commercial|warehouse|restaurant|kitchen|shop|bay|showroom|office|gym|hangar/i, "Commercial floor"],
+  [/basement/i, "Basement floor"],
+  [/garage|flake|chip|epoxy|polyaspartic|floor/i, "Garage floor coating"],
+];
+
+const CAR_SIZES: Record<string, number> = { "1": 250, one: 250, single: 250, "2": 450, two: 450, double: 450, "3": 650, three: 650, triple: 650, "4": 850, four: 850 };
+const MONTHS = /(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b/i;
+
+export function extractFacts(text: string, step: string, settings: AiSettings, facts: Facts): Facts {
+  const next: Facts = { ...facts };
+  const lower = text.toLowerCase();
+  if (!next.service) {
+    for (const [pattern, name] of SERVICE_WORDS) {
+      if (pattern.test(lower)) {
+        next.service = name;
+        break;
+      }
+    }
+    if (!next.service && step === "service" && lower.trim().length > 2 && !/^(hi|hey|hello|yes|ok|okay)\b/.test(lower.trim())) next.service = text.trim().slice(0, 60);
+  }
+  if (!next.sqft) {
+    const sq = lower.match(/(\d[\d,]{1,6})\s*(?:sq\.?\s*(?:ft|feet)|square\s*(?:feet|foot|ft)|sqft|sf\b|ft2)/);
+    const cars = lower.match(/\b(1|2|3|4|one|two|three|four|single|double|triple)[\s-]*(?:car|stall|bay)/);
+    const dims = lower.match(/\b(\d{1,3})\s*(?:'|ft|feet)?\s*(?:x|by|×)\s*(\d{1,3})\b/);
+    if (sq) next.sqft = Number(sq[1].replace(/,/g, ""));
+    else if (dims) {
+      next.sqft = Number(dims[1]) * Number(dims[2]);
+      next.sqftNote = `${dims[1]} x ${dims[2]} ft (about ${next.sqft} sq ft)`;
+    } else if (cars) {
+      next.sqft = CAR_SIZES[cars[1]];
+      next.sqftNote = `${cars[1]}-car garage (about ${CAR_SIZES[cars[1]]} sq ft)`;
+    } else if (step === "sqft") {
+      const bare = lower.match(/\b(\d{2,5})\b/);
+      if (bare && !/^\d{5}$/.test(bare[1])) next.sqft = Number(bare[1]);
+    }
+  }
+  if (next.inArea === undefined || (!next.postalCode && !next.city)) {
+    const zip = text.match(/\b(\d{5})(?:-\d{4})?\b/);
+    const area = settings.serviceArea.map((item) => item.toLowerCase());
+    const city = settings.serviceArea.filter((item) => !/^\d{5}$/.test(item)).sort((a, b) => b.length - a.length).find((item) => lower.includes(item.toLowerCase()));
+    if (zip) {
+      next.postalCode = zip[1];
+      next.inArea = area.includes(zip[1]) || Boolean(city);
+      if (city) next.city = city;
+      else if (!next.inArea) next.city = text.replace(/\s+/g, " ").trim().slice(0, 60);
+    } else if (city) {
+      next.city = city;
+      next.inArea = true;
+    } else if (step === "location" && lower.trim()) {
+      next.locationTries = (next.locationTries ?? 0) + 1;
+      if (next.locationTries >= 2 || /\b(al|ga|ms|la|tx|alabama|georgia|mississippi|louisiana)\b|mobile|tallahassee|panama city|destin|crestview|niceville|fort walton/i.test(lower)) {
+        next.city = text.trim().slice(0, 60);
+        next.inArea = false;
+      }
+    }
+  }
+  if (!next.timeline) {
+    const time = lower.match(/asap|as soon as|right away|this week|next week|this month|next month|couple (?:of )?weeks|few weeks|\d+\s*(?:days?|weeks?|months?)|spring|summer|fall|winter|before|by the|no rush|flexible|whenever|not sure|holiday|christmas|thanksgiving|new year/);
+    const month = lower.match(MONTHS);
+    if (time) next.timeline = time[0];
+    else if (month && step === "timeline") next.timeline = month[0];
+    else if (step === "timeline" && lower.trim().length > 1) next.timeline = text.trim().slice(0, 60);
+  }
+  return next;
+}
+
+function wantsHuman(text: string): boolean {
+  return /\b(human|real person|a person|someone|speak to|talk to|call me|manager|owner)\b/i.test(text);
+}
+
+function optedOut(text: string): boolean {
+  return /^\s*(stop|unsubscribe|cancel|quit|end|stop all)\s*$/i.test(text);
+}
+
+function pickSlot(text: string, slots: Slot[]): Slot | "other" | null {
+  const lower = text.toLowerCase().trim();
+  if (!slots.length) return null;
+  if (/none|neither|other|different|later|doesn.?t work|don.?t work|can.?t/.test(lower)) return "other";
+  const index = lower.match(/^\s*#?([1-5])\b/) ?? lower.match(/\b(?:option|number|#)\s*([1-5])\b/);
+  if (index) return slots[Number(index[1]) - 1] ?? null;
+  const ordinal = ["first", "second", "third", "fourth", "fifth"].findIndex((word) => lower.includes(word));
+  if (ordinal >= 0) return slots[ordinal] ?? null;
+  const days = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  const day = days.findIndex((value) => new RegExp(`\\b${value}`).test(lower));
+  if (day >= 0) {
+    const match = slots.find((slot) => slot.label.toLowerCase().startsWith(days[day]));
+    if (match) return match;
+  }
+  if (/^(yes|yep|sure|ok|okay|sounds good|perfect|that works)\b/.test(lower) && slots.length === 1) return slots[0];
+  return null;
+}
+
+/* ---------------- booking window ---------------- */
+
+function slotLabel(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone }).format(new Date(iso)).replace(",", "").replace(/, (\d)/, " at $1");
+}
+
+export function availableSlots(db: DB, companyId: string, settings: AiSettings, now: Date, skip: string[] = []): Slot[] {
+  const company = loadCompany(db, companyId);
+  const zone = company.timezone || "America/Chicago";
+  const estimator = settings.estimatorUserId;
+  const busy = estimator
+    ? [
+        ...many<{ s: string; e: string }>(db, `SELECT scheduled_start AS s, COALESCE(scheduled_end, scheduled_start) AS e FROM estimates WHERE company_id = ? AND assignee_user_id = ? AND scheduled_start IS NOT NULL`, companyId, estimator),
+        ...many<{ s: string; e: string }>(db, `SELECT scheduled_start AS s, COALESCE(scheduled_end, scheduled_start) AS e FROM jobs WHERE company_id = ? AND assignee_user_id = ? AND scheduled_start IS NOT NULL AND status != 'complete'`, companyId, estimator),
+        ...many<{ s: string; e: string }>(db, `SELECT starts_at AS s, ends_at AS e FROM calendar_events WHERE company_id = ? AND (assignee_user_id = ? OR assignee_user_id IS NULL)`, companyId, estimator),
+      ].map((item) => [new Date(item.s).getTime(), new Date(item.e).getTime()] as const)
+    : [];
+  const { booking } = settings;
+  const earliest = now.getTime() + booking.minNoticeHours * 3600_000;
+  const today = dateKeyInZone(now, zone).split("-").map(Number);
+  const slots: Slot[] = [];
+  for (let offset = 0; offset <= booking.maxDays && slots.length < booking.slotsToOffer; offset += 1) {
+    const date = new Date(Date.UTC(today[0], today[1] - 1, today[2] + offset));
+    if (!booking.weekdays.includes(date.getUTCDay())) continue;
+    for (let minutes = booking.startHour * 60; minutes + booking.slotMinutes <= booking.endHour * 60; minutes += booking.slotMinutes) {
+      const start = zonedTimeToUtc({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(), hour: Math.floor(minutes / 60), minute: minutes % 60, second: 0 }, zone);
+      const end = new Date(start.getTime() + booking.slotMinutes * 60_000);
+      if (start.getTime() < earliest) continue;
+      if (skip.includes(start.toISOString())) continue;
+      if (busy.some(([s, e]) => start.getTime() < e && end.getTime() > s)) continue;
+      slots.push({ start: start.toISOString(), end: end.toISOString(), label: slotLabel(start.toISOString(), zone) });
+      break; // one slot per day so the lead gets real choices
+    }
+  }
+  return slots;
+}
+
+function isOpenNow(db: DB, companyId: string, now: Date): boolean {
+  const company = presentCompany(loadCompany(db, companyId));
+  const parts = zonedParts(now, company.timezone || "America/Chicago");
+  const weekday = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay()] as keyof typeof company.businessHours;
+  const day = company.businessHours[weekday];
+  if (!day || day.closed) return false;
+  const minute = parts.hour * 60 + parts.minute;
+  const [oh, om] = day.open.split(":").map(Number);
+  const [ch, cm] = day.close.split(":").map(Number);
+  return minute >= oh * 60 + om && minute < ch * 60 + cm;
+}
+
+/* ---------------- replies ---------------- */
+
+function voice(tone: AiSettings["tone"], friendly: string, professional: string, brief: string): string {
+  return tone === "professional" ? professional : tone === "brief" ? brief : friendly;
+}
+
+function question(step: string, settings: AiSettings, facts: Facts): string {
+  const t = settings.tone;
+  switch (step) {
+    case "service":
+      return voice(t, "What are we coating: a garage, patio or porch, pool deck, or something commercial?", "Which area would you like coated: garage, patio or porch, pool deck, or a commercial space?", "What area: garage, patio, pool deck, or commercial?");
+    case "sqft":
+      return voice(t, `About how big is the ${facts.service?.toLowerCase().includes("garage") ? "garage" : "area"}? Square feet is great, or just say 1, 2 or 3-car.`, "Approximately how many square feet is the area? A garage size (1, 2 or 3-car) also works.", "Rough size? Sq ft or 1/2/3-car.");
+    case "location":
+      return voice(t, "What city and ZIP is the property in?", "What is the city and ZIP code of the property?", "City and ZIP?");
+    case "timeline":
+      return voice(t, "And when are you hoping to get it done?", "What timeline are you working with?", "When do you want it done?");
+    default:
+      return "";
+  }
+}
+
+function offerText(settings: AiSettings, slots: Slot[], estimatorName: string): string {
+  const list = slots.map((slot, index) => `${index + 1}) ${slot.label}`).join("  ");
+  return voice(
+    settings.tone,
+    `Great, that's everything I need. I can book your free estimate with ${estimatorName}: ${list}. Reply with 1${slots.length > 1 ? `-${slots.length}` : ""}, or tell me a better day.`,
+    `Thank you. ${estimatorName} is available for a complimentary on-site estimate at: ${list}. Please reply with the number that suits you, or suggest another day.`,
+    `Free estimate times: ${list}. Reply with a number.`,
+  );
+}
+
+function nextStep(facts: Facts): "service" | "sqft" | "location" | "timeline" | "offer" {
+  if (!facts.service) return "service";
+  if (!facts.sqft) return "sqft";
+  if (facts.inArea === undefined) return "location";
+  if (!facts.timeline) return "timeline";
+  return "offer";
+}
+
+/* ---------------- conversations ---------------- */
+
+type ConversationRow = {
+  id: string;
+  company_id: string;
+  lead_id: string | null;
+  customer_id: string | null;
+  channel: AiChannel;
+  status: string;
+  step: string;
+  facts_json: string;
+  offered_slots_json: string;
+  estimate_id: string | null;
+  job_id: string | null;
+  taken_over_by: string | null;
+  taken_over_at: string | null;
+  handoff_reason: string | null;
+  first_response_ms: number | null;
+  review_requested_at: string | null;
+  provider: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type LeadRow = { id: string; number: string; customer_id: string | null; first_name: string; last_name: string; phone: string | null; email: string | null; city: string | null; postal_code: string | null; address1: string | null; source: string | null; notes: string | null; created_at: string; status: string };
+
+export function channelForLead(lead: { source?: string | null; phone?: string | null; email?: string | null }): AiChannel {
+  const source = (lead.source ?? "").toLowerCase();
+  if (/facebook|instagram|messenger|\bdm\b|tiktok|nextdoor/.test(source)) return "dm";
+  if (/chat|widget/.test(source)) return "chat";
+  if (/call|phone|missed/.test(source)) return "call";
+  if (/email|e-mail/.test(source) || (!lead.phone && lead.email)) return "email";
+  return lead.phone ? "text" : "email";
+}
+
+const starting = new Map<string, Promise<string | null>>();
+
+/** Called for every brand-new lead. Returns the conversation id, or null when the AI rep is off. */
+export function startAiConversation(deps: AppDeps, companyId: string, leadId: string, channelHint?: AiChannel | null): Promise<string | null> {
+  const key = `${companyId}:${leadId}`;
+  const inflight = starting.get(key);
+  if (inflight) return inflight;
+  const promise = (async () => {
+    if (!aiFeaturesAvailable()) return null;
+    const settings = loadAiSettings(deps.db, companyId);
+    if (!settings.enabled) return null;
+    const existing = one<{ id: string }>(deps.db, `SELECT id FROM ai_conversations WHERE company_id = ? AND lead_id = ?`, companyId, leadId);
+    if (existing) return existing.id;
+    const lead = one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ? AND company_id = ?`, leadId, companyId);
+    if (!lead) return null;
+    const channel = channelHint ?? channelForLead(lead);
+    if (!settings.channels[channel]) return null;
+    const started = Date.now();
+    const now = deps.now().toISOString();
+    const conversationId = id("aic");
+    let facts: Facts = {};
+    if (lead.city || lead.postal_code) facts = extractFacts(`${lead.city ?? ""} ${lead.postal_code ?? ""}`, "", settings, facts);
+    if (lead.notes) facts = extractFacts(lead.notes, "", settings, facts);
+    run(
+      deps.db,
+      `INSERT INTO ai_conversations (id, company_id, lead_id, customer_id, channel, status, step, facts_json, provider, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'active', 'service', ?, ?, ?, ?)`,
+      conversationId,
+      companyId,
+      leadId,
+      lead.customer_id,
+      channel,
+      JSON.stringify(facts),
+      getAiProvider().name,
+      now,
+      now,
+    );
+    if (lead.notes) logMessage(deps, { companyId, conversationId, direction: "in", author: "lead", body: lead.notes, delivery: "received" });
+    await respond(deps, conversationId, { first: true });
+    const elapsed = Math.max(0, Date.now() - started);
+    run(deps.db, `UPDATE ai_conversations SET first_response_ms = ? WHERE id = ?`, elapsed, conversationId);
+    run(deps.db, `UPDATE leads SET status = CASE WHEN status = 'New Lead' THEN 'First Contact' ELSE status END, last_activity_at = ?, updated_at = ? WHERE id = ?`, now, now, leadId);
+    return conversationId;
+  })().finally(() => starting.delete(key));
+  starting.set(key, promise);
+  return promise;
+}
+
+function logMessage(
+  deps: AppDeps,
+  input: { companyId: string; conversationId: string; direction: "in" | "out"; author: "lead" | "ai" | "staff" | "system"; body: string; delivery: string; outboxId?: string | null; userId?: string | null },
+): void {
+  run(
+    deps.db,
+    `INSERT INTO ai_messages (id, company_id, conversation_id, direction, author, author_user_id, body, delivery, outbox_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id("aim"),
+    input.companyId,
+    input.conversationId,
+    input.direction,
+    input.author,
+    input.userId ?? null,
+    input.body,
+    input.delivery,
+    input.outboxId ?? null,
+    deps.now().toISOString(),
+  );
+}
+
+/** Writes an outbound message to the outbox. Blocked while outbound is off; a draft otherwise. Never sent from here. */
+function deliver(deps: AppDeps, conversation: ConversationRow, body: string, author: "ai" | "staff", userId: string | null, options: { stopFooter: boolean }): void {
+  const lead = conversation.lead_id ? one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ?`, conversation.lead_id) : undefined;
+  const channel = conversation.channel;
+  const to = channel === "email" ? lead?.email ?? null : channel === "text" || channel === "call" ? lead?.phone ?? null : `${channel}:${lead?.number ?? "lead"}`;
+  const text = channel === "text" && options.stopFooter ? withStopFooter(body) : body;
+  const blocked = process.env.GHL_ALLOW_OUTBOUND !== "1" || process.env.DEMO_MODE === "1";
+  const status = blocked ? "blocked" : "draft";
+  const reason = blocked
+    ? `AI rep ${channel === "call" ? "call script" : channel} message. Outbound is off, so nothing was sent.`
+    : "AI rep message stored as a draft. A live AI rep send path is not wired yet.";
+  const outboxId = id("out");
+  const company = loadCompany(deps.db, conversation.company_id);
+  run(
+    deps.db,
+    `INSERT INTO outbox_messages (id, company_id, estimate_id, channel, to_address, subject, body, html, attachment_name, status, reason, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+    outboxId,
+    conversation.company_id,
+    conversation.estimate_id,
+    channel === "call" ? "call" : channel,
+    to,
+    channel === "email" ? `Your floor coating request with ${company.name}` : null,
+    text,
+    status,
+    reason,
+    deps.now().toISOString(),
+  );
+  logMessage(deps, { companyId: conversation.company_id, conversationId: conversation.id, direction: "out", author, body: text, delivery: status, outboxId, userId });
+}
+
+function load(db: DB, companyId: string, conversationId: string): ConversationRow {
+  const row = one<ConversationRow>(db, `SELECT * FROM ai_conversations WHERE id = ? AND company_id = ?`, conversationId, companyId);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Conversation not found.");
+  return row;
+}
+
+async function say(deps: AppDeps, conversation: ConversationRow, settings: AiSettings, draft: string, first = false): Promise<void> {
+  const provider = getAiProvider();
+  const history = many<{ author: string; body: string }>(deps.db, `SELECT author, body FROM ai_messages WHERE conversation_id = ? ORDER BY created_at, rowid`, conversation.id);
+  const company = loadCompany(deps.db, conversation.company_id);
+  const text = await provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history });
+  deliver(deps, conversation, text, "ai", null, { stopFooter: first });
+}
+
+function notifyOffice(deps: AppDeps, companyId: string, leadId: string | null, body: string): void {
+  const office = many<{ id: string }>(deps.db, `SELECT id FROM users WHERE company_id = ? AND role IN ('owner','dispatcher') AND active = 1`, companyId);
+  for (const person of office) {
+    run(deps.db, `INSERT INTO staff_notifications (id, company_id, user_id, lead_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`, id("note"), companyId, person.id, leadId, body, deps.now().toISOString());
+  }
+}
+
+async function respond(deps: AppDeps, conversationId: string, options: { first?: boolean; inbound?: string } = {}): Promise<void> {
+  const row = one<ConversationRow>(deps.db, `SELECT * FROM ai_conversations WHERE id = ?`, conversationId) as ConversationRow;
+  if (row.status !== "active") return;
+  const settings = loadAiSettings(deps.db, row.company_id);
+  const lead = row.lead_id ? one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ?`, row.lead_id) : undefined;
+  const company = loadCompany(deps.db, row.company_id);
+  const estimator = settings.estimatorUserId ? one<{ name: string }>(deps.db, `SELECT name FROM users WHERE id = ?`, settings.estimatorUserId) : undefined;
+  const estimatorName = estimator?.name ?? "our estimator";
+  const now = deps.now();
+  const stamp = now.toISOString();
+  const first = lead?.first_name && lead.first_name !== "Lead" ? lead.first_name : "there";
+  const set = (fields: Partial<Record<"status" | "step" | "facts_json" | "offered_slots_json" | "estimate_id" | "handoff_reason", string | null>>) => {
+    const keys = Object.keys(fields);
+    run(deps.db, `UPDATE ai_conversations SET ${keys.map((key) => `${key} = ?`).join(", ")}, updated_at = ? WHERE id = ?`, ...keys.map((key) => fields[key as keyof typeof fields] ?? null), stamp, row.id);
+    Object.assign(row, fields);
+  };
+  const handoff = async (reason: string, message: string) => {
+    set({ status: "handed_off", handoff_reason: reason });
+    await say(deps, row, settings, message, options.first);
+    notifyOffice(deps, row.company_id, row.lead_id, `AI rep handed ${lead?.number ?? "a lead"} to the office: ${reason}.`);
+  };
+
+  const inbound = options.inbound ?? "";
+  if (inbound && optedOut(inbound)) {
+    set({ status: "closed", handoff_reason: "Lead opted out (STOP). AI rep stopped." });
+    if (row.customer_id) run(deps.db, `UPDATE customers SET sms_opted_out = 1 WHERE id = ?`, row.customer_id);
+    return;
+  }
+  if (inbound && wantsHuman(inbound)) {
+    await handoff("Lead asked for a person", voice(settings.tone, `No problem, ${first}. I'm passing you to the ${company.name} office now and someone will reach out shortly.`, `Certainly. I'm connecting you with our office team, and someone will contact you shortly.`, "Passing you to the office now."));
+    return;
+  }
+
+  if (options.first && settings.hoursMode === "business_hours" && !isOpenNow(deps.db, row.company_id, now)) {
+    await handoff("After hours. Office to follow up when open", voice(settings.tone, `Hi ${first}, thanks for reaching out to ${company.name}! Our office is closed right now. We'll pick this up first thing when we open.`, `Thank you for contacting ${company.name}. Our office is currently closed; a team member will follow up when we reopen.`, `Thanks for contacting ${company.name}. We're closed; we'll reply when we open.`));
+    return;
+  }
+
+  let facts = parse<Facts>(row.facts_json, {});
+  const slots = parse<Slot[]>(row.offered_slots_json, []);
+
+  if (row.step === "offer" && inbound) {
+    const choice = pickSlot(inbound, slots);
+    if (choice && choice !== "other") {
+      await book(deps, row, settings, lead, choice, estimatorName);
+      return;
+    }
+    if (choice === "other") {
+      const more = availableSlots(deps.db, row.company_id, settings, now, slots.map((slot) => slot.start)).filter((slot) => !slots.some((old) => old.start === slot.start));
+      const later = more.length ? more : [];
+      if (!later.length) {
+        await handoff("No open estimate slot fit", "Thanks! I'll have the office reach out to find a time that works.");
+        return;
+      }
+      set({ offered_slots_json: JSON.stringify(later) });
+      await say(deps, row, settings, offerText(settings, later, estimatorName));
+      return;
+    }
+    await say(deps, row, settings, voice(settings.tone, `Sorry, which time works best? ${slots.map((slot, index) => `${index + 1}) ${slot.label}`).join("  ")}`, `Which of these times would you prefer? ${slots.map((slot, index) => `${index + 1}) ${slot.label}`).join("  ")}`, `Reply 1-${slots.length}.`));
+    return;
+  }
+
+  if (inbound) facts = extractFacts(inbound, row.step, settings, facts);
+  set({ facts_json: JSON.stringify(facts) });
+
+  if (facts.inArea === false) {
+    await handoff(`Outside service area (${facts.city ?? facts.postalCode ?? "unknown"})`, voice(settings.tone, `Thanks, ${first}. ${facts.city ?? "That area"} is outside where we normally work, so I'm passing this to the office to see if we can make it work. Someone will follow up.`, `Thank you. ${facts.city ?? "That location"} is outside our standard service area; I've forwarded your request to the office for review.`, "That's outside our usual area. The office will follow up."));
+    return;
+  }
+
+  const step = nextStep(facts);
+  const intro = options.first
+    ? voice(settings.tone, `Hi ${first}, this is ${settings.agentName} with ${company.name}. Thanks for reaching out${facts.service ? ` about your ${facts.service.toLowerCase()}` : ""}! `, `Hello ${first}, this is ${settings.agentName} with ${company.name}. Thank you for your inquiry${facts.service ? ` about ${facts.service.toLowerCase()}` : ""}. `, `Hi ${first}, ${settings.agentName} from ${company.name}. `)
+    : voice(settings.tone, "Thanks! ", "Thank you. ", "");
+  const callLead = row.channel === "call" && options.first ? "(Answered the call.) " : "";
+
+  if (step !== "offer") {
+    set({ step });
+    await say(deps, row, settings, `${callLead}${intro}${question(step, settings, facts)}`, options.first);
+    return;
+  }
+  const offered = availableSlots(deps.db, row.company_id, settings, now);
+  if (!offered.length) {
+    await handoff("Qualified, but no open estimate slot in the booking window", `${intro}I have everything I need. The office will reach out to set a time for your free estimate.`);
+    return;
+  }
+  const small = settings.minSqft > 0 && (facts.sqft ?? 0) < settings.minSqft;
+  set({ step: "offer", offered_slots_json: JSON.stringify(offered), handoff_reason: small ? `Below the ${settings.minSqft} sq ft minimum. Office should confirm pricing.` : null });
+  await say(deps, row, settings, `${callLead}${options.first ? intro : ""}${offerText(settings, offered, estimatorName)}`, options.first);
+}
+
+async function book(deps: AppDeps, row: ConversationRow, settings: AiSettings, lead: LeadRow | undefined, slot: Slot, estimatorName: string): Promise<void> {
+  const facts = parse<Facts>(row.facts_json, {});
+  const actor = loadUser(deps.db, settings.estimatorUserId ?? "") ?? ownerOf(deps.db, row.company_id);
+  const officeUser = actor && canDispatch(actor.role) ? actor : ownerOf(deps.db, row.company_id);
+  if (!officeUser || !lead) throw new ApiError(409, "NO_OFFICE_USER", "No office user to own the estimate.");
+  const summary = [facts.service, facts.sqftNote ?? (facts.sqft ? `${facts.sqft} sq ft` : null), facts.timeline ? `Timeline: ${facts.timeline}` : null].filter(Boolean).join(" · ");
+  const estimate = createEstimate(deps, officeUser, {
+    customerId: lead.customer_id ?? undefined,
+    firstName: lead.first_name,
+    lastName: lead.last_name,
+    phone: lead.phone,
+    email: lead.email,
+    city: facts.city ?? lead.city,
+    postalCode: facts.postalCode ?? lead.postal_code,
+    scheduledStart: slot.start,
+    scheduledEnd: slot.end,
+    assigneeUserId: settings.estimatorUserId,
+    summary: `${summary}. Booked by the AI rep.`,
+    leadSource: lead.source ?? "AI rep",
+    privateNotes: `AI rep qualified this lead (${lead.number}) over ${row.channel}. ${facts.inArea ? "In service area." : ""}`,
+  }) as { id: string; number: string };
+  const stamp = deps.now().toISOString();
+  run(deps.db, `UPDATE estimates SET pipeline_stage = 'Scheduled' WHERE id = ?`, estimate.id);
+  if (!lead.customer_id) {
+    const created = one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM estimates WHERE id = ?`, estimate.id);
+    if (created) run(deps.db, `UPDATE leads SET customer_id = ? WHERE id = ?`, created.customer_id, lead.id);
+  }
+  run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'ai_booked', ?, ?)`, id("eact"), row.company_id, estimate.id, `AI rep booked this estimate for ${slot.label} from lead ${lead.number}.`, stamp);
+  run(deps.db, `UPDATE leads SET status = 'Won', notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, `\nAI rep booked ${estimate.number} for ${slot.label}.`, stamp, stamp, lead.id);
+  run(deps.db, `UPDATE ai_conversations SET status = 'booked', step = 'booked', estimate_id = ?, updated_at = ? WHERE id = ?`, estimate.id, stamp, row.id);
+  row.estimate_id = estimate.id;
+  await say(
+    deps,
+    row,
+    settings,
+    voice(
+      settings.tone,
+      `You're all set for ${slot.label}. ${estimatorName} will come by${facts.city ? ` in ${facts.city}` : ""} for your free estimate. We'll send a reminder the day before. Reply here anytime with questions!`,
+      `Your estimate is confirmed for ${slot.label}. ${estimatorName} will meet you on site. You will receive a reminder the day before.`,
+      `Booked: ${slot.label}. Reminder the day before.`,
+    ),
+  );
+  notifyOffice(deps, row.company_id, lead.id, `AI rep booked ${estimate.number} for ${lead.first_name} ${lead.last_name} on ${slot.label}.`);
+}
+
+function ownerOf(db: DB, companyId: string): SessionUser | null {
+  const owner = one<{ id: string }>(db, `SELECT id FROM users WHERE company_id = ? AND role = 'owner' AND active = 1 ORDER BY name LIMIT 1`, companyId);
+  return owner ? loadUser(db, owner.id) : null;
+}
+
+/** Inbound reply from the lead. Live wiring (GHL InboundMessage webhook) is not connected yet. */
+export async function receiveLeadMessage(deps: AppDeps, companyId: string, conversationId: string, body: string): Promise<void> {
+  const row = load(deps.db, companyId, conversationId);
+  const text = body.trim().slice(0, 1000);
+  if (!text) throw new ApiError(400, "EMPTY", "Type a message.");
+  logMessage(deps, { companyId, conversationId, direction: "in", author: "lead", body: text, delivery: "received" });
+  run(deps.db, `UPDATE ai_conversations SET updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
+  if (row.lead_id) run(deps.db, `UPDATE leads SET last_activity_at = ? WHERE id = ?`, deps.now().toISOString(), row.lead_id);
+  if (row.status === "active") await respond(deps, row.id, { inbound: text });
+  else if (row.status === "booked" && optedOut(text)) run(deps.db, `UPDATE ai_conversations SET status = 'closed', handoff_reason = 'Lead opted out (STOP).' WHERE id = ?`, row.id);
+  else if (row.status === "booked") notifyOffice(deps, companyId, row.lead_id, `New reply on a booked AI rep conversation. Check the inbox.`);
+}
+
+/* ---------------- office actions ---------------- */
+
+export function takeOver(deps: AppDeps, user: SessionUser, conversationId: string) {
+  requireAvailable();
+  requireOffice(user);
+  const row = load(deps.db, user.companyId, conversationId);
+  const stamp = deps.now().toISOString();
+  run(deps.db, `UPDATE ai_conversations SET status = 'taken_over', taken_over_by = ?, taken_over_at = ?, updated_at = ? WHERE id = ?`, user.id, stamp, stamp, row.id);
+  logMessage(deps, { companyId: user.companyId, conversationId, direction: "out", author: "system", body: `${user.name} took over. The AI rep is paused on this conversation.`, delivery: "internal", userId: user.id });
+  return getConversation(deps, user, conversationId);
+}
+
+export function releaseToAi(deps: AppDeps, user: SessionUser, conversationId: string) {
+  requireAvailable();
+  requireOffice(user);
+  const row = load(deps.db, user.companyId, conversationId);
+  if (row.status === "closed") throw new ApiError(409, "CLOSED", "This lead opted out. The AI rep cannot resume.");
+  const status = row.estimate_id ? "booked" : "active";
+  run(deps.db, `UPDATE ai_conversations SET status = ?, taken_over_by = NULL, handoff_reason = NULL, updated_at = ? WHERE id = ?`, status, deps.now().toISOString(), row.id);
+  logMessage(deps, { companyId: user.companyId, conversationId, direction: "out", author: "system", body: `${user.name} handed the conversation back to the AI rep.`, delivery: "internal", userId: user.id });
+  return getConversation(deps, user, conversationId);
+}
+
+export function staffReply(deps: AppDeps, user: SessionUser, conversationId: string, body: string) {
+  requireAvailable();
+  requireOffice(user);
+  const row = load(deps.db, user.companyId, conversationId);
+  const text = body.trim().slice(0, 1000);
+  if (!text) throw new ApiError(400, "EMPTY", "Type a message.");
+  if (row.status === "closed") throw new ApiError(409, "OPTED_OUT", "This lead opted out. Do not message them.");
+  if (row.status !== "taken_over") takeOver(deps, user, conversationId);
+  deliver(deps, { ...row, status: "taken_over" }, text, "staff", user.id, { stopFooter: false });
+  return getConversation(deps, user, conversationId);
+}
+
+export async function simulateLeadReply(deps: AppDeps, user: SessionUser, conversationId: string, body: string) {
+  requireAvailable();
+  requireOffice(user);
+  if (!simulatorAvailable()) throw new ApiError(404, "NOT_AVAILABLE", "The lead simulator only runs in the demo.");
+  await receiveLeadMessage(deps, user.companyId, conversationId, body);
+  return getConversation(deps, user, conversationId);
+}
+
+export async function simulateNewLead(deps: AppDeps, user: SessionUser, input: Record<string, unknown>, ingest: (input: Record<string, unknown>) => { leadId: string }) {
+  requireAvailable();
+  requireOffice(user);
+  if (!simulatorAvailable()) throw new ApiError(404, "NOT_AVAILABLE", "The lead simulator only runs in the demo.");
+  const channel = (AI_CHANNELS as readonly string[]).includes(String(input.channel)) ? (String(input.channel) as AiChannel) : "text";
+  const settings = loadAiSettings(deps.db, user.companyId);
+  if (!settings.enabled) throw new ApiError(409, "AI_OFF", "Turn the AI rep on first.");
+  const sourceByChannel: Record<AiChannel, string> = { text: "Website form (demo)", email: "Email inquiry (demo)", chat: "Website chat (demo)", dm: "Facebook DM (demo)", call: "Missed call (demo)" };
+  const stamp = Date.now().toString(36).slice(-4).toUpperCase();
+  const firstName = String(input.firstName ?? "").trim() || "Sample";
+  const { leadId } = ingest({
+    firstName,
+    lastName: String(input.lastName ?? "").trim() || `Lead ${stamp}`,
+    phone: channel === "email" ? null : `+1850555${String(Math.floor(1000 + Math.random() * 8999))}`,
+    email: `${firstName.toLowerCase().replace(/[^a-z]/g, "") || "lead"}.${stamp.toLowerCase()}@example.com`,
+    city: input.city ? String(input.city) : null,
+    postalCode: input.postalCode ? String(input.postalCode) : null,
+    notes: input.message ? String(input.message).slice(0, 600) : null,
+    source: sourceByChannel[channel],
+    externalId: `demo-ai-${stamp}-${Math.random().toString(36).slice(2, 8)}`,
+  });
+  const conversationId = await startAiConversation(deps, user.companyId, leadId, channel);
+  if (!conversationId) throw new ApiError(409, "AI_CHANNEL_OFF", `The AI rep is off for ${channel}.`);
+  return getConversation(deps, user, conversationId);
+}
+
+/** Step 3 of the hand-off: once the job from an AI-booked estimate is complete, queue a review request (outbox only). */
+export function queueAiReviewRequests(deps: AppDeps, companyId: string): number {
+  if (!aiFeaturesAvailable()) return 0;
+  const settings = loadAiSettings(deps.db, companyId);
+  if (!settings.reviewAfterComplete) return 0;
+  const due = many<ConversationRow & { job_id_live: string }>(
+    deps.db,
+    `SELECT a.*, e.job_id AS job_id_live FROM ai_conversations a JOIN estimates e ON e.id = a.estimate_id JOIN jobs j ON j.id = e.job_id
+     WHERE a.company_id = ? AND a.review_requested_at IS NULL AND j.status = 'complete' AND a.status != 'closed'`,
+    companyId,
+  );
+  const company = loadCompany(deps.db, companyId);
+  const template = one<{ body: string }>(deps.db, `SELECT body FROM notification_settings WHERE company_id = ? AND key = 'review_request' AND channel = 'text' LIMIT 1`, companyId);
+  for (const row of due) {
+    const lead = row.lead_id ? one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ?`, row.lead_id) : undefined;
+    const body = (template?.body ?? "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out.")
+      .replace(/\{Company Name\}/g, company.name)
+      .replace(/\{Customer First Name\}/g, lead?.first_name ?? "there");
+    deliver(deps, { ...row, channel: row.channel === "call" || row.channel === "dm" || row.channel === "chat" ? (lead?.phone ? "text" : "email") : row.channel }, body, "ai", null, { stopFooter: false });
+    run(deps.db, `UPDATE ai_conversations SET review_requested_at = ?, job_id = ?, updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.job_id_live, deps.now().toISOString(), row.id);
+  }
+  return due.length;
+}
+
+/* ---------------- reading ---------------- */
+
+const STATUS_LABEL: Record<string, string> = { active: "AI handling", booked: "Estimate booked", handed_off: "Needs office", taken_over: "Office took over", closed: "Closed" };
+
+function presentSummary(db: DB, row: ConversationRow) {
+  const lead = row.lead_id ? one<LeadRow>(db, `SELECT * FROM leads WHERE id = ?`, row.lead_id) : undefined;
+  const last = one<{ body: string; author: string; created_at: string }>(db, `SELECT body, author, created_at FROM ai_messages WHERE conversation_id = ? AND author != 'system' ORDER BY created_at DESC, rowid DESC LIMIT 1`, row.id);
+  const count = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM ai_messages WHERE conversation_id = ? AND author != 'system'`, row.id)?.n ?? 0;
+  const facts = parse<Facts>(row.facts_json, {});
+  return {
+    id: row.id,
+    leadId: row.lead_id,
+    lead: lead ? { number: lead.number, name: `${lead.first_name} ${lead.last_name}`.trim(), phone: lead.phone, email: lead.email, source: lead.source } : null,
+    channel: row.channel,
+    status: row.status,
+    statusLabel: STATUS_LABEL[row.status] ?? row.status,
+    step: row.step,
+    facts: { service: facts.service ?? null, sqft: facts.sqft ?? null, sqftNote: facts.sqftNote ?? null, city: facts.city ?? null, postalCode: facts.postalCode ?? null, inArea: facts.inArea ?? null, timeline: facts.timeline ?? null },
+    handoffReason: row.handoff_reason,
+    firstResponseMs: row.first_response_ms,
+    estimateId: row.estimate_id,
+    lastMessage: last ? { body: last.body, author: last.author, at: last.created_at } : null,
+    messageCount: count,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function listConversations(deps: AppDeps, user: SessionUser) {
+  requireOffice(user);
+  if (!aiFeaturesAvailable()) return [];
+  queueAiReviewRequests(deps, user.companyId);
+  return many<ConversationRow>(deps.db, `SELECT * FROM ai_conversations WHERE company_id = ? ORDER BY updated_at DESC LIMIT 200`, user.companyId).map((row) => presentSummary(deps.db, row));
+}
+
+export function getConversation(deps: AppDeps, user: SessionUser, conversationId: string) {
+  requireAvailable();
+  requireOffice(user);
+  const row = load(deps.db, user.companyId, conversationId);
+  const messages = many<{ id: string; direction: string; author: string; author_user_id: string | null; body: string; delivery: string; created_at: string; user_name: string | null }>(
+    deps.db,
+    `SELECT m.*, u.name AS user_name FROM ai_messages m LEFT JOIN users u ON u.id = m.author_user_id WHERE m.conversation_id = ? ORDER BY m.created_at, m.rowid`,
+    row.id,
+  );
+  const estimate = row.estimate_id
+    ? one<{ id: string; number: string; scheduled_start: string | null; job_id: string | null; status: string }>(deps.db, `SELECT id, number, scheduled_start, job_id, status FROM estimates WHERE id = ?`, row.estimate_id)
+    : undefined;
+  const job = estimate?.job_id ? one<{ id: string; number: string; status: string }>(deps.db, `SELECT id, number, status FROM jobs WHERE id = ?`, estimate.job_id) : undefined;
+  const takenBy = row.taken_over_by ? one<{ name: string }>(deps.db, `SELECT name FROM users WHERE id = ?`, row.taken_over_by) : undefined;
+  const summary = presentSummary(deps.db, row);
+  const facts = summary.facts;
+  return {
+    ...summary,
+    offeredSlots: parse<Slot[]>(row.offered_slots_json, []),
+    takenOverBy: takenBy?.name ?? null,
+    estimate: estimate ? { id: estimate.id, number: estimate.number, scheduledStart: estimate.scheduled_start, status: estimate.status } : null,
+    job: job ? { id: job.id, number: job.number, status: job.status } : null,
+    reviewRequestedAt: row.review_requested_at,
+    pipeline: [
+      { key: "replied", label: `Replied${row.first_response_ms !== null ? ` in ${(row.first_response_ms / 1000).toFixed(1)}s` : ""}`, done: messages.some((m) => m.author === "ai") },
+      { key: "qualified", label: "Qualified", done: Boolean(facts.service && facts.sqft && facts.inArea && facts.timeline) },
+      { key: "estimate", label: estimate ? `Estimate ${estimate.number}` : "Estimate booked", done: Boolean(estimate) },
+      { key: "job", label: job ? `Job ${job.number}` : "Job", done: Boolean(job) },
+      { key: "complete", label: "Job complete", done: job?.status === "complete" },
+      { key: "review", label: "Review request", done: Boolean(row.review_requested_at) },
+    ],
+    messages: messages.map((message) => ({
+      id: message.id,
+      direction: message.direction,
+      author: message.author,
+      authorName: message.author === "ai" ? "AI rep" : message.author === "lead" ? summary.lead?.name ?? "Lead" : message.user_name ?? "Office",
+      body: message.body,
+      delivery: message.delivery,
+      createdAt: message.created_at,
+    })),
+    suggestions: simulatorAvailable() && row.status === "active" ? suggestedLeadReplies(row.step) : [],
+    simulator: simulatorAvailable(),
+  };
+}
+
+function suggestedLeadReplies(step: string): string[] {
+  switch (step) {
+    case "service":
+      return ["My garage floor, want the flake look", "Pool deck is cracking", "A restaurant kitchen floor"];
+    case "sqft":
+      return ["It's a 2-car garage", "About 600 sq ft", "Not sure, maybe 20 x 24"];
+    case "location":
+      return ["Gulf Breeze 32563", "Pensacola 32503", "Mobile, AL 36602"];
+    case "timeline":
+      return ["Next couple weeks", "ASAP", "Before Christmas"];
+    case "offer":
+      return ["1", "The second one", "None of those work", "Can I talk to a person?"];
+    default:
+      return [];
+  }
+}
+
+export function aiRepOverview(deps: AppDeps, user: SessionUser) {
+  requireOffice(user);
+  const available = aiFeaturesAvailable();
+  const settings = loadAiSettings(deps.db, user.companyId);
+  const team = many<{ id: string; name: string; role: string }>(deps.db, `SELECT id, name, role FROM users WHERE company_id = ? AND active = 1 ORDER BY name`, user.companyId);
+  const conversations = available ? listConversations(deps, user) : [];
+  const responses = conversations.map((item) => item.firstResponseMs).filter((value): value is number => typeof value === "number");
+  return {
+    available,
+    simulator: simulatorAvailable(),
+    provider: aiProviderStatus(),
+    outbound: process.env.GHL_ALLOW_OUTBOUND === "1" && process.env.DEMO_MODE !== "1" ? "draft" : "blocked",
+    settings,
+    team: team.map((person) => ({ id: person.id, name: person.name, role: person.role })),
+    nextSlots: available ? availableSlots(deps.db, user.companyId, settings, deps.now()) : [],
+    conversations,
+    stats: {
+      total: conversations.length,
+      active: conversations.filter((item) => item.status === "active").length,
+      booked: conversations.filter((item) => item.status === "booked").length,
+      needsOffice: conversations.filter((item) => item.status === "handed_off").length,
+      takenOver: conversations.filter((item) => item.status === "taken_over").length,
+      avgFirstResponseMs: responses.length ? Math.round(responses.reduce((sum, value) => sum + value, 0) / responses.length) : null,
+    },
+  };
+}
+
+/** Lead id -> AI conversation status, for the lead list and pipeline board. */
+export function aiStatusByLead(db: DB, companyId: string): Map<string, { conversationId: string; status: string; label: string }> {
+  const map = new Map<string, { conversationId: string; status: string; label: string }>();
+  if (!aiFeaturesAvailable()) return map;
+  for (const row of many<{ id: string; lead_id: string; status: string }>(db, `SELECT id, lead_id, status FROM ai_conversations WHERE company_id = ? AND lead_id IS NOT NULL`, companyId)) {
+    map.set(row.lead_id, { conversationId: row.id, status: row.status, label: STATUS_LABEL[row.status] ?? row.status });
+  }
+  return map;
+}

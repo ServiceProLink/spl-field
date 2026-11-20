@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, type Job } from "@/lib/api";
 import { initials, money, prettyDate } from "@/lib/palette";
 
-type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; notes: string | null };
+type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; notes: string | null; ai?: { conversationId: string; status: string; label: string } | null };
 type Estimate = { id: string; number: string; status: string; total: number; createdAt: string; pipelineStage?: string | null; customer: { firstName: string; lastName: string } | null; leadSource: string | null; scheduledStart: string | null; assignee: { name: string } | null };
 type Board = "leads" | "estimates" | "jobs";
 
@@ -37,7 +37,7 @@ export default function PipelinePage() {
     const needle = query.trim().toLowerCase();
     if (tab === "leads") {
       return leads.filter((lead) => (archived ? lead.archived : !lead.archived) && (!needle || `${lead.number} ${lead.firstName} ${lead.lastName}`.toLowerCase().includes(needle))).map((lead) => ({
-        id: lead.id, stage: lead.status, number: lead.number, customer: `${lead.firstName} ${lead.lastName}`.trim(), value: lead.value, source: lead.source, activity: lead.lastActivityAt, created: lead.createdAt, href: "/leads", description: lead.notes || "", assignee: lead.assigneeName,
+        id: lead.id, stage: lead.status, number: lead.number, customer: `${lead.firstName} ${lead.lastName}`.trim(), value: lead.value, source: lead.source, activity: lead.lastActivityAt, created: lead.createdAt, href: lead.ai ? `/ai-rep?c=${lead.ai.conversationId}` : "/leads", description: lead.notes || "", assignee: lead.assigneeName, ai: lead.ai?.label ?? null,
       }));
     }
     if (tab === "estimates") {
@@ -97,7 +97,7 @@ export default function PipelinePage() {
                         </div>
                         <span className="grid h-6 w-6 place-items-center rounded-full bg-accent text-[9px] text-white" title={card.assignee || "Unassigned"}>{initials(card.assignee || "?")}</span>
                       </div>
-                      <p className="mt-1">{money(card.value)}</p>
+                      <p className="mt-1">{money(card.value)}{(card as { ai?: string | null }).ai ? <span className="ml-1 rounded-full bg-tint px-1.5 py-0.5 text-[9px] font-semibold text-accent">AI · {(card as { ai?: string | null }).ai}</span> : null}</p>
                       <p className="text-[10px] text-muted">{card.source || "No source"} · {ageLabel(card.created)} · {card.assignee || "Unassigned"}</p>
                     </Link>
                   ))}
@@ -119,7 +119,7 @@ export default function PipelinePage() {
                   <td className="px-3 py-2">{card.description}</td>
                   <td className="px-3 py-2">{card.source}</td>
                   <td className="px-3 py-2">{card.stage}</td>
-                  <td className="px-3 py-2" />
+                  <td className="px-3 py-2">{(card as { ai?: string | null }).ai ? <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] font-semibold text-accent">AI · {(card as { ai?: string | null }).ai}</span> : null}</td>
                   <td className="px-3 py-2">{prettyDate(card.activity)}</td>
                   <td className="px-3 py-2">{prettyDate(card.created)}</td>
                   <td className="px-3 py-2">{card.assignee ? initials(card.assignee) : ""}</td>

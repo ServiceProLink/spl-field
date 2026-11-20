@@ -35,6 +35,8 @@ export function lockDownDemoEnv(): void {
   delete process.env.STRIPE_API_VERSION;
   delete process.env.SPL_APPLICATION_FEE_PERCENT;
   process.env.PAYMENTS_PROVIDER = "demo";
+  // Accounting connectors and the AI provider: always the mock / built-in engine in the demo.
+  for (const name of ["QBO_CLIENT_ID", "QBO_CLIENT_SECRET", "QBO_REDIRECT_URI", "QBO_ENVIRONMENT", "WAVE_CLIENT_ID", "WAVE_CLIENT_SECRET", "WAVE_REDIRECT_URI", "AI_API_KEY", "AI_PROVIDER", "AI_MODEL", "AI_BASE_URL", "AI_REP_AUTOSEND"]) delete process.env[name];
   process.env.FORTRESS_FROM_NUMBER = "+18505550100";
   if (!process.env.GHL_WEBHOOK_SECRET?.trim()) process.env.GHL_WEBHOOK_SECRET = randomBytes(24).toString("hex");
   // Seeded passwords are never shared; the demo enters through /auth/demo.
