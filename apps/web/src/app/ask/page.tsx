@@ -38,7 +38,10 @@ export default function AskPage() {
     setVoiceOk(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
   }, []);
 
-  useEffect(() => bottom.current?.scrollIntoView({ behavior: "smooth" }), [turns]);
+  useEffect(() => {
+    // scrollIntoView can return a Promise in newer browsers; an effect must not return one.
+    void bottom.current?.scrollIntoView({ behavior: "smooth" });
+  }, [turns]);
 
   async function submit(text = question) {
     const value = text.trim();

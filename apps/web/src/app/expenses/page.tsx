@@ -31,7 +31,9 @@ export default function ExpensesPage() {
     api<Data>(`/expenses${category ? `?category=${encodeURIComponent(category)}` : ""}`).then(setData).catch((err) => setMessage(err instanceof Error ? err.message : "Didn't load."));
   }, [category]);
 
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   async function save() {
     setBusy(true);

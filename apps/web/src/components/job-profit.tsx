@@ -22,7 +22,9 @@ export function JobProfitPanel({ jobId }: { jobId: string }) {
   const load = useCallback(() => {
     api<Data>(`/jobs/${jobId}/profit`).then(setData).catch(() => setAllowed(false));
   }, [jobId]);
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   async function post(path: string, body: Record<string, unknown> = {}) {
     setMessage("");

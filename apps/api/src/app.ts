@@ -133,7 +133,7 @@ import type { SignatureStroke } from "@serviceprolink/shared";
 export function createApp(deps: AppDeps) {
   const app = new Hono();
   const corsOrigin = deps.corsOrigins && deps.corsOrigins.length > 0 ? deps.corsOrigins : "*";
-  app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature"] }));
+  app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature"], exposeHeaders: ["Content-Disposition"] }));
   app.onError((error, c) => {
     if (error instanceof ApiError) {
       return c.json({ error: { code: error.code, message: error.message, details: error.details ?? null } }, error.status as 400);
