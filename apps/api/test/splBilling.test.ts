@@ -99,6 +99,13 @@ test("Stripe test mode: Checkout uses the graduated price with quantity = active
     assert.equal(session.body.get("line_items[0][quantity]"), "7");
     assert.equal(session.body.get("subscription_data[metadata][spl_company_id]"), owner.companyId);
     assert.ok(session.body.get("subscription_data[trial_end]"), "remaining trial carries into Stripe");
+    assert.equal(session.body.get("automatic_tax[enabled]"), null, "tax stays off until a registration exists");
+    process.env.SPL_BILLING_AUTOMATIC_TAX = "1";
+    await ctx.app.request("/billing/checkout", { method: "POST", headers: auth(owner.token) });
+    delete process.env.SPL_BILLING_AUTOMATIC_TAX;
+    const taxed = calls.filter((call) => call.path === "/v1/checkout/sessions").at(-1)!;
+    assert.deepEqual([taxed.body.get("automatic_tax[enabled]"), taxed.body.get("billing_address_collection"), taxed.body.get("customer_update[address]")], ["true", "required", "auto"]);
+    assert.equal(calls.filter((call) => call.path === "/v1/customers").length, 1, "customer reused");
     assert.equal(one<{ provider_customer_id: string }>(ctx.db, `SELECT provider_customer_id FROM subscriptions WHERE company_id = ?`, owner.companyId)!.provider_customer_id, "cus_test_1");
 
 

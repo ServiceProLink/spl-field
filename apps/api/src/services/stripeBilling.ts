@@ -12,6 +12,8 @@ import type { AppDeps, SessionUser } from "./types";
  *   SPL_BILLING_PRICE_ID=price_...    one recurring monthly price, tiers_mode=graduated:
  *                                     tier 1 up_to 5: flat $80, unit $0; tier 2 inf: unit $20
  *   SPL_BILLING_WEBHOOK_SECRET=whsec_...   endpoint: POST /webhooks/spl-billing
+ *   SPL_BILLING_AUTOMATIC_TAX=1      only after SPL has an active Stripe Tax registration (none as of Nov 20 2026).
+ *                                    Without a registration Stripe collects no tax even with automatic_tax on.
  *
  * Quantity on the subscription item = active users in the company. Stripe does the seat math,
  * the app shows the same math from SEAT_PRICING.
@@ -65,8 +67,14 @@ export function assertBillingConfigSafe(): void {
   }
 }
 
+/** Stripe Tax on Checkout only when explicitly turned on (requires an active registration in Stripe). */
+export function automaticTaxOn(): boolean {
+  return process.env.SPL_BILLING_AUTOMATIC_TAX === "1";
+}
+
 export function billingConfigSummary() {
   return {
+    automaticTax: automaticTaxOn(),
     provider: billingProvider(),
     priceConfigured: Boolean(process.env.SPL_BILLING_PRICE_ID?.trim()),
     webhookConfigured: Boolean(process.env.SPL_BILLING_WEBHOOK_SECRET?.trim()),
@@ -146,6 +154,7 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
     line_items: [{ price: process.env.SPL_BILLING_PRICE_ID?.trim(), quantity: seats }],
     subscription_data: { metadata: { spl_company_id: user.companyId }, ...(trialEnd ? { trial_end: trialEnd } : {}) },
     metadata: { spl_company_id: user.companyId },
+    ...(automaticTaxOn() ? { automatic_tax: { enabled: true }, billing_address_collection: "required", customer_update: { address: "auto", name: "auto" }, tax_id_collection: { enabled: true } } : {}),
     success_url: `${webBase()}/settings/billing?checkout=done`,
     cancel_url: `${webBase()}/settings/billing?checkout=canceled`,
   });
