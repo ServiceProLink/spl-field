@@ -5,7 +5,8 @@ import { IDS } from "./seed";
 import { loadUser } from "./services/access";
 import { ensureAiSettings, receiveLeadMessage, resolveHold, startAiConversation, takeOver, staffReply, queueReviewRequests } from "./services/ai/rep";
 import { ingestLead } from "./services/leads";
-import { copyEstimateToJob } from "./services/office";
+import { copyEstimateToJob, createEstimate } from "./services/office";
+import { dateKeyInZone, zonedTimeToUtc } from "@serviceprolink/shared";
 import type { AppDeps } from "./services/types";
 
 /**
@@ -140,6 +141,8 @@ const SCRIPTS: Script[] = [
   { key: "outside", first: "Drew", last: "Testlead", source: "Website", channel: "chat", notes: "Need my shop floor coated", replies: ["About 1500 sq ft", "Mobile, AL 36602"] },
   { key: "human", first: "Taylor", last: "Testlead", source: "Phone call", channel: "call", replies: ["Garage and a patio. Can a person call me back?"] },
   { key: "reviewed", first: "Riley", last: "Testlead", source: "Email", channel: "email", city: "Navarre", postal: "32566", notes: "Want a metallic floor in my 3 car garage", replies: ["ASAP", "1"] },
+  // Route-based scheduling: a Pace lead the AI routes to Kelly (already in Pace that day). Stays a pending hold.
+  { key: "routed", first: "Quinn", last: "Testlead", source: "Website", channel: "text", city: "Pace", postal: "32571", notes: "Looking for a flake floor in my 2 car garage", replies: ["Next couple weeks", "1"] },
 ];
 
 /** Leads that arrive after the demo switches to "Office approves each reply": their first AI reply is a pending draft. */
@@ -151,8 +154,23 @@ const APPROVE_SCRIPTS: Script[] = [
 export async function seedDemoAi(deps: AppDeps): Promise<void> {
   ensureAiSettings(deps.db, IDS.company);
   run(deps.db, `UPDATE ai_rep_settings SET enabled = 1, review_after_complete = 1, estimator_user_id = COALESCE(estimator_user_id, ?), agent_name = 'Avery' WHERE company_id = ?`, IDS.rick, IDS.company);
+  // Route-based scheduling: two estimators with home bases and territories (fake).
+  run(
+    deps.db,
+    `UPDATE ai_rep_settings SET routing_json = ? WHERE company_id = ? AND routing_json IS NULL`,
+    JSON.stringify({
+      enabled: true,
+      maxDriveMiles: 40,
+      estimators: [
+        { userId: IDS.rick, homeBase: "Gulf Breeze 32561", territory: ["Gulf Breeze", "Pensacola Beach", "Pensacola"], maxDriveMiles: null },
+        { userId: "usr_kyle", homeBase: "Milton 32570", territory: ["Milton", "Pace", "Navarre"], maxDriveMiles: null },
+      ],
+    }),
+    IDS.company,
+  );
   if (one(deps.db, `SELECT id FROM leads WHERE company_id = ? AND external_id = 'demo-ai-seed-booked'`, IDS.company)) return;
   const owner = loadUser(deps.db, IDS.rick);
+  if (owner) seedRouteAnchors(deps, owner);
   const dawn = loadUser(deps.db, IDS.dawn);
   // History runs in auto-send mode; the demo then switches to "Office approves each reply" (below).
   run(deps.db, `UPDATE ai_rep_settings SET reply_mode = 'auto' WHERE company_id = ?`, IDS.company);
@@ -200,5 +218,43 @@ export async function seedDemoAi(deps: AppDeps): Promise<void> {
         queueReviewRequests(deps, IDS.company);
       }
     }
+  }
+}
+
+/** Kelly's estimates out east (Navarre, Pace) on the next business days, so the AI can route Navarre/Pace leads to her. */
+function seedRouteAnchors(deps: AppDeps, owner: NonNullable<ReturnType<typeof loadUser>>): void {
+  const zone = "America/Chicago";
+  const today = dateKeyInZone(deps.now(), zone).split("-").map(Number);
+  const businessDays: { year: number; month: number; day: number }[] = [];
+  for (let offset = 2; businessDays.length < 4 && offset < 14; offset += 1) {
+    const date = new Date(Date.UTC(today[0], today[1] - 1, today[2] + offset));
+    if (date.getUTCDay() === 0 || date.getUTCDay() === 6) continue;
+    businessDays.push({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() });
+  }
+  const anchors: [number, number, string, string, string, string][] = [
+    // business day index, hour, first, street, town, ZIP
+    [0, 10, "Pat", "12 Sample Rd", "Navarre", "32566"],
+    [1, 13, "Lee", "48 Example Ave", "Pace", "32571"],
+    [2, 9, "Robin", "7 Demo Ct", "Milton", "32570"],
+  ];
+  for (const [index, hour, first, street, town, zip] of anchors) {
+    const day = businessDays[index];
+    if (!day) continue;
+    const start = zonedTimeToUtc({ ...day, hour, minute: 0, second: 0 }, zone);
+    createEstimate(deps, owner, {
+      firstName: first,
+      lastName: "Routesample",
+      phone: null,
+      email: `${first.toLowerCase()}.route@example.com`,
+      address1: street,
+      city: town,
+      state: "FL",
+      postalCode: zip,
+      scheduledStart: start.toISOString(),
+      scheduledEnd: new Date(start.getTime() + 3600_000).toISOString(),
+      assigneeUserId: "usr_kyle",
+      summary: "Garage floor estimate (sample, for route scheduling).",
+      leadSource: "Website",
+    });
   }
 }

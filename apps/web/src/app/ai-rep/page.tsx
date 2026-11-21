@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { fromZonedInput, toZonedInput } from "@/lib/zoned";
+import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-planner";
 
 type Summary = {
   id: string;
@@ -22,10 +23,10 @@ type Summary = {
   pendingDrafts: number;
   updatedAt: string;
 };
-type Hold = { estimateId: string; number: string; customerName: string; start: string | null; end: string | null; label: string | null; estimatorName: string | null; conversationId: string | null };
+type Hold = { estimateId: string; number: string; customerName: string; start: string | null; end: string | null; label: string | null; estimatorName: string | null; estimatorId: string | null; conversationId: string | null; route: RouteNote };
 type Detail = Summary & {
   takenOverBy: string | null;
-  estimate: { id: string; number: string; scheduledStart: string | null; status: string; hold: string | null; holdLabel: string | null } | null;
+  estimate: { id: string; number: string; scheduledStart: string | null; status: string; hold: string | null; holdLabel: string | null; route: RouteNote } | null;
   job: { id: string; number: string; status: string } | null;
   pipeline: { key: string; label: string; done: boolean }[];
   messages: { id: string; direction: string; author: string; authorName: string; body: string; delivery: string; originalBody: string | null; approvedBy: string | null; createdAt: string }[];
@@ -69,6 +70,7 @@ export default function AiRepPage() {
   const [testOpen, setTestOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [moving, setMoving] = useState<{ estimateId: string; at: string } | null>(null);
+  const [planning, setPlanning] = useState<string | null>(null);
   const [test, setTest] = useState({ channel: "text", firstName: "Sam", message: "Hi, I'd like a quote for my garage floor" });
 
   const load = useCallback(async (focus?: string | null) => {
@@ -234,13 +236,24 @@ export default function AiRepPage() {
           <p className="text-[11px] text-[#5c4300]">The AI rep is holding these times on the estimator&apos;s calendar. They aren&apos;t booked, and the lead isn&apos;t Won, until the office confirms.</p>
           <ul className="mt-2 space-y-2">
             {overview.holds.map((hold) => (
-              <li key={hold.estimateId} className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-white px-3 py-2 text-[12px]">
-                <span>
-                  <b>{hold.customerName}</b> · {hold.label ?? "no time"} · {hold.estimatorName ?? "no estimator"} ·{" "}
-                  <Link href={`/estimates/${hold.estimateId}`}>{hold.number}</Link>
-                  {hold.conversationId ? <> · <button type="button" className="text-accent" onClick={() => void open(hold.conversationId!)}>Conversation</button></> : null}
-                </span>
-                <HoldActions hold={hold} />
+              <li key={hold.estimateId} className="rounded border border-line bg-white px-3 py-2 text-[12px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    <b>{hold.customerName}</b> · {hold.label ?? "no time"} · {hold.estimatorName ?? "no estimator"} ·{" "}
+                    <Link href={`/estimates/${hold.estimateId}`}>{hold.number}</Link>
+                    {hold.conversationId ? <> · <button type="button" className="text-accent" onClick={() => void open(hold.conversationId!)}>Conversation</button></> : null}
+                  </span>
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <HoldActions hold={hold} />
+                    <Button type="button" size="sm" variant="outline" onClick={() => setPlanning(planning === hold.estimateId ? null : hold.estimateId)}>{planning === hold.estimateId ? "Hide route" : "Route & map"}</Button>
+                  </span>
+                </div>
+                {hold.route ? <div className="mt-1"><RouteWhy route={hold.route} /></div> : null}
+                {planning === hold.estimateId ? (
+                  <div className="mt-2 border-t border-dashed border-line pt-2">
+                    <RoutePlanner estimateId={hold.estimateId} held onDone={(text) => { setMessage(text); setPlanning(null); void load(selected); }} />
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -301,7 +314,7 @@ export default function AiRepPage() {
 
             {detail.estimate?.hold === "pending" ? (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e0a000] bg-[#fffbea] px-3 py-2 text-[12px] text-[#5c4300]">
-                <span><b>Pending confirmation:</b> the AI is holding {detail.estimate.holdLabel} for {detail.estimate.number}. Confirm to book it and mark the lead Won.</span>
+                <span><b>Pending confirmation:</b> the AI is holding {detail.estimate.holdLabel} for {detail.estimate.number}. Confirm to book it and mark the lead Won.{detail.estimate.route ? <span className="mt-0.5 block"><RouteWhy route={detail.estimate.route} /></span> : null}</span>
                 <HoldActions hold={{ estimateId: detail.estimate.id, start: detail.estimate.scheduledStart }} />
               </div>
             ) : null}

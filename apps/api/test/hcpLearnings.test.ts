@@ -245,7 +245,9 @@ test("geocode results are cached", async () => {
     calls += 1;
     return new Response(JSON.stringify([{ lat: "30.40", lon: "-87.20" }]), { status: 200 });
   }) as typeof fetch;
+  process.env.GEOCODER = "nominatim";
   const first = await geocodeAddress(ctx.db, "100 Sample Court, Gulf Breeze, FL", fetchImpl);
+  delete process.env.GEOCODER;
   const second = await geocodeAddress(ctx.db, "100 Sample Court, Gulf Breeze, FL", fetchImpl);
   assert.equal(first.source, "nominatim");
   assert.equal(second.source, "cache");

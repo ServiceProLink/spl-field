@@ -51,6 +51,8 @@ export function migrate(db: DB): void {
   ensureColumn(db, "ai_messages", "approved_at", "TEXT");
   ensureColumn(db, "jobs", "review_requested_at", "TEXT");
   ensureColumn(db, "estimates", "booking_hold", "TEXT");
+  ensureColumn(db, "estimates", "route_note", "TEXT");
+  ensureColumn(db, "ai_rep_settings", "routing_json", "TEXT");
   // Review requests only go out for jobs completed after the setting was on, never for old history.
   db.prepare(`UPDATE ai_rep_settings SET review_since = ? WHERE review_since IS NULL`).run(new Date().toISOString());
   ensureColumn(db, "users", "pay_type", "TEXT");

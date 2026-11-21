@@ -170,3 +170,39 @@ Time clock, timesheets and the reporting dashboard are phase-2 features (`DEMO_M
   - The schedule shows a hold as a dashed amber block labeled "Pending confirmation".
   - Routes: `POST /ai/conversations/:id/drafts/:messageId` and `POST /ai/holds/:estimateId/confirm|reschedule|decline`.
 - Unchanged: estimate line costs stay visible to dispatchers and crew, and night hours stay 7 AM–8 PM CT. No paid AI account; the demo uses the built-in engine.
+
+## Route-based estimator scheduling (demo, Phase 2)
+
+- **What it does:** when the AI rep (or the office) books an estimate, the app places the lead and checks each estimator's calendar over the booking window. It then ranks open times by drive distance:
+  - On a day the estimator already has estimates or jobs, distance is measured to the stop just before or after the slot.
+  - On an empty day, distance is measured from the estimator's home base. Open days carry a penalty.
+  - Being in the estimator's territory earns a small bonus. Sooner days earn a slight preference.
+  - The AI offers the best-ranked times first, for example "1) Tue Nov 24 at 12:00 PM with Kelly".
+  - Booking still creates a **Pending confirmation** hold that the office confirms.
+- **Why this estimator:** every AI hold and every office route booking stores a reason, for example "Kelly Office is already in Pace Tuesday (EST-1206 at 1:00 PM), about 0.6 mi from the lead. Pace is in Kelly Office's territory", plus the nearby stops that day.
+  - The reason shows in the AI rep hold panel, the conversation banner and the estimate page's Route planning card.
+- **Route & map:** shows the ranked times with reasons and a map of the estimator's day (numbered pins in time order, a route line and the home base). Clicking a time books it ("Move hold here & confirm" for holds, "Book this time" otherwise).
+  - The map uses Leaflet with OpenStreetMap tiles: free, no key.
+- **Settings › AI rep › Estimators and territories** (per business): turn ranking on or off, set a default max drive from home base, and list each estimator with a home base (town + ZIP), territory (towns or ZIPs) and an optional max-miles override.
+  - Leads beyond an estimator's max drive never go to that estimator.
+  - With no estimators listed, the app falls back to the single default estimator, using the company address as home base.
+- **Conflicts (the GB-7 gap is fixed):**
+  - Reschedule, office booking and AI booking all check the estimator's estimates, open jobs and calendar events, and return 409 with the clashing record.
+  - Reschedule can also switch the estimator (`estimatorUserId`).
+  - Confirm refuses if something landed on the held time after the hold was made.
+- **Routes** (under `/ai/`, so the Phase 2 gate applies, office only):
+  - `GET /ai/routing/suggest?estimateId=|q=`
+  - `GET /ai/routing/day?userId=&date=|estimateId=`
+  - `POST /ai/routing/book/:estimateId`
+- **Geocoding in the demo and tests is offline:** `services/places.ts` holds approximate town and ZIP centroids for the Pensacola, Gulf Breeze, Navarre, Pace and Milton area (plus a few out-of-area towns). Street addresses get a small stable offset. The existing schedule-map geocoder uses the same table when `DEMO_MODE=1`, in tests, or with `GEOCODER=offline`. No outside lookup and no API key.
+- **Distances** are straight line x 1.3, not real drive times or traffic.
+
+**What live would need:**
+1. A geocoding provider to place real street addresses at lead intake, cached in `geocodes`. Options:
+   - Google Geocoding: 10,000 free lookups a month, then $5 per 1,000 (Google's list price, checked Nov 2026).
+   - Mapbox: about 100k free lookups a month, then about $0.75 per 1,000 (not re-checked).
+   - Free Nominatim is fine for light office use, but its usage policy rules out bulk or automated lookups.
+2. Optional real drive times from a matrix or routing API: Google Route Matrix about $5 per 1,000 elements after its free monthly allowance, or a self-hosted OSRM (free, needs a server).
+3. A tile provider with an SLA if OpenStreetMap's volunteer tile servers are not acceptable for production, for example Mapbox or MapTiler free tiers, then paid.
+
+At SPL's lead volume (hundreds of leads a month) the geocoding stays within Google's 10,000 free lookups, so about $0 a month. A paid account would still need Michael's OK.

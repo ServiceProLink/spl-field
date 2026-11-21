@@ -56,6 +56,7 @@ import { aiProviderStatus } from "./services/ai/provider";
 import {
   aiFeaturesAvailable,
   aiRepOverview,
+  loadAiSettings,
   getConversation,
   queueAiReviewRequests,
   releaseToAi,
@@ -84,6 +85,7 @@ import { canSeeCosts } from "./services/priceBook";
 import { ingestWebhook } from "./services/webhooks";
 import { listTermsVersions } from "./services/compliance";
 import { geocodeAddress } from "./services/geocode";
+import { parseRouteNote, routeBook, routeDay, routeSuggestions } from "./services/routing";
 import {
   ESTIMATE_STAGES,
   JOB_STAGES,
@@ -1060,7 +1062,12 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/estimates", async (c) => c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201));
 
-  authed.get("/estimates/:id", (c) => c.json({ estimate: getEstimate(deps.db, c.get("user"), c.req.param("id")) }));
+  authed.get("/estimates/:id", (c) => {
+    const estimate = getEstimate(deps.db, c.get("user"), c.req.param("id"));
+    // Route-based scheduling note (Phase 2, staff-only screen; never on customer pages).
+    const route = aiFeaturesAvailable() ? parseRouteNote(one<{ route_note: string | null }>(deps.db, `SELECT route_note FROM estimates WHERE id = ? AND company_id = ?`, c.req.param("id"), c.get("user").companyId)?.route_note) : null;
+    return c.json({ estimate: { ...estimate, route, routePlanning: aiFeaturesAvailable() && canDispatch(c.get("user").role) } });
+  });
 
   authed.patch("/estimates/:id", async (c) => c.json({ estimate: updateEstimate(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
 
@@ -1122,6 +1129,12 @@ export function createApp(deps: AppDeps) {
   authed.post("/ai/conversations/:id/reply", async (c) => c.json({ conversation: staffReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
 
   authed.post("/ai/conversations/:id/drafts/:messageId", async (c) => c.json({ conversation: reviewDraft(deps, c.get("user"), c.req.param("id"), c.req.param("messageId"), await readJson(c)) }));
+  authed.get("/ai/routing/suggest", (c) => {
+    const settings = loadAiSettings(deps.db, c.get("user").companyId);
+    return c.json(routeSuggestions(deps, c.get("user"), { estimateId: c.req.query("estimateId") ?? undefined, q: c.req.query("q") ?? undefined }, settings.booking, settings.estimatorUserId));
+  });
+  authed.get("/ai/routing/day", (c) => c.json(routeDay(deps, c.get("user"), { userId: c.req.query("userId") ?? undefined, date: c.req.query("date") ?? undefined, estimateId: c.req.query("estimateId") ?? undefined })));
+  authed.post("/ai/routing/book/:estimateId", async (c) => c.json(routeBook(deps, c.get("user"), c.req.param("estimateId"), await readJson(c), loadAiSettings(deps.db, c.get("user").companyId).booking.slotMinutes)));
   authed.post("/ai/holds/:estimateId/:action", async (c) => c.json(resolveHold(deps, c.get("user"), c.req.param("estimateId"), c.req.param("action"), await readJson(c))));
   authed.post("/ai/conversations/:id/simulate", async (c) => c.json({ conversation: await simulateLeadReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
 

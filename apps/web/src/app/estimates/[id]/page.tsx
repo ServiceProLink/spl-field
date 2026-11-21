@@ -9,6 +9,7 @@ import { DecimalInput } from "@/components/decimal-input";
 import { api } from "@/lib/api";
 import { PaymentBadge } from "@/components/demo-pay-form";
 import { money, prettyDate } from "@/lib/palette";
+import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-planner";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -37,6 +38,8 @@ type Estimate = {
   publicToken: string;
   scheduledStart?: string | null;
   bookingHold?: string | null;
+  route?: RouteNote;
+  routePlanning?: boolean;
   customer: { firstName: string; lastName: string; phone: string | null; phoneType?: string; smsOptedOut?: boolean; email: string | null; address1: string | null; city: string | null; state: string | null } | null;
   termsVersion?: { version: number; newer: boolean } | null;
   termsSlug?: string;
@@ -79,6 +82,8 @@ export default function EstimateDetailPage() {
   const [book, setBook] = useState<Book>({ services: [], materials: [] });
   const [message, setMessage] = useState("");
   const [holdMessage, setHoldMessage] = useState("");
+  const [planOpen, setPlanOpen] = useState<boolean | null>(null);
+  const [planKey, setPlanKey] = useState(0);
   const [showCosts, setShowCosts] = useState(false);
   const [pickId, setPickId] = useState("");
   const [pickOption, setPickOption] = useState("");
@@ -189,6 +194,20 @@ export default function EstimateDetailPage() {
         </div>
       ) : null}
       {holdMessage ? <p className="mt-2 rounded bg-tint px-3 py-2 text-[12px]">{holdMessage}</p> : null}
+      {estimate.routePlanning ? <section id="route" className="mt-2 rounded-lg border border-[#c9dcf0] bg-[#f7fbff] px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[12px] font-semibold">Route planning</p>
+            {estimate.route ? <RouteWhy route={estimate.route} /> : <p className="text-[11px] text-muted">Rank open times by which estimator is already nearby that day.</p>}
+          </div>
+          <Button type="button" size="sm" variant="outline" onClick={() => setPlanOpen(!(planOpen ?? estimate.bookingHold === "pending"))}>{planOpen ?? estimate.bookingHold === "pending" ? "Hide best times & map" : "Best times & map"}</Button>
+        </div>
+        {planOpen ?? estimate.bookingHold === "pending" ? (
+          <div className="mt-2 border-t border-dashed border-line pt-2">
+            <RoutePlanner key={planKey} estimateId={estimate.id} held={estimate.bookingHold === "pending"} hideOnError onDone={(text) => { setHoldMessage(text); setPlanKey((value) => value + 1); load(); }} />
+          </div>
+        ) : null}
+      </section> : null}
       <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
         <h1 className="text-2xl font-medium">Estimate</h1>
         <div className="flex items-center gap-2">

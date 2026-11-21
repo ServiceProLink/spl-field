@@ -6,6 +6,7 @@ import { ApiError } from "../errors";
 import { createEstimate, loadCompany, presentCompany } from "../office";
 import type { AppDeps, SessionUser } from "../types";
 import { aiProviderStatus, getAiProvider } from "./provider";
+import { conflictMessage, conflictsFor, explainTime, loadRouting, locate, normalizeRouting, parseRouteNote, rankSlots, routeNoteJson, type Nearby, type RoutingSettings } from "../routing";
 
 /**
  * GB-7 AI rep. Answers a new lead within seconds, qualifies it (service, size, location in the
@@ -22,7 +23,7 @@ export const AI_CHANNELS = ["text", "email", "chat", "dm", "call"] as const;
 export type AiChannel = (typeof AI_CHANNELS)[number];
 export const AI_TONES = ["friendly", "professional", "brief"] as const;
 
-export type Slot = { start: string; end: string; label: string };
+export type Slot = { start: string; end: string; label: string; estimatorId?: string | null; estimatorName?: string | null; miles?: number | null; reason?: string; nearby?: Nearby[]; place?: string | null };
 type Facts = {
   service?: string;
   sqft?: number;
@@ -48,6 +49,8 @@ export type AiSettings = {
   reviewAfterComplete: boolean;
   /** "auto": AI replies go straight to the outbox. "approve": AI replies wait as drafts until the office approves each one. */
   replyMode: "auto" | "approve";
+  /** Route-based scheduling: estimator home bases, territories and max drive distance. */
+  routing: RoutingSettings;
 };
 
 const DEFAULT_BOOKING: Booking = { weekdays: [1, 2, 3, 4, 5], startHour: 9, endHour: 16, slotMinutes: 60, minNoticeHours: 18, maxDays: 14, slotsToOffer: 3 };
@@ -135,6 +138,7 @@ export function loadAiSettings(db: DB, companyId: string): AiSettings {
     estimatorUserId: row.estimator_user_id,
     reviewAfterComplete: row.review_after_complete === 1,
     replyMode: row.reply_mode === "auto" ? "auto" : "approve",
+    routing: loadRouting(db, companyId),
   };
 }
 
@@ -177,10 +181,11 @@ export function updateAiSettings(deps: AppDeps, user: SessionUser, input: Record
   const tone = typeof input.tone === "string" && (AI_TONES as readonly string[]).includes(input.tone) ? input.tone : current.tone;
   const replyMode = input.replyMode === "auto" || input.replyMode === "approve" ? input.replyMode : current.replyMode;
   const reviewOn = input.reviewAfterComplete === undefined ? current.reviewAfterComplete : Boolean(input.reviewAfterComplete);
+  const routing = normalizeRouting(deps.db, user.companyId, input.routing, current.routing);
   run(
     deps.db,
     `UPDATE ai_rep_settings SET enabled = ?, tone = ?, agent_name = ?, hours_mode = ?, service_area_json = ?, services_json = ?, booking_json = ?, channels_json = ?,
-       min_sqft = ?, estimator_user_id = ?, review_after_complete = ?, reply_mode = ?, review_since = CASE WHEN ? = 1 AND review_after_complete = 0 THEN ? ELSE review_since END, updated_at = ?, updated_by = ? WHERE company_id = ?`,
+       min_sqft = ?, estimator_user_id = ?, review_after_complete = ?, reply_mode = ?, routing_json = ?, review_since = CASE WHEN ? = 1 AND review_after_complete = 0 THEN ? ELSE review_since END, updated_at = ?, updated_by = ? WHERE company_id = ?`,
     input.enabled === undefined ? (current.enabled ? 1 : 0) : input.enabled ? 1 : 0,
     tone,
     typeof input.agentName === "string" && input.agentName.trim() ? input.agentName.trim().slice(0, 40) : current.agentName,
@@ -193,6 +198,7 @@ export function updateAiSettings(deps: AppDeps, user: SessionUser, input: Record
     estimator,
     reviewOn ? 1 : 0,
     replyMode,
+    JSON.stringify(routing),
     reviewOn ? 1 : 0,
     deps.now().toISOString(),
     deps.now().toISOString(),
@@ -308,34 +314,20 @@ function slotLabel(iso: string, timeZone: string): string {
 }
 
 export function availableSlots(db: DB, companyId: string, settings: AiSettings, now: Date, skip: string[] = []): Slot[] {
-  const company = loadCompany(db, companyId);
-  const zone = company.timezone || "America/Chicago";
-  const estimator = settings.estimatorUserId;
-  const busy = estimator
-    ? [
-        ...many<{ s: string; e: string }>(db, `SELECT scheduled_start AS s, COALESCE(scheduled_end, scheduled_start) AS e FROM estimates WHERE company_id = ? AND assignee_user_id = ? AND scheduled_start IS NOT NULL`, companyId, estimator),
-        ...many<{ s: string; e: string }>(db, `SELECT scheduled_start AS s, COALESCE(scheduled_end, scheduled_start) AS e FROM jobs WHERE company_id = ? AND assignee_user_id = ? AND scheduled_start IS NOT NULL AND status != 'complete'`, companyId, estimator),
-        ...many<{ s: string; e: string }>(db, `SELECT starts_at AS s, ends_at AS e FROM calendar_events WHERE company_id = ? AND (assignee_user_id = ? OR assignee_user_id IS NULL)`, companyId, estimator),
-      ].map((item) => [new Date(item.s).getTime(), new Date(item.e).getTime()] as const)
-    : [];
-  const { booking } = settings;
-  const earliest = now.getTime() + booking.minNoticeHours * 3600_000;
-  const today = dateKeyInZone(now, zone).split("-").map(Number);
-  const slots: Slot[] = [];
-  for (let offset = 0; offset <= booking.maxDays && slots.length < booking.slotsToOffer; offset += 1) {
-    const date = new Date(Date.UTC(today[0], today[1] - 1, today[2] + offset));
-    if (!booking.weekdays.includes(date.getUTCDay())) continue;
-    for (let minutes = booking.startHour * 60; minutes + booking.slotMinutes <= booking.endHour * 60; minutes += booking.slotMinutes) {
-      const start = zonedTimeToUtc({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(), hour: Math.floor(minutes / 60), minute: minutes % 60, second: 0 }, zone);
-      const end = new Date(start.getTime() + booking.slotMinutes * 60_000);
-      if (start.getTime() < earliest) continue;
-      if (skip.includes(start.toISOString())) continue;
-      if (busy.some(([s, e]) => start.getTime() < e && end.getTime() > s)) continue;
-      slots.push({ start: start.toISOString(), end: end.toISOString(), label: slotLabel(start.toISOString(), zone) });
-      break; // one slot per day so the lead gets real choices
-    }
-  }
-  return slots;
+  return rankSlots(db, companyId, { booking: settings.booking, defaultEstimatorId: settings.estimatorUserId, now, target: null, skip }).map(({ score: _score, ...slot }) => slot);
+}
+
+/** Where the lead is (street address if we have one, else the town / ZIP the lead gave). */
+export function leadTarget(db: DB, facts: Facts, lead: LeadRow | undefined) {
+  const parts = [lead?.address1, facts.city ?? lead?.city, facts.postalCode ?? lead?.postal_code];
+  const target = locate(db, [parts[0], parts[1], parts[0] ? "fl" : null, parts[2]]) ?? locate(db, [parts[1], parts[2]]);
+  return { target, query: parts.filter(Boolean).join(", ") };
+}
+
+/** Route-ranked times for this lead: closest estimator/day first. */
+function routedSlots(db: DB, companyId: string, settings: AiSettings, now: Date, facts: Facts, lead: LeadRow | undefined, skip: string[] = []): Slot[] {
+  const { target, query } = leadTarget(db, facts, lead);
+  return rankSlots(db, companyId, { booking: settings.booking, defaultEstimatorId: settings.estimatorUserId, now, target, targetQuery: query, skip }).map(({ score: _score, ...slot }) => slot);
 }
 
 function isOpenNow(db: DB, companyId: string, now: Date): boolean {
@@ -373,11 +365,14 @@ function question(step: string, settings: AiSettings, facts: Facts): string {
 }
 
 function offerText(settings: AiSettings, slots: Slot[], estimatorName: string): string {
-  const list = slots.map((slot, index) => `${index + 1}) ${slot.label}`).join("  ");
+  const names = [...new Set(slots.map((slot) => slot.estimatorName ?? estimatorName))];
+  const mixed = names.length > 1;
+  const who = mixed ? "one of our estimators" : names[0] ?? estimatorName;
+  const list = slots.map((slot, index) => `${index + 1}) ${slot.label}${mixed ? ` with ${(slot.estimatorName ?? estimatorName).split(" ")[0]}` : ""}`).join("  ");
   return voice(
     settings.tone,
-    `Great, that's everything I need. I can hold a time for your free estimate with ${estimatorName}: ${list}. Reply with 1${slots.length > 1 ? `-${slots.length}` : ""}, or tell me a better day.`,
-    `Thank you. ${estimatorName} is available for a complimentary on-site estimate at: ${list}. Please reply with the number that suits you, or suggest another day.`,
+    `Great, that's everything I need. I can hold a time for your free estimate with ${who}: ${list}. Reply with 1${slots.length > 1 ? `-${slots.length}` : ""}, or tell me a better day.`,
+    `Thank you. ${mixed ? "Our estimators are" : `${who} is`} available for a complimentary on-site estimate at: ${list}. Please reply with the number that suits you, or suggest another day.`,
     `Free estimate times: ${list}. Reply with a number.`,
   );
 }
@@ -613,7 +608,7 @@ async function respond(deps: AppDeps, conversationId: string, options: { first?:
       return;
     }
     if (choice === "other") {
-      const more = availableSlots(deps.db, row.company_id, settings, now, slots.map((slot) => slot.start)).filter((slot) => !slots.some((old) => old.start === slot.start));
+      const more = routedSlots(deps.db, row.company_id, settings, now, facts, lead, slots.map((slot) => slot.start)).filter((slot) => !slots.some((old) => old.start === slot.start && old.estimatorId === slot.estimatorId));
       const later = more.length ? more : [];
       if (!later.length) {
         await handoff("No open estimate slot fit", "Thanks! I'll have the office reach out to find a time that works.");
@@ -646,7 +641,7 @@ async function respond(deps: AppDeps, conversationId: string, options: { first?:
     await say(deps, row, settings, `${callLead}${intro}${question(step, settings, facts)}`, options.first);
     return;
   }
-  const offered = availableSlots(deps.db, row.company_id, settings, now);
+  const offered = routedSlots(deps.db, row.company_id, settings, now, facts, lead);
   if (!offered.length) {
     await handoff("Qualified, but no open estimate slot in the booking window", `${intro}I have everything I need. The office will reach out to set a time for your free estimate.`);
     return;
@@ -656,9 +651,25 @@ async function respond(deps: AppDeps, conversationId: string, options: { first?:
   await say(deps, row, settings, `${callLead}${options.first ? intro : ""}${offerText(settings, offered, estimatorName)}`, options.first);
 }
 
-async function book(deps: AppDeps, row: ConversationRow, settings: AiSettings, lead: LeadRow | undefined, slot: Slot, estimatorName: string): Promise<void> {
+async function book(deps: AppDeps, row: ConversationRow, settings: AiSettings, lead: LeadRow | undefined, slot: Slot, defaultName: string): Promise<void> {
   const facts = parse<Facts>(row.facts_json, {});
-  const actor = loadUser(deps.db, settings.estimatorUserId ?? "") ?? ownerOf(deps.db, row.company_id);
+  const estimatorId = slot.estimatorId ?? settings.estimatorUserId;
+  const estimatorName = slot.estimatorName ?? defaultName;
+  // The calendar may have changed since the offer: never double-book the estimator.
+  if (estimatorId && conflictsFor(deps.db, row.company_id, estimatorId, slot.start, slot.end).length) {
+    const fresh = routedSlots(deps.db, row.company_id, settings, deps.now(), facts, lead, [slot.start]);
+    if (!fresh.length) {
+      run(deps.db, `UPDATE ai_conversations SET status = 'handed_off', handoff_reason = 'Picked time was taken and no other slot fit', updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
+      row.status = "handed_off";
+      await say(deps, row, settings, "Sorry, that time was just taken. I'll have the office reach out to find another time.");
+      return;
+    }
+    run(deps.db, `UPDATE ai_conversations SET offered_slots_json = ?, updated_at = ? WHERE id = ?`, JSON.stringify(fresh), deps.now().toISOString(), row.id);
+    row.offered_slots_json = JSON.stringify(fresh);
+    await say(deps, row, settings, `Sorry, that time was just taken. ${offerText(settings, fresh, defaultName)}`);
+    return;
+  }
+  const actor = loadUser(deps.db, estimatorId ?? "") ?? ownerOf(deps.db, row.company_id);
   const officeUser = actor && canDispatch(actor.role) ? actor : ownerOf(deps.db, row.company_id);
   if (!officeUser || !lead) throw new ApiError(409, "NO_OFFICE_USER", "No office user to own the estimate.");
   const summary = [facts.service, facts.sqftNote ?? (facts.sqft ? `${facts.sqft} sq ft` : null), facts.timeline ? `Timeline: ${facts.timeline}` : null].filter(Boolean).join(" · ");
@@ -672,19 +683,21 @@ async function book(deps: AppDeps, row: ConversationRow, settings: AiSettings, l
     postalCode: facts.postalCode ?? lead.postal_code,
     scheduledStart: slot.start,
     scheduledEnd: slot.end,
-    assigneeUserId: settings.estimatorUserId,
+    assigneeUserId: estimatorId,
     summary: `${summary}. Booked by the AI rep.`,
     leadSource: lead.source ?? "AI rep",
     privateNotes: `AI rep qualified this lead (${lead.number}) over ${row.channel}. ${facts.inArea ? "In service area." : ""}`,
   }) as { id: string; number: string };
   const stamp = deps.now().toISOString();
   // Held, not booked: the office confirms (or reschedules/declines) before it counts.
-  run(deps.db, `UPDATE estimates SET pipeline_stage = 'Pending confirmation', booking_hold = 'pending' WHERE id = ?`, estimate.id);
+  run(deps.db, `UPDATE estimates SET pipeline_stage = 'Pending confirmation', booking_hold = 'pending', route_note = ? WHERE id = ?`, routeNoteJson(slot.reason ? { start: slot.start, end: slot.end, label: slot.label, estimatorId: estimatorId ?? null, estimatorName, miles: slot.miles ?? null, reason: slot.reason, nearby: slot.nearby ?? [], place: slot.place ?? null } : null, "AI rep", deps.now()), estimate.id);
+  // Keep the town / ZIP the lead gave on the customer so the hold has a map location.
+  run(deps.db, `UPDATE customers SET city = COALESCE(NULLIF(city, ''), ?), postal_code = COALESCE(NULLIF(postal_code, ''), ?) WHERE id = (SELECT customer_id FROM estimates WHERE id = ?)`, facts.city ?? null, facts.postalCode ?? null, estimate.id);
   if (!lead.customer_id) {
     const created = one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM estimates WHERE id = ?`, estimate.id);
     if (created) run(deps.db, `UPDATE leads SET customer_id = ? WHERE id = ?`, created.customer_id, lead.id);
   }
-  run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'ai_hold', ?, ?)`, id("eact"), row.company_id, estimate.id, `AI rep is holding ${slot.label} for lead ${lead.number}. Waiting for the office to confirm.`, stamp);
+  run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'ai_hold', ?, ?)`, id("eact"), row.company_id, estimate.id, `AI rep is holding ${slot.label} with ${estimatorName} for lead ${lead.number}.${slot.reason ? ` Why: ${slot.reason}.` : ""} Waiting for the office to confirm.`, stamp);
   run(deps.db, `UPDATE leads SET notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, `\nAI rep is holding ${estimate.number} for ${slot.label} (office to confirm).`, stamp, stamp, lead.id);
   run(deps.db, `UPDATE ai_conversations SET status = 'pending_confirmation', step = 'hold', estimate_id = ?, updated_at = ? WHERE id = ?`, estimate.id, stamp, row.id);
   row.estimate_id = estimate.id;
@@ -699,7 +712,7 @@ async function book(deps: AppDeps, row: ConversationRow, settings: AiSettings, l
       `Holding ${slot.label}. The office will confirm shortly.`,
     ),
   );
-  notifyOffice(deps, row.company_id, lead.id, `AI rep is holding ${estimate.number} for ${lead.first_name} ${lead.last_name} on ${slot.label}. Confirm, reschedule or decline it in the AI rep inbox.`);
+  notifyOffice(deps, row.company_id, lead.id, `AI rep is holding ${estimate.number} for ${lead.first_name} ${lead.last_name} on ${slot.label} with ${estimatorName}. Confirm, reschedule or decline it in the AI rep inbox.`);
 }
 
 function ownerOf(db: DB, companyId: string): SessionUser | null {
@@ -897,7 +910,7 @@ export function resolveHold(deps: AppDeps, user: SessionUser, estimateId: string
   const lead = conversation?.lead_id ? one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ?`, conversation.lead_id) : undefined;
   const settings = loadAiSettings(deps.db, user.companyId);
   const zone = loadCompany(deps.db, user.companyId).timezone || "America/Chicago";
-  const estimator = estimate.assignee_user_id ? one<{ name: string }>(deps.db, `SELECT name FROM users WHERE id = ?`, estimate.assignee_user_id)?.name ?? "our estimator" : "our estimator";
+  let estimator = estimate.assignee_user_id ? one<{ name: string }>(deps.db, `SELECT name FROM users WHERE id = ?`, estimate.assignee_user_id)?.name ?? "our estimator" : "our estimator";
   const stamp = deps.now().toISOString();
   const activity = (type: string, detail: string) =>
     run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("eact"), user.companyId, estimate.id, user.id, type, detail, stamp);
@@ -922,11 +935,28 @@ export function resolveHold(deps: AppDeps, user: SessionUser, estimateId: string
     if (at.getTime() < deps.now().getTime()) throw new ApiError(400, "BAD_TIME", "Pick a time in the future.");
     start = at.toISOString();
     end = new Date(at.getTime() + settings.booking.slotMinutes * 60_000).toISOString();
-    run(deps.db, `UPDATE estimates SET scheduled_start = ?, scheduled_end = ? WHERE id = ?`, start, end, estimate.id);
+    let assignee = estimate.assignee_user_id;
+    if (input.estimatorUserId) {
+      const picked = one<{ id: string; name: string }>(deps.db, `SELECT id, name FROM users WHERE id = ? AND company_id = ? AND active = 1`, String(input.estimatorUserId), user.companyId);
+      if (!picked) throw new ApiError(400, "BAD_ESTIMATOR", "Pick an active estimator.");
+      assignee = picked.id;
+      estimator = picked.name;
+    }
+    // Fix for the GB-7 gap: never move a hold on top of the estimator's other estimates, jobs or events.
+    const conflict = assignee ? conflictsFor(deps.db, user.companyId, assignee, start, end, estimate.id)[0] : undefined;
+    if (assignee && conflict) throw new ApiError(409, "CONFLICT", conflictMessage(deps.db, user.companyId, assignee, conflict));
+    const where = one<{ address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(deps.db, `SELECT c.address1, c.city, c.state, c.postal_code FROM estimates e LEFT JOIN customers c ON c.id = e.customer_id WHERE e.id = ?`, estimate.id);
+    const parts = [where?.address1, where?.city, where?.state, where?.postal_code];
+    const why = assignee ? explainTime(deps.db, user.companyId, assignee, start, end, locate(deps.db, parts) ?? locate(deps.db, [where?.city, where?.postal_code]), parts.filter(Boolean).join(", "), estimate.id) : null;
+    run(deps.db, `UPDATE estimates SET scheduled_start = ?, scheduled_end = ?, assignee_user_id = ?, route_note = COALESCE(?, route_note) WHERE id = ?`, start, end, assignee, routeNoteJson(why, user.name, deps.now()), estimate.id);
   } else if (action !== "confirm") {
     throw new ApiError(400, "BAD_ACTION", "Confirm, reschedule or decline.");
   }
   if (!start) throw new ApiError(409, "NO_TIME", "This hold has no time. Reschedule it.");
+  if (action === "confirm" && estimate.assignee_user_id) {
+    const conflict = conflictsFor(deps.db, user.companyId, estimate.assignee_user_id, start, end ?? start, estimate.id)[0];
+    if (conflict) throw new ApiError(409, "CONFLICT", `${conflictMessage(deps.db, user.companyId, estimate.assignee_user_id, conflict)} Reschedule the hold instead.`);
+  }
   const label = slotLabel(start, zone);
   run(deps.db, `UPDATE estimates SET booking_hold = 'confirmed', pipeline_stage = 'Scheduled', updated_at = ? WHERE id = ?`, stamp, estimate.id);
   activity(action === "reschedule" ? "hold_rescheduled" : "hold_confirmed", `${user.name} ${action === "reschedule" ? "moved the hold to" : "confirmed"} ${label}.`);
@@ -947,9 +977,9 @@ export function resolveHold(deps: AppDeps, user: SessionUser, estimateId: string
 
 export function pendingHolds(db: DB, companyId: string) {
   const zone = loadCompany(db, companyId).timezone || "America/Chicago";
-  return many<{ id: string; number: string; scheduled_start: string | null; scheduled_end: string | null; first_name: string; last_name: string; estimator: string | null; conversation_id: string | null }>(
+  return many<{ id: string; number: string; scheduled_start: string | null; scheduled_end: string | null; first_name: string; last_name: string; estimator: string | null; conversation_id: string | null; assignee_user_id: string | null; route_note: string | null }>(
     db,
-    `SELECT e.id, e.number, e.scheduled_start, e.scheduled_end, c.first_name, c.last_name, u.name AS estimator, a.id AS conversation_id
+    `SELECT e.id, e.number, e.scheduled_start, e.scheduled_end, e.assignee_user_id, e.route_note, c.first_name, c.last_name, u.name AS estimator, a.id AS conversation_id
      FROM estimates e JOIN customers c ON c.id = e.customer_id LEFT JOIN users u ON u.id = e.assignee_user_id LEFT JOIN ai_conversations a ON a.estimate_id = e.id
      WHERE e.company_id = ? AND e.booking_hold = 'pending' ORDER BY e.scheduled_start`,
     companyId,
@@ -961,7 +991,9 @@ export function pendingHolds(db: DB, companyId: string) {
     end: row.scheduled_end,
     label: row.scheduled_start ? slotLabel(row.scheduled_start, zone) : null,
     estimatorName: row.estimator,
+    estimatorId: row.assignee_user_id,
     conversationId: row.conversation_id,
+    route: parseRouteNote(row.route_note),
   }));
 }
 
@@ -1012,7 +1044,7 @@ export function getConversation(deps: AppDeps, user: SessionUser, conversationId
     row.id,
   );
   const estimate = row.estimate_id
-    ? one<{ id: string; number: string; scheduled_start: string | null; job_id: string | null; status: string; booking_hold: string | null }>(deps.db, `SELECT id, number, scheduled_start, job_id, status, booking_hold FROM estimates WHERE id = ?`, row.estimate_id)
+    ? one<{ id: string; number: string; scheduled_start: string | null; job_id: string | null; status: string; booking_hold: string | null; route_note: string | null; assignee_user_id: string | null }>(deps.db, `SELECT id, number, scheduled_start, job_id, status, booking_hold, route_note, assignee_user_id FROM estimates WHERE id = ?`, row.estimate_id)
     : undefined;
   const job = estimate?.job_id ? one<{ id: string; number: string; status: string }>(deps.db, `SELECT id, number, status FROM jobs WHERE id = ?`, estimate.job_id) : undefined;
   const takenBy = row.taken_over_by ? one<{ name: string }>(deps.db, `SELECT name FROM users WHERE id = ?`, row.taken_over_by) : undefined;
@@ -1022,7 +1054,7 @@ export function getConversation(deps: AppDeps, user: SessionUser, conversationId
     ...summary,
     offeredSlots: parse<Slot[]>(row.offered_slots_json, []),
     takenOverBy: takenBy?.name ?? null,
-    estimate: estimate ? { id: estimate.id, number: estimate.number, scheduledStart: estimate.scheduled_start, status: estimate.status, hold: estimate.booking_hold, holdLabel: estimate.scheduled_start ? slotLabel(estimate.scheduled_start, loadCompany(deps.db, user.companyId).timezone || "America/Chicago") : null } : null,
+    estimate: estimate ? { id: estimate.id, number: estimate.number, scheduledStart: estimate.scheduled_start, status: estimate.status, hold: estimate.booking_hold, route: parseRouteNote(estimate.route_note), estimatorId: estimate.assignee_user_id, holdLabel: estimate.scheduled_start ? slotLabel(estimate.scheduled_start, loadCompany(deps.db, user.companyId).timezone || "America/Chicago") : null } : null,
     job: job ? { id: job.id, number: job.number, status: job.status } : null,
     reviewRequestedAt: row.review_requested_at,
     pipeline: [

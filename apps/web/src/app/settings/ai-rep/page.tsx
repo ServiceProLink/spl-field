@@ -18,7 +18,9 @@ type Settings = {
   estimatorUserId: string | null;
   reviewAfterComplete: boolean;
   replyMode: "auto" | "approve";
+  routing: { enabled: boolean; maxDriveMiles: number; estimators: RouteRow[] };
 };
+type RouteRow = { userId: string; homeBase: string; territory: string[] | string; maxDriveMiles: number | null | string };
 type Overview = { available: boolean; settings: Settings; team: { id: string; name: string; role: string }[]; nextSlots: { label: string }[]; provider: { note: string } };
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -155,6 +157,52 @@ export default function AiRepSettingsPage() {
                 </label>
               </div>
               <p className="mt-2 text-[11px] text-muted">Next times the AI would offer: {data.nextSlots.map((slot) => slot.label).join(" · ") || "none open"}. It skips anything already on the estimator&apos;s calendar.</p>
+            </section>
+
+            <section className="rounded-lg border border-line bg-white p-4 text-[12px]">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-medium">Estimators and territories (route-based scheduling)</h2>
+                  <p className="text-[11px] text-muted">The AI offers the times when an estimator is already near the lead that day first. On an open day it uses the estimator&apos;s home base. Leads farther than the max drive from an estimator&apos;s home base never go to that estimator. Every booking is still a hold the office confirms.</p>
+                </div>
+                <label className="flex items-center gap-2 whitespace-nowrap">
+                  <input type="checkbox" checked={draft.routing.enabled} onChange={(event) => set("routing", { ...draft.routing, enabled: event.target.checked })} />
+                  Rank times by route
+                </label>
+              </div>
+              <label className="mt-2 flex items-center gap-2">Max drive from home base
+                <input aria-label="Max drive miles" className="h-8 w-20 rounded border border-line px-2" type="number" min={1} max={300} value={draft.routing.maxDriveMiles} onChange={(event) => set("routing", { ...draft.routing, maxDriveMiles: Number(event.target.value) })} /> mi (default for every estimator)
+              </label>
+              <table className="mt-3 w-full text-left">
+                <thead className="text-[10px] uppercase text-muted">
+                  <tr><th className="py-1 pr-2">Estimator</th><th className="pr-2">Home base (town + ZIP)</th><th className="pr-2">Territory (towns or ZIPs, comma separated)</th><th className="pr-2">Max mi</th><th /></tr>
+                </thead>
+                <tbody>
+                  {draft.routing.estimators.map((row, index) => {
+                    const update = (patch: Partial<RouteRow>) => set("routing", { ...draft.routing, estimators: draft.routing.estimators.map((item, i) => (i === index ? { ...item, ...patch } : item)) });
+                    return (
+                      <tr key={index} className="border-t border-line">
+                        <td className="py-1 pr-2">
+                          <select aria-label={`Estimator ${index + 1}`} className="h-8 rounded border border-line px-1" value={row.userId} onChange={(event) => update({ userId: event.target.value })}>
+                            {data.team.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+                          </select>
+                        </td>
+                        <td className="pr-2"><input aria-label={`Home base ${index + 1}`} className="h-8 w-40 rounded border border-line px-2" value={row.homeBase} placeholder="Gulf Breeze 32561" onChange={(event) => update({ homeBase: event.target.value })} /></td>
+                        <td className="pr-2"><input aria-label={`Territory ${index + 1}`} className="h-8 w-full rounded border border-line px-2" value={Array.isArray(row.territory) ? row.territory.join(", ") : row.territory} placeholder="Navarre, Pace, 32571" onChange={(event) => update({ territory: event.target.value })} /></td>
+                        <td className="pr-2"><input aria-label={`Max miles ${index + 1}`} className="h-8 w-16 rounded border border-line px-2" type="number" min={1} value={row.maxDriveMiles ?? ""} placeholder={String(draft.routing.maxDriveMiles)} onChange={(event) => update({ maxDriveMiles: event.target.value === "" ? null : event.target.value })} /></td>
+                        <td><button type="button" className="text-[11px] text-attention" onClick={() => set("routing", { ...draft.routing, estimators: draft.routing.estimators.filter((_, i) => i !== index) })}>Remove</button></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {!draft.routing.estimators.length ? <p className="mt-1 text-[11px] text-muted">No estimators listed: the AI books everything with the default estimator above, using the company address as home base.</p> : null}
+              <div className="mt-2 flex gap-2">
+                <Button type="button" variant="outline" onClick={() => set("routing", { ...draft.routing, estimators: [...draft.routing.estimators, { userId: data.team[0]?.id ?? "", homeBase: "", territory: [], maxDriveMiles: null }] })}>Add estimator</Button>
+                <Button type="button" onClick={() => void save()}>Save estimators</Button>
+                {message ? <span className="self-center text-xs text-muted">{message}</span> : null}
+              </div>
+              <p className="mt-2 text-[10px] text-muted">Demo: towns and ZIPs are placed with a built-in Northwest Florida table (no maps account). Distances are straight-line x 1.3, not drive times.</p>
             </section>
 
             <section className="rounded-lg border border-line bg-white p-4 text-[12px]">
