@@ -1380,7 +1380,19 @@ export function updateMemberAccess(db: DB, user: SessionUser, memberId: string, 
   if (!member) throw new ApiError(404, "NOT_FOUND", "Team member not found.");
   let role = member.role;
   if (input.role === "owner" || input.role === "dispatcher" || input.role === "crew_member" || input.role === "crew_lead") role = String(input.role);
-  const permissions = input.permissions && typeof input.permissions === "object" ? JSON.stringify(input.permissions) : null;
+  // Owner-level power stays with owners: only an owner makes or changes an owner, or hands out margins / company settings.
+  const touchesOwner = role !== member.role && (role === "owner" || member.role === "owner");
+  const wanted = input.permissions && typeof input.permissions === "object" && !Array.isArray(input.permissions) ? (input.permissions as Record<string, unknown>) : null;
+  const current = permissionsFor(member.role as Role, one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, member.id)?.permissions_json ?? null);
+  const ownerOnlyGrant = wanted && ((wanted.see_margins === true && !current.see_margins) || (wanted.update_company === true && !current.update_company));
+  if ((touchesOwner || ownerOnlyGrant) && user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change owner access, margins or company settings permissions.");
+  if (member.role === "owner" && role !== "owner") {
+    const others = one<{ n: number }>(db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND role = 'owner' AND active = 1 AND id != ?`, user.companyId, member.id)?.n ?? 0;
+    if (others < 1) throw new ApiError(409, "LAST_OWNER", "The company needs at least one owner.");
+  }
+  if (member.id === user.id && role !== member.role && user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "You can't change your own role.");
+  // Keep only known permission keys with true/false values.
+  const permissions = wanted ? JSON.stringify(Object.fromEntries(PERMISSIONS.filter((key) => typeof wanted[key] === "boolean").map((key) => [key, wanted[key]]))) : null;
   run(db, `UPDATE users SET role = ?, permissions_json = COALESCE(?, permissions_json), color = COALESCE(?, color) WHERE id = ?`, role, permissions, input.color ? String(input.color) : null, member.id);
   return listTeam(db, user).find((item) => item.id === member.id);
 }

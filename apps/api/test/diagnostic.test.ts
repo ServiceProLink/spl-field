@@ -154,3 +154,22 @@ test("demo: the seeded sample companies can't be deleted or closed by visitors",
   }
   assert.equal(one<{ active: number }>(ctx.db, `SELECT active FROM users WHERE id = ?`, crew.user.id)!.active, 1);
 });
+
+test("owner access stays with owners: office can't turn off an owner, promote itself, or hand out margins", async () => {
+  const ctx = createContext();
+  const owner = await login(ctx.app, OWNER);
+  const dawn = await login(ctx.app, DAWN_EMAIL);
+  assert.equal((await send(ctx, "PATCH", `/users/${owner.user.id}`, dawn.token, { active: false })).status, 403, "dispatcher can't lock the owner out");
+  assert.equal((await send(ctx, "GET", "/auth/me", owner.token)).status, 200);
+  // Even with the company-settings permission, a dispatcher can't make owners or grant margins.
+  assert.equal((await send(ctx, "PATCH", `/team/${dawn.user.id}`, owner.token, { permissions: { update_company: true } })).status, 200);
+  assert.equal((await send(ctx, "PATCH", `/team/${dawn.user.id}`, dawn.token, { role: "owner" })).status, 403);
+  assert.equal((await send(ctx, "PATCH", `/team/${IDS.justin}`, dawn.token, { permissions: { see_margins: true } })).status, 403);
+  assert.equal((await send(ctx, "PATCH", `/team/${owner.user.id}`, dawn.token, { role: "crew_member" })).status, 403);
+  assert.equal((await send(ctx, "PATCH", `/team/${IDS.justin}`, dawn.token, { permissions: { see_prices: true, bogus: true } })).status, 200);
+  // The last owner can't be demoted or switched off.
+  const owners = Number(one<{ n: number }>(ctx.db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND role = 'owner' AND active = 1`, IDS.company)!.n);
+  if (owners === 1) {
+    assert.equal((await send(ctx, "PATCH", `/team/${owner.user.id}`, owner.token, { role: "dispatcher" })).status, 409);
+  }
+});

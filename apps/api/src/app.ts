@@ -862,9 +862,19 @@ export function createApp(deps: AppDeps) {
     if (c.req.param("id") === actor.id && body.active === false) {
       throw new ApiError(400, "SELF_DEACTIVATE", "You can't turn off your own login.");
     }
-    const target = one<{ id: string }>(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, c.req.param("id"), actor.companyId);
+    const target = one<{ id: string; role: string }>(deps.db, `SELECT id, role FROM users WHERE id = ? AND company_id = ?`, c.req.param("id"), actor.companyId);
     if (!target) throw new ApiError(404, "NOT_FOUND", "User not found.");
     if (body.active !== undefined) {
+      // Only an owner can turn an owner's login on or off, and the last active owner always stays on.
+      if (target.role === "owner" && actor.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change an owner's login.");
+      if (target.role === "owner" && !body.active) {
+        const owners = one<{ n: number }>(deps.db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND role = 'owner' AND active = 1 AND id != ?`, actor.companyId, target.id)?.n ?? 0;
+        if (owners < 1) throw new ApiError(409, "LAST_OWNER", "The company needs at least one active owner.");
+      }
+      // Public demo: the shared sample logins stay on so the demo keeps working for every visitor.
+      if (isDemoMode() && !body.active && [DEMO_USER_ID, "usr_dawn", "usr_justin"].includes(target.id)) {
+        throw new ApiError(403, "DEMO_PROTECTED", "The demo's sample logins can't be turned off. Invite a test teammate to try this.");
+      }
       run(deps.db, `UPDATE users SET active = ? WHERE id = ?`, body.active ? 1 : 0, target.id);
     }
     return c.json({ ok: true });
