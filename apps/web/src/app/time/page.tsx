@@ -69,7 +69,7 @@ export default function TimeClockPage() {
       // The clock may have changed somewhere else (another tab, a manager edit, or the demo resetting),
       // so pull the real status instead of leaving stale buttons on screen.
       const stale = err instanceof ApiError && err.status === 409;
-      setError(stale ? `${err.message} Your time clock changed since this page loaded, so it has been refreshed. Check the status above and try again.` : err instanceof Error ? err.message : "That didn't work.");
+      setError(stale ? `${err.message} Your time clock changed since this page loaded, so it has been refreshed. Check the status below and try again.` : err instanceof Error ? err.message : "That didn't work.");
       load();
     } finally {
       setBusy(false);

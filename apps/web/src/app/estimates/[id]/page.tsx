@@ -283,7 +283,7 @@ export default function EstimateDetailPage() {
               <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
-              <select aria-label="Add from price book" className="h-8 rounded-full border border-accent bg-white px-2" value={pickId} onChange={(event) => { setPickId(event.target.value); setPickOption(""); }}>
+              <select aria-label="Add from price book" className="h-8 max-w-full rounded-full border border-accent bg-white px-2" value={pickId} onChange={(event) => { setPickId(event.target.value); setPickOption(""); }}>
                 <option value="">Add from price book…</option>
                 {(["services", "materials"] as const).map((group) => (
                   <optgroup key={group} label={group === "services" ? "Services" : "Materials"}>
