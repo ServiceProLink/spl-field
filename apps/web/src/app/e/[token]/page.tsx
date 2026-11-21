@@ -26,17 +26,32 @@ export default function PublicEstimatePage() {
   const [company, setCompany] = useState<Company | null>(null);
   const [frameKey, setFrameKey] = useState(0);
   const [payOptions, setPayOptions] = useState<PublicPaymentOptions | null>(null);
+  const [linkState, setLinkState] = useState<"loading" | "ok" | "missing" | "offline">("loading");
   useEffect(() => {
     fetch(`${API_URL}/public/estimates/${params.token}`)
-      .then((response) => response.json())
-      .then((data: { estimate: PublicEstimate; company: Company; payments: PublicPaymentOptions }) => {
-        setEstimate(data.estimate);
-        setCompany(data.company);
-        setPayOptions(data.payments);
-        setOptionId((current) => current || data.estimate.options[0]?.id || "");
+      .then(async (response) => {
+        if (response.status === 404 || response.status === 400) { setLinkState("missing"); return; }
+        const data = (await response.json().catch(() => null)) as { estimate?: PublicEstimate; company?: Company; payments?: PublicPaymentOptions } | null;
+        if (!response.ok || !data?.estimate) { setLinkState("offline"); return; }
+        const found = { ...data.estimate, options: data.estimate.options ?? [] };
+        setEstimate(found);
+        setCompany(data.company ?? null);
+        setPayOptions(data.payments ?? null);
+        setOptionId((current) => current || found.options[0]?.id || "");
+        setLinkState("ok");
       })
-      .catch(() => undefined);
+      .catch(() => setLinkState("offline"));
   }, [params.token]);
+  if (linkState === "missing" || linkState === "offline") {
+    return (
+      <div className="mx-auto max-w-3xl p-4">
+        <div className="rounded-lg border border-line bg-white p-6 text-sm">
+          <h1 className="text-base font-medium">{linkState === "missing" ? "This estimate link isn't valid" : "We couldn't load this estimate"}</h1>
+          <p className="mt-2 text-muted">{linkState === "missing" ? "The link may be mistyped, or the estimate was replaced or removed. Please contact the company that sent it for a new link." : "Please check your connection and refresh the page in a moment."}</p>
+        </div>
+      </div>
+    );
+  }
   const approved = estimate?.status === "customer_approved" || Boolean(estimate?.approval) || done.startsWith("Approved");
   return (
     <div className="mx-auto max-w-3xl p-4">

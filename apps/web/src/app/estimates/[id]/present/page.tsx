@@ -24,15 +24,19 @@ export default function PresentPage() {
   const [layout, setLayout] = useState("simple");
   const [sendOpen, setSendOpen] = useState(false);
   const [message, setMessage] = useState("");
+  const [missing, setMissing] = useState(false);
 
   function load() {
     api<{ estimate: Estimate }>(`/estimates/${params.id}`).then((data) => {
+      if (!data?.estimate) { setMissing(true); return; }
+      setMissing(false);
       setEstimate(data.estimate);
-      setLayout(data.estimate.layout);
-    }).catch(() => setEstimate(null));
+      setLayout(data.estimate.layout || "simple");
+    }).catch(() => { setEstimate(null); setMissing(true); });
   }
   useEffect(() => { load(); }, [params.id]);
 
+  if (!estimate && missing) return <p className="text-xs text-muted">This estimate couldn&apos;t be loaded. It may have been removed, or you may not have access to it. <Link href="/estimates" className="text-accent">Back to estimates</Link></p>;
   if (!estimate) return <p className="text-xs text-muted">Loading the customer view…</p>;
   const token = estimate.publicToken;
   const sent = estimate.status === "awaiting_approval" || estimate.status === "customer_approved";
