@@ -35,7 +35,7 @@ function scopeFor(db: DB, user: SessionUser): Scope {
 }
 
 function denied(what: string) {
-  return { denied: true, message: `${what} is owner/admin only.` };
+  return { denied: true, message: `${what}: owner/admin only.` };
 }
 
 function crewJobClause(scope: Scope, alias = "j"): { sql: string; params: string[] } {

@@ -275,6 +275,11 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
     throw new ApiError(400, "BAD_TIMEZONE", "Pick a valid time zone.");
   }
   if (input.acceptTerms !== true) throw new ApiError(400, "TERMS_REQUIRED", "Accept the ServiceProLink terms and privacy policy to continue.");
+  // A double-click (or a second try) must not create a twin company for the same owner.
+  const twins = many<{ password_hash: string }>(deps.db, `SELECT u.password_hash FROM users u JOIN companies co ON co.id = u.company_id WHERE lower(u.email) = ? AND u.role = 'owner' AND lower(trim(co.name)) = lower(?) AND co.status != 'closed'`, email, companyName);
+  if (twins.some((row) => verifyPassword(password, row.password_hash))) {
+    throw new ApiError(409, "ALREADY_SIGNED_UP", `You already have a company called ${companyName}. Sign in instead.`);
+  }
 
   const companyId = id("co");
   const userId = id("usr");
@@ -802,7 +807,16 @@ function canSkipPassword(): boolean {
  * Business records they touched (jobs, notes, time entries) stay with the company and
  * show "Deleted user". The last owner must close the company or hand off ownership first.
  */
+/** In the public demo the seeded sample companies stay intact for every visitor; companies signed up in the demo can be deleted/closed. */
+const DEMO_SEEDED_COMPANIES = new Set(["co_fortress", "co_sample", "co_demo"]);
+function guardDemoSample(user: SessionUser) {
+  if (process.env.DEMO_MODE === "1" && DEMO_SEEDED_COMPANIES.has(user.companyId)) {
+    throw new ApiError(403, "DEMO_PROTECTED", "The demo's sample companies can't be deleted or closed, so the demo keeps working for everyone. Sign up a test company to try this.");
+  }
+}
+
 export function deleteMyAccount(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  guardDemoSample(user);
   if (!canSkipPassword()) confirmPassword(deps.db, user, input.password);
   if (String(input.confirm ?? "").trim().toUpperCase() !== "DELETE") throw new ApiError(400, "CONFIRM", 'Type DELETE to confirm.');
   if (user.role === "owner") {
@@ -832,6 +846,7 @@ export function deleteMyAccount(deps: AppDeps, user: SessionUser, input: Record<
  */
 export function closeCompany(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can close the company.");
+  guardDemoSample(user);
   if (!canSkipPassword()) confirmPassword(deps.db, user, input.password);
   const company = one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, user.companyId);
   if (!company || String(input.confirmName ?? "").trim().toLowerCase() !== company.name.trim().toLowerCase()) {

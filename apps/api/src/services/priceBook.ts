@@ -161,6 +161,7 @@ function loadItem(db: DB, companyId: string, itemId: string): ItemRow {
 function money(value: unknown, field: string): number {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0) throw new ApiError(400, "BAD_PRICE", `${field} must be zero or more.`);
+  if (n > 1_000_000) throw new ApiError(400, "BAD_PRICE", `${field} must be $1,000,000 or less.`);
   return Math.round(n * 10000) / 10000;
 }
 

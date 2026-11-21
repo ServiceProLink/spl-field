@@ -233,8 +233,9 @@ export function listLeads(db: DB, user: SessionUser) {
   const ai = aiStatusByLead(db, user.companyId);
   return many<Record<string, unknown>>(
     db,
-    `SELECT l.*, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.company_id = ? ORDER BY l.created_at DESC`,
-    user.companyId,
+    `SELECT l.*, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.company_id = ?${canDispatch(user.role) ? "" : " AND l.assignee_user_id = ?"} ORDER BY l.created_at DESC`,
+    // Crew only see leads assigned to them.
+    ...(canDispatch(user.role) ? [user.companyId] : [user.companyId, user.id]),
   ).map((row) => {
     const lead = presentLead(row);
     return { ...lead, ai: ai.get(lead.id) ?? null };

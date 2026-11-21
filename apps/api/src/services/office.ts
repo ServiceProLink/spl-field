@@ -5,7 +5,7 @@ import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import type { AppDeps, SessionUser } from "./types";
-import { priceBookLookup, priceBookUnitByName } from "./priceBook";
+import { canSeeCosts, priceBookLookup, priceBookUnitByName } from "./priceBook";
 import { rememberSource, resolveSourceName } from "./leads";
 import { classifyService } from "./serviceTypes";
 import { internalEstimatePayments, publicDeposit, publicPaymentOptions } from "./payments";
@@ -497,12 +497,17 @@ function loadEstimate(db: DB, companyId: string, estimateId: string): EstimateRo
 }
 
 export function listEstimates(db: DB, user: SessionUser) {
-  const rows = many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? ORDER BY created_at DESC`, user.companyId);
+  // Crew only see estimates assigned to them; the office sees all.
+  const rows = canDispatch(user.role)
+    ? many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? ORDER BY created_at DESC`, user.companyId)
+    : many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? AND assignee_user_id = ? ORDER BY created_at DESC`, user.companyId, user.id);
   return rows.map((row) => presentEstimate(db, row));
 }
 
 export function getEstimate(db: DB, user: SessionUser, estimateId: string) {
-  return presentEstimate(db, loadEstimate(db, user.companyId, estimateId));
+  const row = loadEstimate(db, user.companyId, estimateId);
+  if (!canDispatch(user.role) && row.assignee_user_id !== user.id) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  return presentEstimate(db, row);
 }
 
 function nextEstimateNumber(db: DB, companyId: string): string {
@@ -516,6 +521,10 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can create estimates.");
   const first = String(input.firstName ?? "").trim();
   if (!first) throw new ApiError(400, "NAME_REQUIRED", "Customer first name is required.");
+  validateEstimateInput(input);
+  if (input.assigneeUserId && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, String(input.assigneeUserId), user.companyId)) {
+    throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
+  }
   const now = deps.now().toISOString();
   const customerId = typeof input.customerId === "string" ? input.customerId : id("cus");
   const estimateId = id("est");
@@ -585,9 +594,53 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
   return getEstimate(deps.db, user, estimateId);
 }
 
+const ESTIMATE_STATUSES = ["unscheduled", "needs_scheduling", "scheduled", "on_my_way", "finished", "awaiting_approval", "customer_approved", "pro_approved", "declined", "lost", "canceled"];
+const MAX_MONEY = 1_000_000;
+
+function boundedNumber(value: unknown, field: string, min: number, max: number): number {
+  const n = typeof value === "string" && value.trim() === "" ? 0 : Number(value ?? 0);
+  if (!Number.isFinite(n) || n < min || n > max) throw new ApiError(400, "BAD_NUMBER", `${field} must be between ${min.toLocaleString("en-US")} and ${max.toLocaleString("en-US")}.`);
+  return Math.round(n * 10000) / 10000;
+}
+
+function validateEstimateInput(input: Record<string, unknown>) {
+  if (input.status !== undefined && (typeof input.status !== "string" || !ESTIMATE_STATUSES.includes(input.status))) throw new ApiError(400, "BAD_STATUS", "That isn't an estimate status.");
+  if (input.taxRate !== undefined) input.taxRate = boundedNumber(input.taxRate, "Tax rate (%)", 0, 25);
+  if (input.discountAmount !== undefined) input.discountAmount = boundedNumber(input.discountAmount, "Discount", 0, MAX_MONEY);
+  if (input.depositAmount !== undefined) input.depositAmount = boundedNumber(input.depositAmount, "Deposit", 0, MAX_MONEY);
+  for (const key of ["scheduledStart", "scheduledEnd"] as const) {
+    const value = input[key];
+    if (value !== undefined && value !== null && value !== "" && (typeof value !== "string" || Number.isNaN(Date.parse(value)))) throw new ApiError(400, "BAD_DATE", "That date and time isn't valid.");
+  }
+  if (typeof input.scheduledStart === "string" && typeof input.scheduledEnd === "string" && input.scheduledStart && input.scheduledEnd && Date.parse(input.scheduledEnd) < Date.parse(input.scheduledStart)) {
+    throw new ApiError(400, "BAD_TIME_RANGE", "The end time is before the start time.");
+  }
+  if (input.pipelineStage !== undefined && (typeof input.pipelineStage !== "string" || input.pipelineStage.length > 60)) throw new ApiError(400, "BAD_STAGE", "That isn't a pipeline stage.");
+  if (input.lines !== undefined && !Array.isArray(input.lines)) throw new ApiError(400, "BAD_LINES", "Lines must be a list.");
+  if (Array.isArray(input.lines)) {
+    if (input.lines.length > 200) throw new ApiError(400, "BAD_LINES", "An option can have up to 200 lines.");
+    for (const line of input.lines) {
+      if (!line || typeof line !== "object") throw new ApiError(400, "BAD_LINES", "Each line needs a name, quantity and price.");
+      const item = line as Record<string, unknown>;
+      item.qty = boundedNumber(item.qty, "Quantity", 0, 1_000_000);
+      item.unitPrice = boundedNumber(item.unitPrice, "Price", -MAX_MONEY, MAX_MONEY);
+      if (item.unitCost !== undefined && item.unitCost !== null) item.unitCost = boundedNumber(item.unitCost, "Unit cost", 0, MAX_MONEY);
+    }
+  }
+}
+
 export function updateEstimate(db: DB, user: SessionUser, estimateId: string, input: Record<string, unknown>) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit estimates.");
   const row = loadEstimate(db, user.companyId, estimateId);
+  validateEstimateInput(input);
+  const seesCost = canSeeCosts(db, user);
+  // Editors who can't see costs never set them, and existing line costs survive their edits.
+  const previousCost = new Map(
+    many<{ id: string; name: string; item_id: string | null; unit_cost: number }>(db, `SELECT id, name, item_id, unit_cost FROM estimate_lines WHERE option_id = ?`, String(input.optionId ?? "")).flatMap((line) => [
+      [line.id, Number(line.unit_cost) || 0],
+      [`name:${line.name}`, Number(line.unit_cost) || 0],
+    ]),
+  );
   if (input.assigneeUserId && !one(db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, String(input.assigneeUserId), user.companyId)) {
     throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
   }
@@ -624,7 +677,8 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
       const itemId = typeof item.itemId === "string" && item.itemId ? item.itemId : null;
       const picked = priceBookLookup(db, user.companyId, itemId);
       // Lines picked from the price book keep the internal cost even when the editor can't see costs.
-      const unitCost = item.unitCost === undefined || item.unitCost === null ? picked?.unitCost ?? 0 : Number(item.unitCost) || 0;
+      const kept = previousCost.get(String(item.id ?? "")) ?? previousCost.get(`name:${String(item.name ?? "")}`);
+      const unitCost = seesCost && item.unitCost !== undefined && item.unitCost !== null ? Number(item.unitCost) || 0 : kept ?? picked?.unitCost ?? 0;
       run(
         db,
         `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

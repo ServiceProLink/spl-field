@@ -275,6 +275,7 @@ export function addJobCost(deps: AppDeps, user: SessionUser, jobId: string, inpu
   const qty = Number(input.qty ?? 1);
   const unitCost = Number(input.unitCost ?? input.amount ?? 0);
   if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) throw new ApiError(400, "BAD_COST", "Enter a quantity and a cost.");
+  if (qty > 1_000_000 || qty * unitCost > 1_000_000) throw new ApiError(400, "BAD_COST", "That cost is over $1,000,000. Check the quantity and unit cost.");
   run(
     deps.db,
     `INSERT INTO job_costs (id, company_id, job_id, kind, description, qty, unit_cost, amount, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

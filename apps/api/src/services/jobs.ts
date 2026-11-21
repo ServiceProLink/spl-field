@@ -245,6 +245,7 @@ function event(db: DB, user: SessionUser, job: JobRow, type: string, from: strin
 
 export async function createManualJob(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   requireDispatch(user);
+  checkJobRefs(deps.db, user.companyId, input);
   const first = String(input.firstName ?? "").trim();
   const last = String(input.lastName ?? "").trim();
   if (!first) throw new ApiError(400, "NAME_REQUIRED", "Customer first name is required.");
@@ -318,8 +319,24 @@ export async function createManualJob(deps: AppDeps, user: SessionUser, input: R
   return getJobDetail(deps.db, user, jobId);
 }
 
+/** Offices, crews and schedule times sent by the browser must belong to this company and be real times. */
+function checkJobRefs(db: AppDeps["db"], companyId: string, input: Record<string, unknown>) {
+  const officeId = str(input.officeId);
+  if (officeId && !one(db, `SELECT id FROM offices WHERE id = ? AND company_id = ?`, officeId, companyId)) throw new ApiError(400, "BAD_OFFICE", "That office is not on this company.");
+  const crewId = str(input.crewId);
+  if (crewId && !one(db, `SELECT id FROM crews WHERE id = ? AND company_id = ?`, crewId, companyId)) throw new ApiError(400, "BAD_CREW", "That crew is not on this company.");
+  for (const key of ["scheduledStart", "scheduledEnd"]) {
+    const value = input[key];
+    if (value !== undefined && value !== null && value !== "" && (typeof value !== "string" || Number.isNaN(Date.parse(value)))) throw new ApiError(400, "BAD_DATE", "That date and time isn't valid.");
+  }
+  const start = str(input.scheduledStart);
+  const end = str(input.scheduledEnd);
+  if (start && end && Date.parse(end) < Date.parse(start)) throw new ApiError(400, "BAD_TIME_RANGE", "The end time is before the start time.");
+}
+
 export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: string, input: Record<string, unknown>) {
   requireDispatch(user);
+  checkJobRefs(deps.db, user.companyId, input);
   const job = assertJobAccess(deps.db, user, jobId);
   const now = deps.now();
   const crewId = input.crewId === null ? null : str(input.crewId) ?? job.crew_id;

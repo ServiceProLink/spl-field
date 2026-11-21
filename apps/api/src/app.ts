@@ -382,7 +382,8 @@ export function createApp(deps: AppDeps) {
   app.get("/public/estimates/:token", (c) => c.json(publicEstimate(deps.db, c.req.param("token"))));
 
   app.post("/public/estimates/:token/approve", async (c) => {
-    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
+    // Fly-Client-IP is set by the edge and can't be spoofed by the browser; X-Forwarded-For is a fallback for local runs.
+    const ip = c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
     return c.json(await approvePublicEstimate(deps, c.req.param("token"), await readJson(c), { ip, userAgent: c.req.header("user-agent") || "" }));
   });
 
@@ -454,11 +455,22 @@ export function createApp(deps: AppDeps) {
    */
   app.post("/auth/login", async (c) => {
     const body = await c.req.json().catch(() => null) as { email?: string; password?: string; companyId?: string } | null;
-    const email = body?.email?.trim() ?? "";
-    const password = body?.password ?? "";
+    const email = typeof body?.email === "string" ? body.email.trim() : "";
+    const password = typeof body?.password === "string" ? body.password : "";
+    // Slow down password guessing: 10 misses per email+IP (or 40 per IP) in 15 minutes locks sign-in for a while.
+    const ip = c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+    const now = deps.now().getTime();
+    const keys = [`${ip}|${email.toLowerCase()}`, ip];
+    const limits = process.env.NODE_ENV === "test" ? [1000, 1000] : [10, 40];
+    const recent = keys.map((key) => (loginMisses.get(key) ?? []).filter((at) => now - at < 15 * 60_000));
+    if (recent.some((list, index) => list.length >= limits[index]!)) {
+      return c.json({ error: { code: "SLOW_DOWN", message: "Too many sign-in attempts. Wait 15 minutes and try again, or reset your password." } }, 429);
+    }
     const matches = email && password ? matchingMemberships(deps.db, email, password) : [];
-    const chosen = body?.companyId ? matches.filter((item) => item.companyId === body.companyId) : matches;
+    const chosen = typeof body?.companyId === "string" && body.companyId ? matches.filter((item) => item.companyId === body.companyId) : matches;
     if (!chosen.length) {
+      keys.forEach((key, index) => loginMisses.set(key, [...recent[index]!, now]));
+      if (loginMisses.size > 5000) loginMisses.clear();
       return c.json({ error: { code: "BAD_LOGIN", message: "That email and password didn't match an active user." } }, 401);
     }
     if (chosen.length > 1) {
@@ -474,16 +486,17 @@ export function createApp(deps: AppDeps) {
     // Demo only: the sample companies the switcher can enter (names only).
     app.get("/auth/demo/companies", (c) =>
       c.json({
-        companies: many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM companies WHERE status != 'closed' ORDER BY CASE id WHEN 'co_fortress' THEN 0 ELSE 1 END, created_at`).map((row) => ({ companyId: row.id, companyName: row.name })),
+        companies: many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM companies WHERE status != 'closed' AND COALESCE(created_via, '') != 'signup' ORDER BY CASE id WHEN 'co_fortress' THEN 0 ELSE 1 END, created_at`).map((row) => ({ companyId: row.id, companyName: row.name })),
       }),
     );
     app.post("/auth/demo", (c) => {
       // Demo only: ?as=dispatcher or ?as=crew signs in as a sample office or crew user to show role views.
       const as = c.req.query("as");
-      // ?company=<id> enters a sample company as its owner (multi-company demo switcher).
+      // ?company=<id> enters a seeded sample company as its owner (multi-company demo switcher).
+      // Companies a visitor signed up in the demo are private to that visitor (normal password sign-in).
       const companyId = c.req.query("company");
       const companyOwner = companyId
-        ? one<{ id: string }>(deps.db, `SELECT u.id FROM users u JOIN companies co ON co.id = u.company_id WHERE u.company_id = ? AND u.role = 'owner' AND u.active = 1 AND co.status != 'closed' ORDER BY u.created_at LIMIT 1`, companyId)?.id
+        ? one<{ id: string }>(deps.db, `SELECT u.id FROM users u JOIN companies co ON co.id = u.company_id WHERE u.company_id = ? AND u.role = 'owner' AND u.active = 1 AND co.status != 'closed' AND COALESCE(co.created_via, '') != 'signup' ORDER BY u.created_at LIMIT 1`, companyId)?.id
         : null;
       if (companyId && !companyOwner) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "That sample company isn't available." } }, 404);
       const user = loadUser(deps.db, companyOwner ?? (as === "dispatcher" ? "usr_dawn" : as === "crew" ? "usr_justin" : DEMO_USER_ID));
@@ -515,6 +528,12 @@ export function createApp(deps: AppDeps) {
     }
     c.set("user", user);
     await next();
+    // Owner-only numbers: unit cost / estimate cost / profit never reach roles without see_margins,
+    // whatever endpoint returns an estimate (list, detail, pipeline, AI, calendar...).
+    if (COST_SCRUB_PATHS.test(path) && c.res.headers.get("content-type")?.includes("application/json") && !canSeeCosts(deps.db, user)) {
+      const data = await c.res.clone().json().catch(() => undefined);
+      if (data !== undefined) c.res = new Response(JSON.stringify(scrubCosts(data)), { status: c.res.status, headers: c.res.headers });
+    }
   });
 
   // Phase 2 (GB-7/8/9) stays hidden unless DEMO_MODE=1 or FEATURE_PHASE2=1. FEATURE_PHASE2 is never set on live.
@@ -1095,7 +1114,10 @@ export function createApp(deps: AppDeps) {
     return c.json({ token: signToken(next.id, deps.authSecret, deps.now()), user: publicUser(next) });
   });
 
-  authed.get("/settings/ghl-connection", (c) => c.json({ connection: presentGhlConnection(deps, c.get("user")) }));
+  authed.get("/settings/ghl-connection", (c) => {
+    requireDispatch(c.get("user"));
+    return c.json({ connection: presentGhlConnection(deps, c.get("user")) });
+  });
   authed.put("/settings/ghl-connection", async (c) => c.json({ connection: saveGhlConnection(deps, c.get("user"), await readJson(c)) }));
   authed.post("/settings/ghl-connection/test", async (c) => c.json(await testGhlConnection(deps, c.get("user"))));
   authed.post("/settings/ghl-connection/webhook-secret", (c) => c.json(rotateWebhookSecret(deps, c.get("user"))));
@@ -1176,7 +1198,10 @@ export function createApp(deps: AppDeps) {
     const body = await readJson(c);
     let lead = null;
     if (body.source !== undefined || body.assigneeUserId !== undefined) lead = updateLeadDetails(deps.db, c.get("user"), c.req.param("id"), body);
-    if (body.status !== undefined) lead = updateLeadStage(deps.db, c.get("user"), c.req.param("id"), String(body.status ?? ""));
+    if (body.status !== undefined) {
+      if (typeof body.status !== "string" || !(LEAD_STAGES as readonly string[]).includes(body.status)) throw new ApiError(400, "BAD_STAGE", `Pick one of: ${LEAD_STAGES.join(", ")}.`);
+      lead = updateLeadStage(deps.db, c.get("user"), c.req.param("id"), body.status);
+    }
     if (!lead) throw new ApiError(400, "NO_CHANGE", "Nothing to update.");
     return c.json({ lead });
   });
@@ -1200,7 +1225,10 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/automations/run", async (c) => c.json({ queued: await runDueAutomations(deps, c.get("user").companyId) }));
 
-  authed.get("/integrations", (c) => c.json({ connectors: listConnectors(deps.db, c.get("user").companyId), events: listIntake(deps.db, c.get("user").companyId) }));
+  authed.get("/integrations", (c) => {
+    requireDispatch(c.get("user"));
+    return c.json({ connectors: listConnectors(deps.db, c.get("user").companyId), events: listIntake(deps.db, c.get("user").companyId) });
+  });
 
   authed.patch("/integrations/:kind", async (c) => c.json({ connectors: setConnector(deps.db, c.get("user"), c.req.param("kind"), await readJson(c)) }));
 
@@ -1342,7 +1370,10 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/ask", (c) => c.json({ available: aiFeaturesAvailable(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus() }));
 
-  authed.post("/ask", async (c) => c.json(await ask(deps, c.get("user"), String((await readJson(c)).question ?? ""))));
+  authed.post("/ask", async (c) => {
+    const question = (await readJson(c)).question;
+    return c.json(await ask(deps, c.get("user"), typeof question === "string" ? question : ""));
+  });
 
   // GB-9 time clock. Anyone clocks their own time; managers (owner/dispatcher) approve and edit; pay rates are owner-only.
   authed.get("/time/clock", (c) => c.json(clockStatus(deps, c.get("user"))));
@@ -1416,9 +1447,54 @@ function publicUser(user: SessionUser) {
   };
 }
 
+const loginMisses = new Map<string, number[]>();
+
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
   const body = await c.req.json().catch(() => null);
-  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const out = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const tooLong = findOverlong(out, "");
+  if (tooLong) throw new ApiError(400, "TOO_LONG", `"${tooLong}" is too long. Keep text fields under ${MAX_TEXT.toLocaleString("en-US")} characters.`);
+  return out;
+}
+
+/** Ordinary text fields are capped; file/image payload fields (CSV text, receipts, signatures, logos) are not. */
+const MAX_TEXT = 20_000;
+const LONG_OK = new Set(["text", "csv", "content", "receipt", "signatureData", "logoDataUrl", "dataBase64", "dataUrl", "data", "image", "photo", "files"]);
+function findOverlong(value: unknown, key: string, depth = 0): string | null {
+  if (LONG_OK.has(key) || depth > 8) return null;
+  if (typeof value === "string") return value.length > MAX_TEXT ? key || "text" : null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = findOverlong(item, key, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (value && typeof value === "object") {
+    for (const [child, item] of Object.entries(value)) {
+      const hit = findOverlong(item, child, depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+const COST_SCRUB_PATHS = /^\/(estimates|pipeline|leads|calendar|ai|ask|customers|jobs|estimate-requests)(\/|$)/;
+const COST_KEYS = new Set(["unitCost", "unit_cost"]);
+/** Removes line unit costs everywhere, and cost/profit/margin from estimate-shaped objects. */
+export function scrubCosts(value: unknown, depth = 0): unknown {
+  if (depth > 12) return value;
+  if (Array.isArray(value)) return value.map((item) => scrubCosts(item, depth + 1));
+  if (!value || typeof value !== "object") return value;
+  const record = value as Record<string, unknown>;
+  const estimateShaped = "options" in record && ("profit" in record || "cost" in record);
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(record)) {
+    if (COST_KEYS.has(key)) continue;
+    if (estimateShaped && (key === "cost" || key === "profit" || key === "margin")) continue;
+    out[key] = scrubCosts(item, depth + 1);
+  }
+  return out;
 }
 
 function numberOrNull(value: unknown): number | null {

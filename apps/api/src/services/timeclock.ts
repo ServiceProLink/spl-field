@@ -442,6 +442,7 @@ function applyChange(deps: AppDeps, actor: SessionUser, shift: ShiftRow, change:
   const clockInAt = change.clockIn ?? shift.clock_in;
   const clockOutAt = change.clockOut === undefined ? shift.clock_out : change.clockOut;
   validateSpan(clockInAt, clockOutAt);
+  checkEntry(deps, shift.company_id, shift.user_id, clockInAt, clockOutAt, change.breakMinutes ?? null, shift.id);
   const before = `${shift.clock_in} → ${shift.clock_out ?? "open"}${shift.job_id ? ` on ${shift.job_id}` : ""}`;
   run(
     deps.db,
@@ -472,6 +473,30 @@ function validateSpan(clockInAt: string, clockOutAt: string | null) {
   const span = (new Date(clockOutAt).getTime() - new Date(clockInAt).getTime()) / 3_600_000;
   if (span <= 0) throw new ApiError(400, "BAD_TIME", "Clock out has to be after clock in.");
   if (span > MAX_SHIFT_HOURS) throw new ApiError(400, "BAD_TIME", `A single entry can't be longer than ${MAX_SHIFT_HOURS} hours.`);
+}
+
+/** Entries can't be in the future, can't overlap the person's other entries, and a break must fit inside the entry. */
+function checkEntry(deps: AppDeps, companyId: string, userId: string, clockInAt: string, clockOutAt: string | null, minutes: number | null, excludeShiftId: string | null) {
+  const now = deps.now();
+  const slack = 15 * 60_000;
+  if (new Date(clockInAt).getTime() > now.getTime() + slack || (clockOutAt && new Date(clockOutAt).getTime() > now.getTime() + slack)) {
+    throw new ApiError(400, "FUTURE_TIME", "Time can't be added for later than now.");
+  }
+  if (minutes && clockOutAt && minutes >= (new Date(clockOutAt).getTime() - new Date(clockInAt).getTime()) / 60_000) {
+    throw new ApiError(400, "BAD_BREAK", "The break is as long as the whole entry.");
+  }
+  const end = clockOutAt ?? now.toISOString();
+  const clash = one<{ id: string; clock_in: string; clock_out: string | null }>(
+    deps.db,
+    `SELECT id, clock_in, clock_out FROM time_shifts WHERE company_id = ? AND user_id = ? AND id != ? AND clock_in < ? AND COALESCE(clock_out, ?) > ? LIMIT 1`,
+    companyId,
+    userId,
+    excludeShiftId ?? "",
+    end,
+    now.toISOString(),
+    clockInAt,
+  );
+  if (clash) throw new ApiError(409, "OVERLAP", "That overlaps another time entry for this person. Change or delete that entry first.");
 }
 
 function breakMinutes(value: unknown): number | null {
@@ -517,6 +542,7 @@ export function managerAddShift(deps: AppDeps, user: SessionUser, input: Record<
   const clockInAt = iso(input.clockIn, "clock-in time");
   const clockOutAt = iso(input.clockOut, "clock-out time");
   validateSpan(clockInAt, clockOutAt);
+  checkEntry(deps, user.companyId, member.id, clockInAt, clockOutAt, breakMinutes(input.breakMinutes), null);
   const jobId = checkJob(deps.db, user, input.jobId);
   const self = member.id === user.id && user.role !== "owner";
   const shiftId = insertManualShift(deps, user.companyId, member.id, { clockInAt, clockOutAt, jobId, note: reason, approvedBy: self ? null : user.id, rate: self ? null : member.hourly_rate });
@@ -568,6 +594,11 @@ export function requestEdit(deps: AppDeps, user: SessionUser, input: Record<stri
   if (kind === "add" && (!clockInAt || !clockOutAt)) throw new ApiError(400, "BAD_TIME", "Enter the start and end time.");
   if (kind === "change" && !clockInAt && !clockOutAt && input.breakMinutes == null && input.jobId === undefined) throw new ApiError(400, "NO_CHANGE", "Enter the correct time.");
   if (clockInAt && clockOutAt) validateSpan(clockInAt, clockOutAt);
+  if (kind === "add" && clockInAt && clockOutAt) checkEntry(deps, user.companyId, user.id, clockInAt, clockOutAt, breakMinutes(input.breakMinutes), null);
+  if (kind === "change" && shiftId) {
+    const shift = loadShift(deps.db, user.companyId, shiftId);
+    checkEntry(deps, user.companyId, user.id, clockInAt ?? shift.clock_in, clockOutAt ?? shift.clock_out, breakMinutes(input.breakMinutes), shift.id);
+  }
   const jobId = input.jobId !== undefined ? checkJob(deps.db, user, input.jobId) : null;
   const requestId = id("ter");
   run(
@@ -641,6 +672,7 @@ export function reviewEditRequest(deps: AppDeps, user: SessionUser, requestId: s
   const now = deps.now().toISOString();
   if (approve) {
     if (request.kind === "add") {
+      checkEntry(deps, user.companyId, request.user_id, request.proposed_clock_in as string, request.proposed_clock_out as string, null, null);
       const rate = one<{ hourly_rate: number | null }>(deps.db, `SELECT hourly_rate FROM users WHERE id = ?`, request.user_id)?.hourly_rate ?? null;
       const shiftId = insertManualShift(deps, user.companyId, request.user_id, {
         clockInAt: request.proposed_clock_in as string,
