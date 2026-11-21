@@ -305,7 +305,8 @@ export default function EstimateDetailPage() {
               }}>Add line</Button>
               <Link className="text-accent" href="/price-book">Edit price book</Link>
             </div>
-            <table className="mt-2 w-full text-left text-[12px]">
+            <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[520px] text-left text-[12px]">
               <thead className="text-[10px] uppercase text-muted">
                 <tr>
                   <th>Name</th>
@@ -351,6 +352,7 @@ export default function EstimateDetailPage() {
                 })}
               </tbody>
             </table>
+            </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <Button type="button" variant="outline" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ optionId, lines }) }).then(load)}>Save lines</Button>
               {!sent ? (

@@ -45,3 +45,14 @@ select,
 textarea {
   font-family: inherit;
 }
+
+
+/* Grid columns may shrink below their content so wide tables scroll inside their own box on phones
+   instead of widening the whole page (GB-18 mobile pass). */
+main .grid > * {
+  min-width: 0;
+}
+main code,
+main .break-anywhere {
+  overflow-wrap: anywhere;
+}
