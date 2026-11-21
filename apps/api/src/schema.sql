@@ -875,3 +875,46 @@ CREATE TABLE IF NOT EXISTS platform_audit (
   detail TEXT,
   created_at TEXT NOT NULL
 );
+
+-- Housecall Pro importer (demo). One row per import run; links map HCP records to app rows for idempotent
+-- re-runs and per-batch rollback. The HCP API key is stored encrypted (AES-256-GCM, same helper as GHL tokens).
+CREATE TABLE IF NOT EXISTS import_batches (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  source TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_by TEXT,
+  summary_json TEXT,
+  created_at TEXT NOT NULL,
+  rolled_back_at TEXT,
+  rollback_json TEXT
+);
+CREATE INDEX IF NOT EXISTS import_batches_company ON import_batches(company_id, created_at);
+
+CREATE TABLE IF NOT EXISTS import_links (
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  source_system TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  external_key TEXT NOT NULL,
+  app_table TEXT NOT NULL,
+  app_id TEXT NOT NULL,
+  batch_id TEXT NOT NULL,
+  created_by_batch INTEGER NOT NULL DEFAULT 1,
+  last_batch_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (company_id, source_system, entity, external_key)
+);
+CREATE INDEX IF NOT EXISTS import_links_batch ON import_links(batch_id);
+
+CREATE TABLE IF NOT EXISTS import_credentials (
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  provider TEXT NOT NULL,
+  key_ciphertext TEXT NOT NULL,
+  key_hint TEXT NOT NULL,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  last_test_at TEXT,
+  last_test_result TEXT,
+  PRIMARY KEY (company_id, provider)
+);

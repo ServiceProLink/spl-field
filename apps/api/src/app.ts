@@ -117,6 +117,7 @@ import {
   starterPriceBook,
   TRIAL_DAYS,
 } from "./services/platform";
+import { deleteHcpKey, importOverview, inspectImportCsv, previewOrImport, rollbackImport, saveHcpKey, testStoredHcpKey } from "./services/hcp/service";
 import {
   ESTIMATE_STAGES,
   JOB_STAGES,
@@ -1129,6 +1130,19 @@ export function createApp(deps: AppDeps) {
   authed.post("/billing/subscribe", async (c) => c.json(mockSubscribe(deps, c.get("user"), await readJson(c))));
   authed.post("/billing/cancel", (c) => c.json(mockCancel(deps, c.get("user"))));
   authed.post("/billing/simulate-failed-payment", (c) => c.json(mockFailPayment(deps, c.get("user"))));
+
+  // Data import (owner of the company, or a platform admin). Housecall Pro is only ever read.
+  // /import/* and /import/hcp/* are the same handlers; the generic CSV path uses source: "generic".
+  for (const base of ["/import", "/import/hcp"]) {
+    authed.get(base, (c) => c.json(importOverview(deps.db, c.get("user"), c.req.query("companyId"))));
+    authed.post(`${base}/preview`, async (c) => c.json(await previewOrImport(deps.db, c.get("user"), await readJson(c), deps.now(), true)));
+    authed.post(`${base}/run`, async (c) => c.json(await previewOrImport(deps.db, c.get("user"), await readJson(c), deps.now(), false)));
+    authed.post(`${base}/batches/:id/rollback`, async (c) => c.json(rollbackImport(deps.db, c.get("user"), c.req.param("id"), (await readJson(c)).companyId, deps.now())));
+  }
+  authed.post("/import/csv/inspect", async (c) => c.json(inspectImportCsv(deps.db, c.get("user"), await readJson(c))));
+  authed.post("/import/hcp/key", async (c) => c.json(saveHcpKey(deps.db, c.get("user"), await readJson(c), deps.now())));
+  authed.delete("/import/hcp/key", (c) => c.json(deleteHcpKey(deps.db, c.get("user"), c.req.query("companyId"))));
+  authed.post("/import/hcp/key/test", async (c) => c.json(await testStoredHcpKey(deps.db, c.get("user"), (await readJson(c)).companyId, deps.now())));
 
   authed.post("/account/delete", async (c) => c.json(deleteMyAccount(deps, c.get("user"), await readJson(c))));
   authed.post("/company/close", async (c) => c.json(closeCompany(deps, c.get("user"), await readJson(c))));

@@ -1,0 +1,8 @@
+Estimate #,Customer name,Customer email,Customer mobile number,Address,Estimate status,Outcome,Option name,Line items,Estimate lead source,Estimate tags,Employees,Created date,Scheduled date,Notes,Open value,Won value,Lost value,Tax rate,Discount amount
+2501,Avery Sample,avery.sample@example.com,(850) 555-0141,"101 Example Way, Pace, FL 32571",Completed,Won,Full flake,"Garage floor coating - full flake $2,200.00
+Stem wall coating $250.00",Google,Garage,Sam Crewlead,10/28/2026 1:00 PM,10/30/2026 10:00 AM,Approved on site,$0.00,"$2,450.00",$0.00,0%,$0.00
+2502,Blake Testcase,blake.testcase@example.com,850-555-0142,"202 Sample St, Milton, FL 32570",Completed,Open,Good,Crack repair $600.00,Referral,,Drew Tech,11/08/2026 9:00 AM,11/09/2026 9:00 AM,,$875.00,$0.00,$0.00,7.5%,$0.00
+2502,Blake Testcase,blake.testcase@example.com,850-555-0142,"202 Sample St, Milton, FL 32570",Completed,Open,Better,"Crack repair $600.00
+Topcoat $275.00",Referral,,Drew Tech,11/08/2026 9:00 AM,11/09/2026 9:00 AM,,$875.00,$0.00,$0.00,7.5%,$0.00
+2503,Casey Fakename,casey.fakename@example.com,,"303 Demo Dr, Gulf Breeze, FL 32561",Completed,Lost,Pool deck,Pool deck resurfacing $4100.00,Facebook,,Jamie Tech,10/20/2026 3:00 PM,,Went with a cheaper quote,$0.00,$0.00,"$4,100.00",0%,$0.00
+2504,Frankie Prospect,frankie.prospect@example.com,850-555-0146,"606 Nowhere Rd, Pace, FL 32571",Scheduled,Open,,,Website,,Pat Outsider,11/18/2026 8:00 AM,11/25/2026 2:00 PM,,"$1,500.00",$0.00,$0.00,0%,$0.00

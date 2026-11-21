@@ -48,7 +48,7 @@ async function runCompany(deps: AppDeps, companyId: string): Promise<{ released:
   const now = deps.now();
   const jobs = many<JobRow>(
     deps.db,
-    `SELECT * FROM jobs WHERE company_id = ? AND status IN ('scheduled', 'en_route', 'in_progress') AND scheduled_start IS NOT NULL`,
+    `SELECT * FROM jobs WHERE company_id = ? AND status IN ('scheduled', 'en_route', 'in_progress') AND scheduled_start IS NOT NULL AND COALESCE(auto_messages_off, 0) = 0`,
     companyId,
   );
   let remindersSent = 0;

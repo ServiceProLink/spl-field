@@ -76,7 +76,7 @@ export type Session = {
   features?: { ai: boolean; phase2?: boolean; finance: boolean; office: boolean; platformAdmin?: boolean };
   access?: Access;
   memberships?: Membership[];
-  onboarding?: { steps: { key: string; done: boolean; skipped: boolean }[]; done: boolean; selfServe: boolean } | null;
+  onboarding?: { steps: { key: string; done: boolean; skipped: boolean; optional?: boolean }[]; done: boolean; selfServe: boolean } | null;
 };
 
 /** Demo only: enter one of the sample companies as its owner. */

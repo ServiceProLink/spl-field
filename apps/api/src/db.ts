@@ -135,6 +135,15 @@ function migrateTenancy(db: DB): void {
   // Every existing company keeps the FT- job numbers it already printed.
   db.exec(`UPDATE companies SET job_prefix = 'FT' WHERE job_prefix IS NULL AND id = 'co_fortress'`);
 
+  // Housecall Pro import keeps what HCP knows about a customer that the core table had no place for.
+  ensureColumn(db, "customers", "company_name", "TEXT");
+  ensureColumn(db, "customers", "alt_phone", "TEXT");
+  ensureColumn(db, "customers", "tags", "TEXT");
+  ensureColumn(db, "customers", "notes", "TEXT");
+  ensureColumn(db, "customers", "lead_source", "TEXT");
+  // Imported jobs don't fire automatic reminders (HCP may still be texting the same customers during cutover).
+  ensureColumn(db, "jobs", "auto_messages_off", "INTEGER NOT NULL DEFAULT 0");
+
   ensureColumn(db, "ghl_connections", "pit_ciphertext", "TEXT");
   ensureColumn(db, "ghl_connections", "pit_hint", "TEXT");
   ensureColumn(db, "ghl_connections", "connection_source", "TEXT");

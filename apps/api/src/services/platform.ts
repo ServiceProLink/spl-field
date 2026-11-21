@@ -342,15 +342,21 @@ export function onboardingStatus(db: DB, user: SessionUser) {
     priceBook: Boolean(marks.priceBook || items > 0),
     payments: Boolean(marks.payments || payments?.account_id),
   };
+  // Optional step: bring data over from Housecall Pro / Jobber / a spreadsheet. Never required for "done".
+  const imported = Boolean(one<{ n: number }>(db, `SELECT count(*) AS n FROM import_batches WHERE company_id = ? AND status = 'imported'`, user.companyId)?.n);
+  const importMark = (marks as Record<string, boolean>).import;
   return {
-    steps: STEPS.map((key) => ({ key, done: facts[key], skipped: Boolean(marks[key]) && !facts[key] })),
+    steps: [
+      ...STEPS.map((key) => ({ key, done: facts[key], skipped: Boolean(marks[key]) && !facts[key], optional: false })),
+      { key: "import", done: imported, skipped: Boolean(importMark) && !imported, optional: true },
+    ],
     done: Boolean(marks.done) || STEPS.every((key) => facts[key]),
     selfServe: company?.created_via === "signup",
   };
 }
 
 export function markOnboarding(db: DB, user: SessionUser, step: string) {
-  if (step !== "done" && !STEPS.includes(step as Step)) throw new ApiError(400, "BAD_STEP", "Unknown onboarding step.");
+  if (step !== "done" && step !== "import" && !STEPS.includes(step as Step)) throw new ApiError(400, "BAD_STEP", "Unknown onboarding step.");
   const row = one<{ onboarding_json: string | null }>(db, `SELECT onboarding_json FROM companies WHERE id = ?`, user.companyId);
   const marks = row?.onboarding_json ? (JSON.parse(row.onboarding_json) as Record<string, boolean>) : {};
   marks[step] = true;

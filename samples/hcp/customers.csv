@@ -1,0 +1,7 @@
+First Name,Last Name,Mobile Number,Email,Company,Job Title,Work Number,Home Number,Tags,Notes,ID,Lead Source,Address_1 Street Line 1,Address_1 Street Line 2,Address_1 City,Address_1 State,Address_1 Postal Code,Address_1 Billing?,Address_1 Notes,Address_2 Street Line 1,Address_2 Street Line 2,Address_2 City,Address_2 State,Address_2 Postal Code,Address_2 Billing?,Address_2 Notes
+Avery,Sample,(850) 555-0141,avery.sample@example.com,,,,,"VIP, Garage",Prefers mornings,c1001,Google,101 Example Way,,Pace,FL,32571,false,Gate code 0000 (fake),,,,,,,
+Blake,Testcase,850-555-0142,blake.testcase@example.com,Testcase Rentals LLC,Owner,850-555-0192,,Landlord,"Owns 3 rentals.
+Call office line first.",c1002,Referral,202 Sample St,Unit B,Milton,FL,32570,false,,PO Box 9 (fake),,Milton,FL,32572,true,Billing only
+Casey,Fakename,,casey.fakename@example.com,,,,850-555-0143,,,c1003,Facebook,303 Demo Dr,,Gulf Breeze,FL,32561,,,,,,,,,
+Avery,Sample,8505550141,,,,,,Repeat,Duplicate row exported twice,c1004,Google,101 Example Way,,Pace,FL,32571,,,,,,,,,
+Dana,Placeholder,850.555.0144,,,,,,,,c1005,,404 Mock Ln,,Navarre,FL,32566,,,,,,,,,

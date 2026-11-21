@@ -194,7 +194,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         ) : null}
         {session?.onboarding && !session.onboarding.done && session.onboarding.selfServe && path !== "/onboarding" ? (
           <div className="flex items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]">
-            <span>Finish setting up {session.company.name}: {session.onboarding.steps.filter((step) => step.done || step.skipped).length} of {session.onboarding.steps.length} steps done.</span>
+            <span>Finish setting up {session.company.name}: {session.onboarding.steps.filter((step) => !step.optional && (step.done || step.skipped)).length} of {session.onboarding.steps.filter((step) => !step.optional).length} steps done.</span>
             <Link href="/onboarding" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">Continue setup</Link>
           </div>
         ) : null}

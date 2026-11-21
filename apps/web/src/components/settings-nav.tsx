@@ -20,6 +20,7 @@ export function SettingsNav() {
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/outbox">Outbox preview</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/gohighlevel">GoHighLevel connection</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/sync">GoHighLevel sync log</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/import">Import your data</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/onboarding">Setup checklist</Link>
     </nav>
   );

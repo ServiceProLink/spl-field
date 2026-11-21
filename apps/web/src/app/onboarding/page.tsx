@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { DataImport } from "@/components/data-import";
 import { api } from "@/lib/api";
 
-type Status = { steps: { key: string; done: boolean; skipped: boolean }[]; done: boolean };
+type Status = { steps: { key: string; done: boolean; skipped: boolean; optional?: boolean }[]; done: boolean };
 type Company = { name: string; phone: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null; email: string | null; website: string | null };
 
 const LABELS: Record<string, { title: string; blurb: string }> = {
@@ -15,6 +16,7 @@ const LABELS: Record<string, { title: string; blurb: string }> = {
   ghl: { title: "Connect GoHighLevel", blurb: "Your own GoHighLevel location and private integration token. Your texts come from your number." },
   priceBook: { title: "Price book", blurb: "Start with a sample coating price book and edit it, or build your own." },
   payments: { title: "Online payments", blurb: "Customers pay deposits and invoices by card or bank. Stripe Connect pays you directly." },
+  import: { title: "Import your data (optional)", blurb: "Bring customers, jobs, estimates and invoices from Housecall Pro, Jobber or a spreadsheet. Preview first; you can roll an import back." },
 };
 
 export default function OnboardingPage() {
@@ -29,7 +31,7 @@ export default function OnboardingPage() {
   function load(advance = true) {
     api<Status>("/onboarding/status").then((data) => {
       setStatus(data);
-      const next = data.steps.find((step) => !step.done && !step.skipped);
+      const next = data.steps.find((step) => !step.done && !step.skipped && !step.optional);
       if (advance && next) setActive(next.key);
     }).catch(() => undefined);
     api<{ company: Company }>("/settings/company").then((data) => setCompany(data.company)).catch(() => undefined);
@@ -52,7 +54,7 @@ export default function OnboardingPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <h1 className="text-2xl font-medium">Set up {company?.name ?? "your company"}</h1>
-      <p className="text-xs text-muted">Five steps. You can skip any of them and come back from Settings → Setup checklist.</p>
+      <p className="text-xs text-muted">Five steps plus an optional data import. You can skip any of them and come back from Settings → Setup checklist.</p>
       <div className="mt-4 grid gap-4 md:grid-cols-[220px_1fr]">
         <ol className="space-y-1">
           {steps.map((step, index) => (
@@ -134,6 +136,12 @@ export default function OnboardingPage() {
             <div className="mt-3 flex gap-2">
               <Button type="button" onClick={() => void act(() => api<{ note?: string }>("/settings/payments/connect", { method: "POST" }).then(() => api("/onboarding/payments", { method: "POST" })), "Payments connected (demo: a pretend Stripe account, no real account created).")}>Connect payments</Button>
               <Button type="button" variant="ghost" onClick={() => void act(() => api("/onboarding/payments", { method: "POST" }), "Skipped.")}>Skip for now</Button>
+            </div>
+          ) : null}
+          {active === "import" ? (
+            <div className="mt-3 space-y-3">
+              <DataImport compact onImported={() => load(false)} />
+              <Button type="button" variant="ghost" onClick={() => void act(() => api("/onboarding/import", { method: "POST" }), "Skipped. Import any time from Settings → Import your data.")}>Skip, I'm starting fresh</Button>
             </div>
           ) : null}
           {message ? <p className="mt-3 text-xs" data-testid="onboarding-message">{message}</p> : null}
