@@ -84,6 +84,11 @@ function migrateTenancy(db: DB): void {
   // Nov 20 2026: Starter/Pro placeholders became one paid plan ("standard", $80 incl. 5 users + $20/extra user).
   if (one(db, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'subscriptions'`)) {
     db.exec(`UPDATE subscriptions SET plan = 'standard' WHERE plan IN ('starter', 'pro')`);
+    // Free access granted by an SPL admin (plan = 'partner'): optional end date, note and who granted it.
+    ensureColumn(db, "subscriptions", "free_until", "TEXT");
+    ensureColumn(db, "subscriptions", "free_note", "TEXT");
+    ensureColumn(db, "subscriptions", "free_granted_by", "TEXT");
+    ensureColumn(db, "subscriptions", "free_granted_at", "TEXT");
   }
   const usersSql = (one<{ sql: string }>(db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`)?.sql ?? "");
   if (/email\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(usersSql)) {

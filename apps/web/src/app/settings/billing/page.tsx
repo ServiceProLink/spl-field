@@ -12,7 +12,7 @@ type Billing = {
   providerNote: string;
   pricing: { baseCents: number; includedSeats: number; extraSeatCents: number };
   plans: Plan[];
-  subscription: { plan: string; planName: string; status: string; trialEndsAt: string | null; currentPeriodEnd: string | null; provider: string; priceLabel: string } | null;
+  subscription: { plan: string; planName: string; status: string; trialEndsAt: string | null; currentPeriodEnd: string | null; provider: string; priceLabel: string; freeUntil?: string | null } | null;
   seats: number;
   quote: Quote;
   access: Access;
@@ -71,7 +71,7 @@ export default function BillingPage() {
               <table className="mt-3 w-full text-[13px]" data-testid="seat-math">
                 <tbody>
                   {partner ? (
-                    <tr><td className="py-1">Partner plan ({data.seats} active users)</td><td className="py-1 text-right font-semibold">No charge</td></tr>
+                    <tr><td className="py-1">Free access from ServiceProLink ({data.seats} active users, no limit){sub?.freeUntil ? ` until ${new Date(sub.freeUntil).toLocaleDateString("en-US", { timeZone: "America/Chicago" })}, then a 14-day trial of the paid plan` : ""}</td><td className="py-1 text-right font-semibold" data-testid="billing-total">No charge</td></tr>
                   ) : (
                     <>
                       <tr className="border-b border-line"><td className="py-1">Base plan, includes the first {data.pricing.includedSeats} users</td><td className="py-1 text-right">{money(data.quote.baseCents)}</td></tr>
@@ -95,7 +95,7 @@ export default function BillingPage() {
               </div>
             ) : null}
             {!data.canManage ? <p className="mt-3 text-[11px] text-muted">Only an owner can change the plan.</p> : null}
-            <p className="mt-2 text-[11px] text-muted">If a payment fails, the company has {data.graceDays} days before it turns read-only. Read-only keeps every record visible and customer pay links working; it blocks adding and changing records until billing is fixed.</p>
+            {partner ? null : <p className="mt-2 text-[11px] text-muted">If a payment fails, the company has {data.graceDays} days before it turns read-only. Read-only keeps every record visible and customer pay links working; it blocks adding and changing records until billing is fixed.</p>}
 
             <section className="mt-4 rounded-lg border border-line bg-white p-4">
               <h2 className="text-sm font-semibold">{data.plans[0]?.name}</h2>

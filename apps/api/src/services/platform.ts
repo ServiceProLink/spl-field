@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { DEFAULT_CHECKLIST, TEMPLATE_SEEDS, normalizePhone, type Role } from "@serviceprolink/shared";
+import { DEFAULT_CHECKLIST, TEMPLATE_SEEDS, normalizePhone, zonedTimeToUtc, type Role } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
 import { hashPassword, verifyPassword } from "../password";
 import { ensureCalendar, ensureNotifications } from "../seedOffice";
@@ -35,7 +35,7 @@ export const PLANS = [
   },
   {
     key: "partner",
-    name: "Partner (internal)",
+    name: "Free access (Partner)",
     monthlyCents: 0,
     placeholder: "No charge: SPL-owned company",
     seatsIncluded: 999,
@@ -68,7 +68,7 @@ function addDays(date: Date, days: number): string {
 /* -------------------------------------------------------------- access */
 
 type CompanyStatusRow = { id: string; name: string; status: string; suspended_reason: string | null; purge_after: string | null };
-type SubRow = { company_id: string; plan: string; status: string; trial_ends_at: string | null; current_period_end: string | null; provider: string; canceled_at: string | null; updated_at: string };
+type SubRow = { company_id: string; plan: string; status: string; trial_ends_at: string | null; current_period_end: string | null; provider: string; canceled_at: string | null; updated_at: string; free_until?: string | null; free_note?: string | null; free_granted_by?: string | null; free_granted_at?: string | null };
 
 export type CompanyAccess = {
   mode: "full" | "read_only" | "closed";
@@ -84,6 +84,12 @@ export function companyAccess(db: DB, companyId: string, now: Date): CompanyAcce
   }
   const sub = one<SubRow>(db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
   if (!sub) return { mode: "full", reason: null, code: null };
+  if (sub.plan === "partner") {
+    // Free access never locks a company, unless an end date passed: then it's a 14-day trial from that date.
+    if (!sub.free_until || new Date(sub.free_until) > now) return { mode: "full", reason: null, code: null };
+    if (new Date(sub.free_until).getTime() + TRIAL_DAYS * 86_400_000 > now.getTime()) return { mode: "full", reason: null, code: null };
+    return { mode: "read_only", reason: "Your free access ended and the trial that followed is over. Start the plan to keep adding and changing records.", code: "TRIAL_ENDED" };
+  }
   if (sub.status === "trialing" && sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) {
     return { mode: "read_only", reason: "Your free trial ended. Pick a plan to keep adding and changing records.", code: "TRIAL_ENDED" };
   }
@@ -449,6 +455,7 @@ export function acceptInvite(deps: AppDeps, token: string, password: string): { 
 /* --------------------------------------------------------------- billing */
 
 export function billingSummary(db: DB, user: SessionUser, now: Date) {
+  expireFreeAccess(db, now);
   const sub = one<SubRow>(db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
   const seats = activeSeats(db, user.companyId);
   const events = many<{ id: string; kind: string; amount_cents: number | null; detail: string | null; created_at: string }>(
@@ -478,6 +485,7 @@ export function billingSummary(db: DB, user: SessionUser, now: Date) {
           canceledAt: sub.canceled_at,
           provider: sub.provider,
           priceLabel: quote.label,
+          freeUntil: planKey === "partner" ? sub.free_until ?? null : null,
         }
       : null,
     seats,
@@ -564,14 +572,17 @@ export function syncPlatformAdmins(db: DB): void {
 
 /** Company list for SPL. Metadata and counts only; no customer records. */
 export function platformCompanies(db: DB, now: Date) {
+  expireFreeAccess(db, now);
   const rows = many<{
     id: string; name: string; slug: string; status: string; created_at: string; created_via: string | null; suspended_reason: string | null; purge_after: string | null;
     plan: string | null; sub_status: string | null; trial_ends_at: string | null; current_period_end: string | null;
+    free_until: string | null; free_note: string | null; free_granted_at: string | null; free_granted_by_name: string | null;
     users: number; jobs: number; estimates: number; location_id: string | null;
   }>(
     db,
     `SELECT c.id, c.name, c.slug, c.status, c.created_at, c.created_via, c.suspended_reason, c.purge_after,
-       s.plan, s.status AS sub_status, s.trial_ends_at, s.current_period_end,
+       s.plan, s.status AS sub_status, s.trial_ends_at, s.current_period_end, s.free_until, s.free_note, s.free_granted_at,
+       (SELECT name FROM users fu WHERE fu.id = s.free_granted_by) AS free_granted_by_name,
        (SELECT count(*) FROM users u WHERE u.company_id = c.id AND u.active = 1) AS users,
        (SELECT count(*) FROM jobs j WHERE j.company_id = c.id) AS jobs,
        (SELECT count(*) FROM estimates e WHERE e.company_id = c.id) AS estimates,
@@ -599,6 +610,7 @@ export function platformCompanies(db: DB, now: Date) {
     jobs: row.jobs,
     estimates: row.estimates,
     ghlConnected: Boolean(row.location_id),
+    freeAccess: normalizePlanKey(row.plan) === "partner" ? { until: row.free_until, note: row.free_note, grantedAt: row.free_granted_at, grantedBy: row.free_granted_by_name } : null,
     ...(() => {
       const seats = activeSeats(db, row.id);
       const quote = seatQuote(seats, normalizePlanKey(row.plan) === "partner");
@@ -617,10 +629,15 @@ export function platformAction(deps: AppDeps, admin: SessionUser, companyId: str
     run(deps.db, `UPDATE companies SET status = 'suspended', suspended_reason = ? WHERE id = ?`, cleanText(input.reason, 160) || "Suspended by ServiceProLink", companyId);
   } else if (action === "unsuspend") {
     run(deps.db, `UPDATE companies SET status = 'active', suspended_reason = NULL WHERE id = ? AND status = 'suspended'`, companyId);
-  } else if (action === "plan") {
-    const plan = planOrThrow(input.plan, true);
-    run(deps.db, `UPDATE subscriptions SET plan = ?, status = CASE WHEN ? = 'partner' THEN 'active' ELSE status END, updated_at = ? WHERE company_id = ?`, plan.key, plan.key, now.toISOString(), companyId);
-    ensureSubscription(deps.db, companyId, plan.key, "active", now);
+  } else if (action === "grant-free" || (action === "plan" && normalizePlanKey(input.plan) === "partner")) {
+    if (company.status === "closed") throw new ApiError(409, "CLOSED", "That company is closed.");
+    const detail = grantFreeAccess(deps, admin, companyId, input);
+    audit(deps.db, companyId, admin.id, "platform_grant-free", detail, now);
+    return { companies: platformCompanies(deps.db, now), audit: platformAuditLog(deps.db) };
+  } else if (action === "revoke-free" || (action === "plan" && normalizePlanKey(input.plan) === "standard")) {
+    const detail = revokeFreeAccess(deps, companyId, now);
+    audit(deps.db, companyId, admin.id, "platform_revoke-free", detail, now);
+    return { companies: platformCompanies(deps.db, now), audit: platformAuditLog(deps.db) };
   } else if (action === "extend-trial") {
     const days = Math.max(1, Math.min(60, Number(input.days) || 14));
     run(deps.db, `UPDATE subscriptions SET status = 'trialing', trial_ends_at = ?, updated_at = ? WHERE company_id = ? AND plan != 'partner'`, addDays(now, days), now.toISOString(), companyId);
@@ -631,7 +648,100 @@ export function platformAction(deps: AppDeps, admin: SessionUser, companyId: str
     throw new ApiError(400, "BAD_ACTION", "Unknown action.");
   }
   audit(deps.db, companyId, admin.id, `platform_${action}`, input, now);
-  return { companies: platformCompanies(deps.db, now) };
+  return { companies: platformCompanies(deps.db, now), audit: platformAuditLog(deps.db) };
+}
+
+/* ------------------------------------------------------------ free access */
+
+function centralDate(iso: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", year: "numeric" }).format(new Date(iso));
+}
+
+/**
+ * SPL admin grants a company free access (the Partner plan Fortress is on).
+ * Optional note and end date. No trial lockout, no grace-period lock, no seat charge.
+ * With an end date, the company moves back to the paid plan on that date with a 14-day trial.
+ */
+export function grantFreeAccess(deps: AppDeps, admin: SessionUser, companyId: string, input: Record<string, unknown>) {
+  const now = deps.now();
+  const note = cleanText(input.note ?? input.reason, 200) || null;
+  let until: string | null = null;
+  if (typeof input.until === "string" && input.until.trim()) {
+    const raw = input.until.trim();
+    // A bare date means the end of that day in the company's own time zone; stored as UTC.
+    const zone = one<{ timezone: string | null }>(deps.db, `SELECT timezone FROM companies WHERE id = ?`, companyId)?.timezone || "America/Chicago";
+    const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+    const parsed = bare ? zonedTimeToUtc({ year: Number(bare[1]), month: Number(bare[2]), day: Number(bare[3]), hour: 23, minute: 59, second: 59 }, zone) : new Date(raw);
+    if (Number.isNaN(parsed.getTime())) throw new ApiError(400, "BAD_DATE", "Pick a valid end date.");
+    if (parsed <= now) throw new ApiError(400, "BAD_DATE", "The end date has to be in the future.");
+    until = parsed.toISOString();
+  }
+  const before = one<SubRow & { provider_subscription_id?: string | null }>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
+  if (before && before.plan !== "partner" && before.provider !== "mock" && before.provider_subscription_id && before.status !== "canceled") {
+    // Never leave a card being charged while the app says "free".
+    throw new ApiError(409, "STRIPE_ACTIVE", "This company has a Stripe subscription. Cancel it in Stripe first, then grant free access.");
+  }
+  run(
+    deps.db,
+    `INSERT INTO subscriptions (company_id, plan, status, trial_ends_at, current_period_end, provider, free_until, free_note, free_granted_by, free_granted_at, updated_at)
+     VALUES (?, 'partner', 'active', NULL, NULL, 'mock', ?, ?, ?, ?, ?)
+     ON CONFLICT(company_id) DO UPDATE SET plan = 'partner', status = 'active', trial_ends_at = NULL, canceled_at = NULL,
+       free_until = excluded.free_until, free_note = excluded.free_note, free_granted_by = excluded.free_granted_by,
+       free_granted_at = excluded.free_granted_at, updated_at = excluded.updated_at`,
+    companyId,
+    until,
+    note,
+    admin.id,
+    now.toISOString(),
+    now.toISOString(),
+  );
+  billingEvent(deps.db, companyId, "free_access_granted", `Free access granted by ServiceProLink${until ? ` through ${centralDate(until)}` : ", no end date"}${note ? `: ${note}` : ""}.`, admin.id, now, 0);
+  return { note, until, previousPlan: before ? normalizePlanKey(before.plan) : null, previousStatus: before?.status ?? null };
+}
+
+/** Back to the paid plan with a fresh 14-day trial, so the owner has time to start billing without a lockout. */
+export function revokeFreeAccess(deps: AppDeps, companyId: string, now: Date, trialFrom: Date = now) {
+  const sub = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
+  if (!sub || sub.plan !== "partner") throw new ApiError(409, "NOT_FREE", "That company doesn't have free access.");
+  const trialEnds = addDays(trialFrom, TRIAL_DAYS);
+  run(
+    deps.db,
+    `UPDATE subscriptions SET plan = 'standard', status = 'trialing', trial_ends_at = ?, current_period_end = NULL, canceled_at = NULL,
+       free_until = NULL, free_note = NULL, free_granted_by = NULL, free_granted_at = NULL, updated_at = ? WHERE company_id = ?`,
+    trialEnds,
+    now.toISOString(),
+    companyId,
+  );
+  billingEvent(deps.db, companyId, "free_access_ended", `Free access ended. ${TRIAL_DAYS}-day trial of the paid plan until ${centralDate(trialEnds)}.`, null, now);
+  return { trialEndsAt: trialEnds, hadNote: sub.free_note ?? null, hadUntil: sub.free_until ?? null };
+}
+
+/** Free access whose end date passed becomes a trial that started on the end date. Runs on the sweep and on admin/billing reads. */
+export function expireFreeAccess(db: DB, now: Date): string[] {
+  const due = many<{ company_id: string; free_until: string }>(db, `SELECT company_id, free_until FROM subscriptions WHERE plan = 'partner' AND free_until IS NOT NULL AND free_until <= ?`, now.toISOString());
+  for (const row of due) {
+    revokeFreeAccess({ db, now: () => now } as AppDeps, row.company_id, now, new Date(row.free_until));
+    audit(db, row.company_id, null, "free_access_expired", { until: row.free_until }, now);
+  }
+  return due.map((row) => row.company_id);
+}
+
+export function platformAuditLog(db: DB) {
+  return many<{ id: string; company_id: string | null; company_name: string | null; actor_name: string | null; action: string; detail: string | null; created_at: string }>(
+    db,
+    `SELECT a.id, a.company_id, c.name AS company_name, u.name AS actor_name, a.action, a.detail, a.created_at
+     FROM platform_audit a LEFT JOIN companies c ON c.id = a.company_id LEFT JOIN users u ON u.id = a.actor_id
+     WHERE a.action LIKE 'platform_%' OR a.action LIKE 'free_access%'
+     ORDER BY a.created_at DESC, a.rowid DESC LIMIT 50`,
+  ).map((row) => {
+    let detail: Record<string, unknown> = {};
+    try {
+      detail = row.detail ? (JSON.parse(row.detail) as Record<string, unknown>) : {};
+    } catch {
+      detail = {};
+    }
+    return { id: row.id, companyId: row.company_id, companyName: row.company_name, actorName: row.actor_name ?? "System", action: row.action.replace(/^platform_/, ""), note: typeof detail.note === "string" ? detail.note : typeof detail.reason === "string" ? detail.reason : null, until: typeof detail.until === "string" ? detail.until : null, at: row.created_at };
+  });
 }
 
 export function listDeletionRequests(db: DB) {

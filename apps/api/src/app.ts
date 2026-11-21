@@ -108,6 +108,7 @@ import {
   otherMemberships,
   PLANS,
   platformAction,
+  platformAuditLog,
   platformCompanies,
   readInvite,
   requestDeletion,
@@ -1134,7 +1135,7 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/platform/companies", (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
-    return c.json({ companies: platformCompanies(deps.db, deps.now()), deletionRequests: listDeletionRequests(deps.db) });
+    return c.json({ companies: platformCompanies(deps.db, deps.now()), deletionRequests: listDeletionRequests(deps.db), audit: platformAuditLog(deps.db) });
   });
   authed.post("/platform/companies/:id/:action", async (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
