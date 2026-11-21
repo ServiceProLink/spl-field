@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { api, type Session } from "@/lib/api";
+import { ApiError, api, type Session } from "@/lib/api";
 import { STATUS_CLASS, STATUS_LABEL, mapLink, type ClockStatus, type EditRequest, type Shift, type Timesheet } from "@/lib/timeTypes";
 import { clockTime, dayLabel, fromZonedInput, hoursLabel, toZonedInput } from "@/lib/zoned";
 
@@ -58,6 +58,7 @@ export default function TimeClockPage() {
   async function act(path: string, body: Record<string, unknown> = {}, done = "") {
     setBusy(true);
     setError("");
+    setMessage("");
     try {
       const coords = useGps && (path.includes("clock-") ) ? await getLocation() : null;
       const next = await api<ClockStatus>(path, { method: "POST", body: JSON.stringify({ ...body, ...(coords ?? {}) }) });
@@ -65,7 +66,11 @@ export default function TimeClockPage() {
       setMessage(done + (useGps && path.includes("clock-") ? (coords ? " Location stamped." : " Location wasn't available, so none was saved.") : ""));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "That didn't work.");
+      // The clock may have changed somewhere else (another tab, a manager edit, or the demo resetting),
+      // so pull the real status instead of leaving stale buttons on screen.
+      const stale = err instanceof ApiError && err.status === 409;
+      setError(stale ? `${err.message} Your time clock changed since this page loaded, so it has been refreshed. Check the status above and try again.` : err instanceof Error ? err.message : "That didn't work.");
+      load();
     } finally {
       setBusy(false);
     }
