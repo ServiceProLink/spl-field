@@ -1,0 +1,144 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input, Label } from "@/components/ui/input";
+import { api } from "@/lib/api";
+
+type Status = { steps: { key: string; done: boolean; skipped: boolean }[]; done: boolean };
+type Company = { name: string; phone: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null; email: string | null; website: string | null };
+
+const LABELS: Record<string, { title: string; blurb: string }> = {
+  company: { title: "Company info", blurb: "Name, phone and address print on estimates, invoices and texts." },
+  team: { title: "Invite your team", blurb: "Office staff and crew get their own sign-in. Each invite is a link that sets their password." },
+  ghl: { title: "Connect GoHighLevel", blurb: "Your own GoHighLevel location and private integration token. Your texts come from your number." },
+  priceBook: { title: "Price book", blurb: "Start with a sample coating price book and edit it, or build your own." },
+  payments: { title: "Online payments", blurb: "Customers pay deposits and invoices by card or bank. Stripe Connect pays you directly." },
+};
+
+export default function OnboardingPage() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [active, setActive] = useState("company");
+  const [message, setMessage] = useState("");
+  const [company, setCompany] = useState<Company | null>(null);
+  const [invite, setInvite] = useState({ name: "", email: "", role: "crew_lead" });
+  const [invites, setInvites] = useState<{ name: string; url: string }[]>([]);
+  const [ghl, setGhl] = useState({ locationId: "", token: "", fromNumber: "" });
+
+  function load(advance = true) {
+    api<Status>("/onboarding/status").then((data) => {
+      setStatus(data);
+      const next = data.steps.find((step) => !step.done && !step.skipped);
+      if (advance && next) setActive(next.key);
+    }).catch(() => undefined);
+    api<{ company: Company }>("/settings/company").then((data) => setCompany(data.company)).catch(() => undefined);
+  }
+  useEffect(() => load(), []);
+
+  /** Run a step action. Steps that finish the step move on; steps that can repeat (invites) stay put. */
+  async function act(fn: () => Promise<unknown>, done: string, advance = true) {
+    setMessage("");
+    try {
+      await fn();
+      setMessage(done);
+      load(advance);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "That didn't work.");
+    }
+  }
+
+  const steps = status?.steps ?? [];
+  return (
+    <div className="mx-auto max-w-4xl">
+      <h1 className="text-2xl font-medium">Set up {company?.name ?? "your company"}</h1>
+      <p className="text-xs text-muted">Five steps. You can skip any of them and come back from Settings → Setup checklist.</p>
+      <div className="mt-4 grid gap-4 md:grid-cols-[220px_1fr]">
+        <ol className="space-y-1">
+          {steps.map((step, index) => (
+            <li key={step.key}>
+              <button type="button" onClick={() => setActive(step.key)} className={`flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[12px] ${active === step.key ? "bg-white font-semibold shadow-sm" : "hover:bg-white"}`}>
+                <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] ${step.done ? "bg-[#2f6f4e] text-white" : step.skipped ? "bg-line text-muted" : "border border-line"}`}>{step.done ? "✓" : index + 1}</span>
+                {LABELS[step.key]?.title}
+                {step.skipped ? <span className="text-[10px] text-muted">skipped</span> : null}
+              </button>
+            </li>
+          ))}
+          {status?.done ? <li className="rounded-md bg-[#e8f3ec] px-2 py-2 text-[12px] text-[#2f6f4e]">All set. <Link href="/" className="underline">Open the board</Link></li> : null}
+        </ol>
+        <section className="rounded-lg border border-line bg-white p-5" data-testid={`onboarding-${active}`}>
+          <h2 className="text-lg font-medium">{LABELS[active]?.title}</h2>
+          <p className="text-xs text-muted">{LABELS[active]?.blurb}</p>
+          {active === "company" && company ? (
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {(["phone", "email", "address1", "city", "state", "postalCode", "website"] as const).map((key) => (
+                <div key={key}>
+                  <Label htmlFor={key}>{{ phone: "Phone", email: "Office email", address1: "Street address", city: "City", state: "State", postalCode: "ZIP", website: "Website" }[key]}</Label>
+                  <Input id={key} value={company[key] ?? ""} onChange={(event) => setCompany({ ...company, [key]: event.target.value })} />
+                </div>
+              ))}
+              <div className="sm:col-span-2">
+                <Button type="button" onClick={() => void act(() => api("/settings/company", { method: "PATCH", body: JSON.stringify(company) }).then(() => api("/onboarding/company", { method: "POST" })), "Company info saved.")}>Save and continue</Button>
+              </div>
+            </div>
+          ) : null}
+          {active === "team" ? (
+            <div className="mt-3">
+              <div className="grid gap-2 sm:grid-cols-[1fr_1fr_140px_auto] sm:items-end">
+                <div><Label htmlFor="invite-name">Name</Label><Input id="invite-name" value={invite.name} onChange={(event) => setInvite({ ...invite, name: event.target.value })} /></div>
+                <div><Label htmlFor="invite-email">Email</Label><Input id="invite-email" value={invite.email} onChange={(event) => setInvite({ ...invite, email: event.target.value })} /></div>
+                <div>
+                  <Label htmlFor="invite-role">Role</Label>
+                  <select id="invite-role" className="h-10 w-full rounded-md border border-line bg-panel px-2 text-sm" value={invite.role} onChange={(event) => setInvite({ ...invite, role: event.target.value })}>
+                    <option value="dispatcher">Office</option><option value="crew_lead">Crew lead</option><option value="crew_member">Crew member</option>
+                  </select>
+                </div>
+                <Button type="button" onClick={() => void act(async () => {
+                  const data = await api<{ inviteUrl: string }>("/team/invite", { method: "POST", body: JSON.stringify(invite) });
+                  setInvites((list) => [...list, { name: invite.name, url: data.inviteUrl }]);
+                  setInvite({ name: "", email: "", role: "crew_lead" });
+                }, "Invite created. Email is off in this build, so copy the link to them.", false)}>Invite</Button>
+              </div>
+              {invites.length ? (
+                <ul className="mt-3 space-y-1 text-[12px]">
+                  {invites.map((item) => <li key={item.url} className="rounded bg-paper px-2 py-1"><b>{item.name}</b>: <span className="break-all font-mono text-[11px]">{item.url}</span></li>)}
+                </ul>
+              ) : null}
+              <div className="mt-3 flex gap-2"><Button type="button" variant="outline" onClick={() => void act(() => api("/onboarding/team", { method: "POST" }), "Team step done.")}>Done with team</Button></div>
+            </div>
+          ) : null}
+          {active === "ghl" ? (
+            <div className="mt-3 grid gap-3">
+              <div><Label htmlFor="loc">Location id</Label><Input id="loc" value={ghl.locationId} onChange={(event) => setGhl({ ...ghl, locationId: event.target.value })} placeholder="From GoHighLevel → Settings → Business Profile" /></div>
+              <div><Label htmlFor="pit">Private integration token</Label><Input id="pit" type="password" value={ghl.token} onChange={(event) => setGhl({ ...ghl, token: event.target.value })} placeholder="Stored encrypted. Never shown again." /></div>
+              <div><Label htmlFor="from">Texts come from</Label><Input id="from" value={ghl.fromNumber} onChange={(event) => setGhl({ ...ghl, fromNumber: event.target.value })} placeholder="Your GoHighLevel number" /></div>
+              <p className="text-[11px] text-muted">Outbound stays off until you turn it on in Settings → GoHighLevel connection, and the server-wide switch is also off in this build.</p>
+              <div className="flex gap-2">
+                <Button type="button" onClick={() => void act(async () => {
+                  await api("/settings/ghl-connection", { method: "PUT", body: JSON.stringify(ghl) });
+                  const test = await api<{ ok: boolean; message: string }>("/settings/ghl-connection/test", { method: "POST" });
+                  if (!test.ok) throw new Error(test.message);
+                  setMessage(test.message);
+                }, "Connected and tested.")}>Save and test</Button>
+                <Button type="button" variant="ghost" onClick={() => void act(() => api("/onboarding/ghl", { method: "POST" }), "Skipped for now.")}>Skip for now</Button>
+              </div>
+            </div>
+          ) : null}
+          {active === "priceBook" ? (
+            <div className="mt-3 flex gap-2">
+              <Button type="button" onClick={() => void act(() => api("/onboarding/price-book", { method: "POST" }), "Starter price book added. Edit it in Price book.")}>Add starter price book</Button>
+              <Button type="button" variant="ghost" onClick={() => void act(() => api("/onboarding/priceBook", { method: "POST" }), "Skipped. Build your own in Price book.")}>I'll build my own</Button>
+            </div>
+          ) : null}
+          {active === "payments" ? (
+            <div className="mt-3 flex gap-2">
+              <Button type="button" onClick={() => void act(() => api<{ note?: string }>("/settings/payments/connect", { method: "POST" }).then(() => api("/onboarding/payments", { method: "POST" })), "Payments connected (demo: a pretend Stripe account, no real account created).")}>Connect payments</Button>
+              <Button type="button" variant="ghost" onClick={() => void act(() => api("/onboarding/payments", { method: "POST" }), "Skipped.")}>Skip for now</Button>
+            </div>
+          ) : null}
+          {message ? <p className="mt-3 text-xs" data-testid="onboarding-message">{message}</p> : null}
+        </section>
+      </div>
+    </div>
+  );
+}

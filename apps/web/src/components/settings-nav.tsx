@@ -8,6 +8,7 @@ export function SettingsNav() {
       <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">Settings</p>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings">Company</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/price-book">Price book</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/billing">ServiceProLink plan</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/payments">Payments</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/accounting">Accounting</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/ai-rep">AI rep</Link>
@@ -17,7 +18,9 @@ export function SettingsNav() {
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/integrations">Integrations</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/lead-sources">Lead sources</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/outbox">Outbox preview</Link>
-      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/sync">GoHighLevel</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/gohighlevel">GoHighLevel connection</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/sync">GoHighLevel sync log</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/onboarding">Setup checklist</Link>
     </nav>
   );
 }

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
-import { DEMO_MODE, api, getToken, type Job, type Session } from "@/lib/api";
+import { API_URL, DEMO_MODE, api, enterDemoCompany, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
 import { initials } from "@/lib/palette";
 
 const NAV = [
@@ -26,6 +26,7 @@ const NAV = [
   { href: "/team", label: "Team" },
   { href: "/price-book", label: "Price book" },
   { href: "/settings", label: "Settings" },
+  { href: "/platform", label: "SPL admin", needs: "platformAdmin" },
 ];
 
 const CREATE = [
@@ -47,7 +48,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [jobs, setJobs] = useState<Job[]>([]);
 
   useEffect(() => {
-    if (path === "/login" || path === "/privacy" || path.startsWith("/e/") || path.startsWith("/pay/") || path.startsWith("/terms/")) return;
+    if (isPublicPath(path)) return;
     if (!getToken()) {
       router.replace("/login");
       return;
@@ -73,7 +74,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       .slice(0, 6);
   }, [jobs, query]);
 
-  if (path === "/login" || path === "/privacy" || path.startsWith("/e/") || path.startsWith("/pay/") || path.startsWith("/terms/")) return <>{children}</>;
+  if (isPublicPath(path)) return <>{children}</>;
 
   const features = session?.features;
   const nav = NAV.filter((item) => {
@@ -86,18 +87,20 @@ export function Shell({ children }: { children: React.ReactNode }) {
     if (needs === "phase2") return Boolean(features.phase2 ?? features.ai);
     if (needs === "phase2Office") return Boolean(features.phase2 ?? features.ai) && features.office;
     if (needs === "office") return features.office;
+    if (needs === "platformAdmin") return Boolean(features.platformAdmin);
     return true;
   });
 
   return (
     <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "64px 1fr" : "168px 1fr" }}>
       <aside className="sticky top-0 hidden h-screen flex-col border-r border-line bg-white md:flex">
-        <div className="flex items-center justify-between px-3 py-3">
+        <div className="flex items-center justify-between px-3 pt-3">
           <span className={`text-sm font-semibold text-accent ${collapsed ? "sr-only" : ""}`}>ServiceProLink</span>
           <button className="text-muted" type="button" onClick={() => setCollapsed((value) => !value)} aria-label="Collapse sidebar">
             {collapsed ? ">" : "<"}
           </button>
         </div>
+        {!collapsed ? <CompanySwitcher session={session} /> : <div className="h-3" />}
         <div className="px-2">
           <button className="flex h-9 w-full items-center justify-center rounded-full bg-accent text-xs font-semibold text-white" type="button" onClick={() => setCreateOpen((value) => !value)}>
             {collapsed ? "+" : "+ Create"}
@@ -123,8 +126,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
         <div className="border-t border-line p-3">
-          <p className="text-[12px] font-semibold">{collapsed ? initials(session?.user.name || (DEMO_MODE ? "Demo" : "Dawn")) : session?.user.name || (DEMO_MODE ? "" : "Dawn Menke")}</p>
-          {!collapsed ? <p className="text-[11px] text-muted">{session?.user.role || "dispatcher"}</p> : null}
+          <p className="text-[12px] font-semibold">{collapsed ? initials(session?.user.name || "?") : session?.user.name || ""}</p>
+          {!collapsed ? <p className="text-[11px] text-muted">{session?.user.role || ""}</p> : null}
+          {!collapsed ? <Link href="/account" className="mt-1 block text-[11px] text-muted hover:text-ink">My account</Link> : null}
           <button
             className="mt-2 text-[11px] font-semibold text-accent"
             type="button"
@@ -182,8 +186,87 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </Link>
           ))}
         </nav>
+        {session?.access && session.access.mode === "read_only" ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-attention bg-[#fdecee] px-4 py-2 text-[12px] text-attention" data-testid="read-only-banner">
+            <span><b>Read-only.</b> {session.access.reason}</span>
+            {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-attention px-3 py-1 text-[11px] font-semibold text-white">Fix billing</Link> : null}
+          </div>
+        ) : null}
+        {session?.onboarding && !session.onboarding.done && session.onboarding.selfServe && path !== "/onboarding" ? (
+          <div className="flex items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]">
+            <span>Finish setting up {session.company.name}: {session.onboarding.steps.filter((step) => step.done || step.skipped).length} of {session.onboarding.steps.length} steps done.</span>
+            <Link href="/onboarding" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">Continue setup</Link>
+          </div>
+        ) : null}
         <main className="px-3 py-4 md:px-5">{children}</main>
       </div>
+    </div>
+  );
+}
+
+/** Company name with a switcher. Demo: jump between the sample companies. Live: your other memberships (asks that company's password). */
+function CompanySwitcher({ session }: { session: Session | null }) {
+  const [open, setOpen] = useState(false);
+  const [options, setOptions] = useState<Membership[]>([]);
+  const [pending, setPending] = useState<Membership | null>(null);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!open) return;
+    if (DEMO_MODE) {
+      fetch(`${API_URL}/auth/demo/companies`)
+        .then((response) => response.json())
+        .then((data: { companies: Membership[] }) => setOptions(data.companies))
+        .catch(() => setOptions([]));
+    } else {
+      setOptions(session?.memberships ?? []);
+    }
+  }, [open, session]);
+  async function go(target: Membership) {
+    setError("");
+    try {
+      if (DEMO_MODE) {
+        await enterDemoCompany(target.companyId);
+      } else {
+        const data = await api<{ token: string }>("/auth/switch", { method: "POST", body: JSON.stringify({ companyId: target.companyId, password }) });
+        localStorage.setItem("spl.token", data.token);
+      }
+      window.location.href = "/";
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Switch failed.");
+    }
+  }
+  const multiple = DEMO_MODE || (session?.memberships?.length ?? 0) > 1;
+  return (
+    <div className="relative px-3 pb-3 pt-1">
+      <button type="button" className="flex w-full items-center justify-between rounded-md border border-line px-2 py-1 text-left text-[11px] hover:bg-tint" onClick={() => multiple && setOpen((value) => !value)} aria-label="Switch company" data-testid="company-switcher">
+        <span className="truncate font-semibold">{session?.company.name || "…"}</span>
+        {multiple ? <span className="text-muted">▾</span> : null}
+      </button>
+      {open ? (
+        <div className="absolute left-3 right-3 z-40 mt-1 rounded-lg border border-line bg-white p-1 shadow-md">
+          <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">{DEMO_MODE ? "Sample companies" : "Your companies"}</p>
+          {options.map((item) => {
+            const current = item.companyId === session?.company.id;
+            return (
+              <button key={item.companyId} type="button" disabled={current} className={`block w-full rounded px-2 py-1.5 text-left text-[12px] ${current ? "bg-tint font-semibold" : "hover:bg-search"}`} onClick={() => (DEMO_MODE ? void go(item) : setPending(item))}>
+                {item.companyName}
+                {item.role ? <span className="ml-1 text-[10px] text-muted">{item.role.replace("_", " ")}</span> : null}
+                {current ? <span className="ml-1 text-[10px] text-muted">(current)</span> : null}
+              </button>
+            );
+          })}
+          {pending ? (
+            <div className="border-t border-line p-2">
+              <p className="text-[11px]">Password for {pending.companyName}</p>
+              <input className="mt-1 h-8 w-full rounded border border-line px-2 text-[12px]" type="password" value={password} onChange={(event) => setPassword(event.target.value)} />
+              <button type="button" className="mt-1 rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white" onClick={() => void go(pending)}>Switch</button>
+            </div>
+          ) : null}
+          {error ? <p className="px-2 py-1 text-[11px] text-attention">{error}</p> : null}
+          <Link href="/signup" className="block border-t border-line px-2 py-1.5 text-[11px] text-accent">+ Start another company</Link>
+        </div>
+      ) : null}
     </div>
   );
 }

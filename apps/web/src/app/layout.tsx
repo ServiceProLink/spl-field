@@ -11,7 +11,7 @@ const sans = Manrope({
 
 export const metadata: Metadata = {
   title: "ServiceProLink",
-  description: "Dispatch board for Fortress Floor Coatings crews.",
+  description: "Field management for coatings and trade contractors.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

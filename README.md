@@ -206,3 +206,14 @@ Time clock, timesheets and the reporting dashboard are phase-2 features (`DEMO_M
 3. A tile provider with an SLA if OpenStreetMap's volunteer tile servers are not acceptable for production, for example Mapbox or MapTiler free tiers, then paid.
 
 At SPL's lead volume (hundreds of leads a month) the geocoding stays within Google's 10,000 free lookups, so about $0 a month. A paid account would still need Michael's OK.
+
+## Multi-company (demo build)
+
+- **Tenancy:** every business table has `company_id`; child tables (crew members, checklist items, estimate options and lines, time breaks) got it with a backfill and an insert trigger. `test/multiCompany.test.ts` probes every authed GET and write route with another company's ids.
+- **GoHighLevel per company:** `ghl_connections` holds the location id, the private integration token (AES-256-GCM; key `GHL_TOKEN_KEY`, else derived from `AUTH_SECRET`), the from-number and the outbound switch (`companies.ghl_direct_send`). `ghlFor(deps, companyId)` picks the company's client; webhooks route by `locationId`. A 429 pauses only that company (60 s doubling to 15 min). On start, an env `GHL_PIT` + `GHL_LOCATION_ID` is adopted into the matching company's record (`connection_source = env-migrated`). Outbound still needs the server-wide `GHL_ALLOW_OUTBOUND` too.
+- **Neutral defaults:** templates use `{company_name}` / `{company_phone}`; each company has `default_office_id` and its own job prefix; /privacy and /terms are ServiceProLink platform pages; each contractor's estimate terms stay at /terms/[slug].
+- **Signup and onboarding:** `POST /public/signup` (trial), `/onboarding/*` wizard, `/team/invite` + `/public/invites/:token`.
+- **Billing (mock only):** plans in `services/platform.ts` (`monthlyCents: null` placeholders), `/billing`, trial -> past due -> read-only after the grace period (writes return 402 READ_ONLY; customer links and payments keep working).
+- **Login:** email is unique per company. One email in several companies gets a company picker; each membership keeps its own password.
+- **Platform admin:** `users.platform_admin` (or `PLATFORM_ADMIN_EMAILS`), `/platform/*` returns 404 to everyone else and shows metadata only.
+- **Deletion:** `/account/delete`, `/company/close` (30-day purge), public `/public/deletion-requests` and the /delete-account page.

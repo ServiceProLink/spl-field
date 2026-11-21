@@ -1,0 +1,101 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { api, type Access } from "@/lib/api";
+
+type Company = {
+  id: string; name: string; slug: string; status: string; access: Access; createdAt: string; createdVia: string; suspendedReason: string | null; purgeAfter: string | null;
+  plan: string | null; subscriptionStatus: string | null; trialEndsAt: string | null; currentPeriodEnd: string | null; users: number; jobs: number; estimates: number; ghlConnected: boolean;
+};
+type DeletionRequest = { id: string; email: string; companyName: string | null; kind: string; note: string | null; status: string; createdAt: string };
+
+export default function PlatformPage() {
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [requests, setRequests] = useState<DeletionRequest[]>([]);
+  const [message, setMessage] = useState("");
+  function load() {
+    api<{ companies: Company[]; deletionRequests: DeletionRequest[] }>("/platform/companies").then((data) => {
+      setCompanies(data.companies);
+      setRequests(data.deletionRequests);
+    }).catch((err) => setMessage(err instanceof Error ? err.message : "Not available."));
+  }
+  useEffect(load, []);
+  async function act(company: Company, action: string, body: Record<string, unknown> = {}) {
+    setMessage("");
+    try {
+      const data = await api<{ companies: Company[] }>(`/platform/companies/${company.id}/${action}`, { method: "POST", body: JSON.stringify(body) });
+      setCompanies(data.companies);
+      setMessage(`${company.name}: ${action.replace("-", " ")} done.`);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "That didn't work.");
+    }
+  }
+  const counts = {
+    active: companies.filter((item) => item.status === "active" && item.access.mode === "full").length,
+    trial: companies.filter((item) => item.subscriptionStatus === "trialing").length,
+    readOnly: companies.filter((item) => item.access.mode === "read_only").length,
+  };
+  return (
+    <div className="max-w-6xl">
+      <h1 className="text-2xl font-medium">ServiceProLink admin</h1>
+      <p className="text-xs text-muted">SPL staff only. Shows each contractor company&apos;s plan and counts, never their customers.</p>
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {[["Companies", companies.length], ["Full access", counts.active], ["On trial", counts.trial], ["Read-only", counts.readOnly]].map(([label, value]) => (
+          <div key={label} className="rounded-lg border border-line bg-white p-3"><p className="text-[10px] uppercase text-muted">{label}</p><p className="text-xl font-semibold">{value}</p></div>
+        ))}
+      </div>
+      <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">
+        <table className="w-full text-[12px]" data-testid="platform-companies">
+          <thead className="bg-paper text-left text-[10px] uppercase text-muted">
+            <tr><th className="p-2">Company</th><th className="p-2">Plan</th><th className="p-2">Status</th><th className="p-2">Users</th><th className="p-2">Jobs</th><th className="p-2">Estimates</th><th className="p-2">GHL</th><th className="p-2">Created</th><th className="p-2">Actions</th></tr>
+          </thead>
+          <tbody>
+            {companies.map((company) => (
+              <tr key={company.id} className="border-t border-line align-top">
+                <td className="p-2"><b>{company.name}</b><br /><span className="text-[10px] text-muted">{company.slug} · {company.createdVia}</span></td>
+                <td className="p-2">{company.plan ?? "—"}{company.trialEndsAt && company.subscriptionStatus === "trialing" ? <span className="block text-[10px] text-muted">trial to {new Date(company.trialEndsAt).toLocaleDateString()}</span> : null}</td>
+                <td className="p-2">
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${company.status === "active" && company.access.mode === "full" ? "bg-[#e8f3ec] text-[#2f6f4e]" : company.status === "closed" ? "bg-line text-muted" : "bg-[#fdecee] text-attention"}`}>
+                    {company.status === "active" ? (company.access.mode === "full" ? company.subscriptionStatus ?? "active" : company.access.code?.toLowerCase().replace("_", " ")) : company.status}
+                  </span>
+                  {company.suspendedReason ? <span className="block text-[10px] text-muted">{company.suspendedReason}</span> : null}
+                  {company.purgeAfter ? <span className="block text-[10px] text-muted">purge {new Date(company.purgeAfter).toLocaleDateString()}</span> : null}
+                </td>
+                <td className="p-2">{company.users}</td>
+                <td className="p-2">{company.jobs}</td>
+                <td className="p-2">{company.estimates}</td>
+                <td className="p-2">{company.ghlConnected ? "Yes" : "No"}</td>
+                <td className="p-2">{new Date(company.createdAt).toLocaleDateString()}</td>
+                <td className="p-2">
+                  <div className="flex flex-wrap gap-1">
+                    {company.status === "active" ? <Button size="sm" variant="outline" type="button" onClick={() => { const reason = window.prompt("Reason for suspending (shown to the company)", "Unpaid balance"); if (reason !== null) void act(company, "suspend", { reason }); }}>Suspend</Button> : null}
+                    {company.status === "suspended" ? <Button size="sm" type="button" onClick={() => void act(company, "unsuspend")}>Unsuspend</Button> : null}
+                    {company.status !== "closed" ? (
+                      <select aria-label={`Plan for ${company.name}`} className="h-7 rounded-full border border-line px-2 text-[11px]" value={company.plan ?? ""} onChange={(event) => void act(company, "plan", { plan: event.target.value })}>
+                        <option value="starter">Starter</option><option value="pro">Pro</option><option value="partner">Partner</option>
+                      </select>
+                    ) : null}
+                    {company.subscriptionStatus === "trialing" || company.access.code === "TRIAL_ENDED" ? <Button size="sm" variant="ghost" type="button" onClick={() => void act(company, "extend-trial", { days: 14 })}>+14 day trial</Button> : null}
+                    {company.status === "closed" ? <Button size="sm" variant="danger" type="button" onClick={() => { if (window.confirm(`Purge every record for ${company.name} now?`)) void act(company, "purge"); }}>Purge now</Button> : null}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <h2 className="mt-5 text-sm font-medium">Account deletion requests (from the public page)</h2>
+      <ul className="mt-1 text-[12px]">
+        {requests.map((item) => (
+          <li key={item.id} className="flex flex-wrap items-center gap-2 border-b border-line py-1">
+            <span>{new Date(item.createdAt).toLocaleString()} · {item.email} · {item.kind}{item.companyName ? ` · ${item.companyName}` : ""} · <b>{item.status}</b>{item.note ? ` · “${item.note}”` : ""}</span>
+            {item.status !== "done" ? <Button size="sm" variant="ghost" type="button" onClick={() => void api<{ requests: DeletionRequest[] }>(`/platform/deletion-requests/${item.id}`, { method: "POST", body: JSON.stringify({ status: "done" }) }).then((data) => setRequests(data.requests))}>Mark done</Button> : null}
+          </li>
+        ))}
+        {requests.length === 0 ? <li className="text-muted">None.</li> : null}
+      </ul>
+      {message ? <p className="mt-3 text-xs" data-testid="platform-message">{message}</p> : null}
+    </div>
+  );
+}

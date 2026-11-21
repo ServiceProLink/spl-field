@@ -252,6 +252,9 @@ export async function createManualJob(deps: AppDeps, user: SessionUser, input: R
   const customerId = id("cus");
   const jobId = id("job");
   const phone = normalizePhone(typeof input.phone === "string" ? input.phone : null);
+  // Blank city/state fall back to the company's own address, never a hardcoded town.
+  const home = one<{ city: string | null; state: string | null }>(deps.db, `SELECT city, state FROM companies WHERE id = ?`, user.companyId);
+  input = { ...input, city: str(input.city) ?? home?.city ?? null, state: str(input.state) ?? home?.state ?? null };
   tx(deps.db, () => {
     run(
       deps.db,

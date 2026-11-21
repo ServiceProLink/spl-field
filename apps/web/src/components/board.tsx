@@ -99,7 +99,7 @@ export function Board() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="display text-4xl">Dispatch board</h1>
-          <p className="text-sm text-muted">Gulf Breeze is the pilot crew. Drag a job onto a crew or a day, or use the menu on the card.</p>
+          <p className="text-sm text-muted">Drag a job onto a crew or a day, or use the menu on the card.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" type="button" onClick={() => setDate(addDaysKey(date, mode === "week" ? -7 : -1))}>
@@ -261,8 +261,8 @@ function NewJob({ crews, date, onClose, onCreated }: { crews: Crew[]; date: stri
           lastName: form.get("lastName"),
           phone: form.get("phone"),
           address1: form.get("address1"),
-          city: form.get("city") || "Gulf Breeze",
-          state: "FL",
+          city: form.get("city") || null,
+          state: null,
           areaType: form.get("areaType"),
           squareFootage: form.get("squareFootage"),
           color: form.get("color"),
@@ -305,7 +305,7 @@ function NewJob({ crews, date, onClose, onCreated }: { crews: Crew[]; date: stri
       </div>
       <div>
         <Label htmlFor="city">City</Label>
-        <Input id="city" name="city" defaultValue="Gulf Breeze" />
+        <Input id="city" name="city" placeholder="Company city if blank" />
       </div>
       <div>
         <Label htmlFor="areaType">Area</Label>

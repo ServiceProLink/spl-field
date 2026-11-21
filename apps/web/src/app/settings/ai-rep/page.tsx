@@ -187,7 +187,7 @@ export default function AiRepSettingsPage() {
                             {data.team.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
                           </select>
                         </td>
-                        <td className="pr-2"><input aria-label={`Home base ${index + 1}`} className="h-8 w-40 rounded border border-line px-2" value={row.homeBase} placeholder="Gulf Breeze 32561" onChange={(event) => update({ homeBase: event.target.value })} /></td>
+                        <td className="pr-2"><input aria-label={`Home base ${index + 1}`} className="h-8 w-40 rounded border border-line px-2" value={row.homeBase} placeholder="City 12345" onChange={(event) => update({ homeBase: event.target.value })} /></td>
                         <td className="pr-2"><input aria-label={`Territory ${index + 1}`} className="h-8 w-full rounded border border-line px-2" value={Array.isArray(row.territory) ? row.territory.join(", ") : row.territory} placeholder="Navarre, Pace, 32571" onChange={(event) => update({ territory: event.target.value })} /></td>
                         <td className="pr-2"><input aria-label={`Max miles ${index + 1}`} className="h-8 w-16 rounded border border-line px-2" type="number" min={1} value={row.maxDriveMiles ?? ""} placeholder={String(draft.routing.maxDriveMiles)} onChange={(event) => update({ maxDriveMiles: event.target.value === "" ? null : event.target.value })} /></td>
                         <td><button type="button" className="text-[11px] text-attention" onClick={() => set("routing", { ...draft.routing, estimators: draft.routing.estimators.filter((_, i) => i !== index) })}>Remove</button></td>

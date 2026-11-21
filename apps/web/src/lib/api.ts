@@ -65,13 +65,43 @@ export type Crew = {
   members: { id: string; name: string; role: string }[];
 };
 
+export type Access = { mode: "full" | "read_only" | "closed"; reason: string | null; code: string | null };
+export type Membership = { companyId: string; companyName: string; role: string; current?: boolean };
+
 export type Session = {
   token: string;
   user: { id: string; name: string; email: string; role: string; mustChangePassword?: boolean };
-  company: { name: string; timezone: string };
+  company: { id?: string; name: string; timezone: string };
   ghlMode: "mock" | "live";
-  features?: { ai: boolean; phase2?: boolean; finance: boolean; office: boolean };
+  features?: { ai: boolean; phase2?: boolean; finance: boolean; office: boolean; platformAdmin?: boolean };
+  access?: Access;
+  memberships?: Membership[];
+  onboarding?: { steps: { key: string; done: boolean; skipped: boolean }[]; done: boolean; selfServe: boolean } | null;
 };
+
+/** Demo only: enter one of the sample companies as its owner. */
+export async function enterDemoCompany(companyId: string): Promise<string> {
+  const response = await fetch(`${API_URL}/auth/demo?company=${encodeURIComponent(companyId)}`, { method: "POST" });
+  const data = (await response.json().catch(() => ({}))) as { token?: string; error?: { message?: string } };
+  if (!response.ok || !data.token) throw new Error(data.error?.message || "That sample company isn't available.");
+  localStorage.setItem("spl.token", data.token);
+  return data.token;
+}
+
+/** Paths that render without the signed-in shell. */
+export function isPublicPath(path: string): boolean {
+  return (
+    path === "/login" ||
+    path === "/privacy" ||
+    path === "/terms" ||
+    path === "/signup" ||
+    path === "/delete-account" ||
+    path.startsWith("/invite/") ||
+    path.startsWith("/e/") ||
+    path.startsWith("/pay/") ||
+    path.startsWith("/terms/")
+  );
+}
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {

@@ -70,7 +70,7 @@ export default function SyncPage() {
     <div className="max-w-4xl">
       <h1 className="display text-4xl">GoHighLevel</h1>
       <p className="mt-1 text-sm text-muted">
-        {settings.ghlMode === "live" ? "Live mode is on. Texts and stage moves hit the Fortress sub-account." : "Mock mode is on. Nothing here texts a customer or edits GoHighLevel."}
+        {settings.ghlMode === "live" ? "Live mode is on. Texts and stage moves hit this company's own GoHighLevel location." : "Mock mode is on. Nothing here texts a customer or edits GoHighLevel."}
       </p>
       <dl className="mt-4 grid gap-3 rounded-xl border border-line bg-panel p-4 text-sm sm:grid-cols-2">
         <div>
@@ -114,7 +114,7 @@ export default function SyncPage() {
         </div>
         {!settings.inProgressConfigured ? <p className="mt-2 text-sm text-attention">Not configured. Jobs can still start in the app. The deal stays on Job Scheduled until this id is saved.</p> : <p className="mt-2 text-sm text-complete">Configured. Starting a job will move the deal.</p>}
         <h3 className="mt-5 text-sm font-semibold">Field App ids</h3>
-        <p className="text-xs text-muted">Contact and opportunity use the same snake_case key and different ids. Blank ids are filled from the custom-fields API on lookup. Mock mode has no Fortress ids to find.</p>
+        <p className="text-xs text-muted">Contact and opportunity use the same snake_case key and different ids. Blank ids are filled from the custom-fields API on lookup. Mock mode has no real ids to find.</p>
         <div className="mt-3 space-y-3">
           {GHL_CUSTOM_FIELDS.map((field) => (
             <div key={field.key} className="grid gap-2 sm:grid-cols-[minmax(0,1.1fr)_1fr_1fr] sm:items-end">

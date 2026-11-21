@@ -8,7 +8,8 @@ import { API_URL, ApiError, DEMO_MODE, enterDemo } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState(DEMO_MODE ? "" : "dmenke2222@gmail.com");
+  const [email, setEmail] = useState("");
+  const [choices, setChoices] = useState<{ companyId: string; companyName: string; role: string }[] | null>(null);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -27,21 +28,34 @@ export default function LoginPage() {
   }
 
   useEffect(() => {
-    if (DEMO_MODE) void demo();
+    // ?manual=1 shows the normal sign-in (used to demo the company picker).
+    if (DEMO_MODE && new URLSearchParams(window.location.search).get("manual") !== "1") void demo();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function submit(event: FormEvent | null, companyId?: string) {
+    event?.preventDefault();
     setPending(true);
     setError("");
     try {
       const response = await fetch(`${API_URL}/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, companyId }),
       });
-      const data = (await response.json()) as { token?: string; mustChangePassword?: boolean; user?: { mustChangePassword?: boolean }; error?: { message?: string } };
+      const data = (await response.json()) as {
+        token?: string;
+        mustChangePassword?: boolean;
+        user?: { mustChangePassword?: boolean };
+        chooseCompany?: boolean;
+        companies?: { companyId: string; companyName: string; role: string }[];
+        error?: { message?: string };
+      };
+      if (response.ok && data.chooseCompany && data.companies) {
+        setChoices(data.companies);
+        setPending(false);
+        return;
+      }
       if (!response.ok || !data.token) throw new ApiError(data.error?.message || "Sign-in failed.", response.status);
       localStorage.setItem("spl.token", data.token);
       router.replace(data.mustChangePassword || data.user?.mustChangePassword ? "/account/password" : "/");
@@ -60,11 +74,28 @@ export default function LoginPage() {
           <p className="display text-5xl text-white">ServiceProLink</p>
           <div>
             <p className="display text-6xl leading-none text-white">Floor work, from sold to done.</p>
-            <p className="mt-4 max-w-md text-lg text-paper/80">The dispatch board for Fortress Floor Coatings. Crews run the job on their phones. GoHighLevel keeps the customer and the sale.</p>
+            <p className="mt-4 max-w-md text-lg text-paper/80">The field app for coating and home-service contractors. Crews run the job on their phones. Your GoHighLevel keeps the customer and the sale.</p>
           </div>
         </div>
       </section>
       <section className="flex items-center justify-center px-6 py-16">
+        {choices ? (
+          <div className="w-full max-w-sm" data-testid="company-picker">
+            <p className="display text-4xl lg:hidden">ServiceProLink</p>
+            <h1 className="display mt-2 text-4xl">Pick a company</h1>
+            <p className="mt-2 text-sm text-muted">{email} works for more than one company. Which one do you want to open?</p>
+            <div className="mt-6 space-y-2">
+              {choices.map((item) => (
+                <button key={item.companyId} type="button" disabled={pending} className="flex w-full items-center justify-between rounded-lg border border-line bg-white px-4 py-3 text-left hover:border-accent" onClick={() => void submit(null, item.companyId)}>
+                  <span className="font-semibold">{item.companyName}</span>
+                  <span className="text-xs text-muted">{item.role.replace("_", " ")}</span>
+                </button>
+              ))}
+            </div>
+            <button type="button" className="mt-4 text-xs text-accent" onClick={() => setChoices(null)}>Use a different account</button>
+            {error ? <p className="mt-3 text-sm text-attention">{error}</p> : null}
+          </div>
+        ) : (
         <form onSubmit={submit} className="w-full max-w-sm">
           <p className="display text-4xl lg:hidden">ServiceProLink</p>
           <h1 className="display mt-2 text-4xl">Sign in</h1>
@@ -92,15 +123,25 @@ export default function LoginPage() {
               {pending ? "Signing in…" : "Sign in"}
             </Button>
           </div>
-          {showHint ? (
+          <p className="mt-6 text-center text-xs text-muted">
+            New contractor? <a className="font-semibold text-accent" href="/signup">Start a free trial</a>
+          </p>
+          <p className="mt-2 text-center text-[11px] text-muted">
+            <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/delete-account">Delete an account</a>
+          </p>
+          {DEMO_MODE ? (
+            <div className="mt-6 rounded-lg border border-line bg-panel p-4 text-xs text-muted">
+              <p className="font-semibold text-ink">Demo: one person, two companies</p>
+              <p className="mt-1">Sign in as the made-up Morgan Multi to see the company picker: morgan.multi@demo.example / demo-picker-2026</p>
+            </div>
+          ) : showHint ? (
             <div className="mt-8 rounded-lg border border-line bg-panel p-4 text-sm text-muted">
-              <p className="font-semibold text-ink">Pilot sign-in</p>
-              <p className="mt-1">Dawn Menke, dispatcher: dmenke2222@gmail.com</p>
-              <p>Adam Keenum, Gulf Breeze lead: lukekeenum@gmail.com</p>
+              <p className="font-semibold text-ink">Local sign-in</p>
               <p className="mt-2">Local seed password: pilot-demo. The first sign-in asks for a new one. Hosted installs use PILOT_SEED_PASSWORD instead.</p>
             </div>
           ) : null}
         </form>
+        )}
       </section>
     </div>
   );

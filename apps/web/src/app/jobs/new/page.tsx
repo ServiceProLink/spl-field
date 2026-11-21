@@ -27,8 +27,8 @@ function Form() {
             lastName: form.get("lastName"),
             phone: form.get("phone"),
             address1: form.get("address1"),
-            city: form.get("city") || "Gulf Breeze",
-            state: "FL",
+            city: form.get("city") || null,
+            state: null,
             areaType: form.get("areaType"),
             scheduledStart: params.get("start"),
             scheduledEnd: params.get("end"),
@@ -50,7 +50,7 @@ function Form() {
         <div><Label htmlFor="lastName">Last name</Label><Input id="lastName" name="lastName" /></div>
         <div><Label htmlFor="phone">Phone</Label><Input id="phone" name="phone" /></div>
         <div><Label htmlFor="address1">Address</Label><Input id="address1" name="address1" required /></div>
-        <div><Label htmlFor="city">City</Label><Input id="city" name="city" defaultValue="Gulf Breeze" /></div>
+        <div><Label htmlFor="city">City</Label><Input id="city" name="city" placeholder="Company city if blank" /></div>
         <div>
           <Label htmlFor="areaType">Area</Label>
           <select id="areaType" name="areaType" className="h-8 w-full rounded-full border border-line px-3 text-xs">

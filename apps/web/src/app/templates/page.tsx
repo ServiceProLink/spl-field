@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { FORTRESS_GHL, JOB_COMPLETE_TEXT } from "@serviceprolink/shared";
+import { JOB_COMPLETE_TEXT } from "@serviceprolink/shared";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
@@ -39,7 +39,7 @@ export default function TemplatesPage() {
   return (
     <div className="max-w-3xl">
       <h1 className="display text-4xl">Message templates</h1>
-      <p className="mt-1 text-sm text-muted">All texts leave from the Fortress number, {FORTRESS_GHL.smsFromDisplay}. Placeholders: {"{first_name}"}, {"{crew_lead}"}, {"{job_date}"}, {"{job_time}"}, {"{eta}"}.</p>
+      <p className="mt-1 text-sm text-muted">Texts leave from the from-number set on the GoHighLevel connection page. Placeholders: {"{first_name}"}, {"{crew_lead}"}, {"{job_date}"}, {"{job_time}"}, {"{eta}"}, {"{company_name}"}, {"{company_phone}"}.</p>
       {error ? <p className="mt-3 text-sm text-attention">{error}</p> : null}
       {saved ? <p className="mt-3 text-sm text-complete">{saved}</p> : null}
       <div className="mt-4 space-y-4">
