@@ -7,6 +7,7 @@ import { ApiError } from "./errors";
 import { sendJobMessage } from "./messages";
 import { logSync } from "./stageSync";
 import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow } from "./types";
+import { ghlFor } from "./ghlConnect";
 
 type Json = Record<string, unknown>;
 
@@ -119,8 +120,11 @@ export async function ingestWebhook(deps: AppDeps, rawBody: string, secretHeader
 
   const locationId = pick(body, ["locationId", "location_id"]);
   if (!locationId) return { status: 400, body: { error: { code: "LOCATION_REQUIRED", message: "locationId is required." } } };
-  const connection = one<GhlConnectionRow>(deps.db, `SELECT * FROM ghl_connections WHERE location_id = ?`, locationId);
+  // Routed by location id: each GoHighLevel location belongs to exactly one company (unique index).
+  const connection = one<GhlConnectionRow>(deps.db, `SELECT * FROM ghl_connections WHERE location_id = ? AND location_id != ''`, locationId);
   if (!connection) return { status: 404, body: { error: { code: "UNKNOWN_LOCATION", message: "No tenant is configured for that location." } } };
+  const tenant = one<{ status: string }>(deps.db, `SELECT status FROM companies WHERE id = ?`, connection.company_id);
+  if (!tenant || tenant.status === "closed") return { status: 410, body: { error: { code: "COMPANY_CLOSED", message: "That company is closed." } } };
   if (!secretsMatch(secretHeader, connection.webhook_secret)) {
     return { status: 401, body: { error: { code: "BAD_SECRET", message: "Webhook secret did not match." } } };
   }
@@ -164,6 +168,12 @@ export async function ingestWebhook(deps: AppDeps, rawBody: string, secretHeader
   }
 }
 
+/** The company's chosen default office, else its first office. No company-specific names. */
+export function defaultOffice(db: DB, companyId: string): { id: string } | undefined {
+  const chosen = one<{ id: string }>(db, `SELECT o.id FROM companies c JOIN offices o ON o.id = c.default_office_id AND o.company_id = c.id WHERE c.id = ?`, companyId);
+  return chosen ?? one<{ id: string }>(db, `SELECT id FROM offices WHERE company_id = ? ORDER BY name LIMIT 1`, companyId);
+}
+
 async function handle(deps: AppDeps, connection: GhlConnectionRow, body: Json): Promise<Record<string, unknown>> {
   const type = (pick(body, ["type", "event"]) ?? "OpportunityStageUpdate").toLowerCase();
   if (type.includes("inbound") || type.includes("message")) return inbound(deps, connection, body);
@@ -186,7 +196,7 @@ async function opportunity(deps: AppDeps, connection: GhlConnectionRow, body: Js
 
   let contact = contactFrom(body);
   if (contact.id && !contact.firstName && !contact.phone) {
-    const remote = await deps.ghl.getContact({ locationId: connection.location_id, contactId: contact.id });
+    const remote = await ghlFor(deps, connection.company_id).getContact({ locationId: connection.location_id, contactId: contact.id });
     if (remote) contact = { ...contact, ...remote, id: remote.id };
   }
   if (!contact.id) {
@@ -213,7 +223,7 @@ async function opportunity(deps: AppDeps, connection: GhlConnectionRow, body: Js
     if (!current) {
       jobId = id("job");
       const number = nextNumber(deps.db, connection.company_id);
-      const office = one<{ id: string }>(deps.db, `SELECT id FROM offices WHERE company_id = ? ORDER BY CASE name WHEN 'Gulf Breeze' THEN 0 ELSE 1 END LIMIT 1`, connection.company_id);
+      const office = defaultOffice(deps.db, connection.company_id);
       const sqftRaw = custom.squareFootage ?? custom.square_footage ?? custom.sqft;
       const sqft = typeof sqftRaw === "number" ? sqftRaw : typeof sqftRaw === "string" && sqftRaw.trim() ? Number(sqftRaw) : null;
       const area = areaType(text(custom.areaType) ?? text(custom.area_type) ?? text(custom.jobArea));

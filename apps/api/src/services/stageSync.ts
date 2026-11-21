@@ -4,6 +4,7 @@ import { id, many, one, run, type DB } from "../db";
 import type { GhlClient } from "../ghl/types";
 import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow } from "./types";
 import { connectionFieldIds, stageIdReady } from "./types";
+import { ghlFor } from "./ghlConnect";
 
 export type SyncResult = {
   stageSynced: boolean;
@@ -155,7 +156,7 @@ export async function syncJobToGhl(deps: AppDeps, jobId: string, reason: "starte
     });
   } else {
     try {
-      const written = await deps.ghl.updateOpportunity({
+      const written = await ghlFor(deps, job.company_id).updateOpportunity({
         locationId: connection.location_id,
         opportunityId: job.ghl_opportunity_id,
         pipelineId: connection.pipeline_id,
@@ -189,20 +190,20 @@ export async function syncJobToGhl(deps: AppDeps, jobId: string, reason: "starte
 
   if (customer?.ghl_contact_id) {
     try {
-      const written = await deps.ghl.updateContact({
+      const written = await ghlFor(deps, job.company_id).updateContact({
         locationId: connection.location_id,
         contactId: customer.ghl_contact_id,
         customFields: snapshot,
         customFieldIds: customFieldIds.contact,
       });
       result.contactWritten = true;
-      await deps.ghl.addNote({
+      await ghlFor(deps, job.company_id).addNote({
         locationId: connection.location_id,
         contactId: customer.ghl_contact_id,
         body: snapshotNote(job, snapshot, reason === "completed" ? "completed" : reason === "started" ? "started" : "updated"),
       });
       if (reason === "completed") {
-        await deps.ghl.addTags({
+        await ghlFor(deps, job.company_id).addTags({
           locationId: connection.location_id,
           contactId: customer.ghl_contact_id,
           tags: ["job-complete"],
@@ -261,7 +262,7 @@ export async function pushAppointment(deps: AppDeps, job: JobRow): Promise<void>
   }
   const connection = loadConnection(deps.db, job.company_id);
   try {
-    await deps.ghl.updateAppointment({
+    await ghlFor(deps, job.company_id).updateAppointment({
       locationId: connection.location_id,
       appointmentId: job.ghl_appointment_id,
       startTime: job.scheduled_start,

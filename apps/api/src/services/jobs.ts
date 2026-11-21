@@ -11,6 +11,7 @@ import { mirrorJobClock } from "./timeclock";
 import { sendJobMessage } from "./messages";
 import { pushAppointment, syncJobToGhl } from "./stageSync";
 import type { AppDeps, CustomerRow, JobRow, SessionUser } from "./types";
+import { ghlFor } from "./ghlConnect";
 
 const IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -571,7 +572,7 @@ export async function addNote(deps: AppDeps, user: SessionUser, jobId: string, b
     try {
       const connection = one<{ location_id: string }>(deps.db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, job.company_id);
       if (connection) {
-        await deps.ghl.addNote({ locationId: connection.location_id, contactId: customer.ghl_contact_id, body: `${user.name}: ${text}` });
+        await ghlFor(deps, job.company_id).addNote({ locationId: connection.location_id, contactId: customer.ghl_contact_id, body: `${user.name}: ${text}` });
         run(deps.db, `UPDATE notes SET synced_to_ghl = 1 WHERE id = ?`, noteId);
       }
     } catch {

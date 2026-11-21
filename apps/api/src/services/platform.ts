@@ -1,0 +1,770 @@
+import { createHash, randomBytes } from "node:crypto";
+import { DEFAULT_CHECKLIST, TEMPLATE_SEEDS, normalizePhone, type Role } from "@serviceprolink/shared";
+import { id, many, one, run, tx, type DB } from "../db";
+import { hashPassword, verifyPassword } from "../password";
+import { ensureCalendar, ensureNotifications } from "../seedOffice";
+import { ApiError } from "./errors";
+import { defaultHours, defaultPermissions } from "./office";
+import { DEFAULT_PRICE_BOOK, seedPriceBook } from "./priceBook";
+import type { AppDeps, SessionUser } from "./types";
+
+/* ------------------------------------------------------------------ plans */
+
+/**
+ * SPL subscription plans for contractor companies.
+ * PRICES ARE PLACEHOLDERS (null). Michael sets them before any live billing.
+ */
+export const PLANS = [
+  {
+    key: "starter",
+    name: "Starter",
+    monthlyCents: null as number | null,
+    placeholder: "Price to be set by SPL",
+    seatsIncluded: 5,
+    features: ["Dispatch board and crew app", "Estimates, invoices and online payments", "GoHighLevel connection", "Up to 5 staff"],
+  },
+  {
+    key: "pro",
+    name: "Pro",
+    monthlyCents: null as number | null,
+    placeholder: "Price to be set by SPL",
+    seatsIncluded: 25,
+    features: ["Everything in Starter", "AI rep (texts new leads, holds estimate times)", "Route-based estimator scheduling", "Time clock, timesheets, profit and reporting", "Up to 25 staff"],
+  },
+  {
+    key: "partner",
+    name: "Partner (internal)",
+    monthlyCents: 0,
+    placeholder: "No charge: SPL-owned or founding partner company",
+    seatsIncluded: 999,
+    features: ["Everything in Pro", "Not billed"],
+  },
+] as const;
+
+export type PlanKey = (typeof PLANS)[number]["key"];
+/** Placeholder decisions for Michael. */
+export const TRIAL_DAYS = 14;
+export const GRACE_DAYS = 3;
+export const PURGE_AFTER_DAYS = 30;
+
+function planOrThrow(key: unknown, allowPartner = false) {
+  const plan = PLANS.find((item) => item.key === key);
+  if (!plan || (plan.key === "partner" && !allowPartner)) throw new ApiError(400, "BAD_PLAN", "Pick Starter or Pro.");
+  return plan;
+}
+
+function addDays(date: Date, days: number): string {
+  return new Date(date.getTime() + days * 86_400_000).toISOString();
+}
+
+/* -------------------------------------------------------------- access */
+
+type CompanyStatusRow = { id: string; name: string; status: string; suspended_reason: string | null; purge_after: string | null };
+type SubRow = { company_id: string; plan: string; status: string; trial_ends_at: string | null; current_period_end: string | null; provider: string; canceled_at: string | null; updated_at: string };
+
+export type CompanyAccess = {
+  mode: "full" | "read_only" | "closed";
+  reason: string | null;
+  code: string | null;
+};
+
+export function companyAccess(db: DB, companyId: string, now: Date): CompanyAccess {
+  const company = one<CompanyStatusRow>(db, `SELECT id, name, status, suspended_reason, purge_after FROM companies WHERE id = ?`, companyId);
+  if (!company || company.status === "closed") return { mode: "closed", reason: "This company account was closed.", code: "COMPANY_CLOSED" };
+  if (company.status === "suspended") {
+    return { mode: "read_only", reason: `ServiceProLink suspended this account${company.suspended_reason ? `: ${company.suspended_reason}` : ""}. You can still view everything.`, code: "SUSPENDED" };
+  }
+  const sub = one<SubRow>(db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
+  if (!sub) return { mode: "full", reason: null, code: null };
+  if (sub.status === "trialing" && sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) {
+    return { mode: "read_only", reason: "Your free trial ended. Pick a plan to keep adding and changing records.", code: "TRIAL_ENDED" };
+  }
+  if (sub.status === "past_due") {
+    const due = sub.current_period_end ? new Date(sub.current_period_end) : now;
+    if (now.getTime() > due.getTime() + GRACE_DAYS * 86_400_000) {
+      return { mode: "read_only", reason: "Your ServiceProLink payment is past due. Update billing to unlock changes.", code: "PAST_DUE" };
+    }
+  }
+  if (sub.status === "canceled") return { mode: "read_only", reason: "Your plan is canceled. Pick a plan to make changes again.", code: "CANCELED" };
+  return { mode: "full", reason: null, code: null };
+}
+
+/** Requests a read-only company may still make: billing, sign-in, its own account, closing, platform admin. */
+export function allowedWhenReadOnly(method: string, path: string): boolean {
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
+  return /^\/(billing|auth|account|company\/close|platform|onboarding\/status)/.test(path);
+}
+
+/* ---------------------------------------------------------- provisioning */
+
+function slugify(name: string): string {
+  return name.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "company";
+}
+
+function uniqueSlug(db: DB, name: string): string {
+  const base = slugify(name);
+  let slug = base;
+  for (let n = 2; one(db, `SELECT id FROM companies WHERE slug = ?`, slug); n += 1) slug = `${base}-${n}`;
+  return slug;
+}
+
+export function jobPrefixFor(name: string): string {
+  const words = name.replace(/[^A-Za-z ]/g, " ").split(/\s+/).filter((word) => word && !/^(llc|inc|co|the|of|and)$/i.test(word));
+  const letters = words.map((word) => word[0]!.toUpperCase()).join("").slice(0, 3);
+  return letters.length >= 2 ? letters : (words[0] ?? "JB").slice(0, 2).toUpperCase();
+}
+
+export const NEUTRAL_TERMS = (company: string) =>
+  `1. Scope. ${company} will complete only the work in the option you approve.\n2. Return to use. Your crew lead will tell you when the area is ready to use.\n3. Samples. Colors and samples are a guide, not an exact match.`;
+
+/**
+ * Everything a company needs to run (idempotent): office, counters, job prefix, message
+ * templates, checklist, notifications, calendar, a blank GoHighLevel record and booking prefs.
+ * Used by self-serve signup and by the demo seed for the sample companies.
+ */
+export function ensureCompanyBasics(db: DB, companyId: string, now = new Date()): void {
+  const company = one<{ id: string; name: string; city: string | null; state: string | null; postal_code: string | null; address1: string | null; timezone: string; job_prefix: string | null; default_office_id: string | null }>(
+    db,
+    `SELECT id, name, city, state, postal_code, address1, timezone, job_prefix, default_office_id FROM companies WHERE id = ?`,
+    companyId,
+  );
+  if (!company) throw new Error(`No company ${companyId}`);
+  const stamp = now.toISOString();
+  if (!company.job_prefix) run(db, `UPDATE companies SET job_prefix = ? WHERE id = ?`, jobPrefixFor(company.name), companyId);
+  let office = one<{ id: string }>(db, `SELECT id FROM offices WHERE company_id = ? ORDER BY name LIMIT 1`, companyId);
+  if (!office) {
+    const officeId = id("off");
+    run(db, `INSERT INTO offices (id, company_id, name, address, city, state, postal_code) VALUES (?, ?, ?, ?, ?, ?, ?)`, officeId, companyId, company.city || "Main office", company.address1, company.city, company.state, company.postal_code);
+    office = { id: officeId };
+  }
+  if (!company.default_office_id) run(db, `UPDATE companies SET default_office_id = ? WHERE id = ?`, office.id, companyId);
+  run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'job', 1000) ON CONFLICT(company_id, name) DO NOTHING`, companyId);
+  run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'estimate', 1000) ON CONFLICT(company_id, name) DO NOTHING`, companyId);
+  run(db, `INSERT INTO booking_channel_preferences (company_id, google_ai_mode_enabled, updated_at, updated_by) VALUES (?, 0, ?, NULL) ON CONFLICT(company_id) DO NOTHING`, companyId, stamp);
+  run(db, `UPDATE companies SET business_hours_json = COALESCE(business_hours_json, ?), terms_text = COALESCE(terms_text, ?) WHERE id = ?`, JSON.stringify(defaultHours()), NEUTRAL_TERMS(company.name), companyId);
+  for (const template of TEMPLATE_SEEDS) {
+    if (one(db, `SELECT id FROM message_templates WHERE company_id = ? AND key = ?`, companyId, template.key)) continue;
+    run(
+      db,
+      `INSERT INTO message_templates (id, company_id, key, name, body, automated, send_local_time) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id("mt"),
+      companyId,
+      template.key,
+      template.name,
+      template.body,
+      template.automated ? 1 : 0,
+      template.sendLocalTime,
+    );
+  }
+  if (!one(db, `SELECT id FROM checklist_templates WHERE company_id = ?`, companyId)) {
+    const templateId = id("tpl");
+    run(db, `INSERT INTO checklist_templates (id, company_id, name, job_type, is_default, updated_at) VALUES (?, ?, 'Standard job', NULL, 1, ?)`, templateId, companyId, stamp);
+    DEFAULT_CHECKLIST.forEach((step, index) => {
+      run(
+        db,
+        `INSERT INTO checklist_template_items (id, template_id, company_id, position, step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id("titem"),
+        templateId,
+        companyId,
+        index + 1,
+        step.key,
+        step.label,
+        step.instructions,
+        step.requirePhoto ? 1 : 0,
+        step.requireReading ? 1 : 0,
+        step.readingLabel ?? null,
+        step.readingUnit ?? null,
+      );
+    });
+  }
+  ensureNotifications(db, companyId);
+  ensureCalendar(db, companyId, [company.city || "Main area"]);
+  run(
+    db,
+    `INSERT INTO ghl_connections (
+      company_id, location_id, pipeline_id, pipeline_name, job_scheduled_stage_id, job_scheduled_stage_name,
+      in_progress_stage_id, in_progress_stage_name, job_completed_stage_id, job_completed_stage_name,
+      sms_from_number, timezone, quiet_start_hour, quiet_end_hour, webhook_secret, custom_field_ids_json, updated_at
+    ) VALUES (?, '', '', 'Field Management', '', 'Job Scheduled', '', 'In Progress', '', 'Job Completed', '', ?, 7, 20, ?, '{"contact":{},"opportunity":{}}', ?)
+    ON CONFLICT(company_id) DO NOTHING`,
+    companyId,
+    company.timezone,
+    randomBytes(24).toString("hex"),
+    stamp,
+  );
+}
+
+export function ensureSubscription(db: DB, companyId: string, plan: PlanKey, status: string, now = new Date(), trialEndsAt: string | null = null): void {
+  run(
+    db,
+    `INSERT INTO subscriptions (company_id, plan, status, trial_ends_at, current_period_end, provider, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'mock', ?)
+     ON CONFLICT(company_id) DO NOTHING`,
+    companyId,
+    plan,
+    status,
+    trialEndsAt,
+    status === "active" ? addDays(now, 30) : null,
+    now.toISOString(),
+  );
+}
+
+function audit(db: DB, companyId: string | null, actorId: string | null, action: string, detail: unknown, now: Date): void {
+  run(db, `INSERT INTO platform_audit (id, company_id, actor_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)`, id("pa"), companyId, actorId, action, JSON.stringify(detail ?? {}), now.toISOString());
+}
+
+/* ---------------------------------------------------------------- signup */
+
+const signupHits = new Map<string, number[]>();
+
+function rateLimit(key: string, max: number, windowMs: number, now: Date): void {
+  const list = (signupHits.get(key) ?? []).filter((at) => now.getTime() - at < windowMs);
+  if (list.length >= max) throw new ApiError(429, "SLOW_DOWN", "Too many attempts. Try again later.");
+  list.push(now.getTime());
+  signupHits.set(key, list);
+}
+
+function cleanText(value: unknown, max = 120): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function validEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string): { companyId: string; userId: string } {
+  const now = deps.now();
+  rateLimit(`signup:${ip}`, process.env.NODE_ENV === "test" ? 1000 : 5, 60 * 60_000, now);
+  if (process.env.DEMO_MODE === "1") {
+    const made = one<{ n: number }>(deps.db, `SELECT count(*) AS n FROM companies WHERE created_via = 'signup'`)?.n ?? 0;
+    if (made >= 25) throw new ApiError(429, "DEMO_FULL", "The demo has enough sample companies for today. It resets on restart.");
+  }
+  const companyName = cleanText(input.companyName, 80);
+  const ownerName = cleanText(input.ownerName, 80);
+  const email = cleanText(input.email, 160).toLowerCase();
+  const password = typeof input.password === "string" ? input.password : "";
+  const phone = cleanText(input.phone, 30);
+  const city = cleanText(input.city, 60);
+  const state = cleanText(input.state, 2).toUpperCase();
+  const postal = cleanText(input.postalCode, 10);
+  const timezone = cleanText(input.timezone, 40) || "America/Chicago";
+  const plan = planOrThrow(input.plan ?? "starter");
+  if (companyName.length < 2) throw new ApiError(400, "BAD_COMPANY", "Enter the company name.");
+  if (ownerName.length < 2) throw new ApiError(400, "BAD_NAME", "Enter your name.");
+  if (!validEmail(email)) throw new ApiError(400, "BAD_EMAIL", "Enter a valid email.");
+  if (password.length < 10) throw new ApiError(400, "WEAK_PASSWORD", "Use at least 10 characters for the password.");
+  if (phone && !normalizePhone(phone)) throw new ApiError(400, "BAD_PHONE", "Enter a 10-digit phone number.");
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+  } catch {
+    throw new ApiError(400, "BAD_TIMEZONE", "Pick a valid time zone.");
+  }
+  if (input.acceptTerms !== true) throw new ApiError(400, "TERMS_REQUIRED", "Accept the ServiceProLink terms and privacy policy to continue.");
+
+  const companyId = id("co");
+  const userId = id("usr");
+  const stamp = now.toISOString();
+  tx(deps.db, () => {
+    run(
+      deps.db,
+      `INSERT INTO companies (id, name, slug, timezone, shop_phone, legal_name, created_at, city, state, postal_code, support_email, status, created_via, onboarding_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'signup', ?)`,
+      companyId,
+      companyName,
+      uniqueSlug(deps.db, companyName),
+      timezone,
+      phone || null,
+      companyName,
+      stamp,
+      city || null,
+      state || null,
+      postal || null,
+      email,
+      JSON.stringify({ company: true }),
+    );
+    ensureCompanyBasics(deps.db, companyId, now);
+    const officeId = one<{ default_office_id: string }>(deps.db, `SELECT default_office_id FROM companies WHERE id = ?`, companyId)?.default_office_id ?? null;
+    run(
+      deps.db,
+      `INSERT INTO users (id, company_id, office_id, name, email, phone, role, password_hash, active, must_change_password, notes, created_at, permissions_json)
+       VALUES (?, ?, ?, ?, ?, ?, 'owner', ?, 1, 0, 'Created at signup.', ?, ?)`,
+      userId,
+      companyId,
+      officeId,
+      ownerName,
+      email,
+      phone ? normalizePhone(phone) : null,
+      hashPassword(password),
+      stamp,
+      JSON.stringify(defaultPermissions("owner")),
+    );
+    ensureSubscription(deps.db, companyId, plan.key, "trialing", now, addDays(now, TRIAL_DAYS));
+    audit(deps.db, companyId, userId, "signup", { plan: plan.key }, now);
+  });
+  return { companyId, userId };
+}
+
+/* ------------------------------------------------------------ onboarding */
+
+const STEPS = ["company", "team", "ghl", "priceBook", "payments"] as const;
+type Step = (typeof STEPS)[number];
+
+export function onboardingStatus(db: DB, user: SessionUser) {
+  const company = one<{ onboarding_json: string | null; name: string; shop_phone: string | null; city: string | null; created_via: string | null }>(
+    db,
+    `SELECT onboarding_json, name, shop_phone, city, created_via FROM companies WHERE id = ?`,
+    user.companyId,
+  );
+  const marks = (company?.onboarding_json ? JSON.parse(company.onboarding_json) : {}) as Partial<Record<Step | "done", boolean>>;
+  const staff = one<{ n: number }>(db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND active = 1`, user.companyId)?.n ?? 0;
+  const conn = one<{ location_id: string }>(db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, user.companyId);
+  const items = one<{ n: number }>(db, `SELECT count(*) AS n FROM price_book_items WHERE company_id = ? AND archived = 0`, user.companyId)?.n ?? 0;
+  const payments = one<{ account_id: string | null }>(db, `SELECT account_id FROM payment_accounts WHERE company_id = ?`, user.companyId);
+  const facts: Record<Step, boolean> = {
+    company: Boolean(marks.company || (company?.shop_phone && company.city)),
+    team: Boolean(marks.team || staff > 1),
+    ghl: Boolean(marks.ghl || conn?.location_id),
+    priceBook: Boolean(marks.priceBook || items > 0),
+    payments: Boolean(marks.payments || payments?.account_id),
+  };
+  return {
+    steps: STEPS.map((key) => ({ key, done: facts[key], skipped: Boolean(marks[key]) && !facts[key] })),
+    done: Boolean(marks.done) || STEPS.every((key) => facts[key]),
+    selfServe: company?.created_via === "signup",
+  };
+}
+
+export function markOnboarding(db: DB, user: SessionUser, step: string) {
+  if (step !== "done" && !STEPS.includes(step as Step)) throw new ApiError(400, "BAD_STEP", "Unknown onboarding step.");
+  const row = one<{ onboarding_json: string | null }>(db, `SELECT onboarding_json FROM companies WHERE id = ?`, user.companyId);
+  const marks = row?.onboarding_json ? (JSON.parse(row.onboarding_json) as Record<string, boolean>) : {};
+  marks[step] = true;
+  run(db, `UPDATE companies SET onboarding_json = ? WHERE id = ?`, JSON.stringify(marks), user.companyId);
+  return onboardingStatus(db, user);
+}
+
+export function starterPriceBook(db: DB, user: SessionUser) {
+  if (user.role !== "owner" && user.role !== "dispatcher") throw new ApiError(403, "FORBIDDEN", "Only the office can set up the price book.");
+  const count = one<{ n: number }>(db, `SELECT count(*) AS n FROM price_book_items WHERE company_id = ?`, user.companyId)?.n ?? 0;
+  if (!count) seedPriceBook(db, user.companyId, DEFAULT_PRICE_BOOK);
+  return { added: count ? 0 : DEFAULT_PRICE_BOOK.length, status: markOnboarding(db, user, "priceBook") };
+}
+
+/* --------------------------------------------------------------- invites */
+
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+export function inviteStaff(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  if (user.role !== "owner" && user.role !== "dispatcher") throw new ApiError(403, "FORBIDDEN", "Only the office can invite staff.");
+  const name = cleanText(input.name, 80);
+  const email = cleanText(input.email, 160).toLowerCase();
+  const role = (["dispatcher", "crew_lead", "crew_member", "owner"].includes(String(input.role)) ? String(input.role) : "crew_member") as Role;
+  if (role === "owner" && user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can invite another owner.");
+  if (name.length < 2) throw new ApiError(400, "BAD_NAME", "Enter the person's name.");
+  if (!validEmail(email)) throw new ApiError(400, "BAD_EMAIL", "Enter a valid email.");
+  if (one(deps.db, `SELECT id FROM users WHERE company_id = ? AND lower(email) = ?`, user.companyId, email)) {
+    throw new ApiError(409, "EMAIL_TAKEN", "Someone on this team already uses that email.");
+  }
+  const now = deps.now();
+  const userId = id("usr");
+  const token = randomBytes(24).toString("base64url");
+  const office = one<{ default_office_id: string | null }>(deps.db, `SELECT default_office_id FROM companies WHERE id = ?`, user.companyId);
+  const company = one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, user.companyId);
+  const link = `${(deps.publicWebUrl || "").replace(/\/$/, "")}/invite/${token}`;
+  tx(deps.db, () => {
+    run(
+      deps.db,
+      `INSERT INTO users (id, company_id, office_id, name, email, phone, role, password_hash, active, must_change_password, notes, created_at, permissions_json)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, 1, 'Invited.', ?, ?)`,
+      userId,
+      user.companyId,
+      office?.default_office_id ?? null,
+      name,
+      email,
+      role,
+      hashPassword(randomBytes(24).toString("hex")),
+      now.toISOString(),
+      JSON.stringify(defaultPermissions(role)),
+    );
+    run(
+      deps.db,
+      `INSERT INTO invites (id, company_id, user_id, token_hash, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id("inv"),
+      user.companyId,
+      userId,
+      hashToken(token),
+      addDays(now, 7),
+      user.id,
+      now.toISOString(),
+    );
+    run(
+      deps.db,
+      `INSERT INTO outbox_messages (id, company_id, estimate_id, channel, to_address, subject, body, html, attachment_name, status, reason, created_at)
+       VALUES (?, ?, NULL, 'email', ?, ?, ?, NULL, NULL, 'blocked', ?, ?)`,
+      id("out"),
+      user.companyId,
+      email,
+      `You're invited to ${company?.name ?? "your team"} on ServiceProLink`,
+      `Hi ${name}, ${user.name} added you to ${company?.name ?? "the team"} on ServiceProLink. Set your password here: ${link} (expires in 7 days).`,
+      "Outbound email is off. Share the invite link yourself.",
+      now.toISOString(),
+    );
+  });
+  return { userId, inviteUrl: link, expiresAt: addDays(now, 7), emailed: false };
+}
+
+export function readInvite(db: DB, token: string, now: Date) {
+  const row = one<{ id: string; user_id: string; company_id: string; expires_at: string; accepted_at: string | null }>(
+    db,
+    `SELECT id, user_id, company_id, expires_at, accepted_at FROM invites WHERE token_hash = ?`,
+    hashToken(token),
+  );
+  if (!row || row.accepted_at || new Date(row.expires_at) <= now) throw new ApiError(404, "INVITE_INVALID", "This invite link expired or was already used. Ask your office for a new one.");
+  const user = one<{ name: string; email: string; role: string }>(db, `SELECT name, email, role FROM users WHERE id = ? AND active = 1`, row.user_id);
+  const company = one<{ name: string; status: string }>(db, `SELECT name, status FROM companies WHERE id = ?`, row.company_id);
+  if (!user || !company || company.status === "closed") throw new ApiError(404, "INVITE_INVALID", "This invite is no longer valid.");
+  return { invite: row, user, company };
+}
+
+export function acceptInvite(deps: AppDeps, token: string, password: string): { userId: string } {
+  const now = deps.now();
+  const { invite } = readInvite(deps.db, token, now);
+  if (password.length < 10) throw new ApiError(400, "WEAK_PASSWORD", "Use at least 10 characters.");
+  tx(deps.db, () => {
+    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?`, hashPassword(password), invite.user_id);
+    run(deps.db, `UPDATE invites SET accepted_at = ? WHERE id = ?`, now.toISOString(), invite.id);
+  });
+  return { userId: invite.user_id };
+}
+
+/* --------------------------------------------------------------- billing */
+
+export function billingSummary(db: DB, user: SessionUser, now: Date) {
+  const sub = one<SubRow>(db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
+  const seats = one<{ n: number }>(db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND active = 1`, user.companyId)?.n ?? 0;
+  const events = many<{ id: string; kind: string; amount_cents: number | null; detail: string | null; created_at: string }>(
+    db,
+    `SELECT id, kind, amount_cents, detail, created_at FROM billing_events WHERE company_id = ? ORDER BY created_at DESC LIMIT 20`,
+    user.companyId,
+  );
+  const plan = PLANS.find((item) => item.key === sub?.plan) ?? null;
+  return {
+    provider: "mock",
+    providerNote: "Demo billing: no Stripe account, no card, no charge. Live billing would use Stripe Billing on SPL's own account.",
+    plans: PLANS.filter((item) => item.key !== "partner"),
+    subscription: sub
+      ? {
+          plan: sub.plan,
+          planName: plan?.name ?? sub.plan,
+          status: sub.status,
+          trialEndsAt: sub.trial_ends_at,
+          currentPeriodEnd: sub.current_period_end,
+          canceledAt: sub.canceled_at,
+          priceLabel: plan?.monthlyCents == null ? "Price not set yet (placeholder)" : plan.monthlyCents === 0 ? "No charge" : `$${(plan.monthlyCents / 100).toFixed(2)}/mo`,
+        }
+      : null,
+    seats,
+    seatsIncluded: plan?.seatsIncluded ?? null,
+    access: companyAccess(db, user.companyId, now),
+    canManage: user.role === "owner",
+    events: events.map((event) => ({ id: event.id, kind: event.kind, amountCents: event.amount_cents, detail: event.detail, at: event.created_at })),
+    trialDays: TRIAL_DAYS,
+    graceDays: GRACE_DAYS,
+  };
+}
+
+function requireOwner(user: SessionUser): void {
+  if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change billing.");
+}
+
+function billingEvent(db: DB, companyId: string, kind: string, detail: string, actorId: string | null, now: Date, amountCents: number | null = null): void {
+  run(db, `INSERT INTO billing_events (id, company_id, kind, amount_cents, detail, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("bev"), companyId, kind, amountCents, detail, actorId, now.toISOString());
+}
+
+/** Mock checkout: picks the plan and marks it paid for 30 days. No card, no Stripe call. */
+export function mockSubscribe(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  requireOwner(user);
+  const plan = planOrThrow(input.plan);
+  const now = deps.now();
+  const current = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
+  if (current?.plan === "partner") throw new ApiError(409, "PARTNER_PLAN", "This company is on the internal Partner plan and isn't billed.");
+  run(
+    deps.db,
+    `INSERT INTO subscriptions (company_id, plan, status, trial_ends_at, current_period_end, provider, provider_customer_id, provider_subscription_id, updated_at)
+     VALUES (?, ?, 'active', NULL, ?, 'mock', ?, ?, ?)
+     ON CONFLICT(company_id) DO UPDATE SET plan = excluded.plan, status = 'active', current_period_end = excluded.current_period_end,
+       canceled_at = NULL, provider_customer_id = COALESCE(subscriptions.provider_customer_id, excluded.provider_customer_id),
+       provider_subscription_id = excluded.provider_subscription_id, updated_at = excluded.updated_at`,
+    user.companyId,
+    plan.key,
+    addDays(now, 30),
+    `cus_mock_${randomBytes(5).toString("hex")}`,
+    `sub_mock_${randomBytes(5).toString("hex")}`,
+    now.toISOString(),
+  );
+  billingEvent(deps.db, user.companyId, "subscribed", `${plan.name} plan (mock checkout, no charge; price placeholder)`, user.id, now, plan.monthlyCents);
+  return billingSummary(deps.db, user, now);
+}
+
+export function mockCancel(deps: AppDeps, user: SessionUser) {
+  requireOwner(user);
+  const now = deps.now();
+  run(deps.db, `UPDATE subscriptions SET status = 'canceled', canceled_at = ?, updated_at = ? WHERE company_id = ? AND plan != 'partner'`, now.toISOString(), now.toISOString(), user.companyId);
+  billingEvent(deps.db, user.companyId, "canceled", "Plan canceled (mock).", user.id, now);
+  return billingSummary(deps.db, user, now);
+}
+
+/** Demo only: pretend the card on file failed and the grace period ran out, to show read-only mode. */
+export function mockFailPayment(deps: AppDeps, user: SessionUser) {
+  requireOwner(user);
+  if (process.env.DEMO_MODE !== "1" && process.env.NODE_ENV !== "test") throw new ApiError(404, "NOT_FOUND", "Not available.");
+  const now = deps.now();
+  run(deps.db, `UPDATE subscriptions SET status = 'past_due', current_period_end = ?, updated_at = ? WHERE company_id = ? AND plan != 'partner'`, addDays(now, -(GRACE_DAYS + 1)), now.toISOString(), user.companyId);
+  billingEvent(deps.db, user.companyId, "payment_failed", "Simulated failed payment; grace period over (demo).", user.id, now);
+  return billingSummary(deps.db, user, now);
+}
+
+/* -------------------------------------------------------------- platform */
+
+export function requirePlatformAdmin(db: DB, user: SessionUser): void {
+  const row = one<{ platform_admin: number }>(db, `SELECT platform_admin FROM users WHERE id = ?`, user.id);
+  if (!row?.platform_admin) throw new ApiError(404, "NOT_FOUND", "Not found.");
+}
+
+export function isPlatformAdmin(db: DB, userId: string): boolean {
+  return Boolean(one<{ platform_admin: number }>(db, `SELECT platform_admin FROM users WHERE id = ?`, userId)?.platform_admin);
+}
+
+/** Marks platform admins from PLATFORM_ADMIN_EMAILS (comma list). SPL staff only. */
+export function syncPlatformAdmins(db: DB): void {
+  const emails = (process.env.PLATFORM_ADMIN_EMAILS || "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
+  for (const email of emails) run(db, `UPDATE users SET platform_admin = 1 WHERE lower(email) = ? AND active = 1`, email);
+}
+
+/** Company list for SPL. Metadata and counts only; no customer records. */
+export function platformCompanies(db: DB, now: Date) {
+  const rows = many<{
+    id: string; name: string; slug: string; status: string; created_at: string; created_via: string | null; suspended_reason: string | null; purge_after: string | null;
+    plan: string | null; sub_status: string | null; trial_ends_at: string | null; current_period_end: string | null;
+    users: number; jobs: number; estimates: number; location_id: string | null;
+  }>(
+    db,
+    `SELECT c.id, c.name, c.slug, c.status, c.created_at, c.created_via, c.suspended_reason, c.purge_after,
+       s.plan, s.status AS sub_status, s.trial_ends_at, s.current_period_end,
+       (SELECT count(*) FROM users u WHERE u.company_id = c.id AND u.active = 1) AS users,
+       (SELECT count(*) FROM jobs j WHERE j.company_id = c.id) AS jobs,
+       (SELECT count(*) FROM estimates e WHERE e.company_id = c.id) AS estimates,
+       g.location_id
+     FROM companies c
+     LEFT JOIN subscriptions s ON s.company_id = c.id
+     LEFT JOIN ghl_connections g ON g.company_id = c.id
+     ORDER BY c.created_at`,
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    status: row.status,
+    access: companyAccess(db, row.id, now),
+    createdAt: row.created_at,
+    createdVia: row.created_via ?? "seed",
+    suspendedReason: row.suspended_reason,
+    purgeAfter: row.purge_after,
+    plan: row.plan,
+    subscriptionStatus: row.sub_status,
+    trialEndsAt: row.trial_ends_at,
+    currentPeriodEnd: row.current_period_end,
+    users: row.users,
+    jobs: row.jobs,
+    estimates: row.estimates,
+    ghlConnected: Boolean(row.location_id),
+  }));
+}
+
+export function platformAction(deps: AppDeps, admin: SessionUser, companyId: string, action: string, input: Record<string, unknown>) {
+  const now = deps.now();
+  const company = one<{ id: string; status: string }>(deps.db, `SELECT id, status FROM companies WHERE id = ?`, companyId);
+  if (!company) throw new ApiError(404, "NOT_FOUND", "Company not found.");
+  if (action === "suspend") {
+    if (company.status === "closed") throw new ApiError(409, "CLOSED", "That company is closed.");
+    if (companyId === admin.companyId) throw new ApiError(409, "OWN_COMPANY", "You can't suspend your own company.");
+    run(deps.db, `UPDATE companies SET status = 'suspended', suspended_reason = ? WHERE id = ?`, cleanText(input.reason, 160) || "Suspended by ServiceProLink", companyId);
+  } else if (action === "unsuspend") {
+    run(deps.db, `UPDATE companies SET status = 'active', suspended_reason = NULL WHERE id = ? AND status = 'suspended'`, companyId);
+  } else if (action === "plan") {
+    const plan = planOrThrow(input.plan, true);
+    run(deps.db, `UPDATE subscriptions SET plan = ?, status = CASE WHEN ? = 'partner' THEN 'active' ELSE status END, updated_at = ? WHERE company_id = ?`, plan.key, plan.key, now.toISOString(), companyId);
+    ensureSubscription(deps.db, companyId, plan.key, "active", now);
+  } else if (action === "extend-trial") {
+    const days = Math.max(1, Math.min(60, Number(input.days) || 14));
+    run(deps.db, `UPDATE subscriptions SET status = 'trialing', trial_ends_at = ?, updated_at = ? WHERE company_id = ? AND plan != 'partner'`, addDays(now, days), now.toISOString(), companyId);
+  } else if (action === "purge") {
+    if (company.status !== "closed") throw new ApiError(409, "NOT_CLOSED", "Only a closed company can be purged.");
+    purgeCompany(deps.db, companyId);
+  } else {
+    throw new ApiError(400, "BAD_ACTION", "Unknown action.");
+  }
+  audit(deps.db, companyId, admin.id, `platform_${action}`, input, now);
+  return { companies: platformCompanies(deps.db, now) };
+}
+
+export function listDeletionRequests(db: DB) {
+  return many<{ id: string; email: string; company_name: string | null; kind: string; note: string | null; status: string; created_at: string }>(
+    db,
+    `SELECT id, email, company_name, kind, note, status, created_at FROM deletion_requests ORDER BY created_at DESC LIMIT 100`,
+  ).map((row) => ({ id: row.id, email: row.email, companyName: row.company_name, kind: row.kind, note: row.note, status: row.status, createdAt: row.created_at }));
+}
+
+export function handleDeletionRequest(deps: AppDeps, admin: SessionUser, requestId: string, status: string) {
+  if (!["in_progress", "done", "rejected"].includes(status)) throw new ApiError(400, "BAD_STATUS", "Unknown status.");
+  run(deps.db, `UPDATE deletion_requests SET status = ?, handled_by = ?, handled_at = ? WHERE id = ?`, status, admin.id, deps.now().toISOString(), requestId);
+  return { requests: listDeletionRequests(deps.db) };
+}
+
+/* -------------------------------------------------------------- deletion */
+
+export function requestDeletion(deps: AppDeps, input: Record<string, unknown>, ip: string) {
+  const now = deps.now();
+  rateLimit(`delete:${ip}`, process.env.NODE_ENV === "test" ? 1000 : 5, 60 * 60_000, now);
+  const email = cleanText(input.email, 160).toLowerCase();
+  if (!validEmail(email)) throw new ApiError(400, "BAD_EMAIL", "Enter the email you sign in with.");
+  const kind = input.kind === "company" ? "company" : "user";
+  run(
+    deps.db,
+    `INSERT INTO deletion_requests (id, email, company_name, kind, note, status, created_at) VALUES (?, ?, ?, ?, ?, 'received', ?)`,
+    id("del"),
+    email,
+    cleanText(input.companyName, 120) || null,
+    kind,
+    cleanText(input.note, 500) || null,
+    now.toISOString(),
+  );
+  // Same answer whether or not the email exists, so the form can't be used to look up accounts.
+  return { received: true, message: "We got your request. ServiceProLink confirms by email and deletes the account within 30 days." };
+}
+
+function confirmPassword(db: DB, user: SessionUser, password: unknown): void {
+  const row = one<{ password_hash: string }>(db, `SELECT password_hash FROM users WHERE id = ?`, user.id);
+  if (!row || typeof password !== "string" || !verifyPassword(password, row.password_hash)) {
+    throw new ApiError(401, "BAD_PASSWORD", "That password didn't match.");
+  }
+}
+
+function canSkipPassword(): boolean {
+  // The public demo has no passwords (it enters through /auth/demo), so it confirms by typed text only.
+  return process.env.DEMO_MODE === "1";
+}
+
+/**
+ * In-app "Delete my account". Removes the person's sign-in and personal details.
+ * Business records they touched (jobs, notes, time entries) stay with the company and
+ * show "Deleted user". The last owner must close the company or hand off ownership first.
+ */
+export function deleteMyAccount(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  if (!canSkipPassword()) confirmPassword(deps.db, user, input.password);
+  if (String(input.confirm ?? "").trim().toUpperCase() !== "DELETE") throw new ApiError(400, "CONFIRM", 'Type DELETE to confirm.');
+  if (user.role === "owner") {
+    const owners = one<{ n: number }>(deps.db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND role = 'owner' AND active = 1`, user.companyId)?.n ?? 0;
+    if (owners <= 1) throw new ApiError(409, "SOLE_OWNER", "You're the only owner. Make someone else an owner, or close the company instead.");
+  }
+  const now = deps.now();
+  tx(deps.db, () => {
+    run(
+      deps.db,
+      `UPDATE users SET name = 'Deleted user', email = ?, phone = NULL, notes = NULL, password_hash = ?, active = 0, platform_admin = 0, deleted_at = ?, hourly_rate = NULL WHERE id = ?`,
+      `deleted+${user.id}@invalid.serviceprolink`,
+      hashPassword(randomBytes(24).toString("hex")),
+      now.toISOString(),
+      user.id,
+    );
+    run(deps.db, `DELETE FROM invites WHERE user_id = ?`, user.id);
+    run(deps.db, `DELETE FROM crew_members WHERE user_id = ?`, user.id);
+    audit(deps.db, user.companyId, user.id, "user_deleted", {}, now);
+  });
+  return { deleted: true };
+}
+
+/**
+ * Owner "Close company". Signs everyone out, disconnects GoHighLevel, cancels the plan,
+ * hides public links, and schedules a full purge in 30 days.
+ */
+export function closeCompany(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can close the company.");
+  if (!canSkipPassword()) confirmPassword(deps.db, user, input.password);
+  const company = one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, user.companyId);
+  if (!company || String(input.confirmName ?? "").trim().toLowerCase() !== company.name.trim().toLowerCase()) {
+    throw new ApiError(400, "CONFIRM", "Type the company name exactly to confirm.");
+  }
+  if (isPlatformAdmin(deps.db, user.id) && one(deps.db, `SELECT 1 FROM companies WHERE id = ? AND id = 'co_fortress'`, user.companyId)) {
+    throw new ApiError(409, "PLATFORM_COMPANY", "The SPL home company can't be closed from here.");
+  }
+  const now = deps.now();
+  const purgeAfter = addDays(now, PURGE_AFTER_DAYS);
+  tx(deps.db, () => {
+    run(deps.db, `UPDATE companies SET status = 'closed', closed_at = ?, purge_after = ?, ghl_direct_send = 0 WHERE id = ?`, now.toISOString(), purgeAfter, user.companyId);
+    run(deps.db, `UPDATE users SET active = 0 WHERE company_id = ?`, user.companyId);
+    run(deps.db, `UPDATE ghl_connections SET location_id = '', pit_ciphertext = NULL, pit_hint = NULL WHERE company_id = ?`, user.companyId);
+    run(deps.db, `UPDATE subscriptions SET status = 'canceled', canceled_at = ?, updated_at = ? WHERE company_id = ?`, now.toISOString(), now.toISOString(), user.companyId);
+    run(deps.db, `DELETE FROM share_links WHERE company_id = ?`, user.companyId);
+    audit(deps.db, user.companyId, user.id, "company_closed", { purgeAfter }, now);
+  });
+  return { closed: true, purgeAfter };
+}
+
+/** Deletes every row a company owns. Child rows first, then the company. */
+export function purgeCompany(db: DB, companyId: string): { tables: number; rows: number } {
+  const tables = (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).all() as { name: string }[]).map((row) => row.name);
+  const withCompany = tables.filter((table) => table !== "companies" && (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((col) => col.name === "company_id"));
+  let rows = 0;
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    db.exec("BEGIN");
+    for (const table of withCompany) {
+      if (table === "platform_audit") continue; // keeps who closed it and when; no customer data
+      const info = db.prepare(`DELETE FROM ${table} WHERE company_id = ?`).run(companyId);
+      rows += Number(info.changes);
+    }
+    rows += Number(db.prepare(`DELETE FROM companies WHERE id = ?`).run(companyId).changes);
+    const broken = db.prepare("PRAGMA foreign_key_check").all() as { table: string }[];
+    if (broken.length) throw new Error(`Purge left ${broken.length} dangling rows (${[...new Set(broken.map((b) => b.table))].join(", ")}).`);
+    db.exec("COMMIT");
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch { /* none */ }
+    throw error;
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+  return { tables: withCompany.length, rows };
+}
+
+export function purgeDueCompanies(db: DB, now: Date): string[] {
+  const due = many<{ id: string }>(db, `SELECT id FROM companies WHERE status = 'closed' AND purge_after IS NOT NULL AND purge_after <= ?`, now.toISOString());
+  for (const company of due) purgeCompany(db, company.id);
+  return due.map((company) => company.id);
+}
+
+/* ----------------------------------------------------------------- login */
+
+export type Membership = { userId: string; companyId: string; companyName: string; role: string };
+
+/** Every active membership for an email whose password matches. */
+export function matchingMemberships(db: DB, email: string, password: string): Membership[] {
+  const rows = many<{ id: string; company_id: string; role: string; password_hash: string; name: string; status: string }>(
+    db,
+    `SELECT u.id, u.company_id, u.role, u.password_hash, c.name, c.status FROM users u JOIN companies c ON c.id = u.company_id
+     WHERE lower(u.email) = lower(?) AND u.active = 1 AND c.status != 'closed' ORDER BY c.name`,
+    email.trim(),
+  );
+  return rows.filter((row) => verifyPassword(password, row.password_hash)).map((row) => ({ userId: row.id, companyId: row.company_id, companyName: row.name, role: row.role }));
+}
+
+/** Other companies this person belongs to (same email). Names only, used for the switcher. */
+export function otherMemberships(db: DB, user: SessionUser): Membership[] {
+  return many<{ id: string; company_id: string; role: string; name: string }>(
+    db,
+    `SELECT u.id, u.company_id, u.role, c.name FROM users u JOIN companies c ON c.id = u.company_id
+     WHERE lower(u.email) = lower(?) AND u.active = 1 AND c.status != 'closed' ORDER BY c.name`,
+    user.email,
+  ).map((row) => ({ userId: row.id, companyId: row.company_id, companyName: row.name, role: row.role }));
+}

@@ -9,6 +9,9 @@ import { seedOfficeLayer } from "./seedOffice";
 import { applyDemoData, isDemoMode, lockDownDemoEnv } from "./demo";
 import { seedDemoAi, seedDemoProfit } from "./demoAiProfit";
 import { seedDemoTimeReports } from "./demoTimeReports";
+import { seedDemoCompanies } from "./demoCompanies";
+import { adoptEnvGhlConnection } from "./services/ghlConnect";
+import { ensureSubscription, syncPlatformAdmins } from "./services/platform";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
 import type { AppDeps } from "./services/types";
@@ -41,6 +44,13 @@ migrate(db);
 if (!one(db, `SELECT id FROM companies LIMIT 1`)) seedFortress(db);
 seedOfficeLayer(db);
 applyDemoData(db);
+seedDemoCompanies(db);
+// Fortress is SPL's own pilot company: internal Partner plan, never billed.
+if (one(db, `SELECT id FROM companies WHERE id = ?`, IDS.company)) ensureSubscription(db, IDS.company, "partner", "active");
+syncPlatformAdmins(db);
+// Migration path: an env-based GHL connection (GHL_PIT + GHL_LOCATION_ID) is copied, encrypted, into the owning company's record.
+const adopted = adoptEnvGhlConnection(db);
+if (adopted.adopted) console.log(`GHL: env connection stored (encrypted) on company ${adopted.companyId}. The env vars can be removed after verifying.`);
 const fromNumber = fortressFromNumber();
 const retiredFromNumbers = ["+18505499585", "18505499585"];
 run(

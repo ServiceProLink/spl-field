@@ -9,6 +9,7 @@ import { priceBookLookup, priceBookUnitByName } from "./priceBook";
 import { rememberSource, resolveSourceName } from "./leads";
 import { classifyService } from "./serviceTypes";
 import { internalEstimatePayments, publicDeposit, publicPaymentOptions } from "./payments";
+import { ghlFor } from "./ghlConnect";
 
 export const PERMISSIONS = [
   "add_edit_jobs",
@@ -307,7 +308,7 @@ export async function recordCustomerSend(
   }
   if (status === "sent" && input.channel === "text" && input.to) {
     const connection = one<{ location_id: string }>(deps.db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, input.companyId);
-    await deps.ghl.sendSms({
+    await ghlFor(deps, input.companyId).sendSms({
       locationId: connection?.location_id ?? "",
       contactId: input.estimateId ?? "estimate",
       message: input.body,

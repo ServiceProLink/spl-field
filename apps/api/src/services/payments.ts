@@ -417,6 +417,7 @@ export function getInvoice(db: DB, user: SessionUser, invoiceId: string) {
 }
 
 export function invoiceForJob(db: DB, user: SessionUser, jobId: string) {
+  if (!one(db, `SELECT id FROM jobs WHERE id = ? AND company_id = ?`, jobId, user.companyId)) throw new ApiError(404, "NOT_FOUND", "Job not found.");
   const row = one<InvoiceRow>(db, `SELECT * FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
   const estimate = one<{ id: string; number: string; deposit_amount: number }>(db, `SELECT id, number, deposit_amount FROM estimates WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
   return {

@@ -318,6 +318,9 @@ export function timesheet(deps: AppDeps, user: SessionUser, query: { week?: stri
   const finance = canSeeCosts(deps.db, user);
   const week = weekRange(deps.db, user.companyId, query.week ?? null, now);
   const target = manager ? query.userId || null : user.id;
+  if (target && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, target, user.companyId)) {
+    throw new ApiError(404, "NOT_FOUND", "Team member not found.");
+  }
   const rows = many<ShiftRow>(
     deps.db,
     `${SHIFT_SELECT} WHERE s.company_id = ? AND s.clock_in >= ? AND s.clock_in < ?${target ? " AND s.user_id = ?" : ""} ORDER BY u.name, s.clock_in`,

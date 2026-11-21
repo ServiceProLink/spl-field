@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FORTRESS_GHL, JOB_COMPLETE_TEXT } from "@serviceprolink/shared";
+import { FORTRESS_GHL, JOB_COMPLETE_TEXT, renderTemplate } from "@serviceprolink/shared";
 import { one, run } from "../src/db";
 import { DAWN_EMAIL, IDS } from "../src/seed";
 import { runScheduledMessaging } from "../src/services/reminders";
@@ -46,7 +46,7 @@ test("wrong secret and non-create stage do not create jobs", async () => {
 });
 
 test("starting and completing sync both records and send the approved text, not a review", async () => {
-  assert.equal(JOB_COMPLETE_TEXT, APPROVED);
+  assert.equal(renderTemplate(JOB_COMPLETE_TEXT, { company_name: "Fortress Floor Coatings" }), APPROVED);
   const ctx = createContext();
   const { jobId, dawnToken } = await createAssignedJob(ctx);
   const adam = await login(ctx.app, "lukekeenum@gmail.com");

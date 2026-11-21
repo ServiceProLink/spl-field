@@ -12,6 +12,7 @@ import { ApiError } from "./errors";
 import { logSync } from "./stageSync";
 import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow, SessionUser } from "./types";
 import { loadConnection } from "./stageSync";
+import { ghlFor } from "./ghlConnect";
 
 export type SendResult = {
   id: string;
@@ -37,8 +38,8 @@ export function listTemplates(db: DB, companyId: string): TemplateRow[] {
 }
 
 function varsFor(db: DB, job: JobRow, customer: CustomerRow, connection: GhlConnectionRow, eta?: string) {
-  const company = one<{ name: string }>(db, `SELECT name FROM companies WHERE id = ?`, job.company_id);
-  let crewLead = "your Fortress crew";
+  const company = one<{ name: string; shop_phone: string | null }>(db, `SELECT name, shop_phone FROM companies WHERE id = ?`, job.company_id);
+  let crewLead = "your crew";
   if (job.crew_id) {
     const lead = one<{ name: string }>(
       db,
@@ -52,7 +53,8 @@ function varsFor(db: DB, job: JobRow, customer: CustomerRow, connection: GhlConn
     first_name: customer.first_name || "there",
     last_name: customer.last_name || "",
     crew_lead: crewLead,
-    company_name: company?.name ?? "Fortress Floor Coatings",
+    company_name: company?.name ?? "your contractor",
+    company_phone: company?.shop_phone ?? "",
     job_date: when ? formatDateInZone(when, connection.timezone) : "the scheduled day",
     job_time: when ? formatTimeInZone(when, connection.timezone) : "the scheduled time",
     eta: eta?.trim() || "soon",
@@ -203,7 +205,7 @@ export async function sendJobMessage(
   }
 
   try {
-    const sent = await deps.ghl.sendSms({
+    const sent = await ghlFor(deps, input.job.company_id).sendSms({
       locationId: connection.location_id,
       contactId: customer.ghl_contact_id,
       message: body,
@@ -241,7 +243,7 @@ export async function sendJobMessage(
   }
 }
 
-export async function releaseQueuedMessages(deps: AppDeps): Promise<number> {
+export async function releaseQueuedMessages(deps: AppDeps, companyId?: string): Promise<number> {
   const now = deps.now();
   const queued = deps.db
     .prepare(
@@ -250,9 +252,9 @@ export async function releaseQueuedMessages(deps: AppDeps): Promise<number> {
        JOIN customers c ON c.id = m.customer_id
        JOIN jobs j ON j.id = m.job_id
        JOIN ghl_connections g ON g.company_id = m.company_id
-       WHERE m.status = 'queued' AND m.scheduled_for IS NOT NULL AND m.scheduled_for <= ?`,
+       WHERE m.status = 'queued' AND m.scheduled_for IS NOT NULL AND m.scheduled_for <= ? AND (? IS NULL OR m.company_id = ?)`,
     )
-    .all(now.toISOString()) as {
+    .all(now.toISOString(), companyId ?? null, companyId ?? null) as {
     id: string;
     company_id: string;
     job_id: string;
@@ -278,7 +280,7 @@ export async function releaseQueuedMessages(deps: AppDeps): Promise<number> {
       continue;
     }
     try {
-      const sent = await deps.ghl.sendSms({
+      const sent = await ghlFor(deps, message.company_id).sendSms({
         locationId: message.location_id,
         contactId: message.ghl_contact_id,
         message: message.body,

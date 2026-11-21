@@ -61,6 +61,83 @@ export function migrate(db: DB): void {
   ensureColumn(db, "leads", "service_type", "TEXT");
   ensureColumn(db, "lead_sources", "archived", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "lead_sources", "position", "INTEGER NOT NULL DEFAULT 0");
+  migrateTenancy(db);
+}
+
+/** Child tables that only pointed at a parent row. Each now carries company_id, filled by a trigger. */
+const CHILD_TABLES: { table: string; parent: string; fk: string }[] = [
+  { table: "crew_members", parent: "crews", fk: "crew_id" },
+  { table: "checklist_template_items", parent: "checklist_templates", fk: "template_id" },
+  { table: "job_checklist_items", parent: "jobs", fk: "job_id" },
+  { table: "estimate_options", parent: "estimates", fk: "estimate_id" },
+  { table: "estimate_lines", parent: "estimate_options", fk: "option_id" },
+  { table: "time_breaks", parent: "time_shifts", fk: "shift_id" },
+];
+
+/**
+ * Multi-company migration (idempotent). Runs on every start.
+ * - users.email becomes unique per company instead of globally.
+ * - child tables get company_id (backfilled, then kept by an AFTER INSERT trigger).
+ * - per-company GoHighLevel connection fields, company status and plan.
+ */
+function migrateTenancy(db: DB): void {
+  const usersSql = (one<{ sql: string }>(db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`)?.sql ?? "");
+  if (/email\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(usersSql)) {
+    const nextSql = usersSql.replace(/CREATE TABLE\s+(IF NOT EXISTS\s+)?"?users"?/i, "CREATE TABLE users__mc").replace(/email\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i, "email TEXT NOT NULL");
+    const columns = (db.prepare(`PRAGMA table_info(users)`).all() as { name: string }[]).map((col) => col.name).join(", ");
+    db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      db.exec("BEGIN");
+      db.exec(nextSql);
+      db.exec(`INSERT INTO users__mc (${columns}) SELECT ${columns} FROM users`);
+      db.exec("DROP TABLE users");
+      db.exec("ALTER TABLE users__mc RENAME TO users");
+      const broken = db.prepare("PRAGMA foreign_key_check").all();
+      if (broken.length) throw new Error(`users rebuild left ${broken.length} broken references`);
+      db.exec("COMMIT");
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch { /* none */ }
+      throw error;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_company_email ON users(company_id, lower(email))`);
+  db.exec(`CREATE INDEX IF NOT EXISTS users_email ON users(lower(email))`);
+  ensureColumn(db, "users", "platform_admin", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "users", "deleted_at", "TEXT");
+
+  for (const child of CHILD_TABLES) {
+    ensureColumn(db, child.table, "company_id", "TEXT");
+    db.exec(`UPDATE ${child.table} SET company_id = (SELECT p.company_id FROM ${child.parent} p WHERE p.id = ${child.table}.${child.fk}) WHERE company_id IS NULL`);
+    db.exec(`CREATE TRIGGER IF NOT EXISTS ${child.table}_company AFTER INSERT ON ${child.table} WHEN NEW.company_id IS NULL
+      BEGIN UPDATE ${child.table} SET company_id = (SELECT p.company_id FROM ${child.parent} p WHERE p.id = NEW.${child.fk}) WHERE rowid = NEW.rowid; END`);
+    db.exec(`CREATE INDEX IF NOT EXISTS ${child.table}_company_idx ON ${child.table}(company_id)`);
+  }
+
+  ensureColumn(db, "companies", "status", "TEXT NOT NULL DEFAULT 'active'");
+  ensureColumn(db, "companies", "default_office_id", "TEXT");
+  ensureColumn(db, "companies", "job_prefix", "TEXT");
+  ensureColumn(db, "companies", "closed_at", "TEXT");
+  ensureColumn(db, "companies", "purge_after", "TEXT");
+  ensureColumn(db, "companies", "suspended_reason", "TEXT");
+  ensureColumn(db, "companies", "onboarding_json", "TEXT");
+  ensureColumn(db, "companies", "created_via", "TEXT");
+  // Every existing company keeps the FT- job numbers it already printed.
+  db.exec(`UPDATE companies SET job_prefix = 'FT' WHERE job_prefix IS NULL AND id = 'co_fortress'`);
+
+  ensureColumn(db, "ghl_connections", "pit_ciphertext", "TEXT");
+  ensureColumn(db, "ghl_connections", "pit_hint", "TEXT");
+  ensureColumn(db, "ghl_connections", "connection_source", "TEXT");
+  ensureColumn(db, "ghl_connections", "last_test_at", "TEXT");
+  ensureColumn(db, "ghl_connections", "last_test_result", "TEXT");
+  ensureColumn(db, "ghl_connections", "rate_limited_until", "TEXT");
+  ensureColumn(db, "ghl_connections", "rate_limit_hits", "INTEGER NOT NULL DEFAULT 0");
+  try {
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS ghl_connections_location ON ghl_connections(location_id) WHERE location_id != ''`);
+  } catch (error) {
+    console.error("Two companies share one GoHighLevel location id. Fix before going multi-company.", error instanceof Error ? error.message : error);
+  }
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

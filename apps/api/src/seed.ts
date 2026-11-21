@@ -183,6 +183,7 @@ export function seedFortress(db: DB, options?: { inProgressStageId?: string; now
       createdAt,
     );
     run(db, `INSERT INTO offices (id, company_id, name, address, city, state, postal_code) VALUES (?, ?, ?, ?, ?, ?, ?)`, IDS.gulf, IDS.company, "Gulf Breeze", "3106 Gulf Breeze Pkwy", "Gulf Breeze", "FL", "32563");
+    run(db, `UPDATE companies SET default_office_id = ?, job_prefix = 'FT' WHERE id = ?`, IDS.gulf, IDS.company);
     run(db, `INSERT INTO offices (id, company_id, name, address, city, state, postal_code) VALUES (?, ?, ?, ?, ?, ?, ?)`, IDS.pensacola, IDS.company, "Pensacola", null, "Pensacola", "FL", null);
     run(db, `INSERT INTO offices (id, company_id, name, address, city, state, postal_code) VALUES (?, ?, ?, ?, ?, ?, ?)`, IDS.panama, IDS.company, "Panama City", null, "Panama City", "FL", null);
 
@@ -414,7 +415,8 @@ function insertSample(
 export function nextNumber(db: DB, companyId: string): string {
   run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'job'`, companyId);
   const row = db.prepare(`SELECT value FROM counters WHERE company_id = ? AND name = 'job'`).get(companyId) as { value: number };
-  return `FT-${row.value}`;
+  const prefix = (db.prepare(`SELECT job_prefix FROM companies WHERE id = ?`).get(companyId) as { job_prefix: string | null } | undefined)?.job_prefix || "JOB";
+  return `${prefix}-${row.value}`;
 }
 
 export function copyDefaultChecklist(db: DB, jobId: string, areaType?: string | null): void {

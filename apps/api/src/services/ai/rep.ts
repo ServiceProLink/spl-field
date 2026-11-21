@@ -102,6 +102,13 @@ type SettingsRow = {
   updated_at: string;
 };
 
+/** Fortress keeps its approved NWFL list; any other company starts with its own city and ZIP. */
+function defaultAreaFor(db: DB, companyId: string): string[] {
+  if (companyId === "co_fortress") return DEFAULT_AREA;
+  const company = one<{ city: string | null; postal_code: string | null }>(db, `SELECT city, postal_code FROM companies WHERE id = ?`, companyId);
+  return [company?.city, company?.postal_code].filter((value): value is string => Boolean(value && value.trim()));
+}
+
 export function ensureAiSettings(db: DB, companyId: string, now = new Date()): SettingsRow {
   const existing = one<SettingsRow>(db, `SELECT * FROM ai_rep_settings WHERE company_id = ?`, companyId);
   if (existing) return existing;
@@ -111,7 +118,7 @@ export function ensureAiSettings(db: DB, companyId: string, now = new Date()): S
     `INSERT INTO ai_rep_settings (company_id, enabled, tone, agent_name, hours_mode, service_area_json, services_json, booking_json, channels_json, min_sqft, estimator_user_id, review_after_complete, reply_mode, review_since, updated_at)
      VALUES (?, 0, 'friendly', 'Avery', 'always', ?, ?, ?, ?, 0, ?, 1, 'approve', ?, ?)`,
     companyId,
-    JSON.stringify(DEFAULT_AREA),
+    JSON.stringify(defaultAreaFor(db, companyId)),
     JSON.stringify(DEFAULT_SERVICES),
     JSON.stringify(DEFAULT_BOOKING),
     JSON.stringify(Object.fromEntries(AI_CHANNELS.map((channel) => [channel, true]))),

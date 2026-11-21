@@ -81,12 +81,14 @@ export function applyDemoData(db: DB, now = new Date()): void {
     IDS.company,
   );
   run(db, `UPDATE offices SET address = '100 Demo Way' WHERE id = ?`, IDS.gulf);
-  run(db, `UPDATE message_templates SET body = REPLACE(body, 'Fortress Floor Coatings', ?)`, DEMO_COMPANY_NAME);
+  run(db, `UPDATE message_templates SET body = REPLACE(body, 'Fortress Floor Coatings', ?) WHERE company_id = ?`, DEMO_COMPANY_NAME, IDS.company);
   run(
     db,
     `UPDATE ghl_connections SET location_id = 'demo-location', pipeline_id = 'demo-pipeline', job_scheduled_stage_id = 'demo-scheduled',
-      job_completed_stage_id = 'demo-completed', in_progress_stage_id = '', sms_from_number = '+18505550100', webhook_secret = ?`,
+      job_completed_stage_id = 'demo-completed', in_progress_stage_id = '', sms_from_number = '+18505550100', webhook_secret = ?
+     WHERE company_id = ?`,
     randomBytes(24).toString("hex"),
+    IDS.company,
   );
 
   // Every seeded staff record gets a fake name, example.com email and 555 phone.

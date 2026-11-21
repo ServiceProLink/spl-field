@@ -208,7 +208,7 @@ export function seedOfficeLayer(db: DB, now = new Date()): void {
       stamp,
     );
     ensureNotifications(db, brand.id);
-    ensureCalendar(db, brand.id);
+    ensureCalendar(db, brand.id, [brand.city]);
     run(
       db,
       `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
@@ -316,7 +316,7 @@ export function seedOfficeLayer(db: DB, now = new Date()): void {
   }
 }
 
-function ensureNotifications(db: DB, companyId: string): void {
+export function ensureNotifications(db: DB, companyId: string): void {
   for (const item of NOTIFICATION_DEFAULTS) {
     const enabled = item.key === "invoice_reminder" ? 0 : 1;
     run(
@@ -336,7 +336,7 @@ function ensureNotifications(db: DB, companyId: string): void {
   }
 }
 
-function ensureCalendar(db: DB, companyId: string): void {
+export function ensureCalendar(db: DB, companyId: string, areas?: string[]): void {
   run(
     db,
     `INSERT INTO calendar_settings (company_id, business_hours_only, show_holidays, show_capacity, color_by, fields_json)
@@ -357,6 +357,13 @@ function ensureCalendar(db: DB, companyId: string): void {
       zip: false,
     }),
   );
+  if (areas) {
+    const colors = ["#0297A7", "#E65100", "#388E3C", "#6A1B9A"];
+    areas.forEach((name, index) => {
+      run(db, `INSERT INTO areas (id, company_id, name, color) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`, `area_${companyId}_${index + 1}`, companyId, name, colors[index % colors.length]);
+    });
+    return;
+  }
   run(db, `INSERT INTO areas (id, company_id, name, color) VALUES (?, ?, 'Gulf Breeze', '#0297A7') ON CONFLICT(id) DO NOTHING`, `area_${companyId}_gb`, companyId);
   run(db, `INSERT INTO areas (id, company_id, name, color) VALUES (?, ?, 'Pensacola', '#E65100') ON CONFLICT(id) DO NOTHING`, `area_${companyId}_pns`, companyId);
 }

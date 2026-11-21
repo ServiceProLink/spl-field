@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS users (
   company_id TEXT NOT NULL REFERENCES companies(id),
   office_id TEXT REFERENCES offices(id),
   name TEXT NOT NULL,
-  email TEXT NOT NULL UNIQUE,
+  -- Unique per company (users_company_email index), so one person can belong to several companies.
+  email TEXT NOT NULL,
   phone TEXT,
   role TEXT NOT NULL,
   password_hash TEXT NOT NULL,
@@ -807,6 +808,68 @@ CREATE TABLE IF NOT EXISTS time_audit (
   id TEXT PRIMARY KEY,
   company_id TEXT NOT NULL,
   shift_id TEXT NOT NULL,
+  actor_id TEXT,
+  action TEXT NOT NULL,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Multi-company platform (demo build). SPL bills each contractor company; Stripe is mock/test only.
+CREATE TABLE IF NOT EXISTS subscriptions (
+  company_id TEXT PRIMARY KEY REFERENCES companies(id),
+  plan TEXT NOT NULL,
+  status TEXT NOT NULL,
+  trial_ends_at TEXT,
+  current_period_end TEXT,
+  provider TEXT NOT NULL DEFAULT 'mock',
+  provider_customer_id TEXT,
+  provider_subscription_id TEXT,
+  seats INTEGER NOT NULL DEFAULT 0,
+  canceled_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS billing_events (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  kind TEXT NOT NULL,
+  amount_cents INTEGER,
+  detail TEXT,
+  actor_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS billing_events_company ON billing_events(company_id, created_at);
+
+-- Staff invites. The token is shown to the inviting owner; email is outbox-only (blocked) in the demo.
+CREATE TABLE IF NOT EXISTS invites (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  user_id TEXT NOT NULL REFERENCES users(id),
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  accepted_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Public account deletion requests (the web URL Apple and Google Play ask for).
+CREATE TABLE IF NOT EXISTS deletion_requests (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  company_name TEXT,
+  kind TEXT NOT NULL DEFAULT 'user',
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'received',
+  handled_by TEXT,
+  handled_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Platform-level audit trail (signups, suspensions, closures, deletions). Not company data.
+CREATE TABLE IF NOT EXISTS platform_audit (
+  id TEXT PRIMARY KEY,
+  company_id TEXT,
   actor_id TEXT,
   action TEXT NOT NULL,
   detail TEXT,

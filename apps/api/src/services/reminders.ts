@@ -4,13 +4,46 @@ import { sendJobMessage } from "./messages";
 import { releaseQueuedMessages } from "./messages";
 import { logSync, loadConnection } from "./stageSync";
 import type { AppDeps, JobRow } from "./types";
+import { companyAccess, purgeDueCompanies } from "./platform";
 
-export async function runScheduledMessaging(deps: AppDeps): Promise<{ released: number; remindersSent: number; remindersMissed: number }> {
-  const released = await releaseQueuedMessages(deps);
+export type SweepResult = { released: number; remindersSent: number; remindersMissed: number; companies: number; ran: string[]; failedCompanies: string[]; purged: string[] };
+
+/**
+ * The 60-second loop. Runs company by company: a company that is closed, suspended or
+ * read-only (unpaid) is skipped, and one company's error never stops the others.
+ * Pass companyId to run a single company (the office "sweep" button).
+ */
+export async function runScheduledMessaging(deps: AppDeps, options?: { companyId?: string }): Promise<SweepResult> {
+  const now = deps.now();
+  const companies = options?.companyId
+    ? [{ id: options.companyId }]
+    : many<{ id: string }>(deps.db, `SELECT id FROM companies WHERE status = 'active' ORDER BY id`);
+  const total: SweepResult = { released: 0, remindersSent: 0, remindersMissed: 0, companies: 0, ran: [], failedCompanies: [], purged: [] };
+  for (const company of companies) {
+    if (companyAccess(deps.db, company.id, now).mode !== "full") continue;
+    try {
+      const result = await runCompany(deps, company.id);
+      total.released += result.released;
+      total.remindersSent += result.remindersSent;
+      total.remindersMissed += result.remindersMissed;
+      total.companies += 1;
+      total.ran.push(company.id);
+    } catch (error) {
+      total.failedCompanies.push(company.id);
+      console.error(`Scheduled messaging failed for ${company.id}`, error instanceof Error ? error.message : error);
+    }
+  }
+  if (!options?.companyId) total.purged = purgeDueCompanies(deps.db, now);
+  return total;
+}
+
+async function runCompany(deps: AppDeps, companyId: string): Promise<{ released: number; remindersSent: number; remindersMissed: number }> {
+  const released = await releaseQueuedMessages(deps, companyId);
   const now = deps.now();
   const jobs = many<JobRow>(
     deps.db,
-    `SELECT * FROM jobs WHERE status IN ('scheduled', 'en_route', 'in_progress') AND scheduled_start IS NOT NULL`,
+    `SELECT * FROM jobs WHERE company_id = ? AND status IN ('scheduled', 'en_route', 'in_progress') AND scheduled_start IS NOT NULL`,
+    companyId,
   );
   let remindersSent = 0;
   let remindersMissed = 0;

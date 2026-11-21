@@ -26,9 +26,11 @@ test("default checklist is the 10-step coating list with photo and reading steps
 test("job complete template is the approved sentence", () => {
   const approved =
     "Your new floor is finished! You can walk on it in 24 hours and drive on it in 48. Thanks for choosing Fortress Floor Coatings.";
-  assert.equal(JOB_COMPLETE_TEXT, approved);
-  assert.equal(TEMPLATE_SEEDS.find((item) => item.key === "job_complete")?.body, approved);
-  assert.equal(renderTemplate(JOB_COMPLETE_TEXT, {}), approved);
+  const fortress = { company_name: "Fortress Floor Coatings" };
+  assert.equal(renderTemplate(JOB_COMPLETE_TEXT, fortress), approved);
+  assert.equal(renderTemplate(TEMPLATE_SEEDS.find((item) => item.key === "job_complete")?.body ?? "", fortress), approved);
+  assert.ok(TEMPLATE_SEEDS.every((item) => !item.body.includes("Fortress")), "starter templates are neutral");
+  assert.equal(renderTemplate(JOB_COMPLETE_TEXT, { company_name: "Sample Coatings Co" }).endsWith("Thanks for choosing Sample Coatings Co."), true);
   assert.equal(TEMPLATE_SEEDS.filter((item) => item.automated).map((item) => item.key).join(","), "day_before,job_scheduled,job_complete");
 });
 

@@ -289,6 +289,7 @@ export function listAutomations(db: DB, companyId: string) {
 
 export function setAutomation(db: DB, user: SessionUser, automationId: string, enabled: boolean) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit automations.");
+  if (!one(db, `SELECT id FROM pipeline_automations WHERE id = ? AND company_id = ?`, automationId, user.companyId)) throw new ApiError(404, "NOT_FOUND", "Automation not found.");
   run(db, `UPDATE pipeline_automations SET enabled = ? WHERE id = ? AND company_id = ?`, enabled ? 1 : 0, automationId, user.companyId);
   return listAutomations(db, user.companyId);
 }

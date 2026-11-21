@@ -86,6 +86,35 @@ import { ingestWebhook } from "./services/webhooks";
 import { listTermsVersions } from "./services/compliance";
 import { geocodeAddress } from "./services/geocode";
 import { parseRouteNote, routeBook, routeDay, routeSuggestions } from "./services/routing";
+import { disconnectGhl, ghlFor, presentGhlConnection, rotateWebhookSecret, saveGhlConnection, testGhlConnection } from "./services/ghlConnect";
+import {
+  acceptInvite,
+  allowedWhenReadOnly,
+  billingSummary,
+  closeCompany,
+  companyAccess,
+  deleteMyAccount,
+  handleDeletionRequest,
+  inviteStaff,
+  isPlatformAdmin,
+  listDeletionRequests,
+  markOnboarding,
+  matchingMemberships,
+  mockCancel,
+  mockFailPayment,
+  mockSubscribe,
+  onboardingStatus,
+  otherMemberships,
+  PLANS,
+  platformAction,
+  platformCompanies,
+  readInvite,
+  requestDeletion,
+  requirePlatformAdmin,
+  signup,
+  starterPriceBook,
+  TRIAL_DAYS,
+} from "./services/platform";
 import {
   ESTIMATE_STAGES,
   JOB_STAGES,
@@ -214,6 +243,23 @@ export function createApp(deps: AppDeps) {
     const photo = readPhoto(deps.db, user, c.req.param("id"));
     const bytes = new Uint8Array(readFileSync(photo.path));
     return c.body(bytes, 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
+  // Customer links (estimates, invoices, job share pages, terms) stop working once a company is closed.
+  app.use("/public/*", async (c, next) => {
+    const match = c.req.path.match(/^\/public\/(estimates|invoices|jobs|companies)\/([^/]+)/);
+    if (match) {
+      const [, kind, key] = match;
+      const sql =
+        kind === "estimates" ? `SELECT company_id AS id FROM estimates WHERE public_token = ?`
+        : kind === "invoices" ? `SELECT company_id AS id FROM invoices WHERE public_token = ?`
+        : kind === "jobs" ? `SELECT company_id AS id FROM share_links WHERE token = ?`
+        : `SELECT id FROM companies WHERE slug = ?`;
+      const owner = one<{ id: string }>(deps.db, sql, key!);
+      const status = owner ? one<{ status: string }>(deps.db, `SELECT status FROM companies WHERE id = ?`, owner.id)?.status : null;
+      if (status === "closed") return c.json({ error: { code: "COMPANY_CLOSED", message: "This company no longer uses ServiceProLink." } }, 410);
+    }
+    await next();
   });
 
   app.post("/webhooks/google-ai-mode", async (c) => {
@@ -365,23 +411,73 @@ export function createApp(deps: AppDeps) {
     return c.body(bytes, 200, { "Content-Type": photo.contentType, "Cache-Control": "public, max-age=300" });
   });
 
+  const clientIp = (c: { req: { header: (name: string) => string | undefined } }) => c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+
+  // Platform pages (no company): plans, self-serve signup, staff invites, account deletion requests.
+  app.get("/public/plans", (c) => c.json({ plans: PLANS.filter((plan) => plan.key !== "partner"), trialDays: TRIAL_DAYS, provider: "mock" }));
+
+  app.post("/public/signup", async (c) => {
+    const created = signup(deps, await readJson(c), clientIp(c));
+    const user = loadUser(deps.db, created.userId);
+    if (!user) throw new ApiError(500, "SIGNUP_FAILED", "The account was created but could not sign in.");
+    const token = signToken(user.id, deps.authSecret, deps.now());
+    return c.json({ token, user: publicUser(user), companyId: created.companyId }, 201);
+  });
+
+  app.get("/public/invites/:token", (c) => {
+    const found = readInvite(deps.db, c.req.param("token"), deps.now());
+    return c.json({ companyName: found.company.name, name: found.user.name, email: found.user.email, role: found.user.role });
+  });
+
+  app.post("/public/invites/:token", async (c) => {
+    const body = await readJson(c);
+    const accepted = acceptInvite(deps, c.req.param("token"), String(body.password ?? ""));
+    const user = loadUser(deps.db, accepted.userId);
+    if (!user) throw new ApiError(404, "INVITE_INVALID", "This invite is no longer valid.");
+    return c.json({ token: signToken(user.id, deps.authSecret, deps.now()), user: publicUser(user) });
+  });
+
+  app.post("/public/deletion-requests", async (c) => c.json(requestDeletion(deps, await readJson(c), clientIp(c)), 201));
+
+  /**
+   * Sign-in. Emails are unique per company, so one person can work for two companies.
+   * If the password matches more than one membership the app asks which company (no token yet).
+   */
   app.post("/auth/login", async (c) => {
-    const body = await c.req.json().catch(() => null) as { email?: string; password?: string } | null;
+    const body = await c.req.json().catch(() => null) as { email?: string; password?: string; companyId?: string } | null;
     const email = body?.email?.trim() ?? "";
     const password = body?.password ?? "";
-    const user = email ? loadUserByEmail(deps.db, email) : null;
-    if (!user || !verifyPassword(password, user.passwordHash)) {
+    const matches = email && password ? matchingMemberships(deps.db, email, password) : [];
+    const chosen = body?.companyId ? matches.filter((item) => item.companyId === body.companyId) : matches;
+    if (!chosen.length) {
       return c.json({ error: { code: "BAD_LOGIN", message: "That email and password didn't match an active user." } }, 401);
     }
+    if (chosen.length > 1) {
+      return c.json({ chooseCompany: true, companies: chosen.map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role })) });
+    }
+    const user = loadUser(deps.db, chosen[0]!.userId);
+    if (!user) return c.json({ error: { code: "BAD_LOGIN", message: "That email and password didn't match an active user." } }, 401);
     const token = signToken(user.id, deps.authSecret, deps.now());
     return c.json({ token, mustChangePassword: user.mustChangePassword, user: publicUser(user) });
   });
 
   if (isDemoMode()) {
+    // Demo only: the sample companies the switcher can enter (names only).
+    app.get("/auth/demo/companies", (c) =>
+      c.json({
+        companies: many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM companies WHERE status != 'closed' ORDER BY CASE id WHEN 'co_fortress' THEN 0 ELSE 1 END, created_at`).map((row) => ({ companyId: row.id, companyName: row.name })),
+      }),
+    );
     app.post("/auth/demo", (c) => {
       // Demo only: ?as=dispatcher or ?as=crew signs in as a sample office or crew user to show role views.
       const as = c.req.query("as");
-      const user = loadUser(deps.db, as === "dispatcher" ? "usr_dawn" : as === "crew" ? "usr_justin" : DEMO_USER_ID);
+      // ?company=<id> enters a sample company as its owner (multi-company demo switcher).
+      const companyId = c.req.query("company");
+      const companyOwner = companyId
+        ? one<{ id: string }>(deps.db, `SELECT u.id FROM users u JOIN companies co ON co.id = u.company_id WHERE u.company_id = ? AND u.role = 'owner' AND u.active = 1 AND co.status != 'closed' ORDER BY u.created_at LIMIT 1`, companyId)?.id
+        : null;
+      if (companyId && !companyOwner) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "That sample company isn't available." } }, 404);
+      const user = loadUser(deps.db, companyOwner ?? (as === "dispatcher" ? "usr_dawn" : as === "crew" ? "usr_justin" : DEMO_USER_ID));
       if (!user) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The demo user is missing." } }, 503);
       const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 24 * 7);
       return c.json({ token, mustChangePassword: false, user: publicUser(user) });
@@ -401,6 +497,12 @@ export function createApp(deps: AppDeps) {
     const passwordChangeOnly = path === "/auth/me" || path === "/auth/password";
     if (user.mustChangePassword && !passwordChangeOnly) {
       return c.json({ error: { code: "PASSWORD_CHANGE_REQUIRED", message: "Set a new password before using ServiceProLink." } }, 403);
+    }
+    // Closed companies sign everyone out; read-only companies (unpaid, trial over, suspended) can view but not change.
+    const access = companyAccess(deps.db, user.companyId, deps.now());
+    if (access.mode === "closed") return c.json({ error: { code: "COMPANY_CLOSED", message: access.reason } }, 401);
+    if (access.mode === "read_only" && !allowedWhenReadOnly(c.req.method, path)) {
+      return c.json({ error: { code: "READ_ONLY", message: access.reason, details: { access } } }, 402);
     }
     c.set("user", user);
     await next();
@@ -434,7 +536,10 @@ export function createApp(deps: AppDeps) {
       company,
       crews: crews.map((crew) => ({ id: crew.id, name: crew.name, leadName: crew.lead_name, officeName: crew.office_name })),
       ghlMode: deps.ghl.mode,
-      features: { ai: aiFeaturesAvailable(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role) },
+      features: { ai: aiFeaturesAvailable(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id) },
+      access: companyAccess(deps.db, user.companyId, deps.now()),
+      memberships: otherMemberships(deps.db, user).map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role, current: item.userId === user.id })),
+      onboarding: canDispatch(user.role) ? onboardingStatus(deps.db, user) : null,
     });
   });
 
@@ -443,8 +548,8 @@ export function createApp(deps: AppDeps) {
     const body = await readJson(c);
     const current = String(body.currentPassword ?? "");
     const nextPassword = String(body.newPassword ?? "");
-    const row = loadUserByEmail(deps.db, user.email);
-    if (!row || !verifyPassword(current, row.passwordHash)) {
+    const row = one<{ password_hash: string }>(deps.db, `SELECT password_hash FROM users WHERE id = ?`, user.id);
+    if (!row || !verifyPassword(current, row.password_hash)) {
       throw new ApiError(401, "BAD_LOGIN", "Current password didn't match.");
     }
     if (nextPassword.length < 8) throw new ApiError(400, "WEAK_PASSWORD", "Use at least 8 characters.");
@@ -941,7 +1046,8 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/admin/sweep", async (c) => {
     requireDispatch(c.get("user"));
-    const result = await runScheduledMessaging(deps);
+    // Only this company's reminders and queued texts.
+    const result = await runScheduledMessaging(deps, { companyId: c.get("user").companyId });
     return c.json(result);
   });
 
@@ -949,7 +1055,7 @@ export function createApp(deps: AppDeps) {
     requireDispatch(c.get("user"));
     const connection = loadConnection(deps.db, c.get("user").companyId);
     try {
-      const pipelines = await deps.ghl.getPipelines({ locationId: connection.location_id });
+      const pipelines = await ghlFor(deps, connection.company_id).getPipelines({ locationId: connection.location_id });
       logSync(deps.db, { companyId: connection.company_id, direction: "out", action: "health", status: "ok", detail: { pipelines: pipelines.length }, now: deps.now() });
       return c.json({ ok: true, mode: deps.ghl.mode, pipelines });
     } catch (error) {
@@ -957,6 +1063,69 @@ export function createApp(deps: AppDeps) {
       logSync(deps.db, { companyId: connection.company_id, direction: "out", action: "health", status: "failed", detail: { message }, now: deps.now() });
       return c.json({ ok: false, mode: deps.ghl.mode, message }, 502);
     }
+  });
+
+  // ---- Multi-company: switching, per-company GoHighLevel, onboarding, invites, billing, deletion, platform admin.
+  authed.get("/auth/companies", (c) => {
+    const user = c.get("user");
+    return c.json({ companies: otherMemberships(deps.db, user).map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role, current: item.userId === user.id })) });
+  });
+
+  authed.post("/auth/switch", async (c) => {
+    const user = c.get("user");
+    const body = await readJson(c);
+    const target = otherMemberships(deps.db, user).find((item) => item.companyId === body.companyId);
+    if (!target) throw new ApiError(404, "NOT_FOUND", "You don't belong to that company.");
+    // Each membership has its own password, so switching asks for that company's password (demo skips it).
+    if (!isDemoMode()) {
+      const row = one<{ password_hash: string }>(deps.db, `SELECT password_hash FROM users WHERE id = ?`, target.userId);
+      if (!row || !verifyPassword(String(body.password ?? ""), row.password_hash)) throw new ApiError(401, "BAD_LOGIN", "That password didn't match for that company.");
+    }
+    const next = loadUser(deps.db, target.userId);
+    if (!next) throw new ApiError(404, "NOT_FOUND", "That membership is off.");
+    return c.json({ token: signToken(next.id, deps.authSecret, deps.now()), user: publicUser(next) });
+  });
+
+  authed.get("/settings/ghl-connection", (c) => c.json({ connection: presentGhlConnection(deps, c.get("user")) }));
+  authed.put("/settings/ghl-connection", async (c) => c.json({ connection: saveGhlConnection(deps, c.get("user"), await readJson(c)) }));
+  authed.post("/settings/ghl-connection/test", async (c) => c.json(await testGhlConnection(deps, c.get("user"))));
+  authed.post("/settings/ghl-connection/webhook-secret", (c) => c.json(rotateWebhookSecret(deps, c.get("user"))));
+  authed.delete("/settings/ghl-connection", (c) => c.json({ connection: disconnectGhl(deps, c.get("user")) }));
+
+  authed.get("/onboarding/status", (c) => {
+    requireDispatch(c.get("user"));
+    return c.json(onboardingStatus(deps.db, c.get("user")));
+  });
+  authed.post("/onboarding/price-book", (c) => c.json(starterPriceBook(deps.db, c.get("user"))));
+  authed.post("/onboarding/:step", (c) => {
+    requireDispatch(c.get("user"));
+    return c.json(markOnboarding(deps.db, c.get("user"), c.req.param("step")));
+  });
+  authed.post("/team/invite", async (c) => c.json(inviteStaff(deps, c.get("user"), await readJson(c)), 201));
+
+  authed.get("/billing", (c) => {
+    requireDispatch(c.get("user"));
+    return c.json(billingSummary(deps.db, c.get("user"), deps.now()));
+  });
+  authed.post("/billing/subscribe", async (c) => c.json(mockSubscribe(deps, c.get("user"), await readJson(c))));
+  authed.post("/billing/cancel", (c) => c.json(mockCancel(deps, c.get("user"))));
+  authed.post("/billing/simulate-failed-payment", (c) => c.json(mockFailPayment(deps, c.get("user"))));
+
+  authed.post("/account/delete", async (c) => c.json(deleteMyAccount(deps, c.get("user"), await readJson(c))));
+  authed.post("/company/close", async (c) => c.json(closeCompany(deps, c.get("user"), await readJson(c))));
+
+  authed.get("/platform/companies", (c) => {
+    requirePlatformAdmin(deps.db, c.get("user"));
+    return c.json({ companies: platformCompanies(deps.db, deps.now()), deletionRequests: listDeletionRequests(deps.db) });
+  });
+  authed.post("/platform/companies/:id/:action", async (c) => {
+    requirePlatformAdmin(deps.db, c.get("user"));
+    return c.json(platformAction(deps, c.get("user"), c.req.param("id"), c.req.param("action"), await readJson(c)));
+  });
+  authed.post("/platform/deletion-requests/:id", async (c) => {
+    requirePlatformAdmin(deps.db, c.get("user"));
+    const body = await readJson(c);
+    return c.json(handleDeletionRequest(deps, c.get("user"), c.req.param("id"), String(body.status ?? "")));
   });
 
   authed.get("/settings/company", (c) => c.json({ company: presentCompany(loadCompany(deps.db, c.get("user").companyId)) }));

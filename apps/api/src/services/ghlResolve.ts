@@ -3,6 +3,7 @@ import { run } from "../db";
 import type { GhlCustomField } from "../ghl/types";
 import { loadConnection, logSync } from "./stageSync";
 import { connectionFieldIds, stageIdReady, type AppDeps } from "./types";
+import { ghlFor } from "./ghlConnect";
 
 export type GhlResolveResult = {
   inProgressStageId: string;
@@ -48,7 +49,7 @@ export async function resolveCompanyGhl(deps: AppDeps, companyId: string): Promi
 
   if (!stageIdReady(stageId)) {
     try {
-      const pipelines = await deps.ghl.getPipelines({ locationId: connection.location_id });
+      const pipelines = await ghlFor(deps, companyId).getPipelines({ locationId: connection.location_id });
       const found = findInProgressStage(pipelines, connection.pipeline_id || FORTRESS_GHL.pipelineId);
       if (found) {
         stageId = found;
@@ -67,7 +68,7 @@ export async function resolveCompanyGhl(deps: AppDeps, companyId: string): Promi
   for (const model of ["contact", "opportunity"] as const) {
     if (missingKeys(ids[model]).length === 0) continue;
     try {
-      const fields = await deps.ghl.getCustomFields({ locationId: connection.location_id, model });
+      const fields = await ghlFor(deps, companyId).getCustomFields({ locationId: connection.location_id, model });
       const matched = matchCustomFieldIds(fields, model);
       for (const key of GHL_FIELD_KEYS) {
         if (!ids[model][key] && matched[key]) ids[model][key] = matched[key];

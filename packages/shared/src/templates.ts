@@ -1,5 +1,10 @@
+/**
+ * Neutral starter templates. {company_name} is each company's own name, so a new
+ * contractor never texts another company's name. Fortress renders exactly the
+ * Oct 21 approved wording.
+ */
 export const JOB_COMPLETE_TEXT =
-  "Your new floor is finished! You can walk on it in 24 hours and drive on it in 48. Thanks for choosing Fortress Floor Coatings.";
+  "Your new floor is finished! You can walk on it in 24 hours and drive on it in 48. Thanks for choosing {company_name}.";
 
 export type MessageTemplateKey = "day_before" | "job_scheduled" | "on_my_way" | "job_complete";
 
@@ -19,21 +24,21 @@ export const TEMPLATE_SEEDS: MessageTemplateSeed[] = [
     name: "Day-before reminder",
     automated: true,
     sendLocalTime: "09:00",
-    body: "Hi {first_name}, this is a reminder from Fortress Floor Coatings. {crew_lead} is scheduled to arrive {job_date} at {job_time}.",
+    body: "Hi {first_name}, this is a reminder from {company_name}. {crew_lead} is scheduled to arrive {job_date} at {job_time}.",
   },
   {
     key: "job_scheduled",
     name: "Job scheduled",
     automated: true,
     sendLocalTime: null,
-    body: "Hi {first_name}, {crew_lead} from Fortress Floor Coatings is scheduled to arrive {job_date} at {job_time}.",
+    body: "Hi {first_name}, {crew_lead} from {company_name} is scheduled to arrive {job_date} at {job_time}.",
   },
   {
     key: "on_my_way",
     name: "On my way",
     automated: false,
     sendLocalTime: null,
-    body: "Hi {first_name}, this is {crew_lead} with Fortress Floor Coatings. We're on our way and should arrive around {eta}.",
+    body: "Hi {first_name}, this is {crew_lead} with {company_name}. We're on our way and should arrive around {eta}.",
   },
   {
     key: "job_complete",
