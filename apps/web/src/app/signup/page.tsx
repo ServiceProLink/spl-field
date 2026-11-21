@@ -12,7 +12,7 @@ const ZONES = ["America/Chicago", "America/New_York", "America/Denver", "America
 export default function SignupPage() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [trialDays, setTrialDays] = useState(14);
-  const [form, setForm] = useState({ companyName: "", ownerName: "", email: "", password: "", phone: "", city: "", state: "", postalCode: "", timezone: "America/Chicago", plan: "starter", acceptTerms: false });
+  const [form, setForm] = useState({ companyName: "", ownerName: "", email: "", password: "", phone: "", city: "", state: "", postalCode: "", timezone: "America/Chicago", plan: "standard", acceptTerms: false });
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   useEffect(() => {
@@ -88,7 +88,7 @@ export default function SignupPage() {
                   <span className="text-sm font-semibold">{plan.name}</span>
                   <input type="radio" name="plan" checked={form.plan === plan.key} onChange={() => setForm({ ...form, plan: plan.key })} />
                 </div>
-                <p className="mt-1 text-xs text-muted">{plan.monthlyCents == null ? `Price: TBD (${plan.placeholder.toLowerCase()})` : `$${(plan.monthlyCents / 100).toFixed(0)}/month`}</p>
+                <p className="mt-1 text-xs text-muted">{plan.monthlyCents == null ? plan.placeholder : `$${(plan.monthlyCents / 100).toFixed(0)}/month for up to 5 users, then $20/month per extra user`}</p>
                 <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11px]">{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
               </label>
             ))}

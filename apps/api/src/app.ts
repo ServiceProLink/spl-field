@@ -1,3 +1,4 @@
+import { SEAT_PRICING, billingProvider, createBillingCheckout, createBillingPortal, handleBillingWebhook } from "./services/stripeBilling";
 import {
   approveShifts,
   clockIn,
@@ -399,6 +400,12 @@ export function createApp(deps: AppDeps) {
     return c.json({ ...result, ...publicEstimate(deps.db, c.req.param("token")) }, result.ok ? 200 : 402);
   });
 
+  // SPL's own subscription billing (Stripe TEST mode only in this build; 404 unless configured).
+  app.post("/webhooks/spl-billing", async (c) => {
+    const payload = await c.req.text();
+    return c.json(await handleBillingWebhook(deps, payload, c.req.header("stripe-signature") ?? ""));
+  });
+
   app.post("/webhooks/stripe", async (c) => {
     const payload = await c.req.text();
     return c.json(handleStripeWebhook(deps, payload, c.req.header("stripe-signature") ?? ""));
@@ -414,7 +421,7 @@ export function createApp(deps: AppDeps) {
   const clientIp = (c: { req: { header: (name: string) => string | undefined } }) => c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 
   // Platform pages (no company): plans, self-serve signup, staff invites, account deletion requests.
-  app.get("/public/plans", (c) => c.json({ plans: PLANS.filter((plan) => plan.key !== "partner"), trialDays: TRIAL_DAYS, provider: "mock" }));
+  app.get("/public/plans", (c) => c.json({ plans: PLANS.filter((plan) => plan.key !== "partner"), pricing: SEAT_PRICING, trialDays: TRIAL_DAYS, provider: billingProvider() }));
 
   app.post("/public/signup", async (c) => {
     const created = signup(deps, await readJson(c), clientIp(c));
@@ -1106,6 +1113,17 @@ export function createApp(deps: AppDeps) {
   authed.get("/billing", (c) => {
     requireDispatch(c.get("user"));
     return c.json(billingSummary(deps.db, c.get("user"), deps.now()));
+  });
+  authed.post("/billing/checkout", async (c) => {
+    const user = c.get("user");
+    if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change billing.");
+    if (billingProvider() === "mock") return c.json({ mode: "mock", ...mockSubscribe(deps, user, { plan: "standard" }) });
+    return c.json({ mode: "stripe_test", ...(await createBillingCheckout(deps, user)) });
+  });
+  authed.post("/billing/portal", async (c) => {
+    const user = c.get("user");
+    if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change billing.");
+    return c.json(await createBillingPortal(deps, user));
   });
   authed.post("/billing/subscribe", async (c) => c.json(mockSubscribe(deps, c.get("user"), await readJson(c))));
   authed.post("/billing/cancel", (c) => c.json(mockCancel(deps, c.get("user"))));

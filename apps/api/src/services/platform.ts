@@ -6,40 +6,48 @@ import { ensureCalendar, ensureNotifications } from "../seedOffice";
 import { ApiError } from "./errors";
 import { defaultHours, defaultPermissions } from "./office";
 import { DEFAULT_PRICE_BOOK, seedPriceBook } from "./priceBook";
+import { SEAT_PRICING, activeSeats, billingConfigSummary, billingProvider, seatQuote } from "./stripeBilling";
 import type { AppDeps, SessionUser } from "./types";
 
 /* ------------------------------------------------------------------ plans */
 
 /**
- * SPL subscription plans for contractor companies.
- * PRICES ARE PLACEHOLDERS (null). Michael sets them before any live billing.
+ * SPL subscription plans for contractor companies (Michael, Nov 20 2026):
+ * one paid plan, $80/month including the first 5 users, $20/user/month after that (see SEAT_PRICING).
+ * No user cap: extra users bill. Partner is internal (Fortress): never billed.
  */
 export const PLANS = [
   {
-    key: "starter",
-    name: "Starter",
-    monthlyCents: null as number | null,
-    placeholder: "Price to be set by SPL",
-    seatsIncluded: 5,
-    features: ["Dispatch board and crew app", "Estimates, invoices and online payments", "GoHighLevel connection", "Up to 5 staff"],
-  },
-  {
-    key: "pro",
-    name: "Pro",
-    monthlyCents: null as number | null,
-    placeholder: "Price to be set by SPL",
-    seatsIncluded: 25,
-    features: ["Everything in Starter", "AI rep (texts new leads, holds estimate times)", "Route-based estimator scheduling", "Time clock, timesheets, profit and reporting", "Up to 25 staff"],
+    key: "standard",
+    name: "ServiceProLink Field",
+    monthlyCents: SEAT_PRICING.baseCents as number | null,
+    placeholder: "$80/month includes 5 users, $20 per extra user",
+    seatsIncluded: SEAT_PRICING.includedSeats,
+    extraSeatCents: SEAT_PRICING.extraSeatCents,
+    features: [
+      "Dispatch board and crew app",
+      "Estimates, invoices and online payments",
+      "Your own GoHighLevel connection and number",
+      "AI rep, route-based estimator scheduling",
+      "Time clock, timesheets, profit and reporting",
+      "First 5 users included, $20/month for each extra user (no cap)",
+    ],
   },
   {
     key: "partner",
     name: "Partner (internal)",
     monthlyCents: 0,
-    placeholder: "No charge: SPL-owned or founding partner company",
+    placeholder: "No charge: SPL-owned company",
     seatsIncluded: 999,
-    features: ["Everything in Pro", "Not billed"],
+    extraSeatCents: 0,
+    features: ["Everything in ServiceProLink Field", "Not billed"],
   },
 ] as const;
+
+/** Older rows (starter/pro placeholders) now mean the one paid plan. */
+export function normalizePlanKey(key: unknown): string {
+  return key === "starter" || key === "pro" ? "standard" : String(key ?? "");
+}
 
 export type PlanKey = (typeof PLANS)[number]["key"];
 /** Placeholder decisions for Michael. */
@@ -48,8 +56,8 @@ export const GRACE_DAYS = 3;
 export const PURGE_AFTER_DAYS = 30;
 
 function planOrThrow(key: unknown, allowPartner = false) {
-  const plan = PLANS.find((item) => item.key === key);
-  if (!plan || (plan.key === "partner" && !allowPartner)) throw new ApiError(400, "BAD_PLAN", "Pick Starter or Pro.");
+  const plan = PLANS.find((item) => item.key === normalizePlanKey(key ?? "standard"));
+  if (!plan || (plan.key === "partner" && !allowPartner)) throw new ApiError(400, "BAD_PLAN", "Pick the ServiceProLink Field plan.");
   return plan;
 }
 
@@ -249,7 +257,7 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
   const state = cleanText(input.state, 2).toUpperCase();
   const postal = cleanText(input.postalCode, 10);
   const timezone = cleanText(input.timezone, 40) || "America/Chicago";
-  const plan = planOrThrow(input.plan ?? "starter");
+  const plan = planOrThrow(input.plan ?? "standard");
   if (companyName.length < 2) throw new ApiError(400, "BAD_COMPANY", "Enter the company name.");
   if (ownerName.length < 2) throw new ApiError(400, "BAD_NAME", "Enter your name.");
   if (!validEmail(email)) throw new ApiError(400, "BAD_EMAIL", "Enter a valid email.");
@@ -442,30 +450,39 @@ export function acceptInvite(deps: AppDeps, token: string, password: string): { 
 
 export function billingSummary(db: DB, user: SessionUser, now: Date) {
   const sub = one<SubRow>(db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
-  const seats = one<{ n: number }>(db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND active = 1`, user.companyId)?.n ?? 0;
+  const seats = activeSeats(db, user.companyId);
   const events = many<{ id: string; kind: string; amount_cents: number | null; detail: string | null; created_at: string }>(
     db,
-    `SELECT id, kind, amount_cents, detail, created_at FROM billing_events WHERE company_id = ? ORDER BY created_at DESC LIMIT 20`,
+    `SELECT id, kind, amount_cents, detail, created_at FROM billing_events WHERE company_id = ? AND kind != 'webhook' ORDER BY created_at DESC LIMIT 20`,
     user.companyId,
   );
-  const plan = PLANS.find((item) => item.key === sub?.plan) ?? null;
+  const planKey = sub ? normalizePlanKey(sub.plan) : null;
+  const plan = PLANS.find((item) => item.key === planKey) ?? null;
+  const quote = seatQuote(seats, planKey === "partner");
+  const config = billingConfigSummary();
   return {
-    provider: "mock",
-    providerNote: "Demo billing: no Stripe account, no card, no charge. Live billing would use Stripe Billing on SPL's own account.",
+    provider: config.provider,
+    providerNote:
+      config.provider === "stripe_test"
+        ? "Stripe TEST mode: Checkout and the customer portal use Stripe test cards only. No real charge."
+        : "Demo billing: no Stripe account, no card, no charge. Real billing uses Stripe Billing on SPL's own account once Michael approves it.",
+    pricing: SEAT_PRICING,
     plans: PLANS.filter((item) => item.key !== "partner"),
     subscription: sub
       ? {
-          plan: sub.plan,
+          plan: planKey,
           planName: plan?.name ?? sub.plan,
           status: sub.status,
           trialEndsAt: sub.trial_ends_at,
           currentPeriodEnd: sub.current_period_end,
           canceledAt: sub.canceled_at,
-          priceLabel: plan?.monthlyCents == null ? "Price not set yet (placeholder)" : plan.monthlyCents === 0 ? "No charge" : `$${(plan.monthlyCents / 100).toFixed(2)}/mo`,
+          provider: sub.provider,
+          priceLabel: quote.label,
         }
       : null,
     seats,
-    seatsIncluded: plan?.seatsIncluded ?? null,
+    seatsIncluded: planKey === "partner" ? null : SEAT_PRICING.includedSeats,
+    quote,
     access: companyAccess(db, user.companyId, now),
     canManage: user.role === "owner",
     events: events.map((event) => ({ id: event.id, kind: event.kind, amountCents: event.amount_cents, detail: event.detail, at: event.created_at })),
@@ -485,6 +502,7 @@ function billingEvent(db: DB, companyId: string, kind: string, detail: string, a
 /** Mock checkout: picks the plan and marks it paid for 30 days. No card, no Stripe call. */
 export function mockSubscribe(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   requireOwner(user);
+  if (billingProvider() !== "mock") throw new ApiError(409, "USE_CHECKOUT", "This server uses Stripe Checkout. Use Start plan.");
   const plan = planOrThrow(input.plan);
   const now = deps.now();
   const current = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
@@ -503,7 +521,9 @@ export function mockSubscribe(deps: AppDeps, user: SessionUser, input: Record<st
     `sub_mock_${randomBytes(5).toString("hex")}`,
     now.toISOString(),
   );
-  billingEvent(deps.db, user.companyId, "subscribed", `${plan.name} plan (mock checkout, no charge; price placeholder)`, user.id, now, plan.monthlyCents);
+  const quote = seatQuote(activeSeats(deps.db, user.companyId));
+  run(deps.db, `UPDATE subscriptions SET seats = ? WHERE company_id = ?`, quote.seats, user.companyId);
+  billingEvent(deps.db, user.companyId, "subscribed", `${plan.name}: ${quote.label} (mock checkout, no charge)`, user.id, now, quote.totalCents);
   return billingSummary(deps.db, user, now);
 }
 
@@ -571,7 +591,7 @@ export function platformCompanies(db: DB, now: Date) {
     createdVia: row.created_via ?? "seed",
     suspendedReason: row.suspended_reason,
     purgeAfter: row.purge_after,
-    plan: row.plan,
+    plan: row.plan ? normalizePlanKey(row.plan) : null,
     subscriptionStatus: row.sub_status,
     trialEndsAt: row.trial_ends_at,
     currentPeriodEnd: row.current_period_end,
@@ -579,6 +599,11 @@ export function platformCompanies(db: DB, now: Date) {
     jobs: row.jobs,
     estimates: row.estimates,
     ghlConnected: Boolean(row.location_id),
+    ...(() => {
+      const seats = activeSeats(db, row.id);
+      const quote = seatQuote(seats, normalizePlanKey(row.plan) === "partner");
+      return { seats, monthlyCents: row.status === "closed" || row.sub_status === "canceled" ? 0 : quote.totalCents, quoteLabel: quote.label };
+    })(),
   }));
 }
 

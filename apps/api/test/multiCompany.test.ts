@@ -401,11 +401,13 @@ test("env GHL connection migrates into Fortress's company record (encrypted, onc
 test("billing: trial, mock subscribe, failed payment makes the company read-only (views still work)", async () => {
   const ctx = createContext();
   const owner = await signupCompany(ctx, "Unpaid Floors", "owner@unpaid.example");
-  const billing = await json<{ subscription: { status: string; priceLabel: string }; plans: { key: string; monthlyCents: number | null }[] }>(await ctx.app.request("/billing", { headers: auth(owner.token) }));
+  const billing = await json<{ subscription: { status: string; priceLabel: string }; plans: { key: string; monthlyCents: number | null }[]; quote: { totalCents: number; seats: number } }>(await ctx.app.request("/billing", { headers: auth(owner.token) }));
   assert.equal(billing.subscription.status, "trialing");
-  assert.ok(billing.plans.every((plan) => plan.monthlyCents === null), "prices are placeholders");
-  await ctx.app.request("/billing/subscribe", { method: "POST", headers: auth(owner.token), body: JSON.stringify({ plan: "pro" }) });
-  assert.equal(one<{ status: string; plan: string }>(ctx.db, `SELECT status, plan FROM subscriptions WHERE company_id = ?`, owner.companyId)!.plan, "pro");
+  assert.deepEqual(billing.plans.map((plan) => [plan.key, plan.monthlyCents]), [["standard", 8000]], "one paid plan, $80 base");
+  assert.deepEqual([billing.quote.seats, billing.quote.totalCents], [1, 8000]);
+  const checkout = await json<{ mode: string }>(await ctx.app.request("/billing/checkout", { method: "POST", headers: auth(owner.token) }));
+  assert.equal(checkout.mode, "mock", "no Stripe key configured -> mock checkout");
+  assert.equal(one<{ status: string; plan: string }>(ctx.db, `SELECT status, plan FROM subscriptions WHERE company_id = ?`, owner.companyId)!.plan, "standard");
   const partner = await ctx.app.request("/billing/subscribe", { method: "POST", headers: auth(owner.token), body: JSON.stringify({ plan: "partner" }) });
   assert.equal(partner.status, 400, "contractors can't pick the internal plan");
   await ctx.app.request("/billing/simulate-failed-payment", { method: "POST", headers: auth(owner.token) });
@@ -415,7 +417,7 @@ test("billing: trial, mock subscribe, failed payment makes the company read-only
   assert.equal((await ctx.app.request("/customers", { headers: auth(owner.token) })).status, 200, "reads still work");
   const me = await json<{ access: { mode: string; code: string } }>(await ctx.app.request("/auth/me", { headers: auth(owner.token) }));
   assert.deepEqual([me.access.mode, me.access.code], ["read_only", "PAST_DUE"]);
-  await ctx.app.request("/billing/subscribe", { method: "POST", headers: auth(owner.token), body: JSON.stringify({ plan: "starter" }) });
+  await ctx.app.request("/billing/subscribe", { method: "POST", headers: auth(owner.token), body: JSON.stringify({ plan: "standard" }) });
   assert.equal((await ctx.app.request("/lead-sources", { method: "POST", headers: auth(owner.token), body: JSON.stringify({ name: "Paid source" }) })).status < 400, true);
   // Trial expiry.
   const trial = await signupCompany(ctx, "Trial Floors", "owner@trial.example");

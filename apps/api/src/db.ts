@@ -81,6 +81,10 @@ const CHILD_TABLES: { table: string; parent: string; fk: string }[] = [
  * - per-company GoHighLevel connection fields, company status and plan.
  */
 function migrateTenancy(db: DB): void {
+  // Nov 20 2026: Starter/Pro placeholders became one paid plan ("standard", $80 incl. 5 users + $20/extra user).
+  if (one(db, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'subscriptions'`)) {
+    db.exec(`UPDATE subscriptions SET plan = 'standard' WHERE plan IN ('starter', 'pro')`);
+  }
   const usersSql = (one<{ sql: string }>(db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`)?.sql ?? "");
   if (/email\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(usersSql)) {
     const nextSql = usersSql.replace(/CREATE TABLE\s+(IF NOT EXISTS\s+)?"?users"?/i, "CREATE TABLE users__mc").replace(/email\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i, "email TEXT NOT NULL");

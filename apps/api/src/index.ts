@@ -14,9 +14,11 @@ import { adoptEnvGhlConnection } from "./services/ghlConnect";
 import { ensureSubscription, syncPlatformAdmins } from "./services/platform";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
+import { assertBillingConfigSafe } from "./services/stripeBilling";
 import type { AppDeps } from "./services/types";
 
 lockDownDemoEnv();
+assertBillingConfigSafe();
 
 const port = Number(process.env.PORT || process.env.API_PORT || 4310);
 const databasePath = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "serviceprolink.sqlite");

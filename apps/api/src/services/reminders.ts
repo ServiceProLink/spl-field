@@ -5,6 +5,7 @@ import { releaseQueuedMessages } from "./messages";
 import { logSync, loadConnection } from "./stageSync";
 import type { AppDeps, JobRow } from "./types";
 import { companyAccess, purgeDueCompanies } from "./platform";
+import { syncAllSeats } from "./stripeBilling";
 
 export type SweepResult = { released: number; remindersSent: number; remindersMissed: number; companies: number; ran: string[]; failedCompanies: string[]; purged: string[] };
 
@@ -33,7 +34,11 @@ export async function runScheduledMessaging(deps: AppDeps, options?: { companyId
       console.error(`Scheduled messaging failed for ${company.id}`, error instanceof Error ? error.message : error);
     }
   }
-  if (!options?.companyId) total.purged = purgeDueCompanies(deps.db, now);
+  if (!options?.companyId) {
+    total.purged = purgeDueCompanies(deps.db, now);
+    // Stripe test billing only: keep each subscription's quantity equal to active users.
+    await syncAllSeats(deps).catch((error) => console.error("Seat sync failed", error instanceof Error ? error.message : error));
+  }
   return total;
 }
 

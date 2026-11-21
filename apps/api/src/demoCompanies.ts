@@ -11,8 +11,8 @@ import { ensureCompanyBasics, ensureSubscription } from "./services/platform";
  * Multi-company demo (DEMO_MODE=1 only). Three made-up companies so switching shows
  * fully separate data:
  *  - Demo Floor Coatings (co_fortress, renamed in the demo)  Partner plan, GHL mock location
- *  - Sample Coatings Co (co_sample)                           Pro trial, its own mock GHL location
- *  - Demo Floors LLC (co_demo)                                Starter, paid, GHL not connected yet
+ *  - Sample Coatings Co (co_sample)                           Field plan trial, 7 users ($80 + 2 x $20), its own mock GHL location
+ *  - Demo Floors LLC (co_demo)                                Field plan, paid, 3 users ($80), GHL not connected yet
  * Morgan Multi works for two of them with one email, to show the company picker.
  */
 export const MULTI_DEMO_EMAIL = "morgan.multi@demo.example";
@@ -22,10 +22,10 @@ export const MULTI_DEMO_PASSWORD = "demo-picker-2026";
 type Staff = { id: string; name: string; email: string; role: "dispatcher" | "crew_lead" | "crew_member"; color: string };
 type Job = { id: string; customer: string; first: string; last: string; address: string; city: string; zip: string; day: number; hour: number; title: string; value: number; status: string };
 
-const COMPANIES: { id: string; plan: "pro" | "starter"; status: string; trialDays: number | null; prefix: string; ghl: { location: string; from: string } | null; staff: Staff[]; jobs: Job[] }[] = [
+const COMPANIES: { id: string; plan: "standard"; status: string; trialDays: number | null; prefix: string; ghl: { location: string; from: string } | null; staff: Staff[]; jobs: Job[] }[] = [
   {
     id: "co_sample",
-    plan: "pro",
+    plan: "standard",
     status: "trialing",
     trialDays: 9,
     prefix: "SC",
@@ -33,6 +33,9 @@ const COMPANIES: { id: string; plan: "pro" | "starter"; status: string; trialDay
     staff: [
       { id: "usr_sc_riley", name: "Riley Sample", email: "riley@samplecoatings.example", role: "dispatcher", color: "#E91E63" },
       { id: "usr_sc_jordan", name: "Jordan Sample", email: "jordan@samplecoatings.example", role: "crew_lead", color: "#0297A7" },
+      { id: "usr_sc_taylor", name: "Taylor Sample", email: "taylor@samplecoatings.example", role: "crew_member", color: "#8D6E63" },
+      { id: "usr_sc_drew", name: "Drew Sample", email: "drew@samplecoatings.example", role: "crew_member", color: "#546E7A" },
+      { id: "usr_sc_quinn", name: "Quinn Sample", email: "quinn@samplecoatings.example", role: "crew_member", color: "#7CB342" },
     ],
     jobs: [
       { id: "job_sc_1", customer: "cus_sc_ava", first: "Ava", last: "Practice", address: "21 Sample St", city: "Pensacola", zip: "32501", day: 0, hour: 9, title: "Garage flake floor", value: 3200, status: "scheduled" },
@@ -42,7 +45,7 @@ const COMPANIES: { id: string; plan: "pro" | "starter"; status: string; trialDay
   },
   {
     id: "co_demo",
-    plan: "starter",
+    plan: "standard",
     status: "active",
     trialDays: null,
     prefix: "DF",

@@ -1,0 +1,305 @@
+import { many, one, run, id, type DB } from "../db";
+import { ApiError } from "./errors";
+import { verifyStripeSignature } from "./payments";
+import type { AppDeps, SessionUser } from "./types";
+
+/**
+ * SPL subscription billing through Stripe Billing, TEST MODE ONLY in this build.
+ *
+ * Config (all optional; without them billing stays the in-app mock):
+ *   SPL_BILLING_PROVIDER=stripe_test
+ *   SPL_BILLING_STRIPE_KEY=sk_test_... or rk_test_...   (live keys are refused at startup)
+ *   SPL_BILLING_PRICE_ID=price_...    one recurring monthly price, tiers_mode=graduated:
+ *                                     tier 1 up_to 5: flat $80, unit $0; tier 2 inf: unit $20
+ *   SPL_BILLING_WEBHOOK_SECRET=whsec_...   endpoint: POST /webhooks/spl-billing
+ *
+ * Quantity on the subscription item = active users in the company. Stripe does the seat math,
+ * the app shows the same math from SEAT_PRICING.
+ */
+
+/** Michael, Nov 20 2026: $80/month includes the first 5 users, $20/user/month after that. */
+export const SEAT_PRICING = { baseCents: 8000, includedSeats: 5, extraSeatCents: 2000, interval: "month" as const, currency: "usd" };
+
+export type SeatQuote = { seats: number; includedSeats: number; extraSeats: number; baseCents: number; extraCents: number; totalCents: number; label: string };
+
+export function seatQuote(seats: number, free = false): SeatQuote {
+  const count = Math.max(0, Math.floor(seats));
+  const extra = Math.max(0, count - SEAT_PRICING.includedSeats);
+  const baseCents = free ? 0 : SEAT_PRICING.baseCents;
+  const extraCents = free ? 0 : extra * SEAT_PRICING.extraSeatCents;
+  const total = baseCents + extraCents;
+  const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
+  const label = free
+    ? `No charge (Partner) · ${count} user${count === 1 ? "" : "s"}`
+    : extra
+      ? `${money(baseCents)} (first ${SEAT_PRICING.includedSeats} users) + ${extra} × ${money(SEAT_PRICING.extraSeatCents)} = ${money(total)}/mo`
+      : `${money(baseCents)}/mo (${count} of ${SEAT_PRICING.includedSeats} included users)`;
+  return { seats: count, includedSeats: SEAT_PRICING.includedSeats, extraSeats: extra, baseCents, extraCents, totalCents: total, label };
+}
+
+/** Billable seats: active, not deleted users of the company. */
+export function activeSeats(db: DB, companyId: string): number {
+  return one<{ n: number }>(db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND active = 1 AND deleted_at IS NULL`, companyId)?.n ?? 0;
+}
+
+export type BillingProvider = "mock" | "stripe_test";
+
+export function billingProvider(): BillingProvider {
+  return process.env.SPL_BILLING_PROVIDER === "stripe_test" && testKey() ? "stripe_test" : "mock";
+}
+
+function testKey(): string | null {
+  const key = process.env.SPL_BILLING_STRIPE_KEY?.trim();
+  if (!key) return null;
+  return /^(sk|rk)_test_/.test(key) ? key : null;
+}
+
+/** Called at startup. This build never talks to live Stripe for SPL billing. */
+export function assertBillingConfigSafe(): void {
+  const key = process.env.SPL_BILLING_STRIPE_KEY?.trim();
+  if (key && !/^(sk|rk)_test_/.test(key)) {
+    throw new Error("SPL_BILLING_STRIPE_KEY must be a Stripe TEST key (sk_test_/rk_test_). Live SPL billing is not enabled in this build.");
+  }
+  if (process.env.SPL_BILLING_PROVIDER === "stripe_test" && !process.env.SPL_BILLING_PRICE_ID?.trim()) {
+    throw new Error("SPL_BILLING_PROVIDER=stripe_test needs SPL_BILLING_PRICE_ID (the graduated $80 + $20/user test price).");
+  }
+}
+
+export function billingConfigSummary() {
+  return {
+    provider: billingProvider(),
+    priceConfigured: Boolean(process.env.SPL_BILLING_PRICE_ID?.trim()),
+    webhookConfigured: Boolean(process.env.SPL_BILLING_WEBHOOK_SECRET?.trim()),
+  };
+}
+
+/* -------------------------------------------------------------- Stripe calls */
+
+type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ ok: boolean; json: () => Promise<unknown> }>;
+let fetchImpl: FetchLike = (url, init) => fetch(url, init);
+/** Tests swap in a fake Stripe. */
+export function setBillingFetch(impl: FetchLike | null): void {
+  fetchImpl = impl ?? ((url, init) => fetch(url, init));
+}
+
+function flatten(prefix: string, value: unknown, out: URLSearchParams): void {
+  if (value === undefined || value === null) return;
+  if (Array.isArray(value)) value.forEach((item, index) => flatten(`${prefix}[${index}]`, item, out));
+  else if (typeof value === "object") for (const [key, inner] of Object.entries(value as Record<string, unknown>)) flatten(prefix ? `${prefix}[${key}]` : key, inner, out);
+  else out.append(prefix, String(value));
+}
+
+async function stripe<T>(method: "GET" | "POST", path: string, params: Record<string, unknown> = {}, idempotencyKey?: string): Promise<T> {
+  const key = testKey();
+  if (!key || billingProvider() !== "stripe_test") throw new ApiError(409, "BILLING_MOCK", "Stripe billing is not configured on this server.");
+  const form = new URLSearchParams();
+  flatten("", params, form);
+  const query = method === "GET" && form.toString() ? `?${form}` : "";
+  const response = await fetchImpl(`https://api.stripe.com${path}${query}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Stripe-Version": process.env.STRIPE_API_VERSION?.trim() || "2026-11-18.endive",
+      "content-type": "application/x-www-form-urlencoded",
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+    },
+    body: method === "POST" ? form.toString() : undefined,
+  });
+  const data = (await response.json().catch(() => ({}))) as T & { error?: { message?: string }; livemode?: boolean };
+  if (!response.ok) throw new ApiError(502, "STRIPE_ERROR", data.error?.message || "Stripe request failed.");
+  if (data.livemode === true) throw new ApiError(502, "STRIPE_LIVE", "Refusing a live-mode Stripe object in this build.");
+  return data;
+}
+
+type SubRow = { company_id: string; plan: string; status: string; trial_ends_at: string | null; provider: string; provider_customer_id: string | null; provider_subscription_id: string | null; seats: number | null };
+
+function webBase(): string {
+  return (process.env.PUBLIC_WEB_URL || "http://localhost:4421").replace(/\/$/, "");
+}
+
+async function ensureCustomer(deps: AppDeps, user: SessionUser): Promise<string> {
+  const sub = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
+  if (sub?.provider_customer_id?.startsWith("cus_") && !sub.provider_customer_id.startsWith("cus_mock_")) return sub.provider_customer_id;
+  const company = one<{ name: string; support_email: string | null }>(deps.db, `SELECT name, support_email FROM companies WHERE id = ?`, user.companyId);
+  const customer = await stripe<{ id: string }>(
+    "POST",
+    "/v1/customers",
+    { name: company?.name ?? user.companyId, email: company?.support_email || user.email || undefined, metadata: { spl_company_id: user.companyId } },
+    `spl-cus-${user.companyId}`,
+  );
+  run(deps.db, `UPDATE subscriptions SET provider_customer_id = ?, provider = 'stripe_test', updated_at = ? WHERE company_id = ?`, customer.id, deps.now().toISOString(), user.companyId);
+  return customer.id;
+}
+
+/** Owner starts or restarts the subscription: Stripe-hosted Checkout, quantity = active users. */
+export async function createBillingCheckout(deps: AppDeps, user: SessionUser): Promise<{ url: string; sessionId: string }> {
+  const sub = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
+  if (sub?.plan === "partner") throw new ApiError(409, "PARTNER_PLAN", "This company is on the internal Partner plan and isn't billed.");
+  const customer = await ensureCustomer(deps, user);
+  const seats = Math.max(1, activeSeats(deps.db, user.companyId));
+  const now = deps.now();
+  const trialEnd = sub?.status === "trialing" && sub.trial_ends_at && new Date(sub.trial_ends_at).getTime() - now.getTime() > 48 * 3_600_000 ? Math.floor(new Date(sub.trial_ends_at).getTime() / 1000) : undefined;
+  const session = await stripe<{ id: string; url: string }>("POST", "/v1/checkout/sessions", {
+    mode: "subscription",
+    customer,
+    client_reference_id: user.companyId,
+    line_items: [{ price: process.env.SPL_BILLING_PRICE_ID?.trim(), quantity: seats }],
+    subscription_data: { metadata: { spl_company_id: user.companyId }, ...(trialEnd ? { trial_end: trialEnd } : {}) },
+    metadata: { spl_company_id: user.companyId },
+    success_url: `${webBase()}/settings/billing?checkout=done`,
+    cancel_url: `${webBase()}/settings/billing?checkout=canceled`,
+  });
+  billingLog(deps.db, user.companyId, "checkout_started", `Stripe test Checkout for ${seats} user${seats === 1 ? "" : "s"}.`, user.id, now);
+  return { url: session.url, sessionId: session.id };
+}
+
+/** Stripe customer portal (update card, see invoices, cancel). */
+export async function createBillingPortal(deps: AppDeps, user: SessionUser): Promise<{ url: string }> {
+  const sub = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
+  if (!sub?.provider_customer_id || sub.provider_customer_id.startsWith("cus_mock_")) throw new ApiError(409, "NO_CUSTOMER", "Start the plan first.");
+  const portal = await stripe<{ url: string }>("POST", "/v1/billing_portal/sessions", { customer: sub.provider_customer_id, return_url: `${webBase()}/settings/billing` });
+  return { url: portal.url };
+}
+
+/** Keep the Stripe quantity equal to active users. Prorations are left to Stripe's default (create_prorations). */
+export async function syncSeats(deps: AppDeps, companyId: string): Promise<{ changed: boolean; seats: number }> {
+  const sub = one<SubRow & { provider_item_id?: string | null }>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
+  const seats = Math.max(1, activeSeats(deps.db, companyId));
+  if (!sub || sub.plan === "partner" || !sub.provider_subscription_id || sub.provider !== "stripe_test" || billingProvider() !== "stripe_test") return { changed: false, seats };
+  if (sub.seats === seats) return { changed: false, seats };
+  const live = await stripe<{ items: { data: { id: string; quantity: number }[] } }>("GET", `/v1/subscriptions/${sub.provider_subscription_id}`);
+  const item = live.items.data[0];
+  if (item && item.quantity !== seats) {
+    await stripe("POST", `/v1/subscription_items/${item.id}`, { quantity: seats, proration_behavior: "create_prorations" }, `spl-seats-${companyId}-${seats}-${deps.now().toISOString().slice(0, 13)}`);
+    billingLog(deps.db, companyId, "seats_changed", `Users changed from ${item.quantity} to ${seats} (Stripe test, prorated).`, null, deps.now());
+  }
+  run(deps.db, `UPDATE subscriptions SET seats = ?, updated_at = ? WHERE company_id = ?`, seats, deps.now().toISOString(), companyId);
+  return { changed: true, seats };
+}
+
+/** Background: sync every Stripe-billed company's seat count. Failures are logged per company. */
+export async function syncAllSeats(deps: AppDeps): Promise<void> {
+  if (billingProvider() !== "stripe_test") return;
+  for (const row of many<{ company_id: string }>(deps.db, `SELECT company_id FROM subscriptions WHERE provider = 'stripe_test' AND provider_subscription_id IS NOT NULL AND plan != 'partner'`)) {
+    try {
+      await syncSeats(deps, row.company_id);
+    } catch (err) {
+      billingLog(deps.db, row.company_id, "seat_sync_failed", err instanceof Error ? err.message : "Seat sync failed.", null, deps.now());
+    }
+  }
+}
+
+function billingLog(db: DB, companyId: string, kind: string, detail: string, actorId: string | null, now: Date, amountCents: number | null = null): void {
+  run(db, `INSERT INTO billing_events (id, company_id, kind, amount_cents, detail, actor_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("bev"), companyId, kind, amountCents, detail, actorId, now.toISOString());
+}
+
+/* ----------------------------------------------------------------- webhook */
+
+type StripeSub = {
+  id: string;
+  object: "subscription";
+  customer: string;
+  status: string;
+  livemode?: boolean;
+  metadata?: Record<string, string>;
+  trial_end?: number | null;
+  current_period_end?: number | null;
+  canceled_at?: number | null;
+  items?: { data: { id: string; quantity?: number; current_period_end?: number | null }[] };
+};
+
+/** Stripe status -> app status. past_due/unpaid start the grace clock; canceled and expired go read-only. */
+export function mapStripeStatus(status: string): "trialing" | "active" | "past_due" | "canceled" {
+  if (status === "trialing") return "trialing";
+  if (status === "active") return "active";
+  if (status === "past_due" || status === "unpaid" || status === "incomplete" || status === "paused") return "past_due";
+  return "canceled";
+}
+
+const iso = (seconds: number | null | undefined) => (seconds ? new Date(seconds * 1000).toISOString() : null);
+
+function companyForStripe(db: DB, sub: { customer?: string | null; metadata?: Record<string, string> }): string | null {
+  const byCustomer = sub.customer ? one<{ company_id: string }>(db, `SELECT company_id FROM subscriptions WHERE provider_customer_id = ?`, sub.customer)?.company_id : undefined;
+  const byMeta = sub.metadata?.spl_company_id;
+  // Both present must agree: a customer id from one company can never move another company's billing.
+  if (byCustomer && byMeta && byCustomer !== byMeta) return null;
+  const companyId = byCustomer ?? byMeta ?? null;
+  if (!companyId) return null;
+  return one<{ id: string }>(db, `SELECT id FROM companies WHERE id = ?`, companyId) ? companyId : null;
+}
+
+function applySubscription(deps: AppDeps, sub: StripeSub, eventType: string): string | null {
+  const companyId = companyForStripe(deps.db, sub);
+  if (!companyId) return null;
+  const current = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
+  if (current?.plan === "partner") return null;
+  if (current?.provider_customer_id && current.provider_customer_id !== sub.customer && !current.provider_customer_id.startsWith("cus_mock_")) return null;
+  const status = eventType === "customer.subscription.deleted" ? "canceled" : mapStripeStatus(sub.status);
+  const item = sub.items?.data?.[0];
+  const now = deps.now().toISOString();
+  // While past due, current_period_end holds when it first went past due, so the grace clock starts there.
+  const periodEnd =
+    status === "past_due"
+      ? current?.status === "past_due"
+        ? (one<{ current_period_end: string | null }>(deps.db, `SELECT current_period_end FROM subscriptions WHERE company_id = ?`, companyId)?.current_period_end ?? now)
+        : now
+      : iso(item?.current_period_end ?? sub.current_period_end ?? null);
+  run(
+    deps.db,
+    `INSERT INTO subscriptions (company_id, plan, status, trial_ends_at, current_period_end, provider, provider_customer_id, provider_subscription_id, seats, canceled_at, updated_at)
+     VALUES (?, 'standard', ?, ?, ?, 'stripe_test', ?, ?, ?, ?, ?)
+     ON CONFLICT(company_id) DO UPDATE SET plan = 'standard', status = excluded.status, trial_ends_at = excluded.trial_ends_at,
+       current_period_end = COALESCE(excluded.current_period_end, subscriptions.current_period_end), provider = 'stripe_test',
+       provider_customer_id = excluded.provider_customer_id, provider_subscription_id = excluded.provider_subscription_id,
+       seats = CASE WHEN excluded.seats > 0 THEN excluded.seats ELSE subscriptions.seats END, canceled_at = excluded.canceled_at, updated_at = excluded.updated_at`,
+    companyId,
+    status,
+    iso(sub.trial_end ?? null),
+    periodEnd,
+    sub.customer,
+    sub.id,
+    item?.quantity ?? current?.seats ?? 0,
+    status === "canceled" ? iso(sub.canceled_at ?? null) ?? now : null,
+    now,
+  );
+  billingLog(deps.db, companyId, `stripe_${status}`, `Stripe test: subscription ${status} (${eventType}).`, null, deps.now());
+  return companyId;
+}
+
+/** POST /webhooks/spl-billing. Signed with SPL_BILLING_WEBHOOK_SECRET; idempotent on event id. */
+export async function handleBillingWebhook(deps: AppDeps, payload: string, signature: string) {
+  const secret = process.env.SPL_BILLING_WEBHOOK_SECRET?.trim();
+  if (billingProvider() !== "stripe_test" || !secret) throw new ApiError(404, "NOT_FOUND", "Not available.");
+  if (!verifyStripeSignature(payload, signature, secret, Math.floor(deps.now().getTime() / 1000))) throw new ApiError(400, "BAD_SIGNATURE", "Signature check failed.");
+  const event = JSON.parse(payload) as { id: string; type: string; livemode?: boolean; data: { object: Record<string, unknown> } };
+  if (event.livemode) throw new ApiError(400, "LIVE_EVENT", "Live-mode events are not accepted by this build.");
+  const seen = one(deps.db, `SELECT 1 FROM billing_events WHERE kind = 'webhook' AND detail = ?`, event.id);
+  if (seen) return { received: true, duplicate: true };
+  let companyId: string | null = null;
+  const object = event.data.object;
+  if (event.type.startsWith("customer.subscription.")) {
+    companyId = applySubscription(deps, object as unknown as StripeSub, event.type);
+  } else if (event.type === "checkout.session.completed" && object.mode === "subscription" && typeof object.subscription === "string") {
+    const sub = await stripe<StripeSub>("GET", `/v1/subscriptions/${object.subscription}`);
+    companyId = applySubscription(deps, { ...sub, metadata: { ...(sub.metadata ?? {}), spl_company_id: String((object.metadata as Record<string, string> | undefined)?.spl_company_id ?? sub.metadata?.spl_company_id ?? "") } }, event.type);
+  } else if (event.type === "invoice.payment_failed" || event.type === "invoice.paid") {
+    companyId = companyForStripe(deps.db, { customer: typeof object.customer === "string" ? object.customer : null });
+    if (companyId) {
+      const amount = typeof object.amount_due === "number" ? object.amount_due : null;
+      if (event.type === "invoice.payment_failed") {
+        // Grace starts at the first failure; later retries don't restart it.
+        run(
+          deps.db,
+          `UPDATE subscriptions SET current_period_end = CASE WHEN status = 'past_due' THEN current_period_end ELSE ? END, status = 'past_due', updated_at = ? WHERE company_id = ? AND plan != 'partner'`,
+          deps.now().toISOString(),
+          deps.now().toISOString(),
+          companyId,
+        );
+      }
+      billingLog(deps.db, companyId, event.type === "invoice.paid" ? "invoice_paid" : "payment_failed", `Stripe test invoice ${event.type === "invoice.paid" ? "paid" : "payment failed"}.`, null, deps.now(), amount);
+    }
+  }
+  if (companyId) billingLog(deps.db, companyId, "webhook", event.id, null, deps.now());
+  return { received: true, companyId: companyId ? true : false };
+}
+

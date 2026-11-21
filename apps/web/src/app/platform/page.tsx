@@ -6,7 +6,7 @@ import { api, type Access } from "@/lib/api";
 
 type Company = {
   id: string; name: string; slug: string; status: string; access: Access; createdAt: string; createdVia: string; suspendedReason: string | null; purgeAfter: string | null;
-  plan: string | null; subscriptionStatus: string | null; trialEndsAt: string | null; currentPeriodEnd: string | null; users: number; jobs: number; estimates: number; ghlConnected: boolean;
+  plan: string | null; subscriptionStatus: string | null; trialEndsAt: string | null; currentPeriodEnd: string | null; users: number; jobs: number; estimates: number; ghlConnected: boolean; seats: number; monthlyCents: number; quoteLabel: string;
 };
 type DeletionRequest = { id: string; email: string; companyName: string | null; kind: string; note: string | null; status: string; createdAt: string };
 
@@ -31,6 +31,7 @@ export default function PlatformPage() {
       setMessage(err instanceof Error ? err.message : "That didn't work.");
     }
   }
+  const mrr = companies.filter((item) => item.status === "active" && item.subscriptionStatus === "active").reduce((sum, item) => sum + item.monthlyCents, 0);
   const counts = {
     active: companies.filter((item) => item.status === "active" && item.access.mode === "full").length,
     trial: companies.filter((item) => item.subscriptionStatus === "trialing").length,
@@ -40,15 +41,15 @@ export default function PlatformPage() {
     <div className="max-w-6xl">
       <h1 className="text-2xl font-medium">ServiceProLink admin</h1>
       <p className="text-xs text-muted">SPL staff only. Shows each contractor company&apos;s plan and counts, never their customers.</p>
-      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {[["Companies", companies.length], ["Full access", counts.active], ["On trial", counts.trial], ["Read-only", counts.readOnly]].map(([label, value]) => (
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+        {[["Companies", companies.length], ["Full access", counts.active], ["On trial", counts.trial], ["Read-only", counts.readOnly], ["Paying monthly (demo)", `$${(mrr / 100).toFixed(0)}`]].map(([label, value]) => (
           <div key={label} className="rounded-lg border border-line bg-white p-3"><p className="text-[10px] uppercase text-muted">{label}</p><p className="text-xl font-semibold">{value}</p></div>
         ))}
       </div>
       <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">
         <table className="w-full text-[12px]" data-testid="platform-companies">
           <thead className="bg-paper text-left text-[10px] uppercase text-muted">
-            <tr><th className="p-2">Company</th><th className="p-2">Plan</th><th className="p-2">Status</th><th className="p-2">Users</th><th className="p-2">Jobs</th><th className="p-2">Estimates</th><th className="p-2">GHL</th><th className="p-2">Created</th><th className="p-2">Actions</th></tr>
+            <tr><th className="p-2">Company</th><th className="p-2">Plan</th><th className="p-2">Status</th><th className="p-2">Users</th><th className="p-2">Monthly</th><th className="p-2">Jobs</th><th className="p-2">Estimates</th><th className="p-2">GHL</th><th className="p-2">Created</th><th className="p-2">Actions</th></tr>
           </thead>
           <tbody>
             {companies.map((company) => (
@@ -63,6 +64,7 @@ export default function PlatformPage() {
                   {company.purgeAfter ? <span className="block text-[10px] text-muted">purge {new Date(company.purgeAfter).toLocaleDateString()}</span> : null}
                 </td>
                 <td className="p-2">{company.users}</td>
+                <td className="p-2" title={company.quoteLabel}><b>${(company.monthlyCents / 100).toFixed(0)}</b>{company.plan !== "partner" && company.seats > 5 ? <span className="block text-[10px] text-muted">$80 + {company.seats - 5} × $20</span> : company.plan === "partner" ? <span className="block text-[10px] text-muted">free</span> : <span className="block text-[10px] text-muted">5 users incl.</span>}{company.subscriptionStatus === "trialing" ? <span className="block text-[10px] text-muted">after trial</span> : null}</td>
                 <td className="p-2">{company.jobs}</td>
                 <td className="p-2">{company.estimates}</td>
                 <td className="p-2">{company.ghlConnected ? "Yes" : "No"}</td>
@@ -73,7 +75,7 @@ export default function PlatformPage() {
                     {company.status === "suspended" ? <Button size="sm" type="button" onClick={() => void act(company, "unsuspend")}>Unsuspend</Button> : null}
                     {company.status !== "closed" ? (
                       <select aria-label={`Plan for ${company.name}`} className="h-7 rounded-full border border-line px-2 text-[11px]" value={company.plan ?? ""} onChange={(event) => void act(company, "plan", { plan: event.target.value })}>
-                        <option value="starter">Starter</option><option value="pro">Pro</option><option value="partner">Partner</option>
+                        <option value="standard">Field ($80 + $20/user)</option><option value="partner">Partner (free)</option>
                       </select>
                     ) : null}
                     {company.subscriptionStatus === "trialing" || company.access.code === "TRIAL_ENDED" ? <Button size="sm" variant="ghost" type="button" onClick={() => void act(company, "extend-trial", { days: 14 })}>+14 day trial</Button> : null}
