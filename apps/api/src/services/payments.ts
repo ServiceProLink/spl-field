@@ -1030,3 +1030,49 @@ export function invoiceBalances(db: DB, companyId: string) {
     };
   });
 }
+
+/** Office edits an invoice: title and due date any time; line items only while nothing has been paid on it. */
+export function editInvoice(db: DB, user: SessionUser, invoiceId: string, input: Record<string, unknown>) {
+  assertOffice(user, "edit invoices");
+  const row = loadInvoice(db, user.companyId, invoiceId);
+  const ledger = invoiceLedger(db, row);
+  let title = row.title;
+  let dueDate = row.due_date;
+  let linesJson = row.lines_json;
+  let subtotal = row.subtotal;
+  let tax = row.tax;
+  let total = row.total;
+  if (input.title !== undefined) {
+    const text = input.title === null ? "" : typeof input.title === "string" ? input.title.trim() : null;
+    if (text === null || text.length > 200) throw new ApiError(400, "BAD_TITLE", "Title must be text under 200 characters.");
+    title = text || null;
+  }
+  if (input.dueDate !== undefined) {
+    const text = input.dueDate === null ? "" : String(input.dueDate);
+    if (text && !/^\d{4}-\d{2}-\d{2}$/.test(text.slice(0, 10))) throw new ApiError(400, "BAD_DATE", "Due date must be a date.");
+    dueDate = text ? text.slice(0, 10) : null;
+  }
+  if (input.lines !== undefined) {
+    if (ledger.paid > 0) throw new ApiError(409, "INVOICE_PAID", "Payments are already recorded on this invoice, so its line items are locked. You can still change the title and due date.");
+    if (!Array.isArray(input.lines) || input.lines.length === 0 || input.lines.length > 200) throw new ApiError(400, "BAD_LINES", "Add at least one line item.");
+    const lines: InvoiceLine[] = input.lines.map((raw) => {
+      const line = (raw ?? {}) as Record<string, unknown>;
+      const name = typeof line.name === "string" ? line.name.trim() : "";
+      const qty = Number(line.qty);
+      const unitPrice = Number(line.unitPrice);
+      if (!name || name.length > 200) throw new ApiError(400, "BAD_LINES", "Each line needs a name under 200 characters.");
+      if (!Number.isFinite(qty) || qty < 0 || qty > 1_000_000) throw new ApiError(400, "BAD_LINES", "Quantity must be between 0 and 1,000,000.");
+      if (!Number.isFinite(unitPrice) || Math.abs(unitPrice) > 1_000_000) throw new ApiError(400, "BAD_LINES", "Price must be under $1,000,000.");
+      return { name, description: typeof line.description === "string" && line.description.trim() ? line.description.trim().slice(0, 1000) : null, qty, unit: typeof line.unit === "string" && line.unit ? line.unit.slice(0, 20) : null, unitPrice: round2(unitPrice), total: round2(qty * unitPrice) };
+    });
+    const nextSubtotal = round2(lines.reduce((sum, line) => sum + line.total, 0));
+    if (nextSubtotal < 0) throw new ApiError(400, "BAD_LINES", "The invoice total can't be negative.");
+    const rate = row.subtotal > 0 ? row.tax / row.subtotal : 0;
+    subtotal = nextSubtotal;
+    tax = round2(nextSubtotal * rate);
+    total = round2(subtotal + tax);
+    linesJson = JSON.stringify(lines);
+  }
+  run(db, `UPDATE invoices SET title = ?, due_date = ?, lines_json = ?, subtotal = ?, tax = ?, total = ?, updated_at = ? WHERE id = ?`, title, dueDate, linesJson, subtotal, tax, total, new Date().toISOString(), row.id);
+  return getInvoice(db, user, row.id);
+}

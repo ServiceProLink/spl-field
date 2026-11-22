@@ -19,7 +19,8 @@ import {
 import { reports } from "./services/reports";
 import { SERVICE_TYPES } from "./services/serviceTypes";
 import { readFileSync } from "node:fs";
-import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, type Role } from "@serviceprolink/shared";
+import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, normalizePhone, type Role } from "@serviceprolink/shared";
+import { listTrash, previewDelete, purgeTrash, restoreTrash, trashRecord, type TrashKind } from "./services/trash";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { many, one, run } from "./db";
@@ -41,6 +42,7 @@ import {
   startJob,
   updateChecklistItem,
   updateJobPlan,
+  editNote,
 } from "./services/jobs";
 import { listTemplates, sendJobMessage } from "./services/messages";
 import { hashPassword, verifyPassword } from "./password";
@@ -158,6 +160,7 @@ import {
   sendInvoice,
   startCheckout,
   updatePaymentSettings,
+  editInvoice,
 } from "./services/payments";
 import {
   approvePublicEstimate,
@@ -1275,8 +1278,62 @@ export function createApp(deps: AppDeps) {
       run(deps.db, `UPDATE customers SET phone_type = ? WHERE id = ?`, phoneType, c.req.param("id"));
     }
     if (body.smsOptedOut !== undefined) run(deps.db, `UPDATE customers SET sms_opted_out = ? WHERE id = ?`, body.smsOptedOut ? 1 : 0, c.req.param("id"));
+    const text = (key: string, max: number) => {
+      const value = body[key];
+      if (value === undefined) return undefined;
+      if (value !== null && typeof value !== "string") throw new ApiError(400, "BAD_INPUT", `${key} must be text.`);
+      const trimmed = (value ?? "").trim();
+      if (trimmed.length > max) throw new ApiError(400, "TOO_LONG", `${key} is too long.`);
+      return trimmed;
+    };
+    const fields: [string, string | null | undefined][] = [];
+    const first = text("firstName", 80);
+    if (first !== undefined) {
+      if (!first) throw new ApiError(400, "NAME_REQUIRED", "First name is required.");
+      fields.push(["first_name", first]);
+    }
+    const last = text("lastName", 80);
+    if (last !== undefined) fields.push(["last_name", last]);
+    const email = text("email", 200);
+    if (email !== undefined) {
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(400, "BAD_EMAIL", "That email doesn't look right.");
+      fields.push(["email", email || null]);
+    }
+    const phone = text("phone", 40);
+    if (phone !== undefined) {
+      const normalized = phone ? normalizePhone(phone) : null;
+      if (phone && !normalized) throw new ApiError(400, "BAD_PHONE", "That phone number doesn't look right.");
+      fields.push(["phone", normalized]);
+    }
+    for (const [key, column, max] of [["address1", "address1", 200], ["city", "city", 80], ["state", "state", 40], ["postalCode", "postal_code", 20]] as const) {
+      const value = text(key, max);
+      if (value !== undefined) fields.push([column, value || null]);
+    }
+    if (fields.length) {
+      run(deps.db, `UPDATE customers SET ${fields.map(([column]) => `${column} = ?`).join(", ")}, updated_at = ? WHERE id = ? AND company_id = ?`, ...fields.map(([, value]) => value ?? null), new Date().toISOString(), c.req.param("id"), user.companyId);
+    }
     return c.json({ ok: true });
   });
+
+  // Edit + delete everywhere: deletes go to "Recently deleted" (restorable), see services/trash.ts for the rules.
+  authed.get("/delete-preview/:kind/:id", (c) => c.json({ preview: previewDelete(deps.db, c.get("user"), c.req.param("kind") as TrashKind, c.req.param("id")) }));
+  const trashRoute = (path: string, kind: TrashKind) => authed.delete(path, (c) => c.json(trashRecord(deps.db, c.get("user"), kind, c.req.param("id") as string)));
+  trashRoute("/customers/:id", "customer");
+  trashRoute("/estimates/:id", "estimate");
+  trashRoute("/jobs/:id", "job");
+  trashRoute("/invoices/:id", "invoice");
+  trashRoute("/leads/:id", "lead");
+  trashRoute("/events/:id", "event");
+  trashRoute("/price-book/items/:id", "price_book_item");
+  trashRoute("/notes/:id", "note");
+  trashRoute("/photos/:id", "photo");
+  trashRoute("/time/shifts/:id", "time_shift");
+  trashRoute("/lead-sources/:id", "lead_source");
+  authed.get("/trash", (c) => c.json({ items: listTrash(deps.db, c.get("user")) }));
+  authed.post("/trash/:id/restore", (c) => c.json(restoreTrash(deps.db, c.get("user"), c.req.param("id"))));
+  authed.delete("/trash/:id", (c) => c.json(purgeTrash(deps.db, c.get("user"), c.req.param("id"))));
+  authed.patch("/notes/:id", async (c) => c.json({ note: editNote(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+  authed.patch("/invoices/:id", async (c) => c.json({ invoice: editInvoice(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
 
   authed.patch("/settings/company", async (c) => c.json({ company: updateCompany(deps.db, c.get("user"), await readJson(c)) }));
 
@@ -1424,7 +1481,7 @@ export function createApp(deps: AppDeps) {
 
   authed.patch("/expenses/:id", async (c) => c.json({ expense: updateExpense(deps, c.get("user"), c.req.param("id"), await readJson(c)) }));
 
-  authed.delete("/expenses/:id", (c) => c.json(deleteExpense(deps, c.get("user"), c.req.param("id"))));
+  authed.delete("/expenses/:id", (c) => c.json(trashRecord(deps.db, c.get("user"), "expense", c.req.param("id"))));
 
   authed.get("/accounting", (c) => c.json(listAccounting(deps, c.get("user"))));
 

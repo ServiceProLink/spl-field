@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { coversDate, normalizePhone, photoCategoryForStep, type SignatureStroke } from "@serviceprolink/shared";
+import { canDispatch, coversDate, normalizePhone, photoCategoryForStep, type SignatureStroke } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import { assertJobAccess, requireDispatch } from "./access";
@@ -645,4 +645,17 @@ export function readPhoto(db: DB, user: SessionUser, photoId: string): { path: s
   if (!photo) throw new ApiError(404, "NOT_FOUND", "Photo not found.");
   assertJobAccess(db, user, photo.job_id);
   return { path: photo.storage_path, contentType: photo.content_type };
+}
+
+/** Edit a job note: the author, or the office. */
+export function editNote(db: DB, user: SessionUser, noteId: string, input: Record<string, unknown>) {
+  const note = one<{ id: string; job_id: string; author_id: string | null }>(db, `SELECT id, job_id, author_id FROM notes WHERE id = ? AND company_id = ?`, noteId, user.companyId);
+  if (!note) throw new ApiError(404, "NOT_FOUND", "Note not found.");
+  assertJobAccess(db, user, note.job_id);
+  if (!canDispatch(user.role) && note.author_id !== user.id) throw new ApiError(403, "FORBIDDEN", "You can edit your own notes. The office can edit any note.");
+  const text = typeof input.body === "string" ? input.body.trim() : "";
+  if (!text) throw new ApiError(400, "EMPTY_NOTE", "Write a note first.");
+  if (text.length > 5000) throw new ApiError(400, "TOO_LONG", "Notes are limited to 5,000 characters.");
+  run(db, `UPDATE notes SET body = ? WHERE id = ?`, text, note.id);
+  return { id: note.id, body: text };
 }

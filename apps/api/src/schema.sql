@@ -918,3 +918,21 @@ CREATE TABLE IF NOT EXISTS import_credentials (
   last_test_result TEXT,
   PRIMARY KEY (company_id, provider)
 );
+
+-- Recently deleted: every delete in the app is a snapshot here first, so the office can restore it.
+CREATE TABLE IF NOT EXISTS trash (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  kind TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  payload_json TEXT,
+  deleted_by TEXT,
+  deleted_by_name TEXT,
+  deleted_at TEXT NOT NULL,
+  restored_at TEXT,
+  restored_by TEXT,
+  purged_at TEXT
+);
+CREATE INDEX IF NOT EXISTS trash_company ON trash(company_id, deleted_at);
