@@ -92,7 +92,7 @@ export function seedDemoBoard(db: DB, now: Date): void {
     ["est_board_5", "EST-1105", "cus_reese", "Sent", null, null, 4500, "Website", IDS.dawn],
     ["est_board_6", "EST-1106", "cus_parker", "Awaiting approval", null, null, 2750, "Angi", IDS.justin],
     ["est_board_7", "EST-1107", "cus_skyler", "Customer approved", null, null, 1600, "Google LSA", "usr_kyle"],
-    ["est_board_8", "EST-1108", "cus_taylor", "Created on Job", null, null, 5200, "Facebook", IDS.adam],
+    ["est_board_8", "EST-1108", "cus_taylor", "Won Job", null, null, 5200, "Facebook", IDS.adam],
   ] as const;
   for (const [id, number, customerId, stage, start, end, total, source, assignee] of estimates) {
     run(

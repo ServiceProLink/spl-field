@@ -36,6 +36,11 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimates", "approved_terms_version_id", "TEXT");
   ensureColumn(db, "estimates", "pipeline_stage", "TEXT");
   ensureColumn(db, "jobs", "pipeline_stage", "TEXT");
+  // "Won Job" replaces the old "Created on Job" estimate stage; undo info for "Mark as won job".
+  ensureColumn(db, "estimates", "won_at", "TEXT");
+  ensureColumn(db, "estimates", "won_by", "TEXT");
+  ensureColumn(db, "estimates", "won_undo_json", "TEXT");
+  db.exec(`UPDATE estimates SET pipeline_stage = 'Won Job' WHERE pipeline_stage = 'Created on Job'`);
   ensureColumn(db, "outbox_messages", "reason", "TEXT");
   ensureColumn(db, "estimate_lines", "unit", "TEXT");
   ensureColumn(db, "estimate_lines", "item_id", "TEXT");

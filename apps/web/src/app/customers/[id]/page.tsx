@@ -5,10 +5,13 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { displayPhone } from "@serviceprolink/shared";
 import { DeleteButton } from "@/components/confirm-delete";
+import { MarkWonButton, MoveBackDialog, WON_STAGE } from "@/components/mark-won";
+import { money, prettyDate } from "@/lib/palette";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { ApiError, api, type Job } from "@/lib/api";
 
+type CustomerEstimate = { id: string; number: string; status: string; pipelineStage: string | null; jobId: string | null; total: number; scheduledStart: string | null; summary: string | null; createdAt: string };
 type Customer = { id: string; firstName: string; lastName: string; phone: string | null; phoneType?: string; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null; smsOptedOut: boolean };
 
 export default function CustomerPage() {
@@ -16,6 +19,8 @@ export default function CustomerPage() {
   const router = useRouter();
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [estimates, setEstimates] = useState<CustomerEstimate[]>([]);
+  const [movingBack, setMovingBack] = useState<{ id: string; number: string } | null>(null);
   const [office, setOffice] = useState(false);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState("");
@@ -23,9 +28,10 @@ export default function CustomerPage() {
   const [missing, setMissing] = useState(false);
 
   function load() {
-    api<{ customer: Customer; jobs: Job[] }>(`/customers/${params.id}`).then((data) => {
+    api<{ customer: Customer; jobs: Job[]; estimates?: CustomerEstimate[] }>(`/customers/${params.id}`).then((data) => {
       setCustomer(data.customer);
       setJobs(data.jobs);
+      setEstimates(data.estimates ?? []);
     }).catch(() => { setCustomer(null); setMissing(true); });
   }
   useEffect(() => {
@@ -100,6 +106,37 @@ export default function CustomerPage() {
             {jobs.length === 0 ? <li>No jobs for this customer in your view.</li> : null}
           </ul>
         </section>
+        {office ? (
+          <section className="rounded-lg border border-line bg-white p-4 text-xs lg:col-span-2" data-testid="customer-estimates">
+            <h2 className="text-sm font-medium">Estimates</h2>
+            <ul className="mt-2 divide-y divide-line">
+              {estimates.map((estimate) => {
+                const won = Boolean(estimate.jobId) || estimate.pipelineStage === WON_STAGE;
+                const closed = ["lost", "declined", "canceled"].includes(estimate.status) || estimate.pipelineStage === "Lost";
+                return (
+                  <li key={estimate.id} className="flex flex-wrap items-center gap-2 py-2" data-estimate={estimate.number}>
+                    <Link className="font-semibold text-accent" href={`/estimates/${estimate.id}`}>{estimate.number}</Link>
+                    <span>{money(estimate.total)}</span>
+                    <span className="text-muted">{estimate.status.replaceAll("_", " ")}{estimate.scheduledStart ? ` · visit ${prettyDate(estimate.scheduledStart)}` : ""}</span>
+                    <span className="ml-auto flex items-center gap-2">
+                      {won ? (
+                        <>
+                          <span className="rounded-full bg-[#e8f5e9] px-2 py-0.5 text-[10px] font-semibold text-[#1b5e20]">Won job</span>
+                          {estimate.jobId ? <Link className="text-accent" href={`/jobs/${estimate.jobId}`}>Open job</Link> : null}
+                          <button type="button" className="text-muted underline" onClick={() => setMovingBack({ id: estimate.id, number: estimate.number })}>Move back</button>
+                        </>
+                      ) : closed ? <span className="text-muted">Closed</span> : (
+                        <MarkWonButton estimate={{ id: estimate.id, number: estimate.number, customerName: `${customer.firstName} ${customer.lastName}`, total: estimate.total }} onChanged={load} />
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+              {estimates.length === 0 ? <li className="py-2 text-muted">No estimates for this customer yet.</li> : null}
+            </ul>
+          </section>
+        ) : null}
+        {movingBack ? <MoveBackDialog estimate={movingBack} onClose={(changed) => { setMovingBack(null); if (changed) load(); }} /> : null}
       </div>
     </div>
   );

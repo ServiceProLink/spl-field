@@ -11,6 +11,7 @@ import { PaymentBadge } from "@/components/demo-pay-form";
 import { money, prettyDate } from "@/lib/palette";
 import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-planner";
 import { DeleteButton } from "@/components/confirm-delete";
+import { MarkWonButton, MoveBackDialog } from "@/components/mark-won";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -36,6 +37,8 @@ type Estimate = {
   cost: number;
   profit: number;
   jobId: string | null;
+  pipelineStage?: string | null;
+  canUndoWon?: boolean;
   publicToken: string;
   scheduledStart?: string | null;
   bookingHold?: string | null;
@@ -92,6 +95,7 @@ export default function EstimateDetailPage() {
   const [manual, setManual] = useState({ method: "cash", amount: "", checkNumber: "" });
   const [missing, setMissing] = useState(false);
   const [office, setOffice] = useState(false);
+  const [movingBack, setMovingBack] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; name: string } | null>(null);
 
@@ -122,7 +126,7 @@ export default function EstimateDetailPage() {
   const scheduled = Boolean(estimate.status && FIELD_VISIT.includes(estimate.status));
   const omw = estimate.status === "on_my_way" || estimate.status === "finished";
   const sent = sentOrLater(estimate.status);
-  const approved = estimate.status === "customer_approved";
+  const approved = estimate.status === "customer_approved" || estimate.status === "pro_approved";
   const copied = Boolean(estimate.jobId);
   const current = !sent ? "Send" : !approved ? "Approval" : !copied ? "Copy to job" : "Copy to job";
   const nextHint = !sent
@@ -222,9 +226,18 @@ export default function EstimateDetailPage() {
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-muted">Status {estimate.status.replaceAll("_", " ")}</span>
           <Link className="rounded-full border border-accent px-3 py-1 text-[11px] text-accent" href={`/estimates/${estimate.id}/present`}>Review & send</Link>
+          {office && !estimate.jobId ? <MarkWonButton estimate={{ id: estimate.id, number: estimate.number, customerName: customer ? `${customer.firstName} ${customer.lastName}` : undefined, total: estimate.total }} onChanged={load} /> : null}
           {office ? <DeleteButton kind="estimate" id={estimate.id} noun="estimate" onDeleted={() => router.push("/estimates")} /> : null}
         </div>
       </div>
+      {estimate.jobId ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#2e7d32]/40 bg-[#e8f5e9] px-3 py-2 text-[12px] text-[#1b5e20]" data-testid="won-banner">
+          <b>Won job.</b> This estimate is in Won Job on the pipeline.
+          <Link className="font-semibold underline" href={`/jobs/${estimate.jobId}`}>Open the job</Link>
+          {office && estimate.canUndoWon ? <button type="button" className="ml-auto rounded-full border border-[#2e7d32] bg-white px-2 py-0.5 text-[11px]" onClick={() => setMovingBack(true)}>Move back (undo won)</button> : null}
+        </div>
+      ) : null}
+      {movingBack ? <MoveBackDialog estimate={{ id: estimate.id, number: estimate.number }} onClose={(changed) => { setMovingBack(false); if (changed) load(); }} /> : null}
       <div className="mt-3 flex gap-1 overflow-x-auto">
         {estimate.options.map((option) => (
           <button key={option.id} className={`rounded-t px-3 py-1 text-[12px] ${option.id === optionId ? "bg-white font-semibold text-accent" : "text-muted"}`} type="button" onClick={() => { setOptionId(option.id); setLines(option.lines); }}>{option.name}</button>

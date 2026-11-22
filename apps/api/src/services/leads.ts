@@ -7,7 +7,7 @@ import { aiStatusByLead, startAiConversation } from "./ai/rep";
 import type { AppDeps, SessionUser } from "./types";
 
 export const LEAD_STAGES = ["New Lead", "First Contact", "Second Contact", "Third Contact", "On Hold", "Won", "Lost"] as const;
-export const ESTIMATE_STAGES = ["Unscheduled", "Scheduled", "In Progress", "Completed", "Sent", "Awaiting approval", "Customer approved", "Pro approved", "Lost", "Created on Job"] as const;
+export const ESTIMATE_STAGES = ["Unscheduled", "Scheduled", "In Progress", "Completed", "Sent", "Awaiting approval", "Customer approved", "Pro approved", "Won Job", "Lost"] as const;
 export const JOB_STAGES = ["Unscheduled", "Scheduled", "On my way", "In Progress", "Completed", "Invoice Sent", "Paid", "On Hold", "Canceled"] as const;
 
 const DEFAULT_AUTOMATIONS = [

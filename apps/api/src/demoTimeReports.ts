@@ -179,7 +179,7 @@ export function seedDemoTimeReports(db: DB, now: Date): void {
     const leadAt = new Date(Date.parse(estAt) - 2 * 86_400_000).toISOString();
     n += 1;
     addLead(`w${index}`, source, "Won", leadAt, job.customer_id);
-    addEstimate(`w${index}`, `EST-09${String(index + 1).padStart(2, "0")}`, job.customer_id, ESTIMATORS[index % 3], source, estAt, "customer_approved", "Created on Job", job.id, Number(job.monetary_value));
+    addEstimate(`w${index}`, `EST-09${String(index + 1).padStart(2, "0")}`, job.customer_id, ESTIMATORS[index % 3], source, estAt, "customer_approved", "Won Job", job.id, Number(job.monetary_value));
   });
   // Estimates that didn't close, and leads that never became estimates.
   const LOST: [number, string, string, string][] = [

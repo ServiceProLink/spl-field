@@ -28,7 +28,7 @@ function within(iso: string | null | undefined, period: { from: string | null; t
   return true;
 }
 
-const WON_STAGES = new Set(["Customer approved", "Pro approved", "Created on Job"]);
+const WON_STAGES = new Set(["Customer approved", "Pro approved", "Won Job", "Created on Job"]);
 const SENT_STAGES = new Set(["Sent", "Awaiting approval"]);
 
 type EstimateRow = {
@@ -45,7 +45,7 @@ type EstimateRow = {
 };
 
 export function estimateOutcome(row: Pick<EstimateRow, "status" | "pipeline_stage" | "job_id">): "won" | "lost" | "sent" | "open" {
-  if (row.job_id || row.status === "customer_approved" || (row.pipeline_stage && WON_STAGES.has(row.pipeline_stage))) return "won";
+  if (row.job_id || row.status === "customer_approved" || row.status === "pro_approved" || (row.pipeline_stage && WON_STAGES.has(row.pipeline_stage))) return "won";
   if (row.pipeline_stage === "Lost" || row.status === "lost" || row.status === "declined") return "lost";
   if (row.status === "awaiting_approval" || (row.pipeline_stage && SENT_STAGES.has(row.pipeline_stage))) return "sent";
   return "open";

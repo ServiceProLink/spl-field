@@ -438,6 +438,8 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     publicToken: row.public_token,
     jobId: row.job_id,
     pipelineStage: (row as EstimateRow & { pipeline_stage?: string | null }).pipeline_stage ?? null,
+    wonAt: (row as EstimateRow & { won_at?: string | null }).won_at ?? null,
+    canUndoWon: Boolean((row as EstimateRow & { won_undo_json?: string | null }).won_undo_json),
     termsVersionId: row.terms_version_id,
     approvedTermsVersionId: row.approved_terms_version_id,
     customer: customer
@@ -845,7 +847,8 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
     // GB-9: the job keeps the estimate's lead source and gets a service type for reporting.
     const lineNames = many<{ name: string }>(deps.db, `SELECT l.name FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = ? ORDER BY o.position, l.position`, row.id).map((line) => line.name).join(" ");
     run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, row.lead_source, classifyService(`${lineNames} ${estimate.summary ?? ""}`), jobId);
-    run(deps.db, `UPDATE estimates SET job_id = ?, status = 'customer_approved', updated_at = ? WHERE id = ?`, jobId, now, row.id);
+    // The card moves to Won Job on the pipeline whichever button made the job.
+    run(deps.db, `UPDATE estimates SET job_id = ?, status = 'customer_approved', pipeline_stage = 'Won Job', updated_at = ? WHERE id = ?`, jobId, now, row.id);
     run(
       deps.db,
       `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, ?, 'copied', ?, ?)`,

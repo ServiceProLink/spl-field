@@ -50,6 +50,7 @@ import { renderSharePage, sharePhoto } from "./publicPage";
 import { runScheduledMessaging } from "./services/reminders";
 import { loadConnection, logSync } from "./services/stageSync";
 import { syncJobToGhl } from "./services/stageSync";
+import { WON_STAGE, markEstimateWon, undoEstimateWon } from "./services/won";
 import type { AppDeps, SessionUser } from "./services/types";
 import { connectionFieldIds } from "./services/types";
 import { readToken, signToken } from "./tokens";
@@ -829,6 +830,12 @@ export function createApp(deps: AppDeps) {
         phoneType: customer.phone_type ? String(customer.phone_type) : "mobile",
       },
       jobs,
+      // Office only: the customer's estimates (customer-safe fields; no cost or profit) for "Mark as won job".
+      estimates: canDispatch(user.role)
+        ? listEstimates(deps.db, user)
+            .filter((estimate) => estimate.customer?.id === customer.id)
+            .map((estimate) => ({ id: estimate.id, number: estimate.number, status: estimate.status, pipelineStage: estimate.pipelineStage, jobId: estimate.jobId, total: estimate.total, scheduledStart: estimate.scheduledStart, summary: estimate.summary, createdAt: estimate.createdAt }))
+        : [],
     });
   });
 
@@ -1366,7 +1373,20 @@ export function createApp(deps: AppDeps) {
     return c.json({ estimate: { ...estimate, route, routePlanning: aiFeaturesAvailable() && canDispatch(c.get("user").role) } });
   });
 
-  authed.patch("/estimates/:id", async (c) => c.json({ estimate: updateEstimate(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+  authed.patch("/estimates/:id", async (c) => {
+    const body = await readJson(c);
+    // Dropping a card into "Won Job" runs the same action as the "Mark as won job" buttons.
+    if (body.pipelineStage === WON_STAGE) {
+      const { pipelineStage: _stage, ...rest } = body;
+      const won = markEstimateWon(deps, c.get("user"), c.req.param("id"));
+      const estimate = Object.keys(rest).length ? updateEstimate(deps.db, c.get("user"), c.req.param("id"), rest) : won.estimate;
+      return c.json({ ...won, estimate });
+    }
+    return c.json({ estimate: updateEstimate(deps.db, c.get("user"), c.req.param("id"), body) });
+  });
+
+  authed.post("/estimates/:id/won", (c) => c.json(markEstimateWon(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/estimates/:id/won/undo", (c) => c.json(undoEstimateWon(deps, c.get("user"), c.req.param("id"))));
 
   authed.post("/estimates/:id/send", async (c) => c.json(await sendEstimate(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
