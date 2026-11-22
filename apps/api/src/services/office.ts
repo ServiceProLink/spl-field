@@ -1319,6 +1319,14 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
   const start = input.startsAt ? String(input.startsAt) : null;
   const end = input.endsAt ? String(input.endsAt) : null;
   const assignee = input.assigneeUserId === null ? null : input.assigneeUserId ? String(input.assigneeUserId) : undefined;
+  if ((start && !end) || (!start && end)) throw new ApiError(400, "BAD_TIME", "Send both a start and an end time.");
+  if (start && end) {
+    const startMs = Date.parse(start);
+    const endMs = Date.parse(end);
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) throw new ApiError(400, "BAD_TIME", "Those times aren't valid.");
+    if (endMs <= startMs) throw new ApiError(400, "BAD_TIME", "The end has to be after the start.");
+    if (endMs - startMs > 31 * 86_400_000) throw new ApiError(400, "BAD_TIME", "A visit can't run longer than 31 days.");
+  }
   if (assignee) {
     const person = one(db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId);
     if (!person) throw new ApiError(400, "BAD_ASSIGNEE", "That person is not on this company.");
@@ -1341,7 +1349,7 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
     if (!estimate) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
     run(
       db,
-      `UPDATE estimates SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, status = 'scheduled', updated_at = ? WHERE id = ?`,
+      `UPDATE estimates SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, status = CASE WHEN status IN ('unscheduled', 'needs_scheduling') THEN 'scheduled' ELSE status END, updated_at = ? WHERE id = ?`,
       start,
       end,
       assignee === undefined ? 0 : 1,
@@ -1352,9 +1360,37 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
   } else if (kind === "event") {
     const event = one(db, `SELECT id FROM calendar_events WHERE id = ? AND company_id = ?`, itemId, user.companyId);
     if (!event) throw new ApiError(404, "NOT_FOUND", "Event not found.");
-    if (start && end) run(db, `UPDATE calendar_events SET starts_at = ?, ends_at = ?, assignee_user_id = COALESCE(?, assignee_user_id) WHERE id = ?`, start, end, assignee ?? null, itemId);
+    run(db, `UPDATE calendar_events SET starts_at = COALESCE(?, starts_at), ends_at = COALESCE(?, ends_at), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END WHERE id = ?`, start, end, assignee === undefined ? 0 : 1, assignee ?? null, itemId);
   } else throw new ApiError(400, "BAD_KIND", "Choose a job, estimate, or event.");
-  return { ok: true };
+  return { ok: true, conflicts: calendarConflicts(db, user.companyId, kind, itemId) };
+}
+
+/** Other timed items the same person already has during this item's slot. A heads-up for the office, not a block. */
+export function calendarConflicts(db: DB, companyId: string, kind: string, itemId: string) {
+  const table = kind === "job" ? "jobs" : kind === "estimate" ? "estimates" : "calendar_events";
+  const startCol = kind === "event" ? "starts_at" : "scheduled_start";
+  const endCol = kind === "event" ? "ends_at" : "scheduled_end";
+  const item = one<{ assignee: string | null; s: string | null; e: string | null }>(db, `SELECT assignee_user_id AS assignee, ${startCol} AS s, ${endCol} AS e FROM ${table} WHERE id = ? AND company_id = ?`, itemId, companyId);
+  if (!item?.assignee || !item.s || !item.e) return [];
+  const rows = many<{ kind: string; id: string; name: string; start: string; end: string }>(
+    db,
+    `SELECT 'job' AS kind, j.id, (c.first_name || ' ' || c.last_name) AS name, j.scheduled_start AS start, j.scheduled_end AS end
+       FROM jobs j JOIN customers c ON c.id = j.customer_id
+      WHERE j.company_id = ? AND j.assignee_user_id = ? AND j.scheduled_start IS NOT NULL AND j.scheduled_end IS NOT NULL AND j.status NOT IN ('canceled', 'cancelled')
+     UNION ALL
+     SELECT 'estimate', e.id, (c.first_name || ' ' || c.last_name), e.scheduled_start, e.scheduled_end
+       FROM estimates e JOIN customers c ON c.id = e.customer_id
+      WHERE e.company_id = ? AND e.assignee_user_id = ? AND e.scheduled_start IS NOT NULL AND e.scheduled_end IS NOT NULL AND e.status NOT IN ('canceled', 'declined', 'lost')
+     UNION ALL
+     SELECT 'event', id, name, starts_at, ends_at FROM calendar_events WHERE company_id = ? AND assignee_user_id = ?`,
+    companyId, item.assignee, companyId, item.assignee, companyId, item.assignee,
+  );
+  const s = Date.parse(item.s);
+  const e = Date.parse(item.e);
+  return rows
+    .filter((row) => !(row.kind === kind && row.id === itemId))
+    .filter((row) => Date.parse(row.start) < e && Date.parse(row.end) > s)
+    .map((row) => ({ kind: row.kind, id: row.id, name: row.name.trim(), start: row.start, end: row.end }));
 }
 
 export function listTeam(db: DB, user: SessionUser) {

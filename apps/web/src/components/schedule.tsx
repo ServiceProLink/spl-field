@@ -7,10 +7,12 @@ import { addDaysKey, dateKeyInZone, formatTimeInZone, zonedTimeToUtc } from "@se
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { colorForName, initials, money, prettyDate } from "@/lib/palette";
+import { DispatchTimeline, timelineDays, type TimelineColorBy } from "@/components/dispatch-timeline";
 
 const TZ = "America/Chicago";
-type View = "schedule" | "dispatch" | "day" | "workweek" | "week" | "month" | "list" | "threeday" | "scheduleweek";
+type View = "timeline" | "schedule" | "dispatch" | "day" | "workweek" | "week" | "month" | "list" | "threeday" | "scheduleweek";
 const VIEWS: { id: View; label: string }[] = [
+  { id: "timeline", label: "Dispatch timeline (hourly)" },
   { id: "schedule", label: "Schedule" },
   { id: "dispatch", label: "Dispatch" },
   { id: "day", label: "Day" },
@@ -120,6 +122,10 @@ export function ScheduleBoard() {
   const [filter, setFilter] = useState("");
   const [slot, setSlot] = useState<{ personId: string; hour: number; day: string; x: number; y: number } | null>(null);
   const [error, setError] = useState("");
+  const [role, setRole] = useState<string>("");
+  const [span, setSpan] = useState<1 | 3 | 7>(1);
+  const [timelineColor, setTimelineColor] = useState<TimelineColorBy>("employee");
+  const [compact, setCompact] = useState(false);
 
   async function load() {
     try {
@@ -138,7 +144,7 @@ export function ScheduleBoard() {
       setAreas(data.areas);
       setBlocks([
         ...data.jobs.map((job) => ({ id: job.id, kind: "job" as const, href: `/jobs/${job.id}`, name: job.customerName, number: job.number, assigneeUserId: job.assigneeUserId, start: job.scheduledStart, end: job.scheduledEnd, address: job.address1, city: job.city, state: job.state, postal: job.postalCode, phone: job.phone, amount: job.amount, description: job.description, area: job.areaType, recurrence: job.recurrence, status: job.status })),
-        ...data.estimates.map((estimate) => ({ id: estimate.id, kind: "estimate" as const, href: `/estimates/${estimate.id}`, name: estimate.customerName, assigneeUserId: estimate.assigneeUserId, start: estimate.scheduledStart, end: estimate.scheduledEnd, address: estimate.address1, city: estimate.city, state: estimate.state, postal: estimate.postalCode, amount: estimate.amount, status: estimate.hold ? "Pending confirmation" : estimate.status, hold: Boolean(estimate.hold) })),
+        ...data.estimates.map((estimate) => ({ id: estimate.id, kind: "estimate" as const, href: `/estimates/${estimate.id}`, name: estimate.customerName, number: estimate.number, assigneeUserId: estimate.assigneeUserId, start: estimate.scheduledStart, end: estimate.scheduledEnd, address: estimate.address1, city: estimate.city, state: estimate.state, postal: estimate.postalCode, amount: estimate.amount, status: estimate.hold ? "Pending confirmation" : estimate.status, hold: Boolean(estimate.hold) })),
         ...data.events.map((event) => ({ id: event.id, kind: "event" as const, href: `/events/${event.id}`, name: event.name, assigneeUserId: event.assigneeUserId, start: event.startsAt, end: event.endsAt, city: event.location })),
       ]);
       setError("");
@@ -149,8 +155,20 @@ export function ScheduleBoard() {
 
   useEffect(() => {
     setDate(dateKeyInZone(new Date(), TZ));
-    const saved = window.localStorage.getItem("spl.scheduleView") as View | null;
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get("view") as View | null;
+    const saved = fromUrl && VIEWS.some((item) => item.id === fromUrl) ? fromUrl : (window.localStorage.getItem("spl.scheduleView") as View | null);
     if (saved && VIEWS.some((item) => item.id === saved)) setView(saved);
+    const savedSpan = Number(params.get("days") || window.localStorage.getItem("spl.timelineSpan"));
+    if (savedSpan === 1 || savedSpan === 3 || savedSpan === 7) setSpan(savedSpan);
+    const savedColor = window.localStorage.getItem("spl.timelineColor");
+    if (savedColor === "employee" || savedColor === "type" || savedColor === "status") setTimelineColor(savedColor);
+    setCompact(window.innerWidth < 768);
+    void api<{ user: { role: string } }>("/auth/me").then((session) => {
+      setRole(session.user.role);
+      // Office users land on the hourly dispatch timeline unless they picked another view before.
+      if (!saved && (session.user.role === "owner" || session.user.role === "dispatcher")) setView("timeline");
+    }).catch(() => undefined);
     const savedSurface = window.localStorage.getItem("spl.scheduleSurface");
     if (savedSurface === "map" || savedSurface === "calendar") setSurface(savedSurface);
     void load();
@@ -203,6 +221,7 @@ export function ScheduleBoard() {
   }
 
   if (!date || !settings) return <p className="text-xs text-muted">Loading the schedule…</p>;
+  const canPlan = role === "owner" || role === "dispatcher";
   const nowHour = hourOf(new Date().toISOString());
   const columns = view === "dispatch" ? visiblePeople : view === "week" || view === "month" ? [] : [{ id: "unassigned", name: "Unassigned", color: "#94a3b8" }, ...visiblePeople];
   const placed = new Map<string, { lane: number; lanes: number }>();
@@ -219,9 +238,9 @@ export function ScheduleBoard() {
           <Button variant="outline" size="sm" type="button" onClick={() => setOptimize(true)}>Optimize by drive time</Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setTray((value) => !value)}>Unscheduled {unscheduled.length}</Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setDate(dateKeyInZone(new Date(), TZ))}>Today</Button>
-          <IconButton label="Previous" onClick={() => setDate(addDaysKey(date, view === "month" ? -28 : view === "week" || view === "workweek" || view === "scheduleweek" ? -7 : view === "threeday" ? -3 : -1))}><Chevron dir="left" /></IconButton>
-          <IconButton label="Next" onClick={() => setDate(addDaysKey(date, view === "month" ? 28 : view === "week" || view === "workweek" || view === "scheduleweek" ? 7 : view === "threeday" ? 3 : 1))}><Chevron dir="right" /></IconButton>
-          <button className="text-sm font-semibold" type="button" onClick={() => setPicker((value) => !value)}>{rangeTitle(view, date, week)}</button>
+          <IconButton label="Previous" onClick={() => setDate(addDaysKey(date, view === "timeline" ? -span : view === "month" ? -28 : view === "week" || view === "workweek" || view === "scheduleweek" ? -7 : view === "threeday" ? -3 : -1))}><Chevron dir="left" /></IconButton>
+          <IconButton label="Next" onClick={() => setDate(addDaysKey(date, view === "timeline" ? span : view === "month" ? 28 : view === "week" || view === "workweek" || view === "scheduleweek" ? 7 : view === "threeday" ? 3 : 1))}><Chevron dir="right" /></IconButton>
+          <button className="text-sm font-semibold" type="button" onClick={() => setPicker((value) => !value)}>{view === "timeline" ? timelineTitle(timelineDays(date, span)) : rangeTitle(view, date, week)}</button>
           {picker ? <input className="h-8 rounded-full border border-line px-2 text-xs" type="date" value={date} onChange={(event) => { setDate(event.target.value); setPicker(false); }} /> : null}
           {settings.showHolidays && HOLIDAYS[date] ? <span className="rounded-full bg-tint px-2 py-0.5 text-[10px]">{HOLIDAYS[date]}</span> : null}
         </div>
@@ -231,14 +250,31 @@ export function ScheduleBoard() {
               <button key={item} className={`rounded-full px-3 py-1 ${surface === item ? "bg-accent text-white" : ""}`} type="button" onClick={() => { setSurface(item); window.localStorage.setItem("spl.scheduleSurface", item); }}>{item === "calendar" ? "Calendar" : "Map"}</button>
             ))}
           </div>
+          {view === "timeline" ? (
+            <>
+              <div className="flex rounded-full border border-line bg-white p-0.5 text-[11px]" role="group" aria-label="Timeline range">
+                {([1, 3, 7] as const).map((item) => (
+                  <button key={item} className={`rounded-full px-3 py-1 ${span === item ? "bg-accent text-white" : ""}`} type="button" onClick={() => { setSpan(item); window.localStorage.setItem("spl.timelineSpan", String(item)); }}>{item === 1 ? "Day" : item === 3 ? "3 days" : "Week"}</button>
+                ))}
+              </div>
+              <label className="text-[11px] text-muted">Color by
+                <select className="ml-1 h-7 rounded-full border border-line bg-white px-2" aria-label="Timeline color" value={timelineColor} onChange={(event) => { const next = event.target.value as TimelineColorBy; setTimelineColor(next); window.localStorage.setItem("spl.timelineColor", next); }}>
+                  <option value="employee">Employee</option>
+                  <option value="type">Job or estimate</option>
+                  <option value="status">Status</option>
+                </select>
+              </label>
+            </>
+          ) : (
           <label className="text-[11px] text-muted">Color by
             <select className="ml-1 h-7 rounded-full border border-line bg-white px-2" value={settings.colorBy} onChange={(event) => void api("/calendar/settings", { method: "PATCH", body: JSON.stringify({ colorBy: event.target.value }) }).then(load)}>
               <option value="employee">Employee</option>
               <option value="area">Area</option>
             </select>
           </label>
+          )}
           <select className="h-8 rounded-full border border-line bg-white px-3 text-[11px]" aria-label="Calendar view" value={view} onChange={(event) => chooseView(event.target.value as View)}>
-            {VIEWS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            {VIEWS.filter((item) => item.id !== "timeline" || canPlan).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           </select>
           <IconButton label="Calendar settings" onClick={() => setGear(true)}><GearIcon /></IconButton>
         </div>
@@ -276,7 +312,26 @@ export function ScheduleBoard() {
               </div>
             </div>
           ) : null}
-          {surface === "map" ? <MapView date={date} blocks={blocks} people={people} /> : view === "month" ? <MonthGrid date={date} blocks={blocks} /> : view === "week" ? <WeekGrid days={week} blocks={blocks} /> : view === "workweek" ? <WorkWeek date={date} blocks={blocks} people={people} /> : view === "list" ? <Agenda days={week} blocks={blocks} people={people} /> : view === "scheduleweek" ? <ScheduleWeek days={week} blocks={blocks} people={visiblePeople} /> : view === "threeday" ? <ThreeDay date={date} blocks={blocks} people={visiblePeople} /> : view === "dispatch" ? <DispatchRows people={visiblePeople} hours={hoursShown} date={date} blocks={blocks} nowHour={nowHour} /> : view === "day" ? <DayList date={date} blocks={blocks} /> : (
+          {surface === "map" ? <MapView date={date} blocks={blocks} people={people} /> : view === "timeline" && !role ? <p className="text-xs text-muted">Loading the timeline…</p> : view === "timeline" && canPlan ? (
+            <DispatchTimeline
+              people={visiblePeople}
+              blocks={blocks}
+              days={timelineDays(date, span)}
+              tz={TZ}
+              hours={hours}
+              colorBy={timelineColor}
+              canEdit={canPlan}
+              hourWidth={compact ? (span === 1 ? 72 : 48) : span === 1 ? 120 : span === 3 ? 72 : 52}
+              onMove={async (block, personId, startsAt, endsAt) => {
+                const result = await api<{ ok: boolean; conflicts?: { name: string; start: string; end: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: block.kind, id: block.id, assigneeUserId: personId, startsAt, endsAt }) });
+                await load();
+                const who = personId ? people.find((person) => person.id === personId)?.name ?? "them" : "Unassigned";
+                const when = `${prettyDate(dateKeyInZone(new Date(startsAt), TZ))} ${formatTimeInZone(new Date(startsAt), TZ)}`;
+                const clash = result.conflicts?.length ? ` Heads up: this overlaps ${result.conflicts.map((item) => `${item.name} (${formatTimeInZone(new Date(item.start), TZ)})`).join(", ")}.` : "";
+                return `Moved ${block.name} to ${who}, ${when}. The customer was not texted.${clash}`;
+              }}
+            />
+          ) : view === "month" ? <MonthGrid date={date} blocks={blocks} /> : view === "week" ? <WeekGrid days={week} blocks={blocks} /> : view === "workweek" ? <WorkWeek date={date} blocks={blocks} people={people} /> : view === "list" ? <Agenda days={week} blocks={blocks} people={people} /> : view === "scheduleweek" ? <ScheduleWeek days={week} blocks={blocks} people={visiblePeople} /> : view === "threeday" ? <ThreeDay date={date} blocks={blocks} people={visiblePeople} /> : view === "dispatch" ? <DispatchRows people={visiblePeople} hours={hoursShown} date={date} blocks={blocks} nowHour={nowHour} /> : view === "day" ? <DayList date={date} blocks={blocks} /> : (
             <div className="overflow-x-auto rounded-lg border border-line bg-white">
               <div className="grid min-w-[900px]" style={{ gridTemplateColumns: `64px repeat(${Math.max(columns.length, 1)}, minmax(120px, 1fr))` }}>
                 <div />
@@ -309,6 +364,11 @@ export function ScheduleBoard() {
       {optimize ? <OptimizePreview date={date} blocks={blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), TZ) === date)} onClose={() => setOptimize(false)} onApply={async (ordered) => { for (const [index, block] of ordered.entries()) await move(block, date, block.assigneeUserId, 8 + index); setOptimize(false); }} /> : null}
     </div>
   );
+}
+
+function timelineTitle(days: string[]) {
+  if (days.length === 1) return prettyDate(days[0]);
+  return `${prettyDate(days[0]).replace(/, \d{4}$/, "")} – ${prettyDate(days[days.length - 1])}`;
 }
 
 function clockLabel(hour: number) {

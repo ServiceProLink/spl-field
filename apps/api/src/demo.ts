@@ -287,6 +287,8 @@ function seedWeek(db: DB, now: Date, stamp: string): void {
   run(db, `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost) VALUES ('line_demo_1002_c', 'opt_demo_1002', 3, 'service', 'Topcoat', 400, 1.75, 0.55) ON CONFLICT(id) DO NOTHING`);
   run(db, `UPDATE counters SET value = MAX(value, 1204) WHERE company_id = ? AND name = 'estimate'`, IDS.company);
 
+  seedDispatchDay(db, now, stamp);
+
   run(
     db,
     `INSERT INTO calendar_events (id, company_id, name, note, location, assignee_user_id, starts_at, ends_at, created_at)
@@ -294,6 +296,85 @@ function seedWeek(db: DB, now: Date, stamp: string): void {
      ON CONFLICT(id) DO UPDATE SET starts_at = excluded.starts_at, ends_at = excluded.ends_at`,
     IDS.company, at(7, 7), at(7, 8), stamp,
   );
+}
+
+// Estimate visits at different times of day (plus a two-day job) so the hourly dispatch timeline looks like a real office day.
+// All names are made up; dates roll forward on every boot.
+function seedDispatchDay(db: DB, now: Date, stamp: string): void {
+  const zone = "America/Chicago";
+  const [y, m, d] = dateKeyInZone(now, zone).split("-").map(Number);
+  const at = (offset: number, hour: number) => {
+    const whole = Math.floor(hour);
+    const minute = Math.round((hour - whole) * 60);
+    const day = new Date(Date.UTC(y, m - 1, d + offset));
+    return zonedTimeToUtc({ year: day.getUTCFullYear(), month: day.getUTCMonth() + 1, day: day.getUTCDate(), hour: whole, minute, second: 0 }, zone).toISOString();
+  };
+  const customers = [
+    ["cus_demo_5", "Avery", "Sampleton", "+18505550136", "avery.sampleton@example.com", "66 Example St", "Pensacola", "32503"],
+    ["cus_demo_6", "Riley", "Mockford", "+18505550137", "riley.mockford@example.com", "77 Example St", "Milton", "32570"],
+    ["cus_demo_7", "Quinn", "Fakerson", "+18505550138", "quinn.fakerson@example.com", "88 Example St", "Navarre", "32566"],
+    ["cus_demo_8", "Harper", "Demoline", "+18505550139", "harper.demoline@example.com", "99 Example St", "Pace", "32571"],
+    ["cus_demo_9", "Parker", "Testwell", "+18505550140", "parker.testwell@example.com", "101 Example St", "Gulf Breeze", "32561"],
+  ] as const;
+  for (const [id, first, last, phone, email, address, city, postal] of customers) {
+    run(
+      db,
+      `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 'FL', ?, 0, ?) ON CONFLICT(id) DO NOTHING`,
+      id, IDS.company, first, last, phone, email, address, city, postal, stamp,
+    );
+  }
+  // [id, number, customer, dayOffset, startHour, hours, assignee|null, total]
+  const visits = [
+    ["est_disp_1", "EST-1210", "cus_demo_5", 0, 8.5, 1, "usr_rick", 3200],
+    ["est_disp_2", "EST-1211", "cus_demo_6", 0, 10, 1.5, "usr_rick", 4100],
+    ["est_disp_3", "EST-1212", "cus_demo_7", 0, 13, 1, "usr_rick", 2650],
+    ["est_disp_4", "EST-1213", "cus_demo_8", 0, 13.5, 1, "usr_keith", 2900],
+    ["est_disp_5", "EST-1214", "cus_demo_9", 0, 15.5, 1, "usr_dawn", 1800],
+    ["est_disp_6", "EST-1215", "cus_demo_2", 0, 11, 1, null, 2400],
+    ["est_disp_7", "EST-1216", "cus_demo_3", 0, 9, 1, "usr_keith", 3700],
+    ["est_disp_8", "EST-1217", "cus_demo_6", 1, 9, 1, "usr_rick", 5100],
+    ["est_disp_9", "EST-1218", "cus_demo_9", 1, 11.5, 1, "usr_keith", 2100],
+    ["est_disp_10", "EST-1219", "cus_demo_5", 1, 14, 1, "usr_dawn", 3300],
+    ["est_disp_11", "EST-1220", "cus_demo_8", 2, 10.5, 1, "usr_rick", 2750],
+    ["est_disp_12", "EST-1221", "cus_demo_7", 2, 16, 1, null, 1900],
+  ] as const;
+  for (const [id, number, customerId, offset, hour, length, assignee, total] of visits) {
+    run(
+      db,
+      `INSERT INTO estimates (
+        id, company_id, number, customer_id, status, assignee_user_id, scheduled_start, scheduled_end, expiration_date,
+        customer_can_approve, layout, summary, lead_source, pipeline_stage, tax_rate, discount_amount, deposit_amount, public_token, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, 'scheduled', ?, ?, ?, '2027-12-31', 'one', 'simple', 'Sample estimate visit. Not a real customer.', 'Website', 'Scheduled', 0, 0, 0, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET scheduled_start = excluded.scheduled_start, scheduled_end = excluded.scheduled_end`,
+      id, IDS.company, number, customerId, assignee, at(offset, hour), at(offset, hour + length), `pub${id.replace(/_/g, "")}`, stamp, stamp,
+    );
+    run(db, `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES (?, ?, 1, 'Option #1', 'Full flake system') ON CONFLICT(id) DO NOTHING`, `opt_${id}`, id);
+    run(db, `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost) VALUES (?, ?, 1, 'service', 'Garage floor coating', 1, ?, 0) ON CONFLICT(id) DO NOTHING`, `line_${id}`, `opt_${id}`, total);
+  }
+  run(db, `UPDATE counters SET value = MAX(value, 1221) WHERE company_id = ? AND name = 'estimate'`, IDS.company);
+  // [id, number, customer, startOffset, startHour, endOffset, endHour, assignee, value, title]
+  const jobs = [
+    ["job_disp_1", "FT-1210", "cus_demo_7", 0, 7.5, 0, 12, "usr_adam", 2600, "Garage flake floor"],
+    ["job_disp_2", "FT-1211", "cus_demo_8", 0, 8, 1, 16, "usr_dillon", 7800, "Two-day commercial floor"],
+    ["job_disp_3", "FT-1212", "cus_demo_9", 1, 12.5, 1, 16.5, "usr_adam", 2300, "Patio coating"],
+  ] as const;
+  for (const [id, number, customerId, startOffset, startHour, endOffset, endHour, assignee, value, title] of jobs) {
+    const customer = one<{ address1: string; city: string; postal_code: string }>(db, `SELECT address1, city, postal_code FROM customers WHERE id = ?`, customerId);
+    run(
+      db,
+      `INSERT INTO jobs (
+        id, company_id, number, customer_id, office_id, crew_id, assignee_user_id, title, status, work_type, monetary_value,
+        address1, city, state, postal_code, scheduled_start, scheduled_end, pipeline_stage, source, sales_notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', 'install', ?, ?, ?, 'FL', ?, ?, ?, 'Scheduled', 'Website', 'Sample job. Not a real customer.', ?, ?)
+      ON CONFLICT(id) DO UPDATE SET scheduled_start = excluded.scheduled_start, scheduled_end = excluded.scheduled_end`,
+      id, IDS.company, number, customerId, IDS.gulf, IDS.crew, assignee, title, value,
+      customer?.address1 ?? null, customer?.city ?? null, customer?.postal_code ?? null,
+      at(startOffset, startHour), at(endOffset, endHour), stamp, stamp,
+    );
+    const hasChecklist = one(db, `SELECT id FROM job_checklist_items WHERE job_id = ? LIMIT 1`, id);
+    if (!hasChecklist) copyChecklist(db, id);
+  }
 }
 
 function copyChecklist(db: DB, jobId: string): void {
