@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { DeleteButton } from "@/components/confirm-delete";
 import { money } from "@/lib/palette";
 import { STATUS_CLASS, STATUS_LABEL, mapLink, type EditRequest, type JobChoice, type Shift, type Timesheet } from "@/lib/timeTypes";
 import { clockTime, dayLabel, fromZonedInput, hoursLabel, toZonedInput } from "@/lib/zoned";
@@ -222,7 +223,8 @@ export default function TimesheetsPage() {
                                   onApprove={() => void call("/time/approve", "POST", { shiftIds: [entry.id] }, "Entry approved")}
                                   onUnapprove={() => void call(`/time/shifts/${entry.id}/unapprove`, "POST", {}, "Approval removed")}
                                   onEdit={() => setDraft({ shiftId: entry.id, userId: entry.userId, clockIn: toZonedInput(entry.clockIn, tz), clockOut: toZonedInput(entry.clockOut, tz), breakMinutes: String(entry.breakMinutes), jobId: "__keep", reason: "" })}
-                                  onHistory={() => void showHistory(entry.id)} />
+                                  onHistory={() => void showHistory(entry.id)}
+                                  onDeleted={() => { setMessage("Time entry deleted. Restore it from Settings › Recently deleted if that was a mistake."); load(); }} />
                                 {history?.shiftId === entry.id ? (
                                   <tr><td colSpan={9} className="pb-2 pl-6 text-muted">{history.items.map((item, index) => <p key={index}>{new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(item.at))} · {item.by ?? "System"} · {item.action.replace(/_/g, " ")}{item.detail ? ` · ${item.detail}` : ""}</p>)}</td></tr>
                                 ) : null}
@@ -257,7 +259,7 @@ function Badge({ className, children }: { className: string; children: React.Rea
   return <span className={`mr-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${className}`}>{children}</span>;
 }
 
-function EntryLine({ entry, tz, canSeePay, canApprove, onApprove, onUnapprove, onEdit, onHistory }: { entry: Shift; tz: string; canSeePay: boolean; canApprove: boolean; onApprove: () => void; onUnapprove: () => void; onEdit: () => void; onHistory: () => void }) {
+function EntryLine({ entry, tz, canSeePay, canApprove, onApprove, onUnapprove, onEdit, onHistory, onDeleted }: { entry: Shift; tz: string; canSeePay: boolean; canApprove: boolean; onApprove: () => void; onUnapprove: () => void; onEdit: () => void; onHistory: () => void; onDeleted: () => void }) {
   const inMap = mapLink(entry.location?.in);
   const outMap = mapLink(entry.location?.out);
   return (
@@ -279,6 +281,7 @@ function EntryLine({ entry, tz, canSeePay, canApprove, onApprove, onUnapprove, o
         {entry.status === "approved" && canApprove ? <button type="button" className="mr-2 text-muted" onClick={onUnapprove}>Unapprove</button> : null}
         <button type="button" className="mr-2 text-accent" onClick={onEdit}>Edit</button>
         <button type="button" className="text-muted" onClick={onHistory}>History</button>
+        {entry.status !== "open" ? <DeleteButton kind="time_shift" id={entry.id} noun="time entry" variant="ghost" className="ml-1 h-5 px-2 text-[11px] text-attention" onDeleted={onDeleted} /> : null}
       </td>
     </tr>
   );

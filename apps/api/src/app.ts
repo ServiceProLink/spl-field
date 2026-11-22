@@ -1210,7 +1210,7 @@ export function createApp(deps: AppDeps) {
   authed.patch("/leads/:id", async (c) => {
     const body = await readJson(c);
     let lead = null;
-    if (body.source !== undefined || body.assigneeUserId !== undefined) lead = updateLeadDetails(deps.db, c.get("user"), c.req.param("id"), body);
+    if (["source", "assigneeUserId", "firstName", "lastName", "phone", "email", "address1", "city", "notes", "value"].some((key) => body[key] !== undefined)) lead = updateLeadDetails(deps.db, c.get("user"), c.req.param("id"), body);
     if (body.status !== undefined) {
       if (typeof body.status !== "string" || !(LEAD_STAGES as readonly string[]).includes(body.status)) throw new ApiError(400, "BAD_STAGE", `Pick one of: ${LEAD_STAGES.join(", ")}.`);
       lead = updateLeadStage(deps.db, c.get("user"), c.req.param("id"), body.status);

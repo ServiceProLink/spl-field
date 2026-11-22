@@ -210,6 +210,7 @@ function inspect(db: DB, user: SessionUser, kind: TrashKind, recordId: string) {
     const total = paid.reduce((sum, item) => sum + Number(item.row.amount ?? 0), 0);
     blocked = `This has ${money(total)} in recorded payments, so it's kept for your records and can't be deleted. Refund or void the payment first if it was a mistake.`;
   }
+  if (!blocked && kind === "time_shift" && (root.status === "open" || !root.clock_out)) blocked = "This person is still clocked in. Clock them out first, then delete the entry.";
   if (kind === "time_shift" && root.status === "approved") warnings.push("This time entry is already approved for payroll.");
   if (kind === "job" && (root.status === "in_progress" || root.started_at) && !root.completed_at) warnings.push("The crew has already started this job.");
   if (kind === "estimate" && root.job_id) warnings.push("This estimate was already copied to a job. The job stays.");
@@ -234,7 +235,7 @@ export function previewDelete(db: DB, user: SessionUser, kind: TrashKind, record
 export function trashRecord(db: DB, user: SessionUser, kind: TrashKind, recordId: string) {
   const { payload, root, preview } = inspect(db, user, kind, recordId);
   assertCanDelete(db, user, kind, root);
-  if (preview.blocked) throw new ApiError(409, "HAS_PAYMENTS", preview.blocked);
+  if (preview.blocked) throw new ApiError(409, kind === "time_shift" && !preview.blocked.includes("payments") ? "STILL_CLOCKED_IN" : "HAS_PAYMENTS", preview.blocked);
   const trashId = id("trash");
   const now = new Date().toISOString();
   tx(db, () => {

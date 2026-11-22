@@ -699,6 +699,23 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
   if (typeof input.pipelineStage === "string") {
     run(db, `UPDATE estimates SET pipeline_stage = ? WHERE id = ? AND company_id = ?`, input.pipelineStage, row.id, user.companyId);
   }
+  if (input.renameOption && typeof input.renameOption === "object") {
+    const rename = input.renameOption as Record<string, unknown>;
+    const name = typeof rename.name === "string" ? rename.name.trim() : "";
+    if (!name || name.length > 80) throw new ApiError(400, "BAD_OPTION", "Option name is required (under 80 characters).");
+    const option = one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, String(rename.id ?? ""), row.id);
+    if (!option) throw new ApiError(404, "NOT_FOUND", "Option not found.");
+    run(db, `UPDATE estimate_options SET name = ? WHERE id = ?`, name, String(rename.id));
+  }
+  if (typeof input.removeOptionId === "string") {
+    const option = one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, input.removeOptionId, row.id);
+    if (!option) throw new ApiError(404, "NOT_FOUND", "Option not found.");
+    const count = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM estimate_options WHERE estimate_id = ?`, row.id)?.n ?? 0;
+    if (count <= 1) throw new ApiError(409, "LAST_OPTION", "An estimate needs at least one option. Delete the estimate instead.");
+    if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "APPROVED", "The customer already approved this estimate, so its options are locked.");
+    run(db, `DELETE FROM estimate_lines WHERE option_id = ?`, input.removeOptionId);
+    run(db, `DELETE FROM estimate_options WHERE id = ?`, input.removeOptionId);
+  }
   if (input.addOption === true) {
     const count = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM estimate_options WHERE estimate_id = ?`, row.id);
     run(
@@ -1298,15 +1315,26 @@ export function updateEvent(db: DB, user: SessionUser, eventId: string, input: R
     user.companyId,
   );
   if (!row) throw new ApiError(404, "NOT_FOUND", "Event not found.");
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit events.");
+  const name = input.name === undefined ? row.name : String(input.name ?? "").trim();
+  if (!name || name.length > 200) throw new ApiError(400, "BAD_NAME", "Give the event a name (200 characters max).");
+  const note = input.note === undefined ? row.note : String(input.note ?? "").slice(0, 4000);
+  const location = input.location === undefined ? row.location : String(input.location ?? "").slice(0, 300);
+  const assignee = input.assigneeUserId === undefined ? row.assignee_user_id : input.assigneeUserId ? String(input.assigneeUserId) : null;
+  if (assignee && assignee !== row.assignee_user_id && !one(db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId)) throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
+  const startsAt = input.startsAt === undefined ? row.starts_at : String(input.startsAt ?? "");
+  const endsAt = input.endsAt === undefined ? row.ends_at : String(input.endsAt ?? "");
+  if (Number.isNaN(Date.parse(startsAt)) || Number.isNaN(Date.parse(endsAt))) throw new ApiError(400, "BAD_TIME", "Pick a start and end time.");
+  if (Date.parse(endsAt) <= Date.parse(startsAt)) throw new ApiError(400, "BAD_TIME", "The end has to be after the start.");
   run(
     db,
     `UPDATE calendar_events SET name = ?, note = ?, location = ?, assignee_user_id = ?, starts_at = ?, ends_at = ? WHERE id = ?`,
-    input.name === undefined ? row.name : String(input.name),
-    input.note === undefined ? row.note : String(input.note ?? ""),
-    input.location === undefined ? row.location : String(input.location ?? ""),
-    input.assigneeUserId === undefined ? row.assignee_user_id : input.assigneeUserId ? String(input.assigneeUserId) : null,
-    input.startsAt === undefined ? row.starts_at : String(input.startsAt),
-    input.endsAt === undefined ? row.ends_at : String(input.endsAt),
+    name,
+    note,
+    location,
+    assignee,
+    new Date(startsAt).toISOString(),
+    new Date(endsAt).toISOString(),
     row.id,
   );
   return one(db, `SELECT * FROM calendar_events WHERE id = ?`, row.id);

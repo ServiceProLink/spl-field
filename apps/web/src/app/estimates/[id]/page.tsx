@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { PaymentBadge } from "@/components/demo-pay-form";
 import { money, prettyDate } from "@/lib/palette";
 import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-planner";
+import { DeleteButton } from "@/components/confirm-delete";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -89,6 +90,10 @@ export default function EstimateDetailPage() {
   const [pickOption, setPickOption] = useState("");
   const [deposit, setDeposit] = useState("");
   const [manual, setManual] = useState({ method: "cash", amount: "", checkNumber: "" });
+  const [missing, setMissing] = useState(false);
+  const [office, setOffice] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<{ id: string; name: string } | null>(null);
 
   function load() {
     api<{ estimate: Estimate }>(`/estimates/${params.id}`).then((data) => {
@@ -97,11 +102,15 @@ export default function EstimateDetailPage() {
       setOptionId(option?.id ?? "");
       setLines(option?.lines ?? []);
       setDeposit(String(data.estimate.depositAmount || 0));
-    }).catch(() => setEstimate(null));
+    }).catch(() => { setEstimate(null); setMissing(true); });
   }
-  useEffect(() => { load(); api<Book>("/price-book").then(setBook).catch(() => undefined); }, [params.id]);
+  useEffect(() => {
+    load();
+    api<Book>("/price-book").then(setBook).catch(() => undefined);
+    api<{ user: { role: string } }>("/auth/me").then((me) => setOffice(me.user.role === "owner" || me.user.role === "dispatcher")).catch(() => setOffice(false));
+  }, [params.id]);
 
-  if (!estimate) return <p className="text-xs text-muted">Loading the estimate…</p>;
+  if (!estimate) return <p className="text-xs text-muted">{missing ? <>This estimate isn&apos;t available. It may have been deleted. <Link className="text-accent" href="/estimates">Back to estimates</Link></> : "Loading the estimate…"}</p>;
   const picked = [...book.services, ...book.materials].find((item) => item.id === pickId) ?? null;
   const depositInfo = estimate.payments?.deposit;
   const customer = estimate.customer;
@@ -213,6 +222,7 @@ export default function EstimateDetailPage() {
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-muted">Status {estimate.status.replaceAll("_", " ")}</span>
           <Link className="rounded-full border border-accent px-3 py-1 text-[11px] text-accent" href={`/estimates/${estimate.id}/present`}>Review & send</Link>
+          {office ? <DeleteButton kind="estimate" id={estimate.id} noun="estimate" onDeleted={() => router.push("/estimates")} /> : null}
         </div>
       </div>
       <div className="mt-3 flex gap-1 overflow-x-auto">
@@ -220,7 +230,28 @@ export default function EstimateDetailPage() {
           <button key={option.id} className={`rounded-t px-3 py-1 text-[12px] ${option.id === optionId ? "bg-white font-semibold text-accent" : "text-muted"}`} type="button" onClick={() => { setOptionId(option.id); setLines(option.lines); }}>{option.name}</button>
         ))}
         <button className="px-3 py-1 text-[12px] text-accent" type="button" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ addOption: true }) }).then(load)}>Add option</button>
+        {optionId ? <button className="px-2 py-1 text-[12px] text-muted hover:text-ink" type="button" onClick={() => { const option = estimate.options.find((item) => item.id === optionId); if (option) setRenaming({ id: option.id, name: option.name }); }}>Rename</button> : null}
+        {optionId && estimate.options.length > 1 ? <button className="px-2 py-1 text-[12px] text-attention" type="button" onClick={() => { const option = estimate.options.find((item) => item.id === optionId); if (option) setConfirmRemove({ id: option.id, name: option.name }); }}>Remove option</button> : null}
       </div>
+      {renaming ? (
+        <form className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-white p-2 text-[12px]" onSubmit={(event) => { event.preventDefault(); void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ renameOption: renaming }) }).then(() => { setRenaming(null); load(); }).catch((err: Error) => setMessage(err.message)); }}>
+          <label className="flex items-center gap-2">Option name <input className="h-8 rounded-full border border-line px-3" value={renaming.name} maxLength={80} onChange={(event) => setRenaming({ ...renaming, name: event.target.value })} autoFocus /></label>
+          <Button type="submit" size="sm">Save</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => setRenaming(null)}>Cancel</Button>
+        </form>
+      ) : null}
+      {confirmRemove ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" data-testid="confirm-delete">
+          <div className="w-full max-w-md rounded-lg bg-white p-4">
+            <h2 className="text-lg font-medium">Remove {confirmRemove.name}?</h2>
+            <p className="mt-1 text-[12px]">Its line items are removed from this estimate. The other options stay.</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setConfirmRemove(null)}>Cancel</Button>
+              <Button type="button" variant="danger" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ removeOptionId: confirmRemove.id }) }).then(() => { setConfirmRemove(null); setOptionId(""); load(); }).catch((err: Error) => { setConfirmRemove(null); setMessage(err.message); })}>Remove option</Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <div className="grid gap-3 lg:grid-cols-[280px_1fr]">
         <aside className="space-y-3">
           <section className="rounded-lg border border-line bg-white p-3">
@@ -346,7 +377,7 @@ export default function EstimateDetailPage() {
                     </td>
                     <td className="font-medium">{money(lineTotal(line))}</td>
                     {showCosts ? <td className="text-muted">{money(line.unitCost ?? 0)}</td> : null}
-                    <td><button type="button" onClick={() => setLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></td>
+                    <td><button type="button" className="px-2 text-attention" aria-label={`Remove line ${line.name}`} title="Remove line (click Save lines to keep the change)" onClick={() => setLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></td>
                   </tr>
                   );
                 })}

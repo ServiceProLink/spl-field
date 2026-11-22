@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { PaymentBadge } from "@/components/demo-pay-form";
+import { DeleteButton } from "@/components/confirm-delete";
 import { Button } from "@/components/ui/button";
 import { DEMO_MODE, api } from "@/lib/api";
 import { money, prettyDate } from "@/lib/palette";
@@ -32,7 +33,10 @@ type SendResult = { messages: { status: string; body: string; reason: string | n
 
 export default function InvoiceDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const [invoice, setInvoice] = useState<Invoice | null>(null);
+  const [draft, setDraft] = useState<{ title: string; dueDate: string; lines: { name: string; qty: string; unitPrice: string; unit: string | null; description: string | null }[] } | null>(null);
+  const [editError, setEditError] = useState("");
   const [message, setMessage] = useState("");
   const [sent, setSent] = useState<SendResult | null>(null);
   const [manual, setManual] = useState({ method: "check", amount: "", checkNumber: "", note: "" });
@@ -42,7 +46,7 @@ export default function InvoiceDetailPage() {
   }
   useEffect(load, [params.id]);
 
-  if (!invoice) return <p className="text-xs text-muted">{message || "Loading invoice…"}</p>;
+  if (!invoice) return <p className="text-xs text-muted">{message ? <>{message} <Link className="text-accent" href="/invoices">Back to invoices</Link></> : "Loading invoice…"}</p>;
   const payPath = `/pay/${invoice.publicToken}`;
 
   return (
@@ -53,10 +57,58 @@ export default function InvoiceDetailPage() {
         <div className="flex flex-wrap gap-2">
           <a className="rounded-full border border-accent px-3 py-1 text-[11px] text-accent" href={payPath} target="_blank" rel="noreferrer">Open customer pay page</a>
           {invoice.jobId ? <Link className="rounded-full border border-line px-3 py-1 text-[11px]" href={`/jobs/${invoice.jobId}`}>Job {invoice.jobNumber}</Link> : null}
+          {!draft ? <Button type="button" size="sm" variant="outline" onClick={() => { setEditError(""); setDraft({ title: invoice.title ?? "", dueDate: invoice.dueDate ?? "", lines: invoice.lines.map((line) => ({ name: line.name, qty: String(line.qty), unitPrice: String(line.unitPrice), unit: line.unit, description: line.description })) }); }}>Edit invoice</Button> : null}
+          <DeleteButton kind="invoice" id={invoice.id} noun="invoice" onDeleted={() => router.push("/invoices")} />
         </div>
       </div>
       <div className="mt-3 grid gap-3 lg:grid-cols-[1fr_340px]">
         <section className="rounded-lg border border-line bg-white p-4">
+          {draft ? (
+            <form
+              className="mb-4 rounded-lg border border-accent/40 bg-[#f7fbff] p-3 text-[12px]"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setEditError("");
+                const body: Record<string, unknown> = { title: draft.title, dueDate: draft.dueDate || null };
+                if (invoice.paid <= 0) body.lines = draft.lines.map((line) => ({ name: line.name, qty: Number(line.qty), unitPrice: Number(line.unitPrice), unit: line.unit, description: line.description }));
+                void api<{ invoice: Invoice }>(`/invoices/${invoice.id}`, { method: "PATCH", body: JSON.stringify(body) })
+                  .then((data) => { setInvoice(data.invoice); setDraft(null); setMessage("Invoice saved. Nothing was sent to the customer."); })
+                  .catch((err) => setEditError(err instanceof Error ? err.message : "That didn't save."));
+              }}
+            >
+              <h2 className="text-sm font-medium">Edit invoice</h2>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <label className="grid gap-1">Title<input className="h-8 rounded-full border border-line bg-white px-3" value={draft.title} maxLength={200} onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
+                <label className="grid gap-1">Due date<input type="date" className="h-8 rounded-full border border-line bg-white px-3" value={draft.dueDate} onChange={(event) => setDraft({ ...draft, dueDate: event.target.value })} /></label>
+              </div>
+              {invoice.paid > 0 ? (
+                <p className="mt-2 text-[11px] text-muted">Payments are recorded on this invoice, so line items are locked. Title and due date can still change.</p>
+              ) : (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full min-w-[460px] text-left">
+                    <thead className="text-[10px] uppercase text-muted"><tr><th>Item</th><th>Qty</th><th>Price</th><th className="text-right">Amount</th><th /></tr></thead>
+                    <tbody>
+                      {draft.lines.map((line, index) => (
+                        <tr key={index} className="border-t border-line">
+                          <td className="py-1 pr-2"><input aria-label={`Line ${index + 1} name`} className="h-8 w-full rounded border border-line bg-white px-2" value={line.name} maxLength={200} onChange={(event) => setDraft({ ...draft, lines: draft.lines.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} /></td>
+                          <td className="pr-2"><input aria-label={`Line ${index + 1} quantity`} inputMode="decimal" className="h-8 w-20 rounded border border-line bg-white px-2" value={line.qty} onChange={(event) => setDraft({ ...draft, lines: draft.lines.map((item, itemIndex) => itemIndex === index ? { ...item, qty: event.target.value } : item) })} /></td>
+                          <td className="pr-2"><input aria-label={`Line ${index + 1} price`} inputMode="decimal" className="h-8 w-24 rounded border border-line bg-white px-2" value={line.unitPrice} onChange={(event) => setDraft({ ...draft, lines: draft.lines.map((item, itemIndex) => itemIndex === index ? { ...item, unitPrice: event.target.value } : item) })} /></td>
+                          <td className="text-right">{money((Number(line.qty) || 0) * (Number(line.unitPrice) || 0))}</td>
+                          <td><button type="button" className="px-2 text-attention" aria-label={`Remove line ${index + 1}`} disabled={draft.lines.length <= 1} onClick={() => setDraft({ ...draft, lines: draft.lines.filter((_, itemIndex) => itemIndex !== index) })}>×</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <button type="button" className="mt-2 text-accent" onClick={() => setDraft({ ...draft, lines: [...draft.lines, { name: "", qty: "1", unitPrice: "0", unit: "each", description: null }] })}>+ Add line</button>
+                </div>
+              )}
+              {editError ? <p className="mt-2 text-attention" role="alert">{editError}</p> : null}
+              <div className="mt-3 flex gap-2">
+                <Button type="submit">Save invoice</Button>
+                <Button type="button" variant="outline" onClick={() => setDraft(null)}>Cancel</Button>
+              </div>
+            </form>
+          ) : null}
           <p className="text-sm font-medium">{invoice.customer ? `${invoice.customer.firstName} ${invoice.customer.lastName}` : ""}</p>
           <p className="text-[12px] text-muted">{invoice.customer?.address1} {invoice.customer?.city} {invoice.customer?.state} · {invoice.customer?.phone} · {invoice.customer?.email}</p>
           <table className="mt-3 w-full text-left text-[12px]">

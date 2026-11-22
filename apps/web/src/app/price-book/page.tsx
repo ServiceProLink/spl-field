@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SettingsNav } from "@/components/settings-nav";
 import { api } from "@/lib/api";
+import { DeleteButton } from "@/components/confirm-delete";
 import { money } from "@/lib/palette";
 
 type PriceBookItem = {
@@ -207,6 +208,7 @@ export default function PriceBookPage() {
                       <>
                         <button type="button" className="text-accent" onClick={() => setDraft(toDraft(item))}>Edit</button>
                         <button type="button" className="ml-3 text-muted" onClick={() => void archive(item, !item.archived)}>{item.archived ? "Restore" : "Archive"}</button>
+                        <DeleteButton kind="price_book_item" id={item.id} noun="price book item" variant="ghost" className="ml-1 h-6 px-2 text-[11px] text-attention" onDeleted={load} />
                       </>
                     ) : null}
                   </td>

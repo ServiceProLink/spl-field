@@ -156,7 +156,7 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
   );
   const notes = many<Record<string, unknown>>(
     db,
-    `SELECT n.id, n.body, n.created_at, n.synced_to_ghl, u.name AS author_name
+    `SELECT n.id, n.body, n.author_id, n.created_at, n.synced_to_ghl, u.name AS author_name
      FROM notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.job_id = ? ORDER BY n.created_at`,
     jobId,
   );
@@ -204,6 +204,7 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
       body: String(note.body),
       createdAt: String(note.created_at),
       authorName: note.author_name ? String(note.author_name) : null,
+      authorId: note.author_id ? String(note.author_id) : null,
       syncedToGhl: Boolean(note.synced_to_ghl),
     })),
     events: events.map((event) => ({
@@ -366,7 +367,27 @@ export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: str
     if (assignee && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId)) throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
     run(deps.db, `UPDATE jobs SET assignee_user_id = ? WHERE id = ?`, assignee, job.id);
   }
-  event(deps.db, user, job, "scheduled", job.status, job.status, "Schedule or crew updated.", now);
+  // Office edits of the job itself: title, price and job-site address.
+  const edits: [string, string | number | null][] = [];
+  if (input.title !== undefined) {
+    const title = typeof input.title === "string" ? input.title.trim() : "";
+    if (!title || title.length > 200) throw new ApiError(400, "BAD_TITLE", "Job title is required (under 200 characters).");
+    edits.push(["title", title]);
+  }
+  if (input.monetaryValue !== undefined) {
+    const value = input.monetaryValue === null || input.monetaryValue === "" ? null : Number(input.monetaryValue);
+    if (value !== null && (!Number.isFinite(value) || value < 0 || value > 1_000_000)) throw new ApiError(400, "BAD_AMOUNT", "Job amount must be between $0 and $1,000,000.");
+    edits.push(["monetary_value", value === null ? null : Math.round(value * 100) / 100]);
+  }
+  for (const [key, column, max] of [["address1", "address1", 200], ["city", "city", 80], ["state", "state", 40], ["postalCode", "postal_code", 20]] as const) {
+    if (input[key] === undefined) continue;
+    if (input[key] !== null && typeof input[key] !== "string") throw new ApiError(400, "BAD_INPUT", `${key} must be text.`);
+    const value = String(input[key] ?? "").trim();
+    if (value.length > max) throw new ApiError(400, "TOO_LONG", `${key} is too long.`);
+    edits.push([column, value || null]);
+  }
+  if (edits.length) run(deps.db, `UPDATE jobs SET ${edits.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ?`, ...edits.map(([, value]) => value), job.id);
+  event(deps.db, user, job, "scheduled", job.status, job.status, edits.length ? "Job details updated." : "Schedule or crew updated.", now);
   const updated = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;
   if (input.scheduledStart !== undefined || input.scheduledEnd !== undefined) await pushAppointment(deps, updated);
   if (input.crewId !== undefined || input.scheduledStart !== undefined) await syncJobToGhl(deps, job.id, "fields");

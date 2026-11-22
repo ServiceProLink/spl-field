@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { refreshLeadSources, type LeadSource } from "@/components/pickers";
 import { SettingsNav } from "@/components/settings-nav";
 import { api } from "@/lib/api";
+import { DeleteButton } from "@/components/confirm-delete";
 
 export default function LeadSourcesPage() {
   const [sources, setSources] = useState<LeadSource[]>([]);
@@ -91,6 +92,7 @@ export default function LeadSourcesPage() {
                   <span className="flex-1">{source.name}</span>
                   <button type="button" className="text-accent" onClick={() => setEditing({ id: source.id, name: source.name })}>Rename</button>
                   <button type="button" className="ml-3 text-muted" onClick={() => void run(api(`/lead-sources/${source.id}`, { method: "PATCH", body: JSON.stringify({ archived: true }) }), `Archived “${source.name}”.`)}>Archive</button>
+                  <DeleteButton kind="lead_source" id={source.id} noun="lead source" variant="ghost" className="ml-1 h-6 px-2 text-[11px] text-attention" onDeleted={load} />
                 </>
               )}
             </li>
@@ -103,7 +105,10 @@ export default function LeadSourcesPage() {
               {archived.map((source) => (
                 <li key={source.id} className="flex items-center justify-between px-3 py-2 text-[12px] text-muted">
                   <span>{source.name}</span>
-                  <button type="button" className="text-accent" onClick={() => void run(api(`/lead-sources/${source.id}`, { method: "PATCH", body: JSON.stringify({ archived: false }) }), `Restored “${source.name}”.`)}>Restore</button>
+                  <span className="flex items-center gap-1">
+                    <button type="button" className="text-accent" onClick={() => void run(api(`/lead-sources/${source.id}`, { method: "PATCH", body: JSON.stringify({ archived: false }) }), `Restored “${source.name}”.`)}>Restore</button>
+                    <DeleteButton kind="lead_source" id={source.id} noun="lead source" variant="ghost" className="h-6 px-2 text-[11px] text-attention" onDeleted={load} />
+                  </span>
                 </li>
               ))}
             </ul>

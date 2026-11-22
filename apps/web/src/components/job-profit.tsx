@@ -72,7 +72,7 @@ export function JobProfitPanel({ jobId }: { jobId: string }) {
         {data.costs.map((cost) => (
           <li key={cost.id} className="flex items-center justify-between py-1">
             <span><span className="rounded bg-search px-1 text-[10px] uppercase">{cost.kind}</span> {cost.description} <span className="text-muted">· {cost.qty} × {money(cost.unitCost)}</span></span>
-            <span className="flex items-center gap-2">{money(cost.amount)}<button type="button" className="text-[10px] text-attention" onClick={() => void api<Data>(`/jobs/${jobId}/costs/${cost.id}`, { method: "DELETE" }).then(setData)}>Remove</button></span>
+            <span className="flex items-center gap-2">{money(cost.amount)}<button type="button" className="text-[10px] text-attention" onClick={() => { if (window.confirm(`Remove the cost "${cost.description}" from this job?`)) void api<Data>(`/jobs/${jobId}/costs/${cost.id}`, { method: "DELETE" }).then(setData); }}>Remove</button></span>
           </li>
         ))}
         {data.expenses.map((expense) => (

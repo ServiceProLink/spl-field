@@ -218,3 +218,61 @@ test("notes, photos, time entries, price book, events, leads, lead sources: edit
   assert.equal((await send(ctx, "POST", `/trash/trash_nope/restore`, owner.token)).status, 404);
   assert.equal((await send(ctx, "GET", `/delete-preview/bogus/${jobId}`, owner.token)).status, 400);
 });
+
+test("job, estimate option, lead and event edits: office only, validated; a clocked-in shift can't be deleted", async () => {
+  const ctx = createContext();
+  const dawn = await login(ctx.app, DAWN_EMAIL);
+  const crew = await login(ctx.app, CREW_LEAD);
+  const { jobId } = await createAssignedJob(ctx);
+
+  // Job details
+  const edited = await send(ctx, "PATCH", `/jobs/${jobId}`, dawn.token, { title: "Garage floor, 2 car", monetaryValue: 2450.504, address1: "9 Edit Ave", city: "Milton", state: "FL", postalCode: "32570" });
+  assert.equal(edited.status, 200, await edited.clone().text());
+  const job = (await json(await send(ctx, "GET", `/jobs/${jobId}`, dawn.token))).job;
+  assert.equal(job.title, "Garage floor, 2 car");
+  assert.equal(job.monetaryValue, 2450.5);
+  assert.equal(job.city, "Milton");
+  for (const bad of [{ title: "" }, { monetaryValue: -5 }, { title: "x".repeat(300) }]) assert.equal((await send(ctx, "PATCH", `/jobs/${jobId}`, dawn.token, bad)).status, 400, JSON.stringify(bad).slice(0, 40));
+
+  // Estimate options: rename, remove (never the last one)
+  const estimate = (await json(await send(ctx, "POST", "/estimates", dawn.token, { firstName: "Opt", lastName: "Test", address1: "2 Test St", city: "Pensacola" }))).estimate;
+  const first = estimate.options[0].id as string;
+  assert.equal((await send(ctx, "PATCH", `/estimates/${estimate.id}`, dawn.token, { removeOptionId: first })).status, 409, "can't remove the only option");
+  const two = (await json(await send(ctx, "PATCH", `/estimates/${estimate.id}`, dawn.token, { addOption: true }))).estimate;
+  const second = two.options.find((option: { id: string }) => option.id !== first).id as string;
+  assert.equal((await send(ctx, "PATCH", `/estimates/${estimate.id}`, dawn.token, { optionId: second, lines: [{ kind: "service", name: "Metallic", qty: 10, unitPrice: 9 }] })).status, 200);
+  assert.equal((await send(ctx, "PATCH", `/estimates/${estimate.id}`, dawn.token, { renameOption: { id: second, name: "Premium metallic" } })).status, 200);
+  assert.equal(one<{ name: string }>(ctx.db, `SELECT name FROM estimate_options WHERE id = ?`, second)!.name, "Premium metallic");
+  assert.equal((await send(ctx, "PATCH", `/estimates/${estimate.id}`, crew.token, { removeOptionId: second })).status, 403);
+  assert.equal((await send(ctx, "PATCH", `/estimates/${estimate.id}`, dawn.token, { removeOptionId: second })).status, 200);
+  assert.equal(one(ctx.db, `SELECT id FROM estimate_lines WHERE option_id = ?`, second), undefined);
+
+  // Lead details
+  const leadId = "lead_edit_test";
+  const stamp = ctx.now.value.toISOString();
+  ctx.db.prepare(`INSERT INTO leads (id, company_id, number, first_name, last_name, status, created_at, updated_at, last_activity_at) VALUES (?, 'co_fortress', 'LD-9101', 'Lee', 'Old', 'New', ?, ?, ?)`).run(leadId, stamp, stamp, stamp);
+  assert.equal((await send(ctx, "PATCH", `/leads/${leadId}`, dawn.token, { firstName: "Leigh", lastName: "New", phone: "850-555-0142", email: "leigh@example.com", value: 1200 })).status, 200);
+  const lead = one<{ first_name: string; phone: string; value: number }>(ctx.db, `SELECT first_name, phone, value FROM leads WHERE id = ?`, leadId)!;
+  assert.equal(lead.first_name, "Leigh");
+  assert.equal(lead.value, 1200);
+  assert.ok(lead.phone.endsWith("8505550142"));
+  assert.equal((await send(ctx, "PATCH", `/leads/${leadId}`, dawn.token, { email: "nope" })).status, 400);
+  assert.equal((await send(ctx, "PATCH", `/leads/${leadId}`, crew.token, { firstName: "Crew" })).status, 403);
+
+  // Events
+  const at = (hours: number) => new Date(ctx.now.value.getTime() + hours * 3_600_000).toISOString();
+  const created = await json(await send(ctx, "POST", "/events", dawn.token, { name: "Supplier visit", startsAt: at(5), endsAt: at(6) }));
+  const eventId = (created.event ?? created).id as string;
+  assert.equal((await send(ctx, "PATCH", `/events/${eventId}`, dawn.token, { name: "Supplier visit (moved)", startsAt: at(7), endsAt: at(8) })).status, 200);
+  assert.equal((await send(ctx, "PATCH", `/events/${eventId}`, dawn.token, { startsAt: at(9), endsAt: at(8) })).status, 400, "end before start");
+  assert.equal((await send(ctx, "PATCH", `/events/${eventId}`, dawn.token, { name: "" })).status, 400);
+  assert.equal((await send(ctx, "PATCH", `/events/${eventId}`, crew.token, { name: "Crew" })).status, 403);
+
+  // A shift that's still running can't be deleted.
+  assert.equal((await send(ctx, "POST", "/time/clock-in", crew.token, { jobId: null })).status < 300, true);
+  const open = one<{ id: string }>(ctx.db, `SELECT id FROM time_shifts WHERE user_id = ? AND clock_out IS NULL`, crew.user.id)!.id;
+  const preview = (await json(await send(ctx, "GET", `/delete-preview/time_shift/${open}`, dawn.token))).preview;
+  assert.match(preview.blocked, /clocked in/);
+  const blocked = await send(ctx, "DELETE", `/time/shifts/${open}`, dawn.token);
+  assert.equal(blocked.status, 409);
+});

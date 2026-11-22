@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { canDispatch } from "@serviceprolink/shared";
+import { canDispatch, normalizePhone } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { recordCustomerSend } from "./office";
@@ -485,6 +485,42 @@ export function updateLeadDetails(db: DB, user: SessionUser, leadId: string, inp
   }
   const now = new Date().toISOString();
   run(db, `UPDATE leads SET source = ?, assignee_user_id = ?, updated_at = ? WHERE id = ?`, source, assignee, now, lead.id);
+  const sets: string[] = [];
+  const values: (string | number | null)[] = [];
+  const text = (key: string, column: string, max: number, required = false) => {
+    if (input[key] === undefined) return;
+    if (input[key] !== null && typeof input[key] !== "string") throw new ApiError(400, "BAD_FIELD", `${key} must be text.`);
+    const value = String(input[key] ?? "").trim();
+    if (required && !value) throw new ApiError(400, "BAD_FIELD", "First name is required.");
+    if (value.length > max) throw new ApiError(400, "BAD_FIELD", `${key} is too long.`);
+    sets.push(`${column} = ?`);
+    values.push(value || (required ? value : null));
+  };
+  text("firstName", "first_name", 80, true);
+  text("lastName", "last_name", 80);
+  text("address1", "address1", 200);
+  text("city", "city", 80);
+  text("notes", "notes", 4000);
+  if (input.email !== undefined) {
+    const email = String(input.email ?? "").trim();
+    if (email && (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new ApiError(400, "BAD_EMAIL", "That email doesn't look right.");
+    sets.push("email = ?");
+    values.push(email || null);
+  }
+  if (input.phone !== undefined) {
+    const raw = String(input.phone ?? "").trim();
+    const phone = raw ? normalizePhone(raw) : null;
+    if (raw && !phone) throw new ApiError(400, "BAD_PHONE", "That phone number doesn't look right.");
+    sets.push("phone = ?");
+    values.push(phone);
+  }
+  if (input.value !== undefined) {
+    const value = Number(input.value ?? 0);
+    if (!Number.isFinite(value) || value < 0 || value > 1_000_000) throw new ApiError(400, "BAD_VALUE", "Value must be between $0 and $1,000,000.");
+    sets.push("value = ?");
+    values.push(Math.round(value * 100) / 100);
+  }
+  if (sets.length) run(db, `UPDATE leads SET ${sets.join(", ")} WHERE id = ?`, ...values, lead.id);
   return presentLead(one<Record<string, unknown>>(db, `SELECT * FROM leads WHERE id = ?`, lead.id) as Record<string, unknown>);
 }
 
