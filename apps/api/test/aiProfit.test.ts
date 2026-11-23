@@ -162,11 +162,11 @@ test("Ask: read-only answers, crew see only their crew's jobs, profit and revenu
   assert.ok(unpaid.actions.every((action) => action.kind === "navigate" || action.path?.startsWith("/invoices/")));
 
   const dispatcherProfit = await ask(dawn.token, "What's our profit this month?");
-  assert.match(dispatcherProfit.answer, /owner\/admin only/);
+  assert.match(dispatcherProfit.answer, /only visible to the owner/);
   noFinanceKeys(dispatcherProfit.blocks);
 
   const crewRevenue = await ask(crew.token, "what was revenue last month");
-  assert.match(crewRevenue.answer, /owner\/admin only/);
+  assert.match(crewRevenue.answer, /only visible to the owner/);
   const crewJobs = await ask(crew.token, "what are my open jobs");
   assert.deepEqual(crewJobs.toolsUsed.map((tool) => tool.name), ["open_jobs"]);
   assert.match(crewJobs.answer, /1 open job/);

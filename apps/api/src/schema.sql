@@ -936,3 +936,19 @@ CREATE TABLE IF NOT EXISTS trash (
   purged_at TEXT
 );
 CREATE INDEX IF NOT EXISTS trash_company ON trash(company_id, deleted_at);
+
+-- In-app feedback / change requests sent from Ask (any role). Owner or SPL admin reads them. No outbound notifications.
+CREATE TABLE IF NOT EXISTS feedback (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  user_id TEXT NOT NULL,
+  user_name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  page TEXT,
+  message TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'new',
+  created_at TEXT NOT NULL,
+  updated_at TEXT,
+  updated_by TEXT
+);
+CREATE INDEX IF NOT EXISTS feedback_company ON feedback(company_id, created_at);

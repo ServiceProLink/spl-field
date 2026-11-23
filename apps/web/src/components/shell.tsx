@@ -173,7 +173,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             ) : null}
           </div>
           {features?.ai ? (
-            <Link href="/ask" className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-white" aria-label="Ask a question">Ask</Link>
+            <Link href={path && path !== "/ask" ? `/ask?from=${encodeURIComponent(path)}` : "/ask"} className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-white" aria-label="Ask a question">Ask</Link>
           ) : null}
           {process.env.NEXT_PUBLIC_DEMO_HINT !== "0" ? (
             <span className="hidden rounded-full border border-accent px-3 py-1 text-[11px] font-semibold text-accent sm:inline">{session?.ghlMode === "live" ? "Live" : "Mock"} GoHighLevel</span>

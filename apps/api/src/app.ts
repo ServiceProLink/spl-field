@@ -56,6 +56,7 @@ import { connectionFieldIds } from "./services/types";
 import { readToken, signToken } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ask, askSuggestions } from "./services/ai/ask";
+import { createFeedback, listFeedback, updateFeedback } from "./services/feedback";
 import { aiProviderStatus } from "./services/ai/provider";
 import {
   aiFeaturesAvailable,
@@ -568,7 +569,7 @@ export function createApp(deps: AppDeps) {
       company,
       crews: crews.map((crew) => ({ id: crew.id, name: crew.name, leadName: crew.lead_name, officeName: crew.office_name })),
       ghlMode: deps.ghl.mode,
-      features: { ai: aiFeaturesAvailable(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id) },
+      features: { ai: aiFeaturesAvailable(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id), feedbackInbox: user.role === "owner" || isPlatformAdmin(deps.db, user.id) },
       access: companyAccess(deps.db, user.companyId, deps.now()),
       memberships: otherMemberships(deps.db, user).map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role, current: item.userId === user.id })),
       onboarding: canDispatch(user.role) ? onboardingStatus(deps.db, user) : null,
@@ -1458,9 +1459,13 @@ export function createApp(deps: AppDeps) {
   authed.get("/ask", (c) => c.json({ available: aiFeaturesAvailable(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus() }));
 
   authed.post("/ask", async (c) => {
-    const question = (await readJson(c)).question;
-    return c.json(await ask(deps, c.get("user"), typeof question === "string" ? question : ""));
+    const body = await readJson(c);
+    return c.json(await ask(deps, c.get("user"), typeof body.question === "string" ? body.question : "", typeof body.page === "string" ? body.page : null));
   });
+  // Feedback from any signed-in role; only the owner (own company) or SPL admin can read it. No outbound.
+  authed.post("/feedback", async (c) => c.json(createFeedback(deps, c.get("user"), await readJson(c)), 201));
+  authed.get("/feedback", (c) => c.json(listFeedback(deps.db, c.get("user"), { scope: c.req.query("scope"), status: c.req.query("status") })));
+  authed.patch("/feedback/:id", async (c) => c.json(updateFeedback(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
   // GB-9 time clock. Anyone clocks their own time; managers (owner/dispatcher) approve and edit; pay rates are owner-only.
   authed.get("/time/clock", (c) => c.json(clockStatus(deps, c.get("user"))));

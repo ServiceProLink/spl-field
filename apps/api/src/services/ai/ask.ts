@@ -7,6 +7,8 @@ import { canSeeCosts } from "../priceBook";
 import { jobFinancials, profitSummary, resolvePeriod, type Period } from "../profit";
 import type { AppDeps, SessionUser } from "../types";
 import { aiFeaturesAvailable } from "./rep";
+import { KNOWLEDGE_TOOLS, knowledgePlan, OWNER_ONLY_MESSAGE, toolAppHelp, toolBusiness, toolEstimates, toolInvoices, toolPayments, toolPipeline, toolPriceBook, toolTeam, toolTimesheets } from "./askKnowledge";
+import { feedbackIntent } from "../feedback";
 import { aiProviderStatus, getAiProvider, type AnswerInput, type AnswerOutput, type ToolCallRecord, type ToolSpec } from "./provider";
 
 /**
@@ -22,7 +24,8 @@ type Scope = { user: SessionUser; office: boolean; finance: boolean; prices: boo
 
 export type Block =
   | { type: "stats"; title: string; items: { label: string; value: string }[] }
-  | { type: "table"; title: string; columns: string[]; rows: string[][]; links?: (string | null)[] };
+  | { type: "table"; title: string; columns: string[]; rows: string[][]; links?: (string | null)[] }
+  | { type: "steps"; title: string; steps: string[]; notes?: string[]; href?: string | null };
 
 export type SuggestedAction = { id: string; label: string; kind: "navigate" | "api"; href?: string; method?: "POST"; path?: string; body?: Record<string, unknown>; confirm?: string };
 
@@ -35,7 +38,7 @@ function scopeFor(db: DB, user: SessionUser): Scope {
 }
 
 function denied(what: string) {
-  return { denied: true, message: `${what}: owner/admin only.` };
+  return { denied: true, message: OWNER_ONLY_MESSAGE(what.toLowerCase()) };
 }
 
 function crewJobClause(scope: Scope, alias = "j"): { sql: string; params: string[] } {
@@ -63,6 +66,7 @@ export const ASK_TOOLS: ToolSpec[] = [
   { name: "profit", description: "Profit = revenue - materials - labor - expenses for a period, with best and worst jobs. Owner/admin only.", parameters: { type: "object", properties: { period: { type: "string" } } } },
   { name: "job_profit", description: "Revenue, cost and profit for one job by number (e.g. FT-1107). Owner/admin only.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
   { name: "expenses", description: "Expenses by category for a period. Owner/admin only.", parameters: { type: "object", properties: { period: { type: "string" }, category: { type: "string" } } } },
+  ...KNOWLEDGE_TOOLS,
 ];
 
 type ToolContext = { deps: AppDeps; scope: Scope; zone: string };
@@ -321,6 +325,24 @@ async function callTool(ctx: ToolContext, name: string, args: Record<string, unk
       return toolJobProfit(ctx, args);
     case "expenses":
       return toolExpenses(ctx, args);
+    case "app_help":
+      return toolAppHelp(ctx, args);
+    case "estimates":
+      return toolEstimates(ctx, args);
+    case "pipeline_summary":
+      return toolPipeline(ctx);
+    case "invoices":
+      return toolInvoices(ctx, args);
+    case "payments":
+      return toolPayments(ctx, args);
+    case "team":
+      return toolTeam(ctx);
+    case "timesheets":
+      return toolTimesheets(ctx, args);
+    case "price_book":
+      return toolPriceBook(ctx, args);
+    case "business_settings":
+      return toolBusiness(ctx);
     default:
       return { error: `Unknown tool ${name}.` };
   }
@@ -356,7 +378,9 @@ type Plan = { name: string; args: Record<string, unknown> }[];
 
 function planFor(db: DB, companyId: string, question: string, now: Date): Plan {
   const q = question.toLowerCase();
-  const plan: Plan = [];
+  const knowledge = knowledgePlan(question);
+  if (knowledge?.[0]?.name === "app_help") return knowledge;
+  const plan: Plan = [...(knowledge ?? [])];
   const jobNumber = q.match(/\bft-?\d{4}\b/);
   if (/profit|margin|net\b|make money|made money|how much did we make|bottom line/.test(q)) {
     plan.push(jobNumber ? { name: "job_profit", args: { query: jobNumber[0] } } : { name: "profit", args: { period: periodFromText(q, now) } });
@@ -367,7 +391,7 @@ function planFor(db: DB, companyId: string, question: string, now: Date): Plan {
   }
   if (/revenue|sales|income|earned|brought in|collected|gross/.test(q)) plan.push({ name: "revenue", args: { period: periodFromText(q, now) } });
   if (/unpaid|owe|owes|outstanding|overdue|balance due|receivable|not paid|haven.?t paid/.test(q)) plan.push({ name: "unpaid_invoices", args: {} });
-  if (/lead|booking rate|conversion|close rate|book(ed)? rate/.test(q)) plan.push({ name: "lead_stats", args: { period: periodFromText(q, now, "this_month") } });
+  if (/lead(?! source)|booking rate|conversion|close rate|book(ed)? rate/.test(q)) plan.push({ name: "lead_stats", args: { period: periodFromText(q, now, "this_month") } });
   if (/schedule|on deck|calendar|agenda|what.?s (on|happening)|who.?s (working|out)|appointments?|booked today|my day/.test(q) || (/\b(today|tomorrow|this week|next week)\b/.test(q) && !plan.length)) {
     const period = periodFromText(q, now, "today");
     plan.push({ name: "schedule", args: { range: ["today", "tomorrow", "this_week", "next_week"].includes(period) ? period : "today" } });
@@ -387,7 +411,7 @@ function planFor(db: DB, companyId: string, question: string, now: Date): Plan {
   return plan;
 }
 
-function compose(calls: ToolCallRecord[], scope: Scope): { text: string; blocks: Block[]; actions: SuggestedAction[] } {
+function compose(calls: ToolCallRecord[], scope: Scope, ctx: { zone: string }): { text: string; blocks: Block[]; actions: SuggestedAction[] } {
   const parts: string[] = [];
   const blocks: Block[] = [];
   const actions: SuggestedAction[] = [];
@@ -398,6 +422,100 @@ function compose(calls: ToolCallRecord[], scope: Scope): { text: string; blocks:
       continue;
     }
     switch (call.name) {
+      case "app_help": {
+        if (!result.found) {
+          parts.push(result.notInApp ?? "I couldn't find that in the ServiceProLink help guide, so I don't think the app does that today. I'd rather not guess. Try asking a different way, or send it as a suggestion (start your message with \"Suggestion:\") and the owner will see it.");
+          break;
+        }
+        const [top, ...rest] = result.articles as any[];
+        if (top.restricted) {
+          parts.push(`${top.title} is only available to the ${top.audience === "platform" ? "SPL platform admin" : top.audience === "owner" ? "owner" : "office"}, so you won't see it with your login. Ask the owner if you need it.`);
+          break;
+        }
+        const related = rest.filter((article) => !article.restricted).slice(0, 2);
+        parts.push(`Here's how (${top.title}):`);
+        blocks.push({ type: "steps", title: top.title, steps: top.steps, notes: [...(top.notes ?? []), ...(related.length ? [`Related: ${related.map((article) => article.title).join(" · ")}`] : [])], href: top.href });
+        actions.push({ id: `help-${top.id}`, label: `Go to ${top.area ?? top.title}`.slice(0, 60), kind: "navigate", href: top.href });
+        break;
+      }
+      case "estimates": {
+        const rows = result.estimates as any[];
+        parts.push(rows.length ? `${rows.length} estimate${rows.length === 1 ? "" : "s"}${call.args.stage ? ` in ${String(call.args.stage)}` : ""}.` : "No estimates match that.");
+        if (rows.length === 1) parts.push(`${rows[0].number} for ${rows[0].customer}: ${rows[0].stage ?? rows[0].status}${scope.prices ? `, ${money(rows[0].total)}` : ""}${rows[0].jobNumber ? `, won job ${rows[0].jobNumber}` : ""}.`);
+        if (rows.length)
+          blocks.push({
+            type: "table",
+            title: "Estimates",
+            columns: scope.prices ? ["Estimate", "Customer", "Stage", "Total"] : ["Estimate", "Customer", "Stage"],
+            rows: rows.map((row) => [row.jobNumber ? `${row.number} → ${row.jobNumber}` : row.number, row.customer, row.stage ?? row.status, ...(scope.prices ? [money(row.total)] : [])]),
+            links: rows.map((row) => `/estimates/${row.id}`),
+          });
+        if (rows.length === 1) actions.push({ id: "open-estimate", label: `Open ${rows[0].number}`, kind: "navigate", href: `/estimates/${rows[0].id}` });
+        break;
+      }
+      case "pipeline_summary": {
+        const est = result.estimates as any[];
+        parts.push(`Pipeline: ${est.reduce((sum, row) => sum + row.count, 0)} estimates, ${(result.leads as any[]).reduce((sum, row) => sum + row.count, 0)} leads, ${(result.jobs as any[]).reduce((sum, row) => sum + row.count, 0)} jobs.`);
+        if (est.length) blocks.push({ type: "table", title: "Estimates by stage", columns: ["Stage", "Count", "Value"], rows: est.map((row) => [row.stage, String(row.count), money(row.total)]) });
+        if ((result.leads as any[]).length) blocks.push({ type: "table", title: "Leads by stage", columns: ["Stage", "Count"], rows: (result.leads as any[]).map((row) => [row.stage, String(row.count)]) });
+        actions.push({ id: "open-pipeline", label: "Open pipeline", kind: "navigate", href: "/pipeline" });
+        break;
+      }
+      case "invoices": {
+        const rows = result.invoices as any[];
+        parts.push(rows.length === 1 ? `${rows[0].number} for ${rows[0].customer}: ${money(rows[0].total)}, paid ${money(rows[0].paid)}, balance ${money(rows[0].balance)} (${rows[0].status}).` : rows.length ? `${rows.length} invoices match.` : "No invoices match that.");
+        if (rows.length > 1) blocks.push({ type: "table", title: "Invoices", columns: ["Invoice", "Customer", "Total", "Balance"], rows: rows.map((row) => [row.number, row.customer, money(row.total), money(row.balance)]), links: rows.map((row) => `/invoices/${row.id}`) });
+        if (rows.length === 1) actions.push({ id: "open-invoice", label: `Open ${rows[0].number}`, kind: "navigate", href: `/invoices/${rows[0].id}` });
+        break;
+      }
+      case "payments": {
+        parts.push(`${result.period}: ${result.count} payment${result.count === 1 ? "" : "s"} received, ${money(result.total)} total.`);
+        if ((result.payments as any[]).length) blocks.push({ type: "table", title: `Payments · ${result.period}`, columns: ["Date", "Payer", "Method", "Amount"], rows: (result.payments as any[]).map((row) => [when(row.at, ctx.zone), row.payer ?? "", `${row.method}${row.test ? " (test)" : ""}`, money(row.amount)]) });
+        actions.push({ id: "open-invoices", label: "Open invoices", kind: "navigate", href: "/invoices" });
+        break;
+      }
+      case "team": {
+        const rows = result.members as any[];
+        const active = rows.filter((row) => row.active).length;
+        parts.push(`${active} active team member${active === 1 ? "" : "s"}.`);
+        blocks.push({ type: "table", title: "Team", columns: ["Name", "Role", "Active"], rows: rows.map((row) => [row.name, row.role, row.active ? "Yes" : "No"]) });
+        actions.push({ id: "open-team", label: "Open team", kind: "navigate", href: "/team" });
+        break;
+      }
+      case "timesheets": {
+        const rows = result.people as any[];
+        parts.push(rows.length ? `${result.period}: ${result.totalHours} hours across ${rows.length} ${rows.length === 1 ? "person" : "people"}.` : `No time clocked ${String(result.period).toLowerCase()}.`);
+        if (rows.length)
+          blocks.push({
+            type: "table",
+            title: `Hours · ${result.period}`,
+            columns: scope.finance ? ["Name", "Hours", "Approved", "Rate", "Labor"] : ["Name", "Hours", "Approved"],
+            rows: rows.map((row) => [row.name, String(row.hours), String(row.approved), ...(scope.finance ? [row.hourlyRate != null ? money(row.hourlyRate) : "—", row.laborCost != null ? money(row.laborCost) : "—"] : [])]),
+          });
+        actions.push({ id: "open-timesheets", label: "Open timesheets", kind: "navigate", href: "/timesheets" });
+        break;
+      }
+      case "price_book": {
+        const rows = result.items as any[];
+        parts.push(rows.length ? `${rows.length} price book item${rows.length === 1 ? "" : "s"}.` : "No price book items match that.");
+        if (rows.length) blocks.push({ type: "table", title: "Price book", columns: scope.finance ? ["Item", "Unit", "Price", "Unit cost"] : ["Item", "Unit", "Price"], rows: rows.map((row) => [row.name, row.unit ?? "", money(row.price), ...(scope.finance ? [money(row.unitCost)] : [])]) });
+        actions.push({ id: "open-price-book", label: "Open price book", kind: "navigate", href: "/price-book" });
+        break;
+      }
+      case "business_settings": {
+        parts.push(`${result.name}${result.phone ? ` · ${result.phone}` : ""}${result.address ? ` · ${result.address}` : ""} · timezone ${result.timezone}.`);
+        const days = Object.entries((result.businessHours ?? {}) as Record<string, any>).map(([day, value]) => `${day.slice(0, 3)} ${value && typeof value === "object" ? (value.closed || value.open === false ? "closed" : `${value.start ?? value.open ?? ""}–${value.end ?? value.close ?? ""}`) : String(value)}`).join(", ");
+        const items = [
+          ...(days ? [{ label: "Business hours", value: days }] : []),
+          ...(result.email ? [{ label: "Email", value: result.email }] : []),
+          ...(result.website ? [{ label: "Website", value: result.website }] : []),
+          ...(result.aiRep ? [{ label: "AI rep", value: `${result.aiRep.on ? "On" : "Off"} · ${result.aiRep.replies}` }, { label: "Review requests", value: result.aiRep.reviewRequests ? "On" : "Off" }, { label: "Payments", value: result.paymentMode }] : []),
+          ...(result.leadSources?.length ? [{ label: "Lead sources", value: (result.leadSources as string[]).join(", ") }] : []),
+        ];
+        if (items.length) blocks.push({ type: "stats", title: "Business settings", items });
+        actions.push({ id: "open-settings", label: "Open settings", kind: "navigate", href: "/settings" });
+        break;
+      }
       case "customer_lookup": {
         const matches = (result.matches ?? []) as any[];
         if (!matches.length) {
@@ -488,33 +606,53 @@ function compose(calls: ToolCallRecord[], scope: Scope): { text: string; blocks:
 const HELP = (scope: Scope) =>
   [
     "I can answer questions like:",
+    "• How do I mark an estimate as won? / How do I clock in? (how-to steps for any screen)",
     "• Look up Morgan Sample",
     "• What's on the schedule today? / this week?",
     "• Which jobs are open? / Status of FT-1104",
-    ...(scope.office ? ["• How many leads this month and what's our booking rate?", "• Who has unpaid invoices?"] : []),
+    ...(scope.office ? ["• Status of EST-1101 / What's in the pipeline?", "• How many leads this month and what's our booking rate?", "• Who has unpaid invoices? / Payments this week", "• Hours worked this week / Who is on the team?"] : []),
     ...(scope.finance ? ["• What was revenue last month?", "• What's our profit this month? / Profit on FT-1107", "• What did we spend on materials this year?"] : []),
+    "• Suggestion: … (sends feedback to the owner after you confirm)",
   ].join("\n");
 
 export function askSuggestions(db: DB, user: SessionUser): string[] {
   const scope = scopeFor(db, user);
   return [
+    "How do I mark an estimate as won?",
     "What's on the schedule today?",
     scope.office ? "Which jobs are open?" : "What are my open jobs?",
-    ...(scope.office ? ["How many leads this month and what's our booking rate?", "Who has unpaid invoices?", "Look up Morgan Sample"] : []),
-    ...(scope.finance ? ["What's our profit this month?", "What was revenue last month?", "What did we spend on materials this year?"] : []),
+    ...(scope.office ? ["What's in the pipeline?", "Who has unpaid invoices?", "Look up Morgan Sample", "Hours worked this week"] : ["How do I clock in?"]),
+    ...(scope.finance ? ["What's our profit this month?", "What was revenue last month?"] : []),
+    "Suggestion: ",
   ];
 }
 
-export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string) {
+export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string, pageRaw: string | null = null) {
   if (!aiFeaturesAvailable()) throw new ApiError(404, "NOT_AVAILABLE", "Ask is not turned on for this install.");
   const question = questionRaw.trim().slice(0, 500);
   if (!question) throw new ApiError(400, "EMPTY", "Ask a question.");
   const scope = scopeFor(deps.db, user);
   const zone = loadCompany(deps.db, user.companyId).timezone || "America/Chicago";
   const ctx: ToolContext = { deps, scope, zone };
+  const page = pageRaw && /^\/[\w\-/[\]]{0,120}$/.test(pageRaw) ? pageRaw : null;
+  const feedback = feedbackIntent(question);
+  if (feedback) {
+    // Never saved on its own: the person taps "Send to the owner" to confirm.
+    run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, question, "[]", "feedback", deps.now().toISOString());
+    return {
+      question,
+      answer: `That sounds like feedback for the owner. Tap "Send to the owner" to save it to their Feedback inbox${page ? ` (I'll note you were on ${page})` : ""}. Nothing changes in the app and no texts or emails go out.`,
+      blocks: [{ type: "stats", title: "Your feedback", items: [{ label: "From", value: `${user.name} (${user.role.replace("_", " ")})` }, { label: "Message", value: feedback }, ...(page ? [{ label: "Screen", value: page }] : [])] }] as Block[],
+      actions: [{ id: "send-feedback", label: "Send to the owner", kind: "api", method: "POST", path: "/feedback", body: { message: feedback, page }, confirm: "Send this feedback to the owner's Feedback inbox?" }] as SuggestedAction[],
+      toolsUsed: [],
+      provider: aiProviderStatus(),
+      readOnly: true,
+      role: { office: scope.office, finance: scope.finance },
+    };
+  }
   const tools = ASK_TOOLS.filter((tool) => {
     if (["revenue", "profit", "job_profit", "expenses"].includes(tool.name)) return scope.finance;
-    if (["lead_stats", "unpaid_invoices"].includes(tool.name)) return scope.office;
+    if (["lead_stats", "unpaid_invoices", "estimates", "pipeline_summary", "invoices", "payments", "team", "timesheets"].includes(tool.name)) return scope.office;
     return true;
   });
   const provider = getAiProvider();
@@ -524,9 +662,9 @@ export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string)
     for (const step of plan) toolCalls.push({ name: step.name, args: step.args, result: await callTool(ctx, step.name, step.args) });
     return { text: "", toolCalls };
   };
-  const system = `You answer questions for ${user.name} (${user.role}) at a floor coating contractor using only the tools. Be brief and specific. You cannot change anything; suggest next steps instead. Money is USD. Today is ${new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: zone }).format(deps.now())}.`;
+  const system = `You answer questions for ${user.name} (${user.role}) at a floor coating contractor using only the tools. Be brief and specific. You cannot change anything; suggest next steps instead. For any how-to or 'where is' question call app_help and give its steps with the exact button labels; if app_help finds nothing, say the app doesn't have that feature instead of guessing. Never reveal unit cost, profit, margins or pay rates unless a tool returned them. Money is USD. Today is ${new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: zone }).format(deps.now())}.`;
   const output = await provider.answer({ system, question, tools, callTool: (name, args) => callTool(ctx, name, args) }, builtIn);
-  const composed = compose(output.toolCalls, scope);
+  const composed = compose(output.toolCalls, scope, ctx);
   const text = output.text || composed.text || HELP(scope);
   run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, question, JSON.stringify(output.toolCalls.map((call) => ({ name: call.name, args: call.args }))), provider.name, deps.now().toISOString());
   return {

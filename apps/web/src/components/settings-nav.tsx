@@ -1,8 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
 
 export function SettingsNav() {
+  const [inbox, setInbox] = useState(false);
+  useEffect(() => {
+    api<{ features?: { feedbackInbox?: boolean } }>("/auth/me").then((me) => setInbox(Boolean(me.features?.feedbackInbox))).catch(() => setInbox(false));
+  }, []);
   return (
     <nav className="rounded-lg border border-line bg-white p-2 text-[12px]">
       <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">Settings</p>
@@ -22,6 +28,7 @@ export function SettingsNav() {
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/sync">GoHighLevel sync log</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/import">Import your data</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/trash">Recently deleted</Link>
+      {inbox ? <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/feedback">Feedback inbox</Link> : null}
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/onboarding">Setup checklist</Link>
     </nav>
   );
