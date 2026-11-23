@@ -8,7 +8,7 @@ import { jobFinancials, profitSummary, resolvePeriod, type Period } from "../pro
 import type { AppDeps, SessionUser } from "../types";
 import { aiFeaturesAvailable } from "./rep";
 import { KNOWLEDGE_TOOLS, knowledgePlan, OWNER_ONLY_MESSAGE, toolAppHelp, toolBusiness, toolEstimates, toolInvoices, toolPayments, toolPipeline, toolPriceBook, toolTeam, toolTimesheets } from "./askKnowledge";
-import { feedbackIntent } from "../feedback";
+import { feedbackIntent, isFeedbackHelp } from "../feedback";
 import { aiProviderStatus, getAiProvider, type AnswerInput, type AnswerOutput, type ToolCallRecord, type ToolSpec } from "./provider";
 
 /**
@@ -27,7 +27,7 @@ export type Block =
   | { type: "table"; title: string; columns: string[]; rows: string[][]; links?: (string | null)[] }
   | { type: "steps"; title: string; steps: string[]; notes?: string[]; href?: string | null };
 
-export type SuggestedAction = { id: string; label: string; kind: "navigate" | "api"; href?: string; method?: "POST"; path?: string; body?: Record<string, unknown>; confirm?: string };
+export type SuggestedAction = { id: string; label: string; kind: "navigate" | "api" | "feedback"; href?: string; method?: "POST"; path?: string; body?: Record<string, unknown>; confirm?: string };
 
 const money = (value: number) => `$${Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -378,6 +378,7 @@ type Plan = { name: string; args: Record<string, unknown> }[];
 
 function planFor(db: DB, companyId: string, question: string, now: Date): Plan {
   const q = question.toLowerCase();
+  if (isFeedbackHelp(question)) return [{ name: "app_help", args: { query: "how do I send feedback" } }];
   const knowledge = knowledgePlan(question);
   if (knowledge?.[0]?.name === "app_help") return knowledge;
   const plan: Plan = [...(knowledge ?? [])];
@@ -435,7 +436,8 @@ function compose(calls: ToolCallRecord[], scope: Scope, ctx: { zone: string }): 
         const related = rest.filter((article) => !article.restricted).slice(0, 2);
         parts.push(`Here's how (${top.title}):`);
         blocks.push({ type: "steps", title: top.title, steps: top.steps, notes: [...(top.notes ?? []), ...(related.length ? [`Related: ${related.map((article) => article.title).join(" · ")}`] : [])], href: top.href });
-        actions.push({ id: `help-${top.id}`, label: `Go to ${top.area ?? top.title}`.slice(0, 60), kind: "navigate", href: top.href });
+        if (["send-feedback", "ask", "feedback-inbox"].includes(top.id)) actions.push({ id: "open-feedback", label: "Send feedback", kind: "feedback" });
+        if (top.href !== "/ask") actions.push({ id: `help-${top.id}`, label: `Go to ${top.area ?? top.title}`.slice(0, 60), kind: "navigate", href: top.href });
         break;
       }
       case "estimates": {
@@ -635,7 +637,7 @@ export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string,
   const zone = loadCompany(deps.db, user.companyId).timezone || "America/Chicago";
   const ctx: ToolContext = { deps, scope, zone };
   const page = pageRaw && /^\/[\w\-/[\]]{0,120}$/.test(pageRaw) ? pageRaw : null;
-  const feedback = feedbackIntent(question);
+  const feedback = isFeedbackHelp(question) ? null : feedbackIntent(question);
   if (feedback) {
     // Never saved on its own: the person taps "Send to the owner" to confirm.
     run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, question, "[]", "feedback", deps.now().toISOString());

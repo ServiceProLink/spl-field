@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { FeedbackDialog } from "@/components/feedback-dialog";
 import { api } from "@/lib/api";
 
 type Block =
   | { type: "stats"; title: string; items: { label: string; value: string }[] }
   | { type: "table"; title: string; columns: string[]; rows: string[][]; links?: (string | null)[] }
   | { type: "steps"; title: string; steps: string[]; notes?: string[]; href?: string | null };
-type Action = { id: string; label: string; kind: "navigate" | "api"; href?: string; method?: "POST"; path?: string; body?: Record<string, unknown>; confirm?: string };
+type Action = { id: string; label: string; kind: "navigate" | "api" | "feedback"; href?: string; method?: "POST"; path?: string; body?: Record<string, unknown>; confirm?: string };
 type Answer = { question: string; answer: string; blocks: Block[]; actions: Action[]; toolsUsed: { name: string }[]; provider: { provider: string; live: boolean } };
 type Turn = { question: string; answer?: Answer; error?: string; done: Record<string, string> };
 
@@ -26,9 +27,6 @@ export default function AskPage() {
   const [voiceOk, setVoiceOk] = useState(false);
   const [pending, setPending] = useState<{ turn: number; action: Action } | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [feedbackText, setFeedbackText] = useState("");
-  const [feedbackDone, setFeedbackDone] = useState("");
-  const [feedbackError, setFeedbackError] = useState("");
   const [from, setFrom] = useState<string | null>(null);
   const recognition = useRef<Recognition | null>(null);
   const bottom = useRef<HTMLDivElement | null>(null);
@@ -46,18 +44,26 @@ export default function AskPage() {
     setFrom(param && /^\/[\w\-/]{0,120}$/.test(param) ? param : null);
   }, []);
 
-  async function sendFeedback() {
-    const message = feedbackText.trim();
-    if (message.length < 3) return;
-    setFeedbackError("");
-    try {
-      const result = await api<{ confirmation: string }>("/feedback", { method: "POST", body: JSON.stringify({ message, page: from ?? "/ask" }) });
-      setFeedbackDone(result.confirmation);
-      setFeedbackText("");
-    } catch (err) {
-      setFeedbackError(err instanceof Error ? err.message : "Couldn't send it. Try again.");
+  // A question typed in the top bar arrives as ?q= (from another screen) or as an event (already on Ask).
+  const asked = useRef(false);
+  useEffect(() => {
+    if (available !== true || asked.current) return;
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (q?.trim()) {
+      asked.current = true;
+      void submit(q);
+      window.history.replaceState(null, "", window.location.pathname + (from ? `?from=${encodeURIComponent(from)}` : ""));
     }
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [available]);
+  useEffect(() => {
+    const onAsk = (event: Event) => {
+      const q = (event as CustomEvent<string>).detail;
+      if (typeof q === "string" && q.trim()) void submit(q);
+    };
+    window.addEventListener("spl:ask", onAsk);
+    return () => window.removeEventListener("spl:ask", onAsk);
+  });
 
   useEffect(() => {
     // scrollIntoView can return a Promise in newer browsers; an effect must not return one.
@@ -136,9 +142,12 @@ export default function AskPage() {
       <p className="mt-1 text-xs text-muted">
         Plain-English questions about customers, jobs, the schedule, leads and money. Read-only: Ask never changes anything. Suggested actions wait for your tap. You only see what your role can see. Ask how to do anything in the app, too.
       </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={() => { setFeedbackOpen(true); setFeedbackDone(""); setFeedbackError(""); }}>Send feedback</Button>
-        <span className="text-[11px] text-muted">Suggest a change or report a problem. It goes to the owner&apos;s Feedback inbox.</span>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent bg-tint px-3 py-2" data-testid="feedback-callout">
+        <div>
+          <p className="text-[12px] font-semibold text-accent">💬 Have a suggestion or found a problem?</p>
+          <p className="text-[11px] text-muted">Send it to the owner&apos;s Feedback inbox. Your name, role and screen are included. Nobody is texted or emailed.</p>
+        </div>
+        <Button type="button" size="sm" onClick={() => setFeedbackOpen(true)}>Send feedback</Button>
       </div>
 
       <div className="mt-4 space-y-4">
@@ -200,6 +209,8 @@ export default function AskPage() {
                     {turn.answer.actions.map((action) =>
                       turn.done[action.id] ? (
                         <p key={action.id} role="status" className="rounded border border-[#a5d6a7] bg-[#e8f5e9] px-2 py-1.5 text-[11px] text-[#1b5e20]">✓ {turn.done[action.id]}</p>
+                      ) : action.kind === "feedback" ? (
+                        <Button key={action.id} size="sm" type="button" onClick={() => setFeedbackOpen(true)}>💬 {action.label}</Button>
                       ) : action.kind === "navigate" ? (
                         <Button key={action.id} asChild size="sm" variant="outline"><Link href={action.href as string}>{action.label}</Link></Button>
                       ) : (
@@ -216,29 +227,7 @@ export default function AskPage() {
         <div ref={bottom} />
       </div>
 
-      {feedbackOpen ? (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4">
-          <div className="w-full max-w-md rounded-lg bg-white p-4 text-[12px] shadow">
-            <p className="font-semibold">Send feedback to the owner</p>
-            {feedbackDone ? (
-              <>
-                <p role="status" className="mt-2 rounded border border-[#a5d6a7] bg-[#e8f5e9] px-2 py-2 text-[#1b5e20]">✓ {feedbackDone}</p>
-                <div className="mt-3 flex justify-end"><Button type="button" onClick={() => setFeedbackOpen(false)}>Close</Button></div>
-              </>
-            ) : (
-              <>
-                <p className="mt-1 text-muted">What should change, or what isn&apos;t working? Your name, role{from ? ` and the screen you came from (${from})` : ""} are included. Nobody is texted or emailed.</p>
-                <textarea className="mt-2 min-h-24 w-full rounded border border-line px-2 py-1.5 outline-none" aria-label="Your feedback" value={feedbackText} onChange={(event) => setFeedbackText(event.target.value)} placeholder="e.g. Put the customer's phone number on the job card" />
-                {feedbackError ? <p className="mt-1 text-attention">{feedbackError}</p> : null}
-                <div className="mt-3 flex justify-end gap-2">
-                  <Button type="button" variant="ghost" onClick={() => setFeedbackOpen(false)}>Cancel</Button>
-                  <Button type="button" disabled={feedbackText.trim().length < 3} onClick={() => void sendFeedback()}>Send to the owner</Button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      ) : null}
+      <FeedbackDialog open={feedbackOpen} onClose={() => setFeedbackOpen(false)} page={from ?? "/ask"} />
 
       {pending ? (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4">
@@ -277,6 +266,7 @@ export default function AskPage() {
           <Button type="button" variant={listening ? "danger" : "outline"} onClick={listen} aria-label="Ask by voice">{listening ? "Stop" : "🎤 Voice"}</Button>
         ) : null}
         <Button type="submit" disabled={busy || !question.trim()}>Ask</Button>
+        <Button type="button" variant="outline" onClick={() => setFeedbackOpen(true)} aria-label="Feedback">💬 Feedback</Button>
       </form>
       <label className="flex items-center gap-2 pb-2 text-[11px] text-muted">
         <input type="checkbox" checked={speak} onChange={(event) => setSpeak(event.target.checked)} /> Read answers aloud

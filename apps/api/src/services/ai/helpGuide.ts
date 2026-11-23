@@ -332,6 +332,16 @@ export const HELP_ARTICLES: HelpArticle[] = [
     notes: ["Ask only reads. It never sends messages or changes records on its own; anything it suggests needs your tap to confirm.", "Feedback doesn't text or email anyone. The owner reads it in the Feedback inbox."],
   },
   {
+    id: "send-feedback",
+    title: "Send feedback or a suggestion",
+    area: "Ask",
+    href: "/ask",
+    audience: "everyone",
+    keywords: ["give feedback", "send feedback", "leave feedback", "submit feedback", "add feedback", "feedback", "suggest a change", "suggestion", "make a suggestion", "report a bug", "report a problem", "request a feature", "feature request", "something is broken"],
+    steps: ["Click \"Send feedback\" (right here in this answer, at the top of Ask, or the \"💬 Feedback\" button next to the Ask box).", "Type what should change or what isn't working.", "Tap \"Send to the owner\". You'll see a green confirmation that it was saved."],
+    notes: ["You can also type a message that starts with 'Suggestion:' in Ask and tap \"Send to the owner\" on the answer.", "Your name, role and the screen you were on are included. Only the owner (and the SPL team) can read it, in Settings > \"Feedback inbox\". Nobody is texted or emailed.", "Owners can also click \"+ Add feedback\" in the Feedback inbox."],
+  },
+  {
     id: "feedback-inbox",
     title: "Read team feedback (Feedback inbox)",
     area: "Settings",

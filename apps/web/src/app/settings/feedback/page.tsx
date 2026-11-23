@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { FeedbackDialog } from "@/components/feedback-dialog";
 import { SettingsNav } from "@/components/settings-nav";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
@@ -23,6 +24,7 @@ export default function FeedbackInboxPage() {
   const [all, setAll] = useState(false);
   const [error, setError] = useState("");
   const [forbidden, setForbidden] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(() => {
     const query = new URLSearchParams();
@@ -47,10 +49,14 @@ export default function FeedbackInboxPage() {
     <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
       <SettingsNav />
       <div className="min-w-0">
-        <h1 className="text-2xl font-medium">Feedback inbox</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl font-medium">Feedback inbox</h1>
+          <Button type="button" onClick={() => setAdding(true)}>+ Add feedback</Button>
+        </div>
         <p className="mt-1 text-xs text-muted">Suggestions and problem reports your team sent from Ask. Only the owner and the SPL team can see this. Nothing is texted or emailed when feedback comes in.</p>
         {forbidden ? <p className="mt-3 rounded border border-line bg-white px-3 py-2 text-[12px]" role="alert">Only the owner can see the Feedback inbox. You can still send feedback from <Link className="text-accent" href="/ask">Ask</Link>.</p> : null}
         {error ? <p className="mt-3 rounded border border-attention/40 bg-[#fdecec] px-3 py-2 text-[12px] text-attention" role="alert">{error}</p> : null}
+        <FeedbackDialog open={adding} onClose={() => setAdding(false)} page="/settings/feedback" onSent={() => load()} />
         {inbox ? (
           <>
             <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px]">

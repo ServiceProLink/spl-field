@@ -20,6 +20,13 @@ export function feedbackIntent(question: string): string | null {
   return null;
 }
 
+/** "How do I give feedback?", "feedback", "report a bug"... : a question about sending feedback, not feedback itself. */
+export function isFeedbackHelp(question: string): boolean {
+  const q = question.trim().toLowerCase().replace(/[?.!\s]+$/, "");
+  if (/^(feedback|send feedback|give feedback|leave feedback|add feedback|suggestions?|make a suggestion|suggest a change|suggest something|report a (bug|problem|issue)|bug report|feature request|request a (feature|change))$/.test(q)) return true;
+  return /^(how|where|can i|can we|could i|is there a way|what's the way|whats the way|how's|who do i)\b/.test(q) && /\b(feedback|suggest(ion)?s?|suggest a change|report (a )?(bug|problem|issue)|request (a )?(feature|change)|feature request)\b/.test(q);
+}
+
 function canReadInbox(db: DB, user: SessionUser): { owner: boolean; platform: boolean } {
   return { owner: user.role === "owner", platform: isPlatformAdmin(db, user.id) };
 }

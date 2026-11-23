@@ -64,6 +64,23 @@ export function Shell({ children }: { children: React.ReactNode }) {
       .catch(() => setJobs([]));
   }, [path, router]);
 
+  // The top bar is search + Ask in one: a question (or Enter / the Ask button) goes to Ask and gets answered.
+  const looksLikeQuestion = /\?\s*$/.test(query.trim()) || /^(how|what|where|when|who|why|which|can|could|do|does|is|are|should|show|list|tell|help|feedback|suggestion|report|i )\b/i.test(query.trim()) || query.trim().split(/\s+/).length >= 4;
+  function askFromBar() {
+    const q = query.trim();
+    setSearchOpen(false);
+    if (!q) {
+      router.push(path && path !== "/ask" ? `/ask?from=${encodeURIComponent(path)}` : "/ask");
+      return;
+    }
+    setQuery("");
+    if (path === "/ask") {
+      window.dispatchEvent(new CustomEvent("spl:ask", { detail: q }));
+      return;
+    }
+    router.push(`/ask?q=${encodeURIComponent(q)}${path ? `&from=${encodeURIComponent(path)}` : ""}`);
+  }
+
   const recent = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return jobs
@@ -146,35 +163,54 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <div className="bg-accent px-4 py-1 text-center text-[11px] font-semibold text-white">Demo – sample data. Every record is made up; nothing here texts, emails, or touches GoHighLevel.</div>
         ) : null}
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-white px-4 py-2">
-          <div className="relative min-w-0 flex-1">
+          <form
+            className="relative flex min-w-0 flex-1 items-center gap-2"
+            role="search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (features?.ai && (looksLikeQuestion || recent.length === 0)) askFromBar();
+              else if (recent[0]) {
+                setSearchOpen(false);
+                router.push(`/jobs/${recent[0].id}`);
+              }
+            }}
+          >
             <input
-              className="h-9 w-full rounded-full bg-search px-4 text-xs outline-none"
-              placeholder="Search records"
+              className="h-9 w-full min-w-0 rounded-full bg-search px-4 text-xs outline-none"
+              placeholder={features?.ai ? "Search records or ask a question" : "Search records"}
+              aria-label={features?.ai ? "Search records or ask a question" : "Search records"}
               value={query}
               onFocus={() => setSearchOpen(true)}
+              onBlur={() => window.setTimeout(() => setSearchOpen(false), 150)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setSearchOpen(false);
+              }}
               onChange={(event) => {
                 setQuery(event.target.value);
                 setSearchOpen(true);
               }}
             />
-            {searchOpen ? (
-              <div className="absolute left-0 right-0 top-10 z-30 rounded-lg border border-line bg-white p-2 shadow-sm">
-                <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">Recently viewed</p>
+            {searchOpen && !(features?.ai && looksLikeQuestion) ? (
+              <div className="absolute left-0 right-0 top-10 z-30 rounded-lg border border-line bg-white p-2 shadow-sm" data-testid="search-dropdown">
+                <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">{query.trim() ? "Matching records" : "Recently viewed"}</p>
                 {recent.map((job) => (
-                  <Link key={job.id} href={`/jobs/${job.id}`} className="flex items-center justify-between rounded-md px-2 py-1.5 text-xs hover:bg-search" onClick={() => setSearchOpen(false)}>
+                  <Link key={job.id} href={`/jobs/${job.id}`} className="flex items-center justify-between rounded-md px-2 py-1.5 text-xs hover:bg-search" onMouseDown={(event) => event.preventDefault()} onClick={() => setSearchOpen(false)}>
                     <span>
                       JOB {job.number} {job.customer.firstName} {job.customer.lastName}
                     </span>
                     <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] text-scheduled">{JOB_STATUS_LABEL[job.status as JobStatus]}</span>
                   </Link>
                 ))}
-                {recent.length === 0 ? <p className="px-2 py-2 text-xs text-muted">No matching records.</p> : null}
+                {recent.length === 0 ? <p className="px-2 py-2 text-xs text-muted">No matching records.{features?.ai && query.trim() ? " Press Enter or Ask to ask it as a question." : ""}</p> : null}
+                {features?.ai && query.trim() ? (
+                  <button type="submit" className="mt-1 w-full rounded-md px-2 py-1.5 text-left text-xs text-accent hover:bg-search" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.preventDefault(); askFromBar(); }}>Ask: “{query.trim()}”</button>
+                ) : null}
               </div>
             ) : null}
-          </div>
-          {features?.ai ? (
-            <Link href={path && path !== "/ask" ? `/ask?from=${encodeURIComponent(path)}` : "/ask"} className="rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-white" aria-label="Ask a question">Ask</Link>
-          ) : null}
+            {features?.ai ? (
+              <button type="button" onClick={askFromBar} className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-white" aria-label="Ask a question">Ask</button>
+            ) : null}
+          </form>
           {process.env.NEXT_PUBLIC_DEMO_HINT !== "0" ? (
             <span className="hidden rounded-full border border-accent px-3 py-1 text-[11px] font-semibold text-accent sm:inline">{session?.ghlMode === "live" ? "Live" : "Mock"} GoHighLevel</span>
           ) : null}

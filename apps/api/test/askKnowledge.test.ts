@@ -75,6 +75,7 @@ test("help search finds the right article for common questions", () => {
   assert.equal(top("how do I send a review request"), "review-requests");
   assert.equal(top("how do I make the AI rep wait for office approval"), "ai-rep");
   assert.equal(searchHelp("how do I bake a cake").length, 0);
+  assert.equal(top("how do I give feedback?"), "send-feedback");
 });
 
 test("Ask how-to: click-by-click steps with a link; says so when a feature isn't in the app", async () => {
@@ -99,6 +100,33 @@ test("Ask how-to: click-by-click steps with a link; says so when a feature isn't
   const crewProfit = await ask(crew.token, "How do I see job profit?");
   assert.match(crewProfit.answer, /only available to the owner/);
   assert.equal(crewProfit.blocks.length, 0, "no owner-only steps for crew");
+});
+
+test("Ask: 'how do I give feedback?' and variants answer with the feedback steps and a Send feedback button (no save)", async () => {
+  const ctx = createContext();
+  const owner = await login(ctx.app, OWNER);
+  const dawn = await login(ctx.app, DAWN_EMAIL);
+  const crew = await login(ctx.app, CREW_LEAD);
+  const ask = async (token: string, question: string) => (await (await ctx.app.request("/ask", { method: "POST", headers: auth(token), body: JSON.stringify({ question, page: "/" }) })).json()) as AskOut;
+  for (const [token, question] of [
+    [owner.token, "how do I give feedback?"],
+    [dawn.token, "How can I send feedback"],
+    [dawn.token, "suggest a change"],
+    [crew.token, "report a bug"],
+    [crew.token, "feedback"],
+    [owner.token, "Where do I leave a suggestion?"],
+    [dawn.token, "how do I report a problem"],
+  ] as const) {
+    const out = await ask(token, question);
+    assert.deepEqual(out.toolsUsed.map((tool) => tool.name), ["app_help"], question);
+    const steps = out.blocks.find((block) => block.type === "steps");
+    assert.equal(steps?.title, "Send feedback or a suggestion", question);
+    const button = out.actions.find((action) => action.kind === "feedback");
+    assert.equal(button?.label, "Send feedback", question);
+  }
+  assert.equal((ctx.db.prepare(`SELECT COUNT(*) AS n FROM feedback`).get() as { n: number }).n, 0, "asking how never saves feedback");
+  const real = await ask(dawn.token, "Suggestion: add a feedback shortcut");
+  assert.equal(real.actions[0]?.label, "Send to the owner", "a real suggestion still gets the confirm-to-send action");
 });
 
 test("Ask business data: company-scoped tools, owner-only cost/profit/pay with a polite refusal, never sends", async () => {
