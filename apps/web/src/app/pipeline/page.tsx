@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { MarkWonButton, MarkWonDialog, MoveBackDialog, WON_STAGE } from "@/components/mark-won";
 import { api, ApiError, type Job } from "@/lib/api";
 import { initials, money, prettyDate } from "@/lib/palette";
@@ -245,17 +245,16 @@ export default function PipelinePage() {
     return null;
   }
 
-  function onCardDragStart(event: DragEvent<HTMLDivElement>, card: Card) {
-    event.dataTransfer.setData(CARD_MIME, `${tab}:${card.id}`);
-    event.dataTransfer.setData("text/plain", `${tab}:${card.id}`);
-    event.dataTransfer.effectAllowed = "move";
-    startDrag();
-  }
 
   function onCardPointerDown(event: ReactPointerEvent<HTMLDivElement>, card: Card) {
-    // Desktop mouse uses HTML5 drag. Touch/pen gets a pointer drag so cards can move on phones.
-    if (!office || event.pointerType === "mouse") return;
-    if ((event.target as HTMLElement).closest("select, button")) return;
+    // Mouse, touch and pen all use this pointer drag. Native HTML5 drag-and-drop was dropped for cards:
+    // real browsers cancel the drop (card springs back) when the pointer is released over a card's text,
+    // link or action row in the target column, because that child's dragenter was never accepted.
+    if (!office) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if ((event.target as HTMLElement).closest("select, button, input, textarea")) return;
+    // Stop text selection and native link/image drag from taking over the mouse.
+    if (event.pointerType === "mouse") event.preventDefault();
     const pointerId = event.pointerId;
     const originX = event.clientX;
     const originY = event.clientY;
@@ -365,7 +364,7 @@ export default function PipelinePage() {
                   {column.map((card) => {
                     const estimateCard = tab === "estimates" ? (card as { jobId?: string | null }) : null;
                     return (
-                    <div key={card.id} draggable={office} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={endDrag} onPointerDown={(event) => onCardPointerDown(event, card)} className={`rounded-md bg-white p-2 text-[12px] shadow-sm ${office ? "cursor-grab active:cursor-grabbing" : ""}`} data-testid="pipeline-card" data-card={card.number}>
+                    <div key={card.id} draggable={false} onDragStart={(event) => event.preventDefault()} onPointerDown={(event) => onCardPointerDown(event, card)} className={`rounded-md bg-white p-2 text-[12px] shadow-sm ${office ? "cursor-grab select-none active:cursor-grabbing" : ""}`} data-testid="pipeline-card" data-card={card.number}>
                       <Link href={card.href} className="block" draggable={false} onClick={(event) => { if (didDrag.current) event.preventDefault(); }}>
                         <div className="flex items-start justify-between gap-2">
                           <div>
