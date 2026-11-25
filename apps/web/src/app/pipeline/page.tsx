@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { MarkWonButton, MarkWonDialog, MoveBackDialog, WON_STAGE } from "@/components/mark-won";
 import { api, type Job } from "@/lib/api";
 import { initials, money, prettyDate } from "@/lib/palette";
@@ -9,12 +9,22 @@ import { initials, money, prettyDate } from "@/lib/palette";
 type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; notes: string | null; ai?: { conversationId: string; status: string; label: string } | null };
 type Estimate = { id: string; number: string; status: string; total: number; jobId?: string | null; createdAt: string; pipelineStage?: string | null; customer: { firstName: string; lastName: string } | null; leadSource: string | null; scheduledStart: string | null; assignee: { name: string } | null };
 type Board = "leads" | "estimates" | "jobs";
+type Card = { id: string; stage: string; number: string; customer: string; value: number; source: string | null; activity: string; created: string; href: string; description: string; assignee: string | null; ai?: string | null; jobId?: string | null; status?: string };
 
 const STAGES: Record<Board, string[]> = {
   leads: ["New Lead", "First Contact", "Second Contact", "Third Contact", "On Hold", "Won", "Lost"],
   estimates: ["Unscheduled", "Scheduled", "In Progress", "Completed", "Sent", "Awaiting approval", "Customer approved", "Pro approved", WON_STAGE, "Lost"],
   jobs: ["Unscheduled", "Scheduled", "On my way", "In Progress", "Completed", "Invoice Sent", "Paid", "On Hold", "Canceled"],
 };
+
+const CARD_MIME = "application/x-spl-card";
+const SCROLL_EDGE = 72;
+
+function cardPayload(event: { dataTransfer: DataTransfer | null }) {
+  const data = event.dataTransfer;
+  if (!data) return "";
+  return data.getData(CARD_MIME) || data.getData("text/plain");
+}
 
 export default function PipelinePage() {
   const [tab, setTab] = useState<Board>("leads");
@@ -29,7 +39,11 @@ export default function PipelinePage() {
   const [movingBack, setMovingBack] = useState<{ id: string; number: string; target: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [active, setActive] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
+  const scrollDir = useRef(0);
+  const scrollRaf = useRef(0);
+  const didDrag = useRef(false);
 
   function load() {
     api<{ leads: Lead[]; estimates: Estimate[]; jobs: Job[] }>("/pipeline").then((data) => {
@@ -62,6 +76,45 @@ export default function PipelinePage() {
     const column = board.querySelectorAll<HTMLElement>("[data-stage]")[target];
     if (column) board.scrollTo({ left: column.offsetLeft - board.offsetLeft, behavior: "smooth" });
     setActive(target);
+  }
+
+  function stopAutoScroll() {
+    scrollDir.current = 0;
+    if (scrollRaf.current) cancelAnimationFrame(scrollRaf.current);
+    scrollRaf.current = 0;
+  }
+
+  function autoScrollAt(clientX: number) {
+    const board = boardRef.current;
+    if (!board) return;
+    const rect = board.getBoundingClientRect();
+    if (clientX > rect.right - SCROLL_EDGE) scrollDir.current = 1;
+    else if (clientX < rect.left + SCROLL_EDGE) scrollDir.current = -1;
+    else scrollDir.current = 0;
+    if (!scrollDir.current || scrollRaf.current) return;
+    const tick = () => {
+      const element = boardRef.current;
+      if (!element || !scrollDir.current) {
+        scrollRaf.current = 0;
+        return;
+      }
+      element.scrollLeft += scrollDir.current * 28;
+      scrollRaf.current = requestAnimationFrame(tick);
+    };
+    scrollRaf.current = requestAnimationFrame(tick);
+  }
+
+  function startDrag() {
+    didDrag.current = true;
+    setDragging(true);
+  }
+
+  function endDrag() {
+    setDragging(false);
+    stopAutoScroll();
+    window.setTimeout(() => {
+      didDrag.current = false;
+    }, 0);
   }
 
   const cards = useMemo(() => {
@@ -110,7 +163,75 @@ export default function PipelinePage() {
 
   async function drop(raw: string, stage: string) {
     const [kind, id] = raw.includes(":") ? (raw.split(":") as [Board, string]) : [tab, raw];
+    if (!id || (kind !== "leads" && kind !== "estimates" && kind !== "jobs")) return;
     await moveCard(kind, id, stage);
+  }
+
+  function stageFromPoint(clientX: number, clientY: number): string | null {
+    const element = document.elementFromPoint(clientX, clientY);
+    const column = element?.closest<HTMLElement>("[data-stage]");
+    if (column?.dataset.stage) return column.dataset.stage;
+    return null;
+  }
+
+  function onCardDragStart(event: DragEvent<HTMLDivElement>, card: Card) {
+    event.dataTransfer.setData(CARD_MIME, `${tab}:${card.id}`);
+    event.dataTransfer.setData("text/plain", `${tab}:${card.id}`);
+    event.dataTransfer.effectAllowed = "move";
+    startDrag();
+  }
+
+  function onCardPointerDown(event: ReactPointerEvent<HTMLDivElement>, card: Card) {
+    // Desktop mouse uses HTML5 drag. Touch/pen gets a pointer drag so cards can move on phones.
+    if (!office || event.pointerType === "mouse") return;
+    if ((event.target as HTMLElement).closest("select, button")) return;
+    const pointerId = event.pointerId;
+    const originX = event.clientX;
+    const originY = event.clientY;
+    const source = event.currentTarget;
+    let started = false;
+    let ghost: HTMLDivElement | null = null;
+
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== pointerId) return;
+      const distance = Math.hypot(next.clientX - originX, next.clientY - originY);
+      if (!started && distance < 10) return;
+      if (!started) {
+        started = true;
+        startDrag();
+        try { source.setPointerCapture(pointerId); } catch { /* already released */ }
+        ghost = document.createElement("div");
+        ghost.setAttribute("data-testid", "pipeline-drag-ghost");
+        ghost.className = "rounded-md bg-white p-2 text-[12px] shadow-lg";
+        ghost.style.cssText = "position:fixed;z-index:80;pointer-events:none;width:220px;opacity:0.95;";
+        ghost.innerHTML = `<p class="font-semibold"></p><p class="text-accent"></p>`;
+        ghost.children[0].textContent = card.customer || "Unnamed";
+        ghost.children[1].textContent = card.number;
+        document.body.appendChild(ghost);
+      }
+      next.preventDefault();
+      if (ghost) {
+        ghost.style.left = `${next.clientX - 40}px`;
+        ghost.style.top = `${next.clientY - 16}px`;
+      }
+      autoScrollAt(next.clientX);
+    };
+    const finish = (next: PointerEvent) => {
+      if (next.pointerId !== pointerId) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      ghost?.remove();
+      const moved = started;
+      endDrag();
+      if (!moved) return;
+      next.preventDefault();
+      const stage = stageFromPoint(next.clientX, next.clientY);
+      if (stage && stage !== card.stage) void drop(`${tab}:${card.id}`, stage);
+    };
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
   }
 
   return (
@@ -142,7 +263,9 @@ export default function PipelinePage() {
               {stages.map((stage, index) => {
                 const count = cards.filter((card) => card.stage === stage).length;
                 return (
-                  <button key={stage} type="button" role="tab" aria-selected={active === index} onClick={() => scrollToStage(index)}
+                  <button key={stage} type="button" role="tab" data-stage={stage} aria-selected={active === index} onClick={() => scrollToStage(index)}
+                    onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
+                    onDrop={(event) => { event.preventDefault(); void drop(cardPayload(event), stage); }}
                     className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] ${active === index ? "border-accent bg-accent text-white" : stage === WON_STAGE ? "border-[#2e7d32] bg-[#e8f5e9] text-[#1b5e20]" : "border-line bg-white"}`}>
                     {stage} <span className="opacity-80">{count}</span>
                   </button>
@@ -151,21 +274,27 @@ export default function PipelinePage() {
             </div>
             <button type="button" aria-label="Next stage" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-white text-base disabled:opacity-40" disabled={active >= stages.length - 1} onClick={() => scrollToStage(active + 1)}>›</button>
           </div>
-          <p className="mt-1 text-[10px] text-muted sm:hidden">Swipe sideways to see every stage. Stage {active + 1} of {stages.length}.</p>
-          <div ref={boardRef} onScroll={onBoardScroll} data-testid="pipeline-board" className="mt-2 flex items-start snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth pb-4 [-webkit-overflow-scrolling:touch]">
+          <p className="mt-1 text-[10px] text-muted sm:hidden">Swipe sideways to see every stage, or drag a card onto a stage tab. Stage {active + 1} of {stages.length}.</p>
+          <div ref={boardRef} onScroll={onBoardScroll} data-testid="pipeline-board"
+            onDragOver={(event) => { event.preventDefault(); autoScrollAt(event.clientX); }}
+            onDragLeave={(event) => { const related = event.relatedTarget as Node | null; if (related && event.currentTarget.contains(related)) return; stopAutoScroll(); }}
+            onDrop={() => stopAutoScroll()}
+            className={`mt-2 flex items-start gap-3 overflow-x-auto pb-4 [-webkit-overflow-scrolling:touch] ${dragging ? "snap-none scroll-auto" : "snap-x snap-mandatory scroll-smooth"}`}>
           {stages.map((stage) => {
             const column = cards.filter((card) => card.stage === stage);
             const total = column.reduce((sum, card) => sum + card.value, 0);
             return (
-              <section key={stage} data-stage={stage} aria-label={stage} className={`min-h-[160px] w-[84vw] max-w-[320px] shrink-0 snap-start rounded-lg p-2 sm:w-64 ${stage === WON_STAGE ? "bg-[#e8f5e9]" : "bg-[#eef1f8]"}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => void drop(event.dataTransfer.getData("text/plain"), stage)}>
+              <section key={stage} data-stage={stage} aria-label={stage} className={`min-h-[160px] w-[84vw] max-w-[320px] shrink-0 snap-start rounded-lg p-2 sm:w-64 ${stage === WON_STAGE ? "bg-[#e8f5e9]" : "bg-[#eef1f8]"}`}
+                onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; autoScrollAt(event.clientX); }}
+                onDrop={(event) => { event.preventDefault(); stopAutoScroll(); void drop(cardPayload(event), stage); }}>
                 <p className="text-[12px] font-semibold">{stage}</p>
                 <p className="text-[10px] text-muted">{column.length} · {money(total)}</p>
                 <div className="mt-2 space-y-2">
                   {column.map((card) => {
                     const estimateCard = tab === "estimates" ? (card as { jobId?: string | null }) : null;
                     return (
-                    <div key={card.id} draggable onDragStart={(event) => event.dataTransfer.setData("text/plain", `${tab}:${card.id}`)} className="rounded-md bg-white p-2 text-[12px] shadow-sm" data-card={card.number}>
-                      <Link href={card.href} className="block">
+                    <div key={card.id} draggable={office} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={endDrag} onPointerDown={(event) => onCardPointerDown(event, card)} className="rounded-md bg-white p-2 text-[12px] shadow-sm" data-card={card.number}>
+                      <Link href={card.href} className="block" draggable={false} onClick={(event) => { if (didDrag.current) event.preventDefault(); }}>
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <p className="font-semibold">{card.customer || "Unnamed"}</p>
