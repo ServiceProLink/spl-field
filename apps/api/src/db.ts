@@ -45,6 +45,21 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimate_lines", "unit", "TEXT");
   ensureColumn(db, "estimate_lines", "item_id", "TEXT");
   ensureColumn(db, "estimate_lines", "description", "TEXT");
+  ensureColumn(db, "estimate_lines", "color", "TEXT");
+  db.exec(`CREATE TABLE IF NOT EXISTS job_lines (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'service',
+    name TEXT NOT NULL,
+    description TEXT,
+    color TEXT,
+    unit TEXT,
+    qty REAL NOT NULL DEFAULT 1,
+    unit_price REAL NOT NULL DEFAULT 0,
+    item_id TEXT
+  )`);
   ensureColumn(db, "outbox_messages", "invoice_id", "TEXT");
   // GB-9 time clock, lead sources and reporting.
   ensureColumn(db, "users", "hourly_rate", "REAL");

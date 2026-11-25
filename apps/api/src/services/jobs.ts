@@ -223,6 +223,7 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
       clockOut: entry.clock_out ? String(entry.clock_out) : null,
     })),
     signature: signature ? { signerName: signature.signer_name, createdAt: signature.created_at } : null,
+    lines: listJobLines(db, jobId),
     lastSync: lastSync
       ? { action: String(lastSync.action), status: String(lastSync.status), createdAt: String(lastSync.created_at), detail: lastSync.detail_json ? JSON.parse(String(lastSync.detail_json)) : null }
       : null,
@@ -245,37 +246,109 @@ function event(db: DB, user: SessionUser, job: JobRow, type: string, from: strin
   );
 }
 
+export function listJobLines(db: DB, jobId: string) {
+  return many<{ id: string; position: number; kind: string; name: string; description: string | null; color: string | null; unit: string | null; qty: number; unit_price: number; item_id: string | null }>(
+    db,
+    `SELECT id, position, kind, name, description, color, unit, qty, unit_price, item_id FROM job_lines WHERE job_id = ? ORDER BY position`,
+    jobId,
+  ).map((line) => ({
+    id: line.id,
+    position: line.position,
+    kind: line.kind === "material" ? "material" : "service",
+    name: line.name,
+    description: line.description,
+    color: line.color,
+    unit: line.unit,
+    qty: Number(line.qty) || 0,
+    unitPrice: Number(line.unit_price) || 0,
+    itemId: line.item_id,
+    total: Math.round((Number(line.qty) || 0) * (Number(line.unit_price) || 0) * 100) / 100,
+  }));
+}
+
+export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines: unknown) {
+  requireDispatch(user);
+  assertJobAccess(db, user, jobId);
+  if (!Array.isArray(lines)) throw new ApiError(400, "BAD_LINES", "Send the line items as a list.");
+  if (lines.length > 200) throw new ApiError(400, "BAD_LINES", "A job can have up to 200 line items.");
+  const job = one<{ company_id: string }>(db, `SELECT company_id FROM jobs WHERE id = ?`, jobId);
+  tx(db, () => {
+    run(db, `DELETE FROM job_lines WHERE job_id = ?`, jobId);
+    lines.forEach((raw, index) => {
+      const item = raw as Record<string, unknown>;
+      const name = String(item.name ?? "").trim();
+      if (!name) throw new ApiError(400, "NAME_REQUIRED", "Each line item needs a name.");
+      run(
+        db,
+        `INSERT INTO job_lines (id, company_id, job_id, position, kind, name, description, color, unit, qty, unit_price, item_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id("jline"),
+        job?.company_id ?? user.companyId,
+        jobId,
+        index + 1,
+        item.kind === "material" ? "material" : "service",
+        name.slice(0, 120),
+        typeof item.description === "string" && item.description.trim() ? item.description.trim().slice(0, 400) : null,
+        typeof item.color === "string" && item.color.trim() ? item.color.trim().slice(0, 40) : null,
+        typeof item.unit === "string" && item.unit.trim() ? item.unit.trim().slice(0, 40) : null,
+        Number(item.qty) || 0,
+        Number(item.unitPrice) || 0,
+        typeof item.itemId === "string" && item.itemId ? item.itemId : null,
+      );
+    });
+  });
+  return listJobLines(db, jobId);
+}
+
 export async function createManualJob(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   requireDispatch(user);
   checkJobRefs(deps.db, user.companyId, input);
-  const first = String(input.firstName ?? "").trim();
-  const last = String(input.lastName ?? "").trim();
+  const existingId = typeof input.customerId === "string" ? input.customerId.trim() : "";
+  const existing = existingId
+    ? one<{ id: string; first_name: string; last_name: string; phone: string | null; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
+        deps.db,
+        `SELECT id, first_name, last_name, phone, email, address1, city, state, postal_code FROM customers WHERE id = ? AND company_id = ?`,
+        existingId,
+        user.companyId,
+      )
+    : undefined;
+  if (existingId && !existing) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+  const first = existing?.first_name || String(input.firstName ?? "").trim();
+  const last = existing?.last_name || String(input.lastName ?? "").trim();
   if (!first) throw new ApiError(400, "NAME_REQUIRED", "Customer first name is required.");
   const now = deps.now();
-  const customerId = id("cus");
+  const customerId = existing?.id ?? id("cus");
   const jobId = id("job");
-  const phone = normalizePhone(typeof input.phone === "string" ? input.phone : null);
+  const phone = existing?.phone ?? normalizePhone(typeof input.phone === "string" ? input.phone : null);
   // Blank city/state fall back to the company's own address, never a hardcoded town.
   const home = one<{ city: string | null; state: string | null }>(deps.db, `SELECT city, state FROM companies WHERE id = ?`, user.companyId);
-  input = { ...input, city: str(input.city) ?? home?.city ?? null, state: str(input.state) ?? home?.state ?? null };
+  input = {
+    ...input,
+    address1: str(input.address1) ?? existing?.address1 ?? null,
+    city: str(input.city) ?? existing?.city ?? home?.city ?? null,
+    state: str(input.state) ?? existing?.state ?? home?.state ?? null,
+    postalCode: str(input.postalCode) ?? existing?.postal_code ?? null,
+  };
   tx(deps.db, () => {
-    run(
-      deps.db,
-      `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-      customerId,
-      user.companyId,
-      typeof input.ghlContactId === "string" && input.ghlContactId.trim() ? input.ghlContactId.trim() : null,
-      first,
-      last,
-      phone,
-      typeof input.email === "string" ? input.email.trim() || null : null,
-      str(input.address1),
-      str(input.city),
-      str(input.state),
-      str(input.postalCode),
-      now.toISOString(),
-    );
+    if (!existing) {
+      run(
+        deps.db,
+        `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        customerId,
+        user.companyId,
+        typeof input.ghlContactId === "string" && input.ghlContactId.trim() ? input.ghlContactId.trim() : null,
+        first,
+        last,
+        phone,
+        typeof input.email === "string" ? input.email.trim() || null : null,
+        str(input.address1),
+        str(input.city),
+        str(input.state),
+        str(input.postalCode),
+        now.toISOString(),
+      );
+    }
     const number = nextNumber(deps.db, user.companyId);
     run(
       deps.db,

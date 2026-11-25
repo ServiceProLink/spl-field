@@ -11,15 +11,19 @@ import { PaymentBadge } from "@/components/demo-pay-form";
 import { JobProfitPanel } from "@/components/job-profit";
 import { MemberSelect, ServiceTypeSelect, SourceSelect } from "@/components/pickers";
 import { DeleteButton } from "@/components/confirm-delete";
+import { AddressFields } from "@/components/address-fields";
 
 const TZ = "America/Chicago";
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
 
+type JobLine = { id?: string; kind: string; name: string; description?: string | null; color?: string | null; unit?: string | null; qty: number; unitPrice: number; itemId?: string | null; total?: number };
+type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; description: string | null; options: string[] };
 type Detail = Job & {
   checklistItems: { id: string; label: string; completed: boolean; reading: string | null; photoCount: number; requirePhoto: boolean }[];
   photos: { id: string; category: string; takenBy?: string | null }[];
   notes: { id: string; body: string; authorName: string | null; authorId?: string | null }[];
   events: { type: string; detail: string | null; createdAt: string; actorName: string | null }[];
+  lines?: JobLine[];
 };
 
 function toLocalInput(iso: string | null | undefined) {
@@ -50,11 +54,18 @@ export default function JobPage() {
   const [note, setNote] = useState("");
   const [office, setOffice] = useState(false);
   const [saved, setSaved] = useState("");
+  const [address, setAddress] = useState({ address1: "", city: "", state: "", postalCode: "" });
+  const [lines, setLines] = useState<JobLine[]>([]);
+  const [book, setBook] = useState<BookItem[]>([]);
+  const [pickId, setPickId] = useState("");
+  const [lineName, setLineName] = useState("");
   const [billing, setBilling] = useState<{ invoice: { id: string; number: string; total: number; paid: number; balance: number; status: string } | null; invoiceStatus: string | null; deposit: { estimateId: string; estimateNumber: string; amount: number; paid: number; status: string } | null } | null>(null);
 
   async function load() {
     const [jobRes, crewRes] = await Promise.all([api<{ job: Detail }>(`/jobs/${params.id}`), api<{ crews: Crew[] }>("/crews")]);
     setJob(jobRes.job);
+    setLines(jobRes.job.lines ?? []);
+    setAddress({ address1: jobRes.job.address1 ?? "", city: jobRes.job.city ?? "", state: jobRes.job.state ?? "", postalCode: jobRes.job.postalCode ?? "" });
     setCrews(crewRes.crews);
     api<NonNullable<typeof billing>>(`/jobs/${params.id}/invoice`).then(setBilling).catch(() => setBilling(null));
   }
@@ -62,6 +73,7 @@ export default function JobPage() {
   useEffect(() => {
     void load().catch((err) => setError(err instanceof Error ? err.message : "Job didn't load."));
     api<{ user?: { id: string }; features?: { office: boolean } }>("/auth/me").then((session) => { setOffice(Boolean(session.features?.office)); setMe(session.user?.id ?? ""); }).catch(() => setOffice(false));
+    api<{ services: BookItem[]; materials: BookItem[] }>("/price-book").then((data) => setBook([...(data.services ?? []), ...(data.materials ?? [])])).catch(() => setBook([]));
   }, [params.id]);
 
   async function act(path: string) {
@@ -117,10 +129,10 @@ export default function JobPage() {
             void patchJob({
               title: String(form.get("title") ?? ""),
               monetaryValue: String(form.get("monetaryValue") ?? "") === "" ? null : Number(form.get("monetaryValue")),
-              address1: String(form.get("address1") ?? ""),
-              city: String(form.get("city") ?? ""),
-              state: String(form.get("state") ?? ""),
-              postalCode: String(form.get("postalCode") ?? ""),
+              address1: address.address1,
+              city: address.city,
+              state: address.state,
+              postalCode: address.postalCode,
               scheduledStart: local("scheduledStart"),
               scheduledEnd: local("scheduledEnd"),
               salesNotes: String(form.get("salesNotes") ?? ""),
@@ -131,12 +143,7 @@ export default function JobPage() {
           <h2 className="text-sm font-medium sm:col-span-2">Edit job</h2>
           <label className="grid gap-1">Job title<input name="title" className="h-8 rounded-full border border-line px-3" defaultValue={job.title} required maxLength={200} /></label>
           <label className="grid gap-1">Amount ($)<input name="monetaryValue" type="number" min={0} step="0.01" className="h-8 rounded-full border border-line px-3" defaultValue={job.monetaryValue ?? ""} /></label>
-          <label className="grid gap-1 sm:col-span-2">Job site address<input name="address1" className="h-8 rounded-full border border-line px-3" defaultValue={job.address1 ?? ""} maxLength={200} /></label>
-          <label className="grid gap-1">City<input name="city" className="h-8 rounded-full border border-line px-3" defaultValue={job.city ?? ""} maxLength={80} /></label>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="grid gap-1">State<input name="state" className="h-8 rounded-full border border-line px-3" defaultValue={job.state ?? ""} maxLength={40} /></label>
-            <label className="grid gap-1">ZIP<input name="postalCode" className="h-8 rounded-full border border-line px-3" defaultValue={job.postalCode ?? ""} maxLength={20} /></label>
-          </div>
+          <div className="sm:col-span-2"><AddressFields value={address} onChange={setAddress} streetLabel="Job site address" /></div>
           <label className="grid gap-1">Starts<input name="scheduledStart" type="datetime-local" className="h-8 rounded-full border border-line px-3" defaultValue={toLocalInput(job.scheduledStart)} /></label>
           <label className="grid gap-1">Ends<input name="scheduledEnd" type="datetime-local" className="h-8 rounded-full border border-line px-3" defaultValue={toLocalInput(job.scheduledEnd)} /></label>
           <label className="grid gap-1">Gate code<input name="gateCode" className="h-8 rounded-full border border-line px-3" defaultValue={(job as { gateCode?: string | null }).gateCode ?? ""} maxLength={60} /></label>
@@ -148,7 +155,7 @@ export default function JobPage() {
         </form>
       ) : null}
       <p className="mt-1 text-xs">
-        {job.number} <span className="rounded-full bg-tint px-2 py-0.5">{JOB_STATUS_LABEL[job.status]}</span>
+        {job.number} · {job.title} <span className="rounded-full bg-tint px-2 py-0.5">{JOB_STATUS_LABEL[job.status]}</span>
       </p>
       {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
       {saved ? <p className="mt-2 text-xs text-accent">{saved}</p> : null}
@@ -156,7 +163,8 @@ export default function JobPage() {
         <aside className="space-y-3">
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <p className="font-semibold">{job.customer.firstName} {job.customer.lastName}</p>
-            <p className="mt-1">{[job.address1, job.city, job.state, job.postalCode].filter(Boolean).join(", ") || "No address"}</p>
+            <p className="mt-1">{[job.address1, job.city, job.state].filter(Boolean).join(", ") || "No street address"}</p>
+            <p className="mt-1">ZIP {job.postalCode || "not set"}</p>
             <p className="mt-1">{job.customer.phone ? displayPhone(job.customer.phone) : "No phone"}</p>
             <Link className="mt-2 inline-block font-semibold text-accent" href={`/customers/${job.customer.id}`}>Customer profile</Link>
           </section>
@@ -225,11 +233,42 @@ export default function JobPage() {
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Line items</h2>
-            <div className="mt-2 flex justify-between border-b border-line py-2">
-              <span>{job.title}</span>
-              <span>{money(subtotal)}</span>
-            </div>
-            <p className="mt-2 text-right text-sm font-semibold">Total {money(subtotal)}</p>
+            <p className="mt-1 text-[11px] text-muted">Pick a price-book item or type a name, then Save line items. The job total below stays the office amount until you change it.</p>
+            {lines.length === 0 ? <p className="mt-2 rounded bg-paper px-2 py-2 text-muted">No line items yet. Add one below.</p> : null}
+            <ul className="mt-2 space-y-2">
+              {lines.map((line, index) => (
+                <li key={`${line.name}-${index}`} className="grid gap-1 rounded border border-line p-2 sm:grid-cols-6">
+                  <span className="font-medium sm:col-span-2">{line.name}</span>
+                  <input aria-label={`Description for ${line.name}`} className="h-8 rounded border border-line px-2 sm:col-span-2" placeholder="Description" value={line.description ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} />
+                  <input aria-label={`Color for ${line.name}`} className="h-8 rounded border border-line px-2" placeholder="Color" value={line.color ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value } : item))} />
+                  <span className="text-right">{money((Number(line.qty) || 0) * (Number(line.unitPrice) || 0))}<button type="button" className="ml-2 text-attention" aria-label={`Remove ${line.name}`} onClick={() => setLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></span>
+                </li>
+              ))}
+            </ul>
+            {office ? (
+              <div className="mt-3 flex flex-wrap items-end gap-2">
+                <label className="grid gap-1">From the price book
+                  <select aria-label="Add a job line from the price book" className="h-8 min-w-52 rounded-full border border-line bg-white px-2" value={pickId} onChange={(event) => setPickId(event.target.value)}>
+                    <option value="">Choose an item…</option>
+                    {book.map((item) => <option key={item.id} value={item.id}>{item.name} ({money(item.unitPrice)} / {item.unit})</option>)}
+                  </select>
+                </label>
+                <label className="grid gap-1">Or type a name
+                  <input aria-label="Custom line item name" className="h-8 rounded-full border border-line px-3" value={lineName} onChange={(event) => setLineName(event.target.value)} placeholder="Custom line" />
+                </label>
+                <Button type="button" size="sm" variant="outline" onClick={() => {
+                  const picked = book.find((item) => item.id === pickId);
+                  if (!picked && !lineName.trim()) return;
+                  setLines([...lines, picked
+                    ? { kind: picked.kind, itemId: picked.id, name: picked.name, description: picked.description, color: picked.options[0] ?? null, unit: picked.unit, qty: 1, unitPrice: picked.unitPrice }
+                    : { kind: "service", name: lineName.trim(), description: "", color: null, unit: "each", qty: 1, unitPrice: 0 }]);
+                  setPickId("");
+                  setLineName("");
+                }}>Add line item</Button>
+                <Button type="button" size="sm" onClick={() => void api(`/jobs/${job.id}/lines`, { method: "PUT", body: JSON.stringify({ lines }) }).then(() => { setSaved("Line items saved."); return load(); }).catch((err) => setError(err instanceof Error ? err.message : "Line items didn't save."))}>Save line items</Button>
+              </div>
+            ) : null}
+            <p className="mt-2 text-right text-sm font-semibold">Job amount {money(subtotal)}</p>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <div className="flex items-center justify-between">

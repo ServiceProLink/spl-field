@@ -13,7 +13,7 @@ import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-plann
 import { DeleteButton } from "@/components/confirm-delete";
 import { MarkWonButton, MoveBackDialog } from "@/components/mark-won";
 
-type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null };
+type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
 type Payment = { id: string; purposeLabel: string; methodLabel: string; amount: number; status: string; createdAt: string; note?: string | null; recordedBy?: string | null; payerName?: string | null };
 type Option = { id: string; name: string; description: string | null; lines: Line[]; subtotal: number };
@@ -74,7 +74,7 @@ function lineTotal(line: Line): number {
 const FIELD_VISIT = ["scheduled", "on_my_way", "finished"];
 
 function sentOrLater(status: string): boolean {
-  return status === "awaiting_approval" || status === "customer_approved";
+  return status === "awaiting_approval" || status === "customer_approved" || status === "pro_approved";
 }
 
 export default function EstimateDetailPage() {
@@ -91,6 +91,10 @@ export default function EstimateDetailPage() {
   const [showCosts, setShowCosts] = useState(false);
   const [pickId, setPickId] = useState("");
   const [pickOption, setPickOption] = useState("");
+  const [pickColor, setPickColor] = useState("");
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [visit, setVisit] = useState({ date: "", start: "09:00", end: "10:00" });
+  const [copying, setCopying] = useState(false);
   const [deposit, setDeposit] = useState("");
   const [manual, setManual] = useState({ method: "cash", amount: "", checkNumber: "" });
   const [missing, setMissing] = useState(false);
@@ -145,11 +149,43 @@ export default function EstimateDetailPage() {
     { label: "Copy to job", done: copied, current: current === "Copy to job", hint: copied ? "Copied to a job." : "Available after the customer approves." },
   ];
 
+  async function saveVisit() {
+    if (!estimate) return;
+    if (!visit.date) { setMessage("Pick a date for the visit."); return; }
+    const start = new Date(`${visit.date}T${visit.start}`);
+    const end = new Date(`${visit.date}T${visit.end}`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start) { setMessage("The end time has to be after the start."); return; }
+    try {
+      await api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ status: "scheduled", scheduledStart: start.toISOString(), scheduledEnd: end.toISOString() }) });
+      setScheduleOpen(false);
+      setMessage(`Visit scheduled ${visit.date} ${visit.start}–${visit.end}. The customer was not texted.`);
+      load();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "That visit didn't save.");
+    }
+  }
+
+  async function copyToJob() {
+    if (!estimate || copying) return;
+    if (estimate.jobId) { router.push(`/jobs/${estimate.jobId}`); return; }
+    if (!approved && !window.confirm("This estimate is not approved yet. Create the job anyway? The customer is not texted.")) return;
+    setCopying(true);
+    setMessage("");
+    try {
+      const result = await api<{ jobId: string }>(`/estimates/${estimate.id}/copy`, { method: "POST" });
+      setMessage("Job created from this estimate. The customer was not texted.");
+      if (result.jobId) router.push(`/jobs/${result.jobId}`);
+      else load();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Copy to job didn't work.");
+    } finally {
+      setCopying(false);
+    }
+  }
+
   async function runStep(label: string) {
     if (label === "Schedule") {
-      if (sent) { setMessage("This estimate was already sent. Use Review & send to resend, or convert it to a job after approval."); return; }
-      await api(`/estimates/${estimate!.id}`, { method: "PATCH", body: JSON.stringify({ status: "scheduled" }) });
-      load();
+      setScheduleOpen(true);
       return;
     }
     if (label === "OMW") {
@@ -175,10 +211,7 @@ export default function EstimateDetailPage() {
       return;
     }
     if (label === "Copy to job") {
-      if (!approved && !copied) { setMessage("The customer needs to approve before you can convert this to a job."); return; }
-      const result = await api<{ jobId: string }>(`/estimates/${estimate!.id}/copy`, { method: "POST" });
-      load();
-      if (result.jobId) router.push(`/jobs/${result.jobId}`);
+      await copyToJob();
     }
   }
 
@@ -310,6 +343,24 @@ export default function EstimateDetailPage() {
               ))}
             </div>
             <p className="mt-3 rounded bg-tint px-3 py-2 text-[12px] font-medium text-ink">{nextHint}</p>
+            {scheduleOpen ? (
+              <form className="mt-3 grid gap-2 rounded border border-line bg-paper p-3 text-[12px] sm:grid-cols-4" onSubmit={(event) => { event.preventDefault(); void saveVisit(); }}>
+                <p className="sm:col-span-4 font-medium">Schedule the visit. Nothing is texted.</p>
+                <label className="grid gap-1">Date<input className="h-8 rounded border border-line bg-white px-2" type="date" required value={visit.date} onChange={(event) => setVisit({ ...visit, date: event.target.value })} /></label>
+                <label className="grid gap-1">Start<input className="h-8 rounded border border-line bg-white px-2" type="time" required value={visit.start} onChange={(event) => setVisit({ ...visit, start: event.target.value })} /></label>
+                <label className="grid gap-1">End<input className="h-8 rounded border border-line bg-white px-2" type="time" required value={visit.end} onChange={(event) => setVisit({ ...visit, end: event.target.value })} /></label>
+                <div className="flex items-end gap-2">
+                  <Button type="submit" size="sm">Save visit</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setScheduleOpen(false)}>Cancel</Button>
+                </div>
+                <p className="sm:col-span-4 text-[11px] text-muted">After it saves, the visit is on the calendar for the estimator.</p>
+              </form>
+            ) : null}
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <Button type="button" disabled={copying} onClick={() => void copyToJob()}>{copied ? "Open job" : copying ? "Creating the job…" : "Copy to job"}</Button>
+              {estimate.scheduledStart ? <span className="text-[11px] text-muted">Visit {prettyDate(estimate.scheduledStart)}</span> : null}
+            </div>
+            {message ? <p className="mt-2 text-[12px]" role="status">{message}</p> : null}
           </section>
           <section className="rounded-lg border border-line bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -336,16 +387,19 @@ export default function EstimateDetailPage() {
                 ))}
               </select>
               {picked && picked.options.length > 0 ? (
-                <select aria-label="Color or flake option" className="h-8 rounded-full border border-line bg-white px-2" value={pickOption} onChange={(event) => setPickOption(event.target.value)}>
+                <select aria-label="Color or flake option" className="h-8 rounded-full border border-line bg-white px-2" value={pickOption} onChange={(event) => { setPickOption(event.target.value); setPickColor(event.target.value); }}>
                   <option value="">Color / flake (optional)</option>
                   {picked.options.map((option) => <option key={option}>{option}</option>)}
                 </select>
               ) : null}
+              <input aria-label="Line color" className="h-8 w-28 rounded-full border border-line px-3" placeholder="Color" value={pickColor} onChange={(event) => setPickColor(event.target.value)} />
               <Button type="button" size="sm" disabled={!picked} onClick={() => {
                 if (!picked) return;
-                setLines([...lines, { kind: picked.kind, itemId: picked.id, name: pickOption ? `${picked.name} – ${pickOption}` : picked.name, description: picked.description, unit: picked.unit, qty: 1, unitPrice: picked.unitPrice, ...(picked.unitCost !== undefined ? { unitCost: picked.unitCost } : {}) }]);
+                const color = pickColor.trim();
+                setLines([...lines, { kind: picked.kind, itemId: picked.id, name: picked.name, description: picked.description, color: color || null, unit: picked.unit, qty: 1, unitPrice: picked.unitPrice, ...(picked.unitCost !== undefined ? { unitCost: picked.unitCost } : {}) }]);
                 setPickId("");
                 setPickOption("");
+                setPickColor("");
               }}>Add line</Button>
               <Link className="text-accent" href="/price-book">Edit price book</Link>
             </div>
@@ -354,6 +408,8 @@ export default function EstimateDetailPage() {
               <thead className="text-[10px] uppercase text-muted">
                 <tr>
                   <th>Name</th>
+                  <th>Description</th>
+                  <th>Color</th>
                   <th>Qty</th>
                   <th>{priceLabel(lines, book)}</th>
                   <th>Total</th>
@@ -367,6 +423,8 @@ export default function EstimateDetailPage() {
                   return (
                   <tr key={`${line.name}-${index}`} className="border-t border-line">
                     <td className="py-1">{line.name}</td>
+                    <td><input aria-label={`Description for ${line.name}`} className="h-8 w-40 rounded border border-line px-2" value={line.description ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} /></td>
+                    <td><input aria-label={`Color for ${line.name}`} className="h-8 w-24 rounded border border-line px-2" value={line.color ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value } : item))} /></td>
                     <td>
                       <DecimalInput
                         className="h-8 w-20 rounded border border-line bg-white px-2"
@@ -406,7 +464,7 @@ export default function EstimateDetailPage() {
               ) : !approved ? (
                 <Button type="button" onClick={() => window.open(`/e/${estimate.publicToken}`, "_blank")}>Open customer approval</Button>
               ) : !copied ? (
-                <Button type="button" onClick={() => void runStep("Copy to job")}>Convert to job</Button>
+                <Button type="button" disabled={copying} onClick={() => void copyToJob()}>Convert to job</Button>
               ) : (
                 <Button type="button" onClick={() => router.push(`/jobs/${estimate.jobId}`)}>Open job</Button>
               )}

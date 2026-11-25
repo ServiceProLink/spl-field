@@ -71,7 +71,7 @@ export function canSeeCosts(db: DB, user: SessionUser): boolean {
   return permissionsFor(user.role, row?.permissions_json ?? null).see_margins;
 }
 
-function canManage(db: DB, user: SessionUser): boolean {
+export function canManage(db: DB, user: SessionUser): boolean {
   if (!canDispatch(user.role)) return false;
   const row = one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, user.id);
   return permissionsFor(user.role, row?.permissions_json ?? null).manage_price_book;

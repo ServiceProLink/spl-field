@@ -121,6 +121,7 @@ export function ScheduleBoard() {
   const [gear, setGear] = useState(false);
   const [filter, setFilter] = useState("");
   const [slot, setSlot] = useState<{ personId: string; hour: number; day: string; x: number; y: number } | null>(null);
+  const [returnOpen, setReturnOpen] = useState(false);
   const [error, setError] = useState("");
   const [role, setRole] = useState<string>("");
   const [span, setSpan] = useState<1 | 3 | 7>(1);
@@ -355,10 +356,12 @@ export function ScheduleBoard() {
           {[["job", "Job"], ["recurring", "Recurring job"], ["estimate", "Estimate"], ["event", "Event"]].map(([kind, label]) => (
             <button key={kind} className="block w-full rounded px-2 py-1.5 text-left text-[12px] hover:bg-tint" type="button" onClick={() => openCreate(kind)}>{label}</button>
           ))}
+          <button className="block w-full rounded px-2 py-1.5 text-left text-[12px] font-semibold hover:bg-tint" type="button" onClick={() => setReturnOpen(true)}>Return visit or fix</button>
           <button className="block w-full px-2 py-1 text-left text-[11px] text-muted" type="button" onClick={() => setSlot(null)}>Close</button>
         </div>
       ) : null}
       {slot ? <div className="pointer-events-none fixed z-20 h-12 w-36 rounded border border-dashed border-ink/30 bg-white/80 p-2 text-[10px] text-muted" style={{ left: Math.max(80, slot.x - 280), top: slot.y }}>{clockLabel(slot.hour)} – {clockLabel(slot.hour + 1)}</div> : null}
+      {returnOpen && slot ? <ReturnVisit slot={slot} onClose={() => setReturnOpen(false)} onBooked={async () => { setReturnOpen(false); setSlot(null); await load(); }} /> : null}
       {gear ? <Gear settings={settings} onClose={() => setGear(false)} onSave={async (next) => { await api("/calendar/settings", { method: "PATCH", body: JSON.stringify(next) }); setGear(false); await load(); }} /> : null}
       {bulk ? <BulkPanel people={people} count={selected.length} onClose={() => setBulk(false)} onApply={async (personId, day, hour) => { for (const key of selected) { const [kind, id] = key.split(":"); const block = blocks.find((item) => item.kind === kind && item.id === id); if (block) await move(block, day, personId, hour); } setSelected([]); setBulk(false); }} /> : null}
       {optimize ? <OptimizePreview date={date} blocks={blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), TZ) === date)} onClose={() => setOptimize(false)} onApply={async (ordered) => { for (const [index, block] of ordered.entries()) await move(block, date, block.assigneeUserId, 8 + index); setOptimize(false); }} /> : null}
@@ -428,6 +431,79 @@ function laneMap(blocks: Block[], person: Person, day: string) {
   }
   flush();
   return result;
+}
+
+function ReturnVisit({ slot, onClose, onBooked }: { slot: { personId: string; hour: number; day: string }; onClose: () => void; onBooked: () => Promise<void> }) {
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [customers, setCustomers] = useState<{ id: string; firstName: string; lastName: string; address1: string | null; city: string | null; state: string | null; postalCode: string | null }[]>([]);
+  const [picked, setPicked] = useState("");
+  const [kind, setKind] = useState<"job" | "estimate">("job");
+  const [purpose, setPurpose] = useState<"return" | "fix">("return");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void api<{ customers: typeof customers }>(`/customers?q=${encodeURIComponent(query)}`).then((data) => setCustomers(data.customers.slice(0, 8))).catch(() => setCustomers([]));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  async function book() {
+    const customer = customers.find((item) => item.id === picked);
+    if (!customer) { setError("Type a name and pick the customer."); return; }
+    setBusy(true);
+    setError("");
+    const start = at(slot.day, slot.hour);
+    const end = at(slot.day, slot.hour + 1);
+    const title = purpose === "fix" ? "Fix" : "Return visit";
+    try {
+      if (kind === "job") {
+        const result = await api<{ job: { id: string } }>("/jobs", { method: "POST", body: JSON.stringify({ customerId: customer.id, title: `${title} · ${customer.firstName} ${customer.lastName}`, workType: purpose === "fix" ? "repair" : "install", scheduledStart: start, scheduledEnd: end, assigneeUserId: slot.personId || null, address1: customer.address1, city: customer.city, state: customer.state, postalCode: customer.postalCode }) });
+        await onBooked();
+        router.push(`/jobs/${result.job.id}`);
+      } else {
+        const result = await api<{ estimate: { id: string } }>("/estimates", { method: "POST", body: JSON.stringify({ customerId: customer.id, firstName: customer.firstName, lastName: customer.lastName, summary: title, scheduledStart: start, scheduledEnd: end, assigneeUserId: slot.personId || null }) });
+        await onBooked();
+        router.push(`/estimates/${result.estimate.id}`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That booking didn't save.");
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="fixed inset-0 z-40 grid place-items-center bg-ink/30 p-4" role="dialog" aria-modal="true" aria-labelledby="return-visit-title">
+      <div className="w-full max-w-md rounded-lg bg-white p-4 shadow-xl">
+        <h2 id="return-visit-title" className="text-lg font-medium">Book a return visit or fix</h2>
+        <p className="mt-1 text-[12px] text-muted">{clockLabel(slot.hour)} – {clockLabel(slot.hour + 1)} · {slot.day}. The customer is not texted.</p>
+        <label className="mt-3 block text-[12px]">Customer name
+          <input className="mt-1 h-8 w-full rounded-full border border-line px-3" value={query} onChange={(event) => { setQuery(event.target.value); setPicked(""); }} placeholder="Search existing customers" />
+        </label>
+        <ul className="mt-2 max-h-40 overflow-auto rounded border border-line">
+          {customers.map((customer) => (
+            <li key={customer.id}>
+              <button type="button" className={`block w-full px-3 py-1.5 text-left text-[12px] ${picked === customer.id ? "bg-tint font-semibold" : "hover:bg-paper"}`} onClick={() => setPicked(customer.id)}>
+                {customer.firstName} {customer.lastName}
+                <span className="block text-[10px] text-muted">{[customer.address1, customer.city].filter(Boolean).join(", ") || "No address on file"}</span>
+              </button>
+            </li>
+          ))}
+          {customers.length === 0 ? <li className="px-3 py-2 text-[12px] text-muted">No matching customers.</li> : null}
+        </ul>
+        <div className="mt-3 flex flex-wrap gap-3 text-[12px]">
+          <label><input type="radio" name="return-kind" checked={kind === "job"} onChange={() => setKind("job")} /> Job</label>
+          <label><input type="radio" name="return-kind" checked={kind === "estimate"} onChange={() => setKind("estimate")} /> Estimate</label>
+          <label><input type="radio" name="return-purpose" checked={purpose === "return"} onChange={() => setPurpose("return")} /> Return visit</label>
+          <label><input type="radio" name="return-purpose" checked={purpose === "fix"} onChange={() => setPurpose("fix")} /> Fix</label>
+        </div>
+        {error ? <p className="mt-2 text-[12px] text-attention" role="alert">{error}</p> : null}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+          <Button type="button" disabled={busy} onClick={() => void book()}>{busy ? "Booking…" : "Book this time"}</Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function IconButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {

@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { AddressFields } from "@/components/address-fields";
 import { MemberSelect, SourceSelect } from "@/components/pickers";
 import { api } from "@/lib/api";
 
@@ -12,6 +13,7 @@ function Form() {
   const params = useSearchParams();
   const [leadSource, setLeadSource] = useState("");
   const [assignee, setAssignee] = useState(params.get("assignee") ?? "");
+  const [address, setAddress] = useState({ address1: "", city: "", state: "", postalCode: "" });
   const [error, setError] = useState("");
   return (
     <form
@@ -26,7 +28,10 @@ function Form() {
             lastName: form.get("lastName"),
             phone: form.get("phone"),
             email: form.get("email"),
-            address1: form.get("address1"),
+            address1: address.address1,
+            city: address.city,
+            state: address.state,
+            postalCode: address.postalCode,
             summary: form.get("summary"),
             scheduledStart: params.get("start"),
             scheduledEnd: params.get("end"),
@@ -46,7 +51,7 @@ function Form() {
         <div><Label htmlFor="lastName">Last name</Label><Input id="lastName" name="lastName" /></div>
         <div><Label htmlFor="phone">Phone</Label><Input id="phone" name="phone" /></div>
         <div><Label htmlFor="email">Email</Label><Input id="email" name="email" /></div>
-        <div className="sm:col-span-2"><Label htmlFor="address1">Address</Label><Input id="address1" name="address1" /></div>
+        <AddressFields value={address} onChange={setAddress} />
         <div className="sm:col-span-2"><Label htmlFor="summary">Summary</Label><Input id="summary" name="summary" /></div>
         <div className="grid gap-1"><Label htmlFor="leadSource">Lead source</Label><SourceSelect value={leadSource} onChange={setLeadSource} emptyLabel="Office (default)" className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
         <div className="grid gap-1"><Label htmlFor="estimator">Estimator</Label><MemberSelect label="Estimator" value={assignee} onChange={setAssignee} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>

@@ -37,6 +37,7 @@ import {
   listJobs,
   markEnRoute,
   readPhoto,
+  replaceJobLines,
   savePhoto,
   saveSignature,
   startJob,
@@ -148,6 +149,8 @@ import {
   verifySignature,
 } from "./services/leads";
 import { createPriceBookItem, listPriceBook, reorderPriceBook, updatePriceBookItem } from "./services/priceBook";
+import { importPriceBook, SAMPLE_PRICE_BOOK_CSV } from "./services/priceBookImport";
+import { suggestAddresses, type AddressSuggestion } from "./services/addressSuggest";
 import {
   connectPayments,
   createInvoiceForJob,
@@ -638,6 +641,12 @@ export function createApp(deps: AppDeps) {
   });
 
   authed.post("/jobs/:id/en-route", async (c) => c.json({ job: await markEnRoute(deps, c.get("user"), c.req.param("id")) }));
+
+  authed.put("/jobs/:id/lines", async (c) => {
+    const body = await readJson(c);
+    const lines = replaceJobLines(deps.db, c.get("user"), c.req.param("id"), body.lines);
+    return c.json({ lines, job: getJobDetail(deps.db, c.get("user"), c.req.param("id")) });
+  });
 
   authed.post("/jobs/:id/complete", async (c) => {
     const body = await readJson(c);
@@ -1217,6 +1226,23 @@ export function createApp(deps: AppDeps) {
     return c.json(await geocodeAddress(deps.db, query, fetch, deps.now()));
   });
 
+  authed.get("/geocode/suggest", async (c) => {
+    const query = c.req.query("q") || "";
+    const user = c.get("user");
+    const known = many<{ address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
+      deps.db,
+      `SELECT address1, city, state, postal_code FROM customers WHERE company_id = ? AND address1 IS NOT NULL`,
+      user.companyId,
+    ).flatMap((row): AddressSuggestion[] => {
+      if (!row.address1) return [];
+      const city = row.city ?? "";
+      const state = row.state ?? "";
+      const postalCode = row.postal_code ?? "";
+      return [{ address1: row.address1, city, state, postalCode, label: [row.address1, city, state, postalCode].filter(Boolean).join(", ") }];
+    });
+    return c.json({ suggestions: await suggestAddresses(query, known, fetch) });
+  });
+
   authed.get("/leads", (c) => c.json({ leads: listLeads(deps.db, c.get("user")), stages: LEAD_STAGES }));
 
   authed.patch("/leads/:id", async (c) => {
@@ -1410,6 +1436,13 @@ export function createApp(deps: AppDeps) {
   authed.patch("/price-book/items/:id", async (c) => c.json({ item: updatePriceBookItem(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
 
   authed.post("/price-book/reorder", async (c) => c.json(reorderPriceBook(deps.db, c.get("user"), await readJson(c))));
+
+  authed.get("/price-book/sample.csv", (c) => {
+    requireDispatch(c.get("user"));
+    return c.body(SAMPLE_PRICE_BOOK_CSV, 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": "attachment; filename=\"sample-price-book.csv\"" });
+  });
+
+  authed.post("/price-book/import", async (c) => c.json(importPriceBook(deps.db, c.get("user"), await readJson(c))));
 
   authed.get("/invoices", (c) => c.json(listInvoices(deps.db, c.get("user"))));
 

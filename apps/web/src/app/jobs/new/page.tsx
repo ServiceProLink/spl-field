@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { AddressFields } from "@/components/address-fields";
 import { ServiceTypeSelect, SourceSelect } from "@/components/pickers";
 import { api } from "@/lib/api";
 
@@ -13,6 +14,7 @@ function Form() {
   const [error, setError] = useState("");
   const [leadSource, setLeadSource] = useState("");
   const [serviceType, setServiceType] = useState("");
+  const [address, setAddress] = useState({ address1: "", city: "", state: "", postalCode: "" });
 
   return (
     <form
@@ -26,9 +28,10 @@ function Form() {
             firstName: form.get("firstName"),
             lastName: form.get("lastName"),
             phone: form.get("phone"),
-            address1: form.get("address1"),
-            city: form.get("city") || null,
-            state: null,
+            address1: address.address1,
+            city: address.city || null,
+            state: address.state || null,
+            postalCode: address.postalCode || null,
             areaType: form.get("areaType"),
             scheduledStart: params.get("start"),
             scheduledEnd: params.get("end"),
@@ -49,8 +52,7 @@ function Form() {
         <div><Label htmlFor="firstName">First name</Label><Input id="firstName" name="firstName" required /></div>
         <div><Label htmlFor="lastName">Last name</Label><Input id="lastName" name="lastName" /></div>
         <div><Label htmlFor="phone">Phone</Label><Input id="phone" name="phone" /></div>
-        <div><Label htmlFor="address1">Address</Label><Input id="address1" name="address1" required /></div>
-        <div><Label htmlFor="city">City</Label><Input id="city" name="city" placeholder="Company city if blank" /></div>
+        <AddressFields value={address} onChange={setAddress} required />
         <div>
           <Label htmlFor="areaType">Area</Label>
           <select id="areaType" name="areaType" className="h-8 w-full rounded-full border border-line px-3 text-xs">

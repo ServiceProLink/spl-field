@@ -387,7 +387,26 @@ CREATE TABLE IF NOT EXISTS estimate_lines (
   name TEXT NOT NULL,
   qty REAL NOT NULL,
   unit_price REAL NOT NULL,
-  unit_cost REAL NOT NULL DEFAULT 0
+  unit_cost REAL NOT NULL DEFAULT 0,
+  unit TEXT,
+  item_id TEXT,
+  description TEXT,
+  color TEXT
+);
+
+CREATE TABLE IF NOT EXISTS job_lines (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL,
+  job_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'service',
+  name TEXT NOT NULL,
+  description TEXT,
+  color TEXT,
+  unit TEXT,
+  qty REAL NOT NULL DEFAULT 1,
+  unit_price REAL NOT NULL DEFAULT 0,
+  item_id TEXT
 );
 
 CREATE TABLE IF NOT EXISTS estimate_activity (

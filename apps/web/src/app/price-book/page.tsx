@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SettingsNav } from "@/components/settings-nav";
-import { api } from "@/lib/api";
+import { API_URL, api, getToken } from "@/lib/api";
 import { DeleteButton } from "@/components/confirm-delete";
 import { money } from "@/lib/palette";
 
@@ -123,7 +123,40 @@ export default function PriceBookPage() {
             <h1 className="text-2xl font-medium">Price book</h1>
             <p className="text-xs text-muted">Services and materials for this company only. Other contractor logins keep their own price book.</p>
           </div>
-          {book.canManage ? <Button type="button" onClick={() => setDraft({ ...EMPTY, kind: tab, unit: tab === "material" ? "each" : "sq ft" })}>+ Add {tab === "service" ? "service" : "material"}</Button> : null}
+          {book.canManage ? (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={() => void fetch(`${API_URL}/price-book/sample.csv`, { headers: { authorization: `Bearer ${getToken() ?? ""}` } }).then(async (response) => {
+                const blob = await response.blob();
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "sample-price-book.csv";
+                link.click();
+                URL.revokeObjectURL(url);
+              })}>Sample CSV</Button>
+              <label className="inline-flex h-9 cursor-pointer items-center rounded-full border border-line bg-white px-3 text-xs font-semibold">
+                Import CSV or XLSX
+                <input className="sr-only" type="file" accept=".csv,.xlsx,text/csv" aria-label="Import price book" onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const result = String(reader.result ?? "");
+                    const body = file.name.toLowerCase().endsWith(".xlsx")
+                      ? { filename: file.name, dataBase64: result.split(",")[1] ?? "" }
+                      : { filename: file.name, csv: result };
+                    void api<{ imported: number }>("/price-book/import", { method: "POST", body: JSON.stringify(body) })
+                      .then((data) => { setMessage(`Imported ${data.imported} price book item${data.imported === 1 ? "" : "s"}. They show up when you add a line.`); load(); })
+                      .catch((err) => setMessage(err instanceof Error ? err.message : "Import didn't work."));
+                  };
+                  if (file.name.toLowerCase().endsWith(".xlsx")) reader.readAsDataURL(file);
+                  else reader.readAsText(file);
+                }} />
+              </label>
+              <Button type="button" onClick={() => setDraft({ ...EMPTY, kind: tab, unit: tab === "material" ? "each" : "sq ft" })}>+ Add {tab === "service" ? "service" : "material"}</Button>
+            </div>
+          ) : null}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
           {(["service", "material"] as const).map((kind) => (

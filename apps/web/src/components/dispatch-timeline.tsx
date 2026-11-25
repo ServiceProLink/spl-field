@@ -1,8 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { addDaysKey, dateKeyInZone, formatTimeInZone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
 import { colorForName, initials } from "@/lib/palette";
 
 // HCP-style dispatch timeline: one row per person, hours across, blocks placed by start/end time.
@@ -99,6 +102,7 @@ export function DispatchTimeline({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [slot, setSlot] = useState<{ personId: string | null; startIso: string; endIso: string; label: string; x: number; y: number } | null>(null);
+  const [returnOpen, setReturnOpen] = useState(false);
   const rows: TimelinePerson[] = useMemo(() => [{ id: "unassigned", name: "Unassigned", color: "#94a3b8" }, ...people], [people]);
   const perDay = HOURS.length * hourWidth;
   const trackWidth = perDay * days.length;
@@ -335,9 +339,81 @@ export function DispatchTimeline({
           <p className="px-2 py-1 text-[10px] text-muted">{slot.label}</p>
           <Link className="block rounded px-2 py-1.5 hover:bg-tint" href={`/estimates/new?${new URLSearchParams({ start: slot.startIso, end: slot.endIso, ...(slot.personId ? { assignee: slot.personId } : {}) }).toString()}`}>New estimate here</Link>
           <Link className="block rounded px-2 py-1.5 hover:bg-tint" href={`/jobs/new?${new URLSearchParams({ start: slot.startIso, end: slot.endIso, ...(slot.personId ? { assignee: slot.personId } : {}) }).toString()}`}>New job here</Link>
+          <button className="block w-full rounded px-2 py-1.5 text-left font-semibold hover:bg-tint" type="button" onClick={() => setReturnOpen(true)}>Return visit or fix</button>
           <button className="block w-full px-2 py-1 text-left text-[11px] text-muted" type="button" onClick={() => setSlot(null)}>Close</button>
         </div>
       ) : null}
+      {returnOpen && slot ? <TimelineReturnVisit slot={slot} onClose={() => setReturnOpen(false)} onBooked={() => { setReturnOpen(false); setSlot(null); }} /> : null}
+    </div>
+  );
+}
+
+function TimelineReturnVisit({ slot, onClose, onBooked }: { slot: { personId: string | null; startIso: string; endIso: string; label: string }; onClose: () => void; onBooked: () => void }) {
+  const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [customers, setCustomers] = useState<{ id: string; firstName: string; lastName: string; address1: string | null; city: string | null; state: string | null; postalCode: string | null }[]>([]);
+  const [picked, setPicked] = useState("");
+  const [kind, setKind] = useState<"job" | "estimate">("job");
+  const [purpose, setPurpose] = useState<"return" | "fix">("return");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void api<{ customers: typeof customers }>(`/customers?q=${encodeURIComponent(query)}`).then((data) => setCustomers(data.customers.slice(0, 8))).catch(() => setCustomers([]));
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  async function book() {
+    const customer = customers.find((item) => item.id === picked);
+    if (!customer) { setError("Type a name and pick the customer."); return; }
+    setBusy(true);
+    const title = purpose === "fix" ? "Fix" : "Return visit";
+    try {
+      if (kind === "job") {
+        const result = await api<{ job: { id: string } }>("/jobs", { method: "POST", body: JSON.stringify({ customerId: customer.id, title: `${title} · ${customer.firstName} ${customer.lastName}`, workType: purpose === "fix" ? "repair" : "install", scheduledStart: slot.startIso, scheduledEnd: slot.endIso, assigneeUserId: slot.personId, address1: customer.address1, city: customer.city, state: customer.state, postalCode: customer.postalCode }) });
+        onBooked();
+        router.push(`/jobs/${result.job.id}`);
+      } else {
+        const result = await api<{ estimate: { id: string } }>("/estimates", { method: "POST", body: JSON.stringify({ customerId: customer.id, firstName: customer.firstName, lastName: customer.lastName, summary: title, scheduledStart: slot.startIso, scheduledEnd: slot.endIso, assigneeUserId: slot.personId }) });
+        onBooked();
+        router.push(`/estimates/${result.estimate.id}`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That booking didn't save.");
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/30 p-4" role="dialog" aria-modal="true" aria-labelledby="timeline-return-title">
+      <div className="w-full max-w-md rounded-lg bg-white p-4 text-ink shadow-xl">
+        <h2 id="timeline-return-title" className="text-lg font-medium">Book a return visit or fix</h2>
+        <p className="mt-1 text-[12px] text-muted">{slot.label}. The customer is not texted.</p>
+        <label className="mt-3 block text-[12px]">Customer name
+          <input className="mt-1 h-8 w-full rounded-full border border-line px-3" value={query} onChange={(event) => { setQuery(event.target.value); setPicked(""); }} placeholder="Search existing customers" />
+        </label>
+        <ul className="mt-2 max-h-40 overflow-auto rounded border border-line">
+          {customers.map((customer) => (
+            <li key={customer.id}>
+              <button type="button" className={`block w-full px-3 py-1.5 text-left text-[12px] ${picked === customer.id ? "bg-tint font-semibold" : "hover:bg-paper"}`} onClick={() => setPicked(customer.id)}>
+                {customer.firstName} {customer.lastName}
+                <span className="block text-[10px] text-muted">{[customer.address1, customer.city].filter(Boolean).join(", ") || "No address on file"}</span>
+              </button>
+            </li>
+          ))}
+          {customers.length === 0 ? <li className="px-3 py-2 text-[12px] text-muted">No matching customers.</li> : null}
+        </ul>
+        <div className="mt-3 flex flex-wrap gap-3 text-[12px]">
+          <label><input type="radio" name="tl-kind" checked={kind === "job"} onChange={() => setKind("job")} /> Job</label>
+          <label><input type="radio" name="tl-kind" checked={kind === "estimate"} onChange={() => setKind("estimate")} /> Estimate</label>
+          <label><input type="radio" name="tl-purpose" checked={purpose === "return"} onChange={() => setPurpose("return")} /> Return visit</label>
+          <label><input type="radio" name="tl-purpose" checked={purpose === "fix"} onChange={() => setPurpose("fix")} /> Fix</label>
+        </div>
+        {error ? <p className="mt-2 text-[12px] text-attention" role="alert">{error}</p> : null}
+        <div className="mt-4 flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+          <Button type="button" disabled={busy} onClick={() => void book()}>{busy ? "Booking…" : "Book this time"}</Button>
+        </div>
+      </div>
     </div>
   );
 }
