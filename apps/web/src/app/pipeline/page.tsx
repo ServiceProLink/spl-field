@@ -18,7 +18,8 @@ const STAGES: Record<Board, string[]> = {
 };
 
 const CARD_MIME = "application/x-spl-card";
-const SCROLL_EDGE = 72;
+const SCROLL_EDGE = 56;
+const EDGE_DWELL_MS = 450;
 
 function cardPayload(event: { dataTransfer: DataTransfer | null }) {
   const data = event.dataTransfer;
@@ -43,6 +44,8 @@ export default function PipelinePage() {
   const boardRef = useRef<HTMLDivElement>(null);
   const scrollDir = useRef(0);
   const scrollRaf = useRef(0);
+  const edgeDir = useRef(0);
+  const edgeSince = useRef(0);
   const didDrag = useRef(false);
 
   function load() {
@@ -113,6 +116,7 @@ export default function PipelinePage() {
 
   function stopAutoScroll() {
     scrollDir.current = 0;
+    edgeDir.current = 0;
     if (scrollRaf.current) cancelAnimationFrame(scrollRaf.current);
     scrollRaf.current = 0;
   }
@@ -121,9 +125,18 @@ export default function PipelinePage() {
     const board = boardRef.current;
     if (!board) return;
     const rect = board.getBoundingClientRect();
-    if (clientX > rect.right - SCROLL_EDGE) scrollDir.current = 1;
-    else if (clientX < rect.left + SCROLL_EDGE) scrollDir.current = -1;
-    else scrollDir.current = 0;
+    const dir = clientX > rect.right - SCROLL_EDGE ? 1 : clientX < rect.left + SCROLL_EDGE ? -1 : 0;
+    // Only scroll after the pointer rests near an edge for a moment, so a quick drop on a column
+    // that sits at the edge of the screen lands there instead of scrolling the board away.
+    if (dir !== edgeDir.current) {
+      edgeDir.current = dir;
+      edgeSince.current = performance.now();
+    }
+    scrollDir.current = dir && performance.now() - edgeSince.current > EDGE_DWELL_MS ? dir : 0;
+    if (dir && !scrollDir.current && !scrollRaf.current) {
+      // Re-check once the dwell time has passed even if the pointer holds still.
+      window.setTimeout(() => { if (edgeDir.current === dir && didDrag.current) autoScrollAt(clientX); }, EDGE_DWELL_MS + 20);
+    }
     if (!scrollDir.current || scrollRaf.current) return;
     const tick = () => {
       const element = boardRef.current;
@@ -247,25 +260,43 @@ export default function PipelinePage() {
 
 
   function onCardPointerDown(event: ReactPointerEvent<HTMLDivElement>, card: Card) {
-    // Mouse, touch and pen all use this pointer drag. Native HTML5 drag-and-drop was dropped for cards:
-    // real browsers cancel the drop (card springs back) when the pointer is released over a card's text,
-    // link or action row in the target column, because that child's dragenter was never accepted.
+    // Mouse, trackpad, touch and pen all use this pointer drag (no native HTML5 drag-and-drop:
+    // real browsers cancelled drops released over a card in the target column).
+    // The drop column is read where the pointer is released, or else the last column hovered,
+    // so a release that arrives as pointercancel / lostpointercapture / mouseup (Windows precision
+    // touchpads, pens, touch screens) or with odd coordinates still lands where the card was shown.
     if (!office) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     if ((event.target as HTMLElement).closest("select, button, input, textarea")) return;
-    // Stop text selection and native link/image drag from taking over the mouse.
+    // Stop text selection and native link/image drag from taking over the pointer.
     if (event.pointerType === "mouse") event.preventDefault();
     const pointerId = event.pointerId;
     const originX = event.clientX;
     const originY = event.clientY;
     const source = event.currentTarget;
     let started = false;
+    let done = false;
     let ghost: HTMLDivElement | null = null;
+    let lastStage: string | null = null;
+    let lastX = originX;
+    let lastY = originY;
+
+    const mark = (stage: string | null) => {
+      document.querySelectorAll<HTMLElement>("[data-drop-hover]").forEach((element) => {
+        element.removeAttribute("data-drop-hover");
+        element.style.outline = "";
+      });
+      if (!stage || stage === card.stage) return;
+      document.querySelectorAll<HTMLElement>(`[data-testid=pipeline-board] section[data-stage="${CSS.escape(stage)}"]`).forEach((element) => {
+        element.setAttribute("data-drop-hover", "1");
+        element.style.outline = "2px dashed #1f6feb";
+      });
+    };
 
     const move = (next: PointerEvent) => {
-      if (next.pointerId !== pointerId) return;
+      if (next.pointerId !== pointerId || done) return;
       const distance = Math.hypot(next.clientX - originX, next.clientY - originY);
-      if (!started && distance < 10) return;
+      if (!started && distance < 8) return;
       if (!started) {
         started = true;
         startDrag();
@@ -279,30 +310,48 @@ export default function PipelinePage() {
         ghost.children[1].textContent = card.number;
         document.body.appendChild(ghost);
       }
-      next.preventDefault();
+      if (next.cancelable) next.preventDefault();
+      lastX = next.clientX;
+      lastY = next.clientY;
       if (ghost) {
-        ghost.style.left = `${next.clientX - 40}px`;
-        ghost.style.top = `${next.clientY - 16}px`;
+        ghost.style.left = `${lastX - 40}px`;
+        ghost.style.top = `${lastY - 16}px`;
       }
-      autoScrollAt(next.clientX);
+      const hovered = stageFromPoint(lastX, lastY);
+      if (hovered !== lastStage) {
+        lastStage = hovered;
+        mark(hovered);
+      }
+      autoScrollAt(lastX);
     };
-    const finish = (next: PointerEvent) => {
-      if (next.pointerId !== pointerId) return;
+    const finish = (next: Event) => {
+      if (done) return;
+      const pointer = next as PointerEvent;
+      if (typeof pointer.pointerId === "number" && next.type !== "mouseup" && pointer.pointerId !== pointerId) return;
+      done = true;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
+      window.removeEventListener("mouseup", finish);
+      source.removeEventListener("lostpointercapture", finish);
       ghost?.remove();
+      mark(null);
       const moved = started;
       endDrag();
       if (!moved) return;
-      next.preventDefault();
-      const stage = stageFromPoint(next.clientX, next.clientY);
+      if (next.cancelable) next.preventDefault();
+      const x = typeof pointer.clientX === "number" && (pointer.clientX || pointer.clientY) ? pointer.clientX : lastX;
+      const y = typeof pointer.clientY === "number" && (pointer.clientX || pointer.clientY) ? pointer.clientY : lastY;
+      const stage = (next.type === "pointerup" || next.type === "mouseup" ? stageFromPoint(x, y) : null) ?? lastStage;
       if (stage && stage !== card.stage) void drop(`${tab}:${card.id}`, stage);
     };
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
+    window.addEventListener("mouseup", finish);
+    source.addEventListener("lostpointercapture", finish);
   }
+
 
   return (
     <div>
