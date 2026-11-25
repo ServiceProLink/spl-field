@@ -57,6 +57,16 @@ export default function PipelinePage() {
     api<{ features?: { office: boolean } }>("/auth/me").then((me) => setOffice(Boolean(me.features?.office))).catch(() => setOffice(false));
   }, []);
 
+  useEffect(() => {
+    const onWindowDragOver = (event: globalThis.DragEvent) => {
+      if (!didDrag.current) return;
+      event.preventDefault();
+      autoScrollAt(event.clientX);
+    };
+    window.addEventListener("dragover", onWindowDragOver);
+    return () => window.removeEventListener("dragover", onWindowDragOver);
+  }, []);
+
   const stages = STAGES[tab];
   const onBoardScroll = useCallback(() => {
     const board = boardRef.current;
@@ -104,14 +114,30 @@ export default function PipelinePage() {
     scrollRaf.current = requestAnimationFrame(tick);
   }
 
+  function lockBoardScroll() {
+    const board = boardRef.current;
+    if (!board) return;
+    board.classList.add("snap-none", "scroll-auto");
+    board.classList.remove("snap-x", "snap-mandatory", "scroll-smooth");
+  }
+
+  function unlockBoardScroll() {
+    const board = boardRef.current;
+    if (!board) return;
+    board.classList.remove("snap-none", "scroll-auto");
+    board.classList.add("snap-x", "snap-mandatory", "scroll-smooth");
+  }
+
   function startDrag() {
     didDrag.current = true;
+    lockBoardScroll();
     setDragging(true);
   }
 
   function endDrag() {
     setDragging(false);
     stopAutoScroll();
+    unlockBoardScroll();
     window.setTimeout(() => {
       didDrag.current = false;
     }, 0);
