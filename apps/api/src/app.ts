@@ -126,6 +126,8 @@ import {
   ESTIMATE_STAGES,
   JOB_STAGES,
   LEAD_STAGES,
+  assertPipelineStage,
+  pausePipelineMove,
   connectorOrThrow,
   ingestLead,
   listAutomations,
@@ -622,9 +624,11 @@ export function createApp(deps: AppDeps) {
     const user = c.get("user");
     requireDispatch(user);
     const body = await readJson(c);
+    const stage = assertPipelineStage("jobs", String(body.pipelineStage ?? ""));
     const job = one(deps.db, `SELECT id FROM jobs WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
     if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
-    run(deps.db, `UPDATE jobs SET pipeline_stage = ?, updated_at = ? WHERE id = ?`, String(body.pipelineStage ?? ""), deps.now().toISOString(), c.req.param("id"));
+    await pausePipelineMove();
+    run(deps.db, `UPDATE jobs SET pipeline_stage = ?, updated_at = ? WHERE id = ?`, stage, deps.now().toISOString(), c.req.param("id"));
     return c.json({ job: getJobDetail(deps.db, user, c.req.param("id")) });
   });
 
@@ -1220,8 +1224,9 @@ export function createApp(deps: AppDeps) {
     let lead = null;
     if (["source", "assigneeUserId", "firstName", "lastName", "phone", "email", "address1", "city", "notes", "value"].some((key) => body[key] !== undefined)) lead = updateLeadDetails(deps.db, c.get("user"), c.req.param("id"), body);
     if (body.status !== undefined) {
-      if (typeof body.status !== "string" || !(LEAD_STAGES as readonly string[]).includes(body.status)) throw new ApiError(400, "BAD_STAGE", `Pick one of: ${LEAD_STAGES.join(", ")}.`);
-      lead = updateLeadStage(deps.db, c.get("user"), c.req.param("id"), body.status);
+      const stage = assertPipelineStage("leads", String(body.status));
+      await pausePipelineMove();
+      lead = updateLeadStage(deps.db, c.get("user"), c.req.param("id"), stage);
     }
     if (!lead) throw new ApiError(400, "NO_CHANGE", "Nothing to update.");
     return c.json({ lead });
@@ -1378,10 +1383,15 @@ export function createApp(deps: AppDeps) {
     const body = await readJson(c);
     // Dropping a card into "Won Job" runs the same action as the "Mark as won job" buttons.
     if (body.pipelineStage === WON_STAGE) {
+      await pausePipelineMove();
       const { pipelineStage: _stage, ...rest } = body;
       const won = markEstimateWon(deps, c.get("user"), c.req.param("id"));
       const estimate = Object.keys(rest).length ? updateEstimate(deps.db, c.get("user"), c.req.param("id"), rest) : won.estimate;
       return c.json({ ...won, estimate });
+    }
+    if (typeof body.pipelineStage === "string") {
+      assertPipelineStage("estimates", body.pipelineStage);
+      await pausePipelineMove();
     }
     return c.json({ estimate: updateEstimate(deps.db, c.get("user"), c.req.param("id"), body) });
   });

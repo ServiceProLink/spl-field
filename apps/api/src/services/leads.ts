@@ -4,11 +4,10 @@ import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { recordCustomerSend } from "./office";
 import { aiStatusByLead, startAiConversation } from "./ai/rep";
+import { assertPipelineStage } from "./pipelineStages";
 import type { AppDeps, SessionUser } from "./types";
 
-export const LEAD_STAGES = ["New Lead", "First Contact", "Second Contact", "Third Contact", "On Hold", "Won", "Lost"] as const;
-export const ESTIMATE_STAGES = ["Unscheduled", "Scheduled", "In Progress", "Completed", "Sent", "Awaiting approval", "Customer approved", "Pro approved", "Won Job", "Lost"] as const;
-export const JOB_STAGES = ["Unscheduled", "Scheduled", "On my way", "In Progress", "Completed", "Invoice Sent", "Paid", "On Hold", "Canceled"] as const;
+export { ESTIMATE_STAGES, JOB_STAGES, LEAD_STAGES, assertPipelineStage, pausePipelineMove } from "./pipelineStages";
 
 const DEFAULT_AUTOMATIONS = [
   { board: "leads", name: "New lead follow-up", type: "send_and_update", triggerStage: "New Lead", days: 0, actionStatus: "Second Contact", message: "Hi {Customer First Name}, thanks for contacting {Company Name}." },
@@ -244,10 +243,11 @@ export function listLeads(db: DB, user: SessionUser) {
 
 export function updateLeadStage(db: DB, user: SessionUser, leadId: string, status: string) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can move pipeline cards.");
+  const stage = assertPipelineStage("leads", status);
   const lead = one(db, `SELECT id FROM leads WHERE id = ? AND company_id = ?`, leadId, user.companyId);
   if (!lead) throw new ApiError(404, "NOT_FOUND", "Lead not found.");
   const now = new Date().toISOString();
-  run(db, `UPDATE leads SET status = ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, status, now, now, leadId);
+  run(db, `UPDATE leads SET status = ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, stage, now, now, leadId);
   return presentLead(one<Record<string, unknown>>(db, `SELECT * FROM leads WHERE id = ?`, leadId) as Record<string, unknown>);
 }
 

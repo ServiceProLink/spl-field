@@ -56,6 +56,7 @@ export type JobRow = {
   completed_at: string | null;
   source: string;
   needs_attention_reason: string | null;
+  pipeline_stage: string | null;
   created_at: string;
   updated_at: string;
 };

@@ -3,6 +3,7 @@ import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, t
 import { decodePngDataUrl } from "./png";
 import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
+import { assertPipelineStage } from "./pipelineStages";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import type { AppDeps, SessionUser } from "./types";
 import { canSeeCosts, priceBookLookup, priceBookUnitByName } from "./priceBook";
@@ -633,6 +634,7 @@ function validateEstimateInput(input: Record<string, unknown>) {
 
 export function updateEstimate(db: DB, user: SessionUser, estimateId: string, input: Record<string, unknown>) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit estimates.");
+  if (typeof input.pipelineStage === "string") assertPipelineStage("estimates", input.pipelineStage);
   const row = loadEstimate(db, user.companyId, estimateId);
   validateEstimateInput(input);
   const seesCost = canSeeCosts(db, user);

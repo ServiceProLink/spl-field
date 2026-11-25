@@ -6,6 +6,7 @@ import { copyDefaultChecklist, nextNumber } from "../seed";
 import { assertJobAccess, requireDispatch } from "./access";
 import { ApiError } from "./errors";
 import { resolveSourceName } from "./leads";
+import { stageAfterCrewStatus } from "./pipelineStages";
 import { cleanServiceType } from "./serviceTypes";
 import { mirrorJobClock } from "./timeclock";
 import { sendJobMessage } from "./messages";
@@ -399,9 +400,11 @@ export async function startJob(deps: AppDeps, user: SessionUser, jobId: string) 
   if (job.status === "complete") throw new ApiError(409, "ALREADY_COMPLETE", "This job is already complete.");
   if (job.status === "in_progress") return { job: getJobDetail(deps.db, user, jobId), sync: null };
   const now = deps.now();
+  const stage = stageAfterCrewStatus(job.pipeline_stage, "in_progress");
   run(
     deps.db,
-    `UPDATE jobs SET status = 'in_progress', started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    `UPDATE jobs SET status = 'in_progress', pipeline_stage = ?, started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    stage,
     now.toISOString(),
     now.toISOString(),
     job.id,
@@ -415,7 +418,14 @@ export async function markEnRoute(deps: AppDeps, user: SessionUser, jobId: strin
   const job = assertJobAccess(deps.db, user, jobId);
   if (job.status === "complete" || job.status === "in_progress") return getJobDetail(deps.db, user, jobId);
   const now = deps.now();
-  run(deps.db, `UPDATE jobs SET status = 'en_route', needs_attention_reason = NULL, updated_at = ? WHERE id = ?`, now.toISOString(), job.id);
+  const stage = stageAfterCrewStatus(job.pipeline_stage, "en_route");
+  run(
+    deps.db,
+    `UPDATE jobs SET status = 'en_route', pipeline_stage = ?, needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    stage,
+    now.toISOString(),
+    job.id,
+  );
   event(deps.db, user, job, "en_route", job.status, "en_route", null, now);
   return getJobDetail(deps.db, user, jobId);
 }
@@ -448,9 +458,11 @@ export async function completeJob(deps: AppDeps, user: SessionUser, jobId: strin
   }
   if (missing.length && override) requireDispatch(user);
   const now = deps.now();
+  const stage = stageAfterCrewStatus(job.pipeline_stage, "complete");
   run(
     deps.db,
-    `UPDATE jobs SET status = 'complete', completed_at = ?, started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    `UPDATE jobs SET status = 'complete', pipeline_stage = ?, completed_at = ?, started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    stage,
     now.toISOString(),
     now.toISOString(),
     now.toISOString(),

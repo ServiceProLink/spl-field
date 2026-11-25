@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { MarkWonButton, MarkWonDialog, MoveBackDialog, WON_STAGE } from "@/components/mark-won";
-import { api, type Job } from "@/lib/api";
+import { api, ApiError, type Job } from "@/lib/api";
 import { initials, money, prettyDate } from "@/lib/palette";
 
 type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; notes: string | null; ai?: { conversationId: string; status: string; label: string } | null };
@@ -34,27 +34,49 @@ export default function PipelinePage() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [estimates, setEstimates] = useState<Estimate[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [office, setOffice] = useState(false);
+  const [office, setOffice] = useState(true);
   const [winning, setWinning] = useState<{ id: string; number: string; customerName: string; total: number } | null>(null);
   const [movingBack, setMovingBack] = useState<{ id: string; number: string; target: string } | null>(null);
   const [notice, setNotice] = useState("");
+  const [saving, setSaving] = useState(false);
   const [active, setActive] = useState(0);
-  const [dragging, setDragging] = useState(false);
   const boardRef = useRef<HTMLDivElement>(null);
   const scrollDir = useRef(0);
   const scrollRaf = useRef(0);
   const didDrag = useRef(false);
 
   function load() {
-    api<{ leads: Lead[]; estimates: Estimate[]; jobs: Job[] }>("/pipeline").then((data) => {
+    return api<{ leads: Lead[]; estimates: Estimate[]; jobs: Job[] }>("/pipeline").then((data) => {
       setLeads(data.leads);
       setEstimates(data.estimates);
       setJobs(data.jobs);
-    }).catch(() => undefined);
+    });
   }
   useEffect(() => {
-    load();
-    api<{ features?: { office: boolean } }>("/auth/me").then((me) => setOffice(Boolean(me.features?.office))).catch(() => setOffice(false));
+    void load().catch(() => setNotice("The board didn't load. Refresh the page."));
+  }, []);
+  useEffect(() => {
+    let stopped = false;
+    let timer = 0;
+    let tries = 0;
+    const look = () => {
+      api<{ features?: { office?: boolean }; user?: { role?: string } }>("/auth/me")
+        .then((me) => {
+          if (stopped) return;
+          if (typeof me.features?.office === "boolean") setOffice(me.features.office);
+          else setOffice(me.user?.role === "owner" || me.user?.role === "dispatcher");
+        })
+        .catch(() => {
+          tries += 1;
+          if (stopped || tries >= 4) return;
+          timer = window.setTimeout(look, 2000);
+        });
+    };
+    look();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -69,6 +91,7 @@ export default function PipelinePage() {
 
   const stages = STAGES[tab];
   const onBoardScroll = useCallback(() => {
+    if (didDrag.current) return;
     const board = boardRef.current;
     if (!board) return;
     const columns = Array.from(board.querySelectorAll<HTMLElement>("[data-stage]"));
@@ -131,11 +154,9 @@ export default function PipelinePage() {
   function startDrag() {
     didDrag.current = true;
     lockBoardScroll();
-    setDragging(true);
   }
 
   function endDrag() {
-    setDragging(false);
     stopAutoScroll();
     unlockBoardScroll();
     window.setTimeout(() => {
@@ -160,31 +181,55 @@ export default function PipelinePage() {
     }));
   }, [tab, leads, estimates, jobs, query, archived]);
 
+  function currentEstimateStage(estimate: Estimate): string {
+    if (estimate.jobId) return WON_STAGE;
+    if (estimate.pipelineStage && STAGES.estimates.includes(estimate.pipelineStage)) return estimate.pipelineStage;
+    return estimateStage(estimate);
+  }
+
+  function paint(kind: Board, id: string, stage: string) {
+    if (kind === "leads") setLeads((rows) => rows.map((row) => (row.id === id ? { ...row, status: stage } : row)));
+    if (kind === "estimates") setEstimates((rows) => rows.map((row) => (row.id === id ? { ...row, pipelineStage: stage } : row)));
+    if (kind === "jobs") setJobs((rows) => rows.map((row) => (row.id === id ? { ...row, pipelineStage: stage } : row)));
+  }
+
   async function moveCard(kind: Board, id: string, stage: string) {
+    if (saving) return;
     setNotice("");
+    if (kind === "estimates") {
+      const estimate = estimates.find((item) => item.id === id);
+      const current = estimate ? currentEstimateStage(estimate) : "";
+      if (stage === current) return;
+      if (stage === WON_STAGE && estimate) {
+        setWinning({ id, number: estimate.number, customerName: estimate.customer ? `${estimate.customer.firstName} ${estimate.customer.lastName}` : "", total: estimate.total });
+        return;
+      }
+      if (current === WON_STAGE && estimate) {
+        setMovingBack({ id, number: estimate.number, target: stage });
+        return;
+      }
+    }
+    if (kind === tab && cards.some((card) => card.id === id && card.stage === stage)) return;
+    const snapshot = { leads, estimates, jobs };
+    paint(kind, id, stage);
+    setSaving(true);
     try {
       if (kind === "leads") await api(`/leads/${id}`, { method: "PATCH", body: JSON.stringify({ status: stage }) });
       if (kind === "jobs") await api(`/jobs/${id}/stage`, { method: "PATCH", body: JSON.stringify({ pipelineStage: stage }) });
-      if (kind === "estimates") {
-        const estimate = estimates.find((item) => item.id === id);
-        const current = estimate ? (estimate.jobId ? WON_STAGE : estimate.pipelineStage && STAGES.estimates.includes(estimate.pipelineStage) ? estimate.pipelineStage : estimateStage(estimate)) : "";
-        if (stage === current) return;
-        // Into Won Job: same confirm + action as the Mark as won job buttons.
-        if (stage === WON_STAGE && estimate) {
-          setWinning({ id, number: estimate.number, customerName: estimate.customer ? `${estimate.customer.firstName} ${estimate.customer.lastName}` : "", total: estimate.total });
-          return;
-        }
-        // Out of Won Job: confirm the move back (undo) first.
-        if (current === WON_STAGE && estimate) {
-          setMovingBack({ id, number: estimate.number, target: stage });
-          return;
-        }
-        await api(`/estimates/${id}`, { method: "PATCH", body: JSON.stringify({ pipelineStage: stage }) });
+      if (kind === "estimates") await api(`/estimates/${id}`, { method: "PATCH", body: JSON.stringify({ pipelineStage: stage }) });
+      try {
+        await load();
+      } catch {
+        setNotice("Saved. Refresh the page if the board looks stale.");
       }
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : "That move didn't save.");
+      setLeads(snapshot.leads);
+      setEstimates(snapshot.estimates);
+      setJobs(snapshot.jobs);
+      setNotice(err instanceof ApiError || err instanceof Error ? err.message : "That move didn't save.");
+    } finally {
+      setSaving(false);
     }
-    load();
   }
 
   async function drop(raw: string, stage: string) {
@@ -280,7 +325,8 @@ export default function PipelinePage() {
         <button className="rounded-full border border-line bg-white px-3 py-1 text-[11px]" type="button">Filter</button>
         <button className="text-[11px] text-accent" type="button" onClick={() => setArchived((value) => !value)}>{archived ? "Hide archived items" : "View archived items"}</button>
       </div>
-      {notice ? <p className="mt-2 rounded bg-[#fdecec] px-3 py-2 text-xs text-attention" role="alert">{notice}</p> : null}
+      {notice ? <p className="mt-2 rounded bg-[#fdecec] px-3 py-2 text-xs text-attention" role="alert" data-testid="move-error">{notice}</p> : null}
+      {saving ? <p className="mt-2 text-xs text-muted" role="status" data-testid="move-saving">Saving this move…</p> : null}
       {mode === "board" ? (
         <div className="mt-3">
           <div className="flex items-center gap-2">
@@ -291,7 +337,7 @@ export default function PipelinePage() {
                 return (
                   <button key={stage} type="button" role="tab" data-stage={stage} aria-selected={active === index} onClick={() => scrollToStage(index)}
                     onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
-                    onDrop={(event) => { event.preventDefault(); void drop(cardPayload(event), stage); }}
+                    onDrop={(event) => { event.preventDefault(); endDrag(); void drop(cardPayload(event), stage); }}
                     className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] ${active === index ? "border-accent bg-accent text-white" : stage === WON_STAGE ? "border-[#2e7d32] bg-[#e8f5e9] text-[#1b5e20]" : "border-line bg-white"}`}>
                     {stage} <span className="opacity-80">{count}</span>
                   </button>
@@ -304,22 +350,22 @@ export default function PipelinePage() {
           <div ref={boardRef} onScroll={onBoardScroll} data-testid="pipeline-board"
             onDragOver={(event) => { event.preventDefault(); autoScrollAt(event.clientX); }}
             onDragLeave={(event) => { const related = event.relatedTarget as Node | null; if (related && event.currentTarget.contains(related)) return; stopAutoScroll(); }}
-            onDrop={() => stopAutoScroll()}
-            className={`mt-2 flex items-start gap-3 overflow-x-auto pb-4 [-webkit-overflow-scrolling:touch] ${dragging ? "snap-none scroll-auto" : "snap-x snap-mandatory scroll-smooth"}`}>
+            onDrop={() => endDrag()}
+            className="mt-2 flex items-start gap-3 overflow-x-auto pb-4 [-webkit-overflow-scrolling:touch] snap-x snap-mandatory scroll-smooth">
           {stages.map((stage) => {
             const column = cards.filter((card) => card.stage === stage);
             const total = column.reduce((sum, card) => sum + card.value, 0);
             return (
               <section key={stage} data-stage={stage} aria-label={stage} className={`min-h-[160px] w-[84vw] max-w-[320px] shrink-0 snap-start rounded-lg p-2 sm:w-64 ${stage === WON_STAGE ? "bg-[#e8f5e9]" : "bg-[#eef1f8]"}`}
                 onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; autoScrollAt(event.clientX); }}
-                onDrop={(event) => { event.preventDefault(); stopAutoScroll(); void drop(cardPayload(event), stage); }}>
+                onDrop={(event) => { event.preventDefault(); endDrag(); void drop(cardPayload(event), stage); }}>
                 <p className="text-[12px] font-semibold">{stage}</p>
                 <p className="text-[10px] text-muted">{column.length} · {money(total)}</p>
                 <div className="mt-2 space-y-2">
                   {column.map((card) => {
                     const estimateCard = tab === "estimates" ? (card as { jobId?: string | null }) : null;
                     return (
-                    <div key={card.id} draggable={office} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={endDrag} onPointerDown={(event) => onCardPointerDown(event, card)} className="rounded-md bg-white p-2 text-[12px] shadow-sm" data-card={card.number}>
+                    <div key={card.id} draggable={office} onDragStart={(event) => onCardDragStart(event, card)} onDragEnd={endDrag} onPointerDown={(event) => onCardPointerDown(event, card)} className={`rounded-md bg-white p-2 text-[12px] shadow-sm ${office ? "cursor-grab active:cursor-grabbing" : ""}`} data-testid="pipeline-card" data-card={card.number}>
                       <Link href={card.href} className="block" draggable={false} onClick={(event) => { if (didDrag.current) event.preventDefault(); }}>
                         <div className="flex items-start justify-between gap-2">
                           <div>
@@ -332,7 +378,7 @@ export default function PipelinePage() {
                         <p className="text-[10px] text-muted">{card.source || "No source"} · {ageLabel(card.created)} · {card.assignee || "Unassigned"}</p>
                       </Link>
                       {office ? (
-                        <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-line pt-2">
+                        <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-line pt-2" onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}>
                           <select aria-label={`Move ${card.number} to stage`} className="h-7 min-w-0 flex-1 rounded-full border border-line bg-white px-2 text-[11px]" value={card.stage} onChange={(event) => void moveCard(tab, card.id, event.target.value)}>
                             {stages.map((option) => <option key={option} value={option}>{option === card.stage ? `In: ${option}` : `Move to ${option}`}</option>)}
                           </select>
