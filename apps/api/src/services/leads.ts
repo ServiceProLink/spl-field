@@ -241,13 +241,39 @@ export function listLeads(db: DB, user: SessionUser) {
   });
 }
 
+/** Won and Lost leads leave the board this long after their last stage change or activity (still in the archive). */
+export const CLOSED_LEAD_ARCHIVE_DAYS = 60;
+const CLOSED_LEAD_STAGES = new Set(["Won", "Lost"]);
+
+function isAutoArchived(status: string, lastActivityAt: string | null | undefined, now = Date.now()): boolean {
+  if (!CLOSED_LEAD_STAGES.has(status)) return false;
+  const at = Date.parse(String(lastActivityAt ?? ""));
+  return Number.isFinite(at) && now - at > CLOSED_LEAD_ARCHIVE_DAYS * 86_400_000;
+}
+
+/**
+ * Archive or unarchive one lead by hand. Nothing is deleted. Unarchiving an old Won/Lost lead
+ * counts as activity, so it stays on the board for another 60 days instead of dropping right back.
+ */
+export function updateLeadArchive(db: DB, user: SessionUser, leadId: string, archived: boolean) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can archive leads.");
+  const lead = one<{ id: string; status: string; last_activity_at: string | null }>(db, `SELECT id, status, last_activity_at FROM leads WHERE id = ? AND company_id = ?`, leadId, user.companyId);
+  if (!lead) throw new ApiError(404, "NOT_FOUND", "Lead not found.");
+  const now = new Date().toISOString();
+  if (archived) run(db, `UPDATE leads SET archived = 1, updated_at = ? WHERE id = ?`, now, leadId);
+  else if (isAutoArchived(lead.status, lead.last_activity_at)) run(db, `UPDATE leads SET archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ?`, now, now, leadId);
+  else run(db, `UPDATE leads SET archived = 0, updated_at = ? WHERE id = ?`, now, leadId);
+  return presentLead(one<Record<string, unknown>>(db, `SELECT * FROM leads WHERE id = ?`, leadId) as Record<string, unknown>);
+}
+
 export function updateLeadStage(db: DB, user: SessionUser, leadId: string, status: string) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can move pipeline cards.");
   const stage = assertPipelineStage("leads", status);
   const lead = one(db, `SELECT id FROM leads WHERE id = ? AND company_id = ?`, leadId, user.companyId);
   if (!lead) throw new ApiError(404, "NOT_FOUND", "Lead not found.");
   const now = new Date().toISOString();
-  run(db, `UPDATE leads SET status = ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, stage, now, now, leadId);
+  // Moving a card is activity and brings an archived lead back onto the board.
+  run(db, `UPDATE leads SET status = ?, archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ?`, stage, now, now, leadId);
   return presentLead(one<Record<string, unknown>>(db, `SELECT * FROM leads WHERE id = ?`, leadId) as Record<string, unknown>);
 }
 
@@ -267,7 +293,9 @@ function presentLead(row: Record<string, unknown>) {
     value: Number(row.value ?? 0),
     assigneeUserId: row.assignee_user_id ? String(row.assignee_user_id) : null,
     assigneeName: row.assignee_name ? String(row.assignee_name) : null,
-    archived: Boolean(row.archived),
+    // archived = off the board: archived by hand, or Won/Lost with no activity for 60 days (a date rule; data stays).
+    archived: Boolean(row.archived) || isAutoArchived(String(row.status), row.last_activity_at as string | null),
+    archivedReason: row.archived ? "manual" : isAutoArchived(String(row.status), row.last_activity_at as string | null) ? "older_than_60_days" : null,
     createdAt: String(row.created_at),
     lastActivityAt: String(row.last_activity_at),
   };

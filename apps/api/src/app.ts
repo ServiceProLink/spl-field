@@ -145,6 +145,7 @@ import {
   runDueAutomations,
   setAutomation,
   setConnector,
+  updateLeadArchive,
   updateLeadStage,
   verifySignature,
 } from "./services/leads";
@@ -1269,6 +1270,7 @@ export function createApp(deps: AppDeps) {
       await pausePipelineMove();
       lead = updateLeadStage(deps.db, c.get("user"), c.req.param("id"), stage);
     }
+    if (body.archived !== undefined) lead = updateLeadArchive(deps.db, c.get("user"), c.req.param("id"), body.archived === true || body.archived === "true" || body.archived === 1);
     if (!lead) throw new ApiError(400, "NO_CHANGE", "Nothing to update.");
     return c.json({ lead });
   });

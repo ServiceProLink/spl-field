@@ -441,6 +441,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     jobId: row.job_id,
     pipelineStage: (row as EstimateRow & { pipeline_stage?: string | null }).pipeline_stage ?? null,
     wonAt: (row as EstimateRow & { won_at?: string | null }).won_at ?? null,
+    updatedAt: (row as EstimateRow & { updated_at?: string | null }).updated_at ?? null,
     canUndoWon: Boolean((row as EstimateRow & { won_undo_json?: string | null }).won_undo_json),
     termsVersionId: row.terms_version_id,
     approvedTermsVersionId: row.approved_terms_version_id,

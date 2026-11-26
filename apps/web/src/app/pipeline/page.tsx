@@ -8,8 +8,8 @@ import { BUILD_TAG } from "@/lib/build-tag";
 import { DragTrace } from "@/lib/drag-trace";
 import { initials, money, prettyDate } from "@/lib/palette";
 
-type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; notes: string | null; ai?: { conversationId: string; status: string; label: string } | null };
-type Estimate = { id: string; number: string; status: string; total: number; jobId?: string | null; createdAt: string; pipelineStage?: string | null; customer: { firstName: string; lastName: string } | null; leadSource: string | null; scheduledStart: string | null; assignee: { name: string } | null };
+type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; archivedReason?: "manual" | "older_than_60_days" | null; notes: string | null; ai?: { conversationId: string; status: string; label: string } | null };
+type Estimate = { id: string; number: string; status: string; total: number; jobId?: string | null; createdAt: string; pipelineStage?: string | null; customer: { firstName: string; lastName: string } | null; leadSource: string | null; scheduledStart: string | null; assignee: { name: string } | null; wonAt?: string | null; updatedAt?: string | null };
 type Board = "leads" | "estimates" | "jobs";
 type Card = { id: string; stage: string; number: string; customer: string; value: number; source: string | null; activity: string; created: string; href: string; description: string; assignee: string | null; ai?: string | null; jobId?: string | null; status?: string };
 
@@ -20,6 +20,9 @@ const STAGES: Record<Board, string[]> = {
 };
 
 const CARD_MIME = "application/x-spl-card";
+/** Won and Lost cards leave the board after this many days without a stage change (they stay in the archive). */
+const ARCHIVE_DAYS = 60;
+const CLOSED_STAGES = new Set(["Won", "Lost", WON_STAGE]);
 const SCROLL_EDGE = 56;
 const EDGE_DWELL_MS = 450;
 
@@ -189,7 +192,7 @@ export default function PipelinePage() {
       }));
     }
     if (tab === "estimates") {
-      return estimates.filter((item) => !needle || `${item.number} ${item.customer?.firstName ?? ""}`.toLowerCase().includes(needle)).map((item) => ({
+      return estimates.filter((item) => (archived ? estimateArchived(item) : !estimateArchived(item)) && (!needle || `${item.number} ${item.customer?.firstName ?? ""}`.toLowerCase().includes(needle))).map((item) => ({
         id: item.id, stage: item.jobId ? WON_STAGE : item.pipelineStage && STAGES.estimates.includes(item.pipelineStage) ? item.pipelineStage : estimateStage(item), jobId: item.jobId ?? null, status: item.status, number: item.number, customer: item.customer ? `${item.customer.firstName} ${item.customer.lastName}` : "", value: item.total, source: item.leadSource, activity: item.createdAt, created: item.createdAt, href: `/estimates/${item.id}`, description: "Sample coating", assignee: item.assignee?.name ?? null,
       }));
     }
@@ -197,6 +200,33 @@ export default function PipelinePage() {
       id: job.id, stage: job.pipelineStage && STAGES.jobs.includes(job.pipelineStage) ? job.pipelineStage : jobStage(job), number: job.number, customer: `${job.customer.firstName} ${job.customer.lastName}`, value: job.monetaryValue ?? 0, source: job.source, activity: job.scheduledStart || job.updatedAt, created: job.updatedAt, href: `/jobs/${job.id}`, description: job.title, assignee: job.assigneeName || job.crew?.name || null,
     }));
   }, [tab, leads, estimates, jobs, query, archived]);
+
+  // How many Won/Lost cards are in the archive, per column, for the "Showing last 60 days" note.
+  const archivedCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (tab === "leads") leads.filter((lead) => lead.archived).forEach((lead) => { counts[lead.status] = (counts[lead.status] ?? 0) + 1; });
+    if (tab === "estimates") estimates.filter(estimateArchived).forEach((item) => { const stage = currentEstimateStage(item); counts[stage] = (counts[stage] ?? 0) + 1; });
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, leads, estimates]);
+
+  function estimateArchived(item: Estimate): boolean {
+    const stage = currentEstimateStage(item);
+    if (stage !== WON_STAGE && stage !== "Lost") return false;
+    const at = Date.parse(item.wonAt || item.updatedAt || item.createdAt);
+    return Number.isFinite(at) && Date.now() - at > ARCHIVE_DAYS * 86_400_000;
+  }
+
+  async function setLeadArchived(id: string, value: boolean) {
+    setNotice("");
+    try {
+      await api(`/leads/${id}`, { method: "PATCH", body: JSON.stringify({ archived: value }) });
+      await load();
+      setNotice("");
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "That didn't save.");
+    }
+  }
 
   function currentEstimateStage(estimate: Estimate): string {
     if (estimate.jobId) return WON_STAGE;
@@ -412,10 +442,16 @@ export default function PipelinePage() {
         <select className="h-8 rounded-full border border-line bg-white px-3 text-[11px]" aria-label="Search field" defaultValue="number"><option value="number">{tab === "leads" ? "Lead # (exact match)" : "Number"}</option></select>
         <input className="h-8 rounded-full border border-line px-3 text-[11px]" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} />
         <button className="rounded-full border border-line bg-white px-3 py-1 text-[11px]" type="button">Filter</button>
-        <button className="text-[11px] text-accent" type="button" onClick={() => setArchived((value) => !value)}>{archived ? "Hide archived items" : "View archived items"}</button>
+        <button className="text-[11px] text-accent" type="button" onClick={() => setArchived((value) => !value)}>{archived ? "Hide archived items" : `View archived items${Object.values(archivedCounts).reduce((sum, n) => sum + n, 0) ? ` (${Object.values(archivedCounts).reduce((sum, n) => sum + n, 0)})` : ""}`}</button>
       </div>
       {notice ? <p className="mt-2 rounded bg-[#fdecec] px-3 py-2 text-xs text-attention" role="alert" data-testid="move-error">{notice}</p> : null}
       {saving ? <p className="mt-2 text-xs text-muted" role="status" data-testid="move-saving">Saving this move…</p> : null}
+      {archived && tab !== "jobs" ? (
+        <p className="mt-2 rounded bg-tint px-3 py-2 text-xs" data-testid="archive-banner">
+          Archive: Won and Lost {tab === "leads" ? "leads" : "estimates"} with no stage change in the last {ARCHIVE_DAYS} days{tab === "leads" ? ", plus leads archived by hand" : ""}. Nothing is deleted{tab === "leads" ? "; Unarchive or move a card to bring it back" : ""}.{" "}
+          <button type="button" className="font-semibold text-accent" onClick={() => setArchived(false)}>Back to the board</button>
+        </p>
+      ) : null}
       {mode === "board" ? (
         <div className="mt-3">
           <div className="flex items-center gap-2">
@@ -451,6 +487,12 @@ export default function PipelinePage() {
                 onDrop={(event) => { event.preventDefault(); endDrag(); void drop(cardPayload(event), stage); }}>
                 <p className="text-[12px] font-semibold">{stage}</p>
                 <p className="text-[10px] text-muted">{column.length} · {money(total)}</p>
+                {!archived && tab !== "jobs" && CLOSED_STAGES.has(stage) ? (
+                  <p className="mt-0.5 text-[10px] text-muted" data-testid="archive-note">
+                    Showing last {ARCHIVE_DAYS} days · {archivedCounts[stage] ?? 0} archived
+                    {archivedCounts[stage] ? <> · <button type="button" className="font-semibold text-accent" onClick={() => setArchived(true)}>View archived ({archivedCounts[stage]})</button></> : null}
+                  </p>
+                ) : null}
                 <div className="mt-2 space-y-2">
                   {column.map((card) => {
                     const estimateCard = tab === "estimates" ? (card as { jobId?: string | null }) : null;
@@ -487,6 +529,12 @@ export default function PipelinePage() {
                               → {option}
                             </button>
                           ))}
+                          {tab === "leads" ? (
+                            <button type="button" role="menuitem" data-testid="archive-toggle" className="rounded-md border border-dashed border-line bg-white px-2 py-1 text-left text-[11px] text-muted hover:border-accent"
+                              onClick={() => { setPicking(null); void setLeadArchived(card.id, !archived); }}>
+                              {archived ? "↩ Unarchive (back to the board)" : "🗄 Archive this lead"}
+                            </button>
+                          ) : null}
                         </div>
                       ) : null}
                     </div>
