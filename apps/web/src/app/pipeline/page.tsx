@@ -265,7 +265,20 @@ export default function PipelinePage() {
     const element = document.elementFromPoint(clientX, clientY);
     const column = element?.closest<HTMLElement>("[data-stage]");
     if (column?.dataset.stage) return column.dataset.stage;
-    return null;
+    // Columns are only as tall as their cards, so a release below a short column's last card (or in
+    // the gap between columns) used to find the board background and the card sprang back
+    // (Michael's Edge traces, Nov 25). Fall back to the column whose left-right range holds the pointer.
+    const board = boardRef.current;
+    if (!board) return null;
+    const area = board.getBoundingClientRect();
+    if (clientY < area.top - 8 || clientX < area.left || clientX > area.right) return null;
+    let best: { stage: string; distance: number } | null = null;
+    board.querySelectorAll<HTMLElement>("section[data-stage]").forEach((section) => {
+      const rect = section.getBoundingClientRect();
+      const distance = clientX < rect.left ? rect.left - clientX : clientX > rect.right ? clientX - rect.right : 0;
+      if (distance <= 12 && (!best || distance < best.distance)) best = { stage: section.dataset.stage ?? "", distance };
+    });
+    return (best as { stage: string; distance: number } | null)?.stage || null;
   }
 
 
@@ -428,7 +441,7 @@ export default function PipelinePage() {
             onDragOver={(event) => { event.preventDefault(); autoScrollAt(event.clientX); }}
             onDragLeave={(event) => { const related = event.relatedTarget as Node | null; if (related && event.currentTarget.contains(related)) return; stopAutoScroll(); }}
             onDrop={() => endDrag()}
-            className="mt-2 flex items-start gap-3 overflow-x-auto pb-4 [-webkit-overflow-scrolling:touch] snap-x snap-mandatory scroll-smooth">
+            className="mt-2 flex items-stretch gap-3 overflow-x-auto pb-4 [-webkit-overflow-scrolling:touch] snap-x snap-mandatory scroll-smooth">
           {stages.map((stage) => {
             const column = cards.filter((card) => card.stage === stage);
             const total = column.reduce((sum, card) => sum + card.value, 0);
