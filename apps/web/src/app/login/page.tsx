@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { API_URL, ApiError, DEMO_MODE, enterDemo } from "@/lib/api";
+import { API_URL, ApiError, DEMO_MODE, enterDemo, fetchWithTimeout } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -38,7 +38,7 @@ export default function LoginPage() {
     setPending(true);
     setError("");
     try {
-      const response = await fetch(`${API_URL}/auth/login`, {
+      const response = await fetchWithTimeout(`${API_URL}/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, password, companyId }),
@@ -60,7 +60,7 @@ export default function LoginPage() {
       localStorage.setItem("spl.token", data.token);
       router.replace(data.mustChangePassword || data.user?.mustChangePassword ? "/account/password" : "/");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed.");
+      setError(err instanceof DOMException && err.name === "AbortError" ? "The server didn't answer in time (it may be waking up). Wait a few seconds and try again." : err instanceof Error ? err.message : "Sign-in failed.");
     } finally {
       setPending(false);
     }

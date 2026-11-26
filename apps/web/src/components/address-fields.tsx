@@ -22,19 +22,33 @@ export function AddressFields({
   const listId = useId();
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [open, setOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  const seq = useRef(0);
+  const chosen = useRef<string | null>(null);
 
   useEffect(() => {
     const query = value.address1.trim();
-    if (query.length < 2) {
+    const ticket = ++seq.current;
+    // Don't search again for the line the user just picked.
+    if (query.length < 2 || chosen.current === value.address1) {
       setSuggestions([]);
+      setSearching(false);
       return;
     }
     const timer = window.setTimeout(() => {
+      setSearching(true);
       void api<{ suggestions: Suggestion[] }>(`/geocode/suggest?q=${encodeURIComponent(query)}`)
-        .then((data) => setSuggestions(data.suggestions))
-        .catch(() => setSuggestions([]));
-    }, 250);
+        .then((data) => {
+          if (ticket === seq.current) setSuggestions(data.suggestions);
+        })
+        .catch(() => {
+          if (ticket === seq.current) setSuggestions([]);
+        })
+        .finally(() => {
+          if (ticket === seq.current) setSearching(false);
+        });
+    }, 300);
     return () => window.clearTimeout(timer);
   }, [value.address1]);
 
@@ -47,7 +61,9 @@ export function AddressFields({
   }, []);
 
   function choose(item: Suggestion) {
+    chosen.current = item.address1;
     onChange({ address1: item.address1, city: item.city, state: item.state, postalCode: item.postalCode });
+    setSuggestions([]);
     setOpen(false);
   }
 
@@ -66,16 +82,21 @@ export function AddressFields({
           aria-autocomplete="list"
           value={value.address1}
           onChange={(event) => {
+            chosen.current = null;
             onChange({ ...value, address1: event.target.value });
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setOpen(false);
+          }}
         />
+        {open && searching && suggestions.length === 0 ? <p className="absolute z-20 mt-1 w-full rounded-md border border-line bg-white px-3 py-1.5 text-xs text-muted shadow-lg">Looking up addresses…</p> : null}
         {open && suggestions.length > 0 ? (
-          <ul id={`${listId}-list`} role="listbox" className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border border-line bg-white py-1 text-xs shadow-lg">
+          <ul id={`${listId}-list`} role="listbox" data-testid="address-suggestions" className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border border-line bg-white py-1 text-xs shadow-lg">
             {suggestions.map((item) => (
               <li key={item.label}>
-                <button className="block w-full px-3 py-1.5 text-left hover:bg-tint" type="button" role="option" onClick={() => choose(item)}>
+                <button className="block w-full px-3 py-1.5 text-left hover:bg-tint" type="button" role="option" aria-selected={false} onClick={() => choose(item)}>
                   {item.label}
                 </button>
               </li>
@@ -97,4 +118,15 @@ export function AddressFields({
       </div>
     </div>
   );
+}
+
+/** Same fields for plain FormData forms: keeps its own state and posts address1, city, state and postalCode. */
+export function AddressFieldsState({ initial, streetLabel, required }: { initial?: Partial<AddressValue>; streetLabel?: string; required?: boolean }) {
+  const [value, setValue] = useState<AddressValue>({
+    address1: initial?.address1 ?? "",
+    city: initial?.city ?? "",
+    state: initial?.state ?? "",
+    postalCode: initial?.postalCode ?? "",
+  });
+  return <AddressFields value={value} onChange={setValue} streetLabel={streetLabel} required={required} />;
 }

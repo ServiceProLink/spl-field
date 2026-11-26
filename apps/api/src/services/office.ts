@@ -673,6 +673,12 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     row.id,
     user.companyId,
   );
+  if (Array.isArray(input.lines) && !input.optionId) {
+    // Older screens could send lines before the option tab loaded; save them to the first option instead of dropping them.
+    const first = one<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ? ORDER BY position LIMIT 1`, row.id);
+    if (!first) throw new ApiError(400, "NO_OPTION", "Add an option before saving lines.");
+    input.optionId = first.id;
+  }
   if (Array.isArray(input.lines) && input.optionId) {
     const option = one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, String(input.optionId), row.id);
     if (!option) throw new ApiError(404, "NOT_FOUND", "Option not found.");

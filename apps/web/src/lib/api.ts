@@ -4,13 +4,39 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4310
 /** Public demo build only. Live images build with this unset. */
 export const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "1";
 
+/** fetch that gives up after `ms` instead of spinning forever when the server is asleep or stuck. */
+export async function fetchWithTimeout(url: string, init: RequestInit = {}, ms = 20000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await fetch(url, { ...init, signal: init.signal ?? controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const WAKE_MESSAGE = "The server didn't answer in time (it may be waking up). Wait a few seconds and try again.";
+
 export async function enterDemo(as?: string | null): Promise<string> {
   const role = as === "dispatcher" || as === "crew" ? `?as=${as}` : "";
-  const response = await fetch(`${API_URL}/auth/demo${role}`, { method: "POST" });
-  const data = (await response.json().catch(() => ({}))) as { token?: string; error?: { message?: string } };
-  if (!response.ok || !data.token) throw new Error(data.error?.message || "The demo is not available right now.");
-  localStorage.setItem("spl.token", data.token);
-  return data.token;
+  let lastError: Error | null = null;
+  // The demo server can take a little while to wake; retry a few times before showing an error.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetchWithTimeout(`${API_URL}/auth/demo${role}`, { method: "POST" }, 20000);
+      const data = (await response.json().catch(() => ({}))) as { token?: string; error?: { message?: string } };
+      if (response.ok && data.token) {
+        localStorage.setItem("spl.token", data.token);
+        return data.token;
+      }
+      lastError = new Error(data.error?.message || "The demo is not available right now.");
+      if (response.status < 500) break;
+    } catch {
+      lastError = new Error(WAKE_MESSAGE);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw lastError ?? new Error(WAKE_MESSAGE);
 }
 
 export type Job = {
@@ -81,7 +107,7 @@ export type Session = {
 
 /** Demo only: enter one of the sample companies as its owner. */
 export async function enterDemoCompany(companyId: string): Promise<string> {
-  const response = await fetch(`${API_URL}/auth/demo?company=${encodeURIComponent(companyId)}`, { method: "POST" });
+  const response = await fetchWithTimeout(`${API_URL}/auth/demo?company=${encodeURIComponent(companyId)}`, { method: "POST" });
   const data = (await response.json().catch(() => ({}))) as { token?: string; error?: { message?: string } };
   if (!response.ok || !data.token) throw new Error(data.error?.message || "That sample company isn't available.");
   localStorage.setItem("spl.token", data.token);
@@ -118,16 +144,16 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, {
+    response = await fetchWithTimeout(`${API_URL}${path}`, {
       ...init,
       headers: {
         ...(init?.body ? { "content-type": "application/json" } : {}),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(init?.headers || {}),
       },
-    });
+    }, 45000);
   } catch {
-    throw new ApiError("Can't reach the ServiceProLink API. Start it and try again.", 0);
+    throw new ApiError(DEMO_MODE ? WAKE_MESSAGE : "Can't reach the ServiceProLink API. Check your connection and try again.", 0);
   }
   const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
   if (response.status === 401 && !path.startsWith("/auth/login")) {

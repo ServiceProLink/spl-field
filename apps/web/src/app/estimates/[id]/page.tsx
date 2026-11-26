@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { MemberSelect, SourceSelect } from "@/components/pickers";
 import { DecimalInput } from "@/components/decimal-input";
@@ -85,6 +85,15 @@ export default function EstimateDetailPage() {
   const [lines, setLines] = useState<Line[]>([]);
   const [book, setBook] = useState<Book>({ services: [], materials: [] });
   const [message, setMessage] = useState("");
+  const [linesSaving, setLinesSaving] = useState(false);
+  // True while line edits are on screen but not saved, so a reload after another change doesn't wipe them.
+  const linesDirty = useRef(false);
+  function editLines(next: Line[]) {
+    linesDirty.current = true;
+    setLinesNote(null);
+    setLines(next);
+  }
+  const [linesNote, setLinesNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [holdMessage, setHoldMessage] = useState("");
   const [planOpen, setPlanOpen] = useState<boolean | null>(null);
   const [planKey, setPlanKey] = useState(0);
@@ -103,12 +112,33 @@ export default function EstimateDetailPage() {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; name: string } | null>(null);
 
+  async function saveLines(): Promise<boolean> {
+    if (!estimate) return false;
+    setLinesSaving(true);
+    setLinesNote(null);
+    try {
+      await api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ optionId, lines }) });
+      linesDirty.current = false;
+      setLinesNote({ ok: true, text: "Lines saved. Nothing was sent to the customer." });
+      return true;
+    } catch (err) {
+      setLinesNote({ ok: false, text: err instanceof Error ? `Lines didn't save: ${err.message}` : "Lines didn't save. Try again." });
+      return false;
+    } finally {
+      setLinesSaving(false);
+    }
+  }
+
   function load() {
     api<{ estimate: Estimate }>(`/estimates/${params.id}`).then((data) => {
       setEstimate(data.estimate);
       const option = data.estimate.options.find((item) => item.id === optionId) ?? data.estimate.options[0];
+      const sameOption = option?.id === optionId;
       setOptionId(option?.id ?? "");
-      setLines(option?.lines ?? []);
+      if (!(sameOption && linesDirty.current)) {
+        linesDirty.current = false;
+        setLines(option?.lines ?? []);
+      }
       setDeposit(String(data.estimate.depositAmount || 0));
     }).catch(() => { setEstimate(null); setMissing(true); });
   }
@@ -273,7 +303,7 @@ export default function EstimateDetailPage() {
       {movingBack ? <MoveBackDialog estimate={{ id: estimate.id, number: estimate.number }} onClose={(changed) => { setMovingBack(false); if (changed) load(); }} /> : null}
       <div className="mt-3 flex gap-1 overflow-x-auto">
         {estimate.options.map((option) => (
-          <button key={option.id} className={`rounded-t px-3 py-1 text-[12px] ${option.id === optionId ? "bg-white font-semibold text-accent" : "text-muted"}`} type="button" onClick={() => { setOptionId(option.id); setLines(option.lines); }}>{option.name}</button>
+          <button key={option.id} className={`rounded-t px-3 py-1 text-[12px] ${option.id === optionId ? "bg-white font-semibold text-accent" : "text-muted"}`} type="button" onClick={() => { linesDirty.current = false; setOptionId(option.id); setLines(option.lines); }}>{option.name}</button>
         ))}
         <button className="px-3 py-1 text-[12px] text-accent" type="button" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ addOption: true }) }).then(load)}>Add option</button>
         {optionId ? <button className="px-2 py-1 text-[12px] text-muted hover:text-ink" type="button" onClick={() => { const option = estimate.options.find((item) => item.id === optionId); if (option) setRenaming({ id: option.id, name: option.name }); }}>Rename</button> : null}
@@ -396,7 +426,7 @@ export default function EstimateDetailPage() {
               <Button type="button" size="sm" disabled={!picked} onClick={() => {
                 if (!picked) return;
                 const color = pickColor.trim();
-                setLines([...lines, { kind: picked.kind, itemId: picked.id, name: picked.name, description: picked.description, color: color || null, unit: picked.unit, qty: 1, unitPrice: picked.unitPrice, ...(picked.unitCost !== undefined ? { unitCost: picked.unitCost } : {}) }]);
+                editLines([...lines, { kind: picked.kind, itemId: picked.id, name: picked.name, description: picked.description, color: color || null, unit: picked.unit, qty: 1, unitPrice: picked.unitPrice, ...(picked.unitCost !== undefined ? { unitCost: picked.unitCost } : {}) }]);
                 setPickId("");
                 setPickOption("");
                 setPickColor("");
@@ -423,14 +453,14 @@ export default function EstimateDetailPage() {
                   return (
                   <tr key={`${line.name}-${index}`} className="border-t border-line">
                     <td className="py-1">{line.name}</td>
-                    <td><input aria-label={`Description for ${line.name}`} className="h-8 w-40 rounded border border-line px-2" value={line.description ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} /></td>
-                    <td><input aria-label={`Color for ${line.name}`} className="h-8 w-24 rounded border border-line px-2" value={line.color ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value } : item))} /></td>
+                    <td><input aria-label={`Description for ${line.name}`} className="h-8 w-40 rounded border border-line px-2" value={line.description ?? ""} onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} /></td>
+                    <td><input aria-label={`Color for ${line.name}`} className="h-8 w-24 rounded border border-line px-2" value={line.color ?? ""} onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value } : item))} /></td>
                     <td>
                       <DecimalInput
                         className="h-8 w-20 rounded border border-line bg-white px-2"
                         aria-label={`Quantity for ${line.name}`}
                         value={line.qty}
-                        onChange={(qty) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, qty } : item))}
+                        onChange={(qty) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, qty } : item))}
                       />
                     </td>
                     <td>
@@ -441,25 +471,26 @@ export default function EstimateDetailPage() {
                           aria-label={unit === "sq ft" ? `Price per sq ft for ${line.name}` : `Unit price for ${line.name}`}
                           value={line.unitPrice}
                           places={2}
-                          onChange={(unitPrice) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, unitPrice } : item))}
+                          onChange={(unitPrice) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, unitPrice } : item))}
                         />
                         <span className="whitespace-nowrap text-[10px] text-muted">{unit === "sq ft" ? "/ sq ft" : unit === "each" ? "each" : unit !== "unit" ? `/ ${unit}` : ""}</span>
                       </label>
                     </td>
                     <td className="font-medium">{money(lineTotal(line))}</td>
                     {showCosts ? <td className="text-muted">{money(line.unitCost ?? 0)}</td> : null}
-                    <td><button type="button" className="px-2 text-attention" aria-label={`Remove line ${line.name}`} title="Remove line (click Save lines to keep the change)" onClick={() => setLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></td>
+                    <td><button type="button" className="px-2 text-attention" aria-label={`Remove line ${line.name}`} title="Remove line (click Save lines to keep the change)" onClick={() => editLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></td>
                   </tr>
                   );
                 })}
               </tbody>
             </table>
             </div>
+            {linesNote ? <p className={`mt-2 text-[12px] ${linesNote.ok ? "text-accent" : "text-attention"}`} role={linesNote.ok ? "status" : "alert"} data-testid="lines-note">{linesNote.text}</p> : null}
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ optionId, lines }) }).then(load)}>Save lines</Button>
+              <Button type="button" variant="outline" disabled={linesSaving} onClick={() => void saveLines().then((saved) => { if (saved) load(); })}>{linesSaving ? "Saving…" : "Save lines"}</Button>
               {!sent ? (
-                <Button type="button" onClick={() => {
-                  void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ optionId, lines }) }).then(() => router.push(`/estimates/${estimate.id}/present`));
+                <Button type="button" disabled={linesSaving} onClick={() => {
+                  void saveLines().then((saved) => { if (saved) router.push(`/estimates/${estimate.id}/present`); });
                 }}>Review & send</Button>
               ) : !approved ? (
                 <Button type="button" onClick={() => window.open(`/e/${estimate.publicToken}`, "_blank")}>Open customer approval</Button>

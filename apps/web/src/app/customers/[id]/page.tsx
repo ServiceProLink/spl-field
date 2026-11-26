@@ -10,6 +10,7 @@ import { money, prettyDate } from "@/lib/palette";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { ApiError, api, type Job } from "@/lib/api";
+import { AddressFieldsState } from "@/components/address-fields";
 
 type CustomerEstimate = { id: string; number: string; status: string; pipelineStage: string | null; jobId: string | null; total: number; scheduledStart: string | null; summary: string | null; createdAt: string };
 type Customer = { id: string; firstName: string; lastName: string; phone: string | null; phoneType?: string; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null; smsOptedOut: boolean };
@@ -73,12 +74,7 @@ export default function CustomerPage() {
               <div><Label htmlFor="lastName">Last name</Label><Input id="lastName" name="lastName" defaultValue={customer.lastName} maxLength={80} /></div>
               <div><Label htmlFor="phone">Phone</Label><Input id="phone" name="phone" type="tel" defaultValue={customer.phone ? displayPhone(customer.phone) : ""} maxLength={40} /></div>
               <div><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" defaultValue={customer.email ?? ""} maxLength={200} /></div>
-              <div className="sm:col-span-2"><Label htmlFor="address1">Street address</Label><Input id="address1" name="address1" defaultValue={customer.address1 ?? ""} maxLength={200} /></div>
-              <div><Label htmlFor="city">City</Label><Input id="city" name="city" defaultValue={customer.city ?? ""} maxLength={80} /></div>
-              <div className="grid grid-cols-2 gap-2">
-                <div><Label htmlFor="state">State</Label><Input id="state" name="state" defaultValue={customer.state ?? ""} maxLength={40} /></div>
-                <div><Label htmlFor="postalCode">ZIP</Label><Input id="postalCode" name="postalCode" defaultValue={customer.postalCode ?? ""} maxLength={20} /></div>
-              </div>
+              <AddressFieldsState initial={{ address1: customer.address1 ?? "", city: customer.city ?? "", state: customer.state ?? "", postalCode: customer.postalCode ?? "" }} />
             </div>
             {error ? <p className="mt-2 text-attention" role="alert">{error}</p> : null}
             <div className="mt-3 flex gap-2">

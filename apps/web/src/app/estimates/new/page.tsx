@@ -15,12 +15,16 @@ function Form() {
   const [assignee, setAssignee] = useState(params.get("assignee") ?? "");
   const [address, setAddress] = useState({ address1: "", city: "", state: "", postalCode: "" });
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   return (
     <form
       className="mx-auto max-w-3xl rounded-lg border border-line bg-white p-4"
       onSubmit={(event) => {
         event.preventDefault();
+        if (saving) return;
         const form = new FormData(event.currentTarget);
+        setError("");
+        setSaving(true);
         void api<{ estimate: { id: string } }>("/estimates", {
           method: "POST",
           body: JSON.stringify({
@@ -40,7 +44,10 @@ function Form() {
           }),
         })
           .then((result) => router.push(`/estimates/${result.estimate.id}`))
-          .catch((err) => setError(err instanceof Error ? err.message : "Couldn't save the estimate."));
+          .catch((err) => {
+            setError(err instanceof Error ? err.message : "Couldn't save the estimate.");
+            setSaving(false);
+          });
       }}
     >
       <h1 className="text-2xl font-medium">New estimate</h1>
@@ -56,8 +63,8 @@ function Form() {
         <div className="grid gap-1"><Label htmlFor="leadSource">Lead source</Label><SourceSelect value={leadSource} onChange={setLeadSource} emptyLabel="Office (default)" className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
         <div className="grid gap-1"><Label htmlFor="estimator">Estimator</Label><MemberSelect label="Estimator" value={assignee} onChange={setAssignee} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
       </div>
-      {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
-      <Button className="mt-4" type="submit">Save estimate</Button>
+      {error ? <p className="mt-2 text-xs text-attention" role="alert">{error}</p> : null}
+      <Button className="mt-4" type="submit" disabled={saving}>{saving ? "Saving…" : "Save estimate"}</Button>
     </form>
   );
 }
