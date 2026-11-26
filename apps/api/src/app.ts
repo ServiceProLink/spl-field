@@ -90,6 +90,7 @@ import {
 import { canSeeCosts } from "./services/priceBook";
 import { ingestWebhook } from "./services/webhooks";
 import { listTermsVersions } from "./services/compliance";
+import { locateAddress } from "./services/locate";
 import { geocodeAddress } from "./services/geocode";
 import { parseRouteNote, routeBook, routeDay, routeSuggestions } from "./services/routing";
 import { disconnectGhl, ghlFor, presentGhlConnection, rotateWebhookSecret, saveGhlConnection, testGhlConnection } from "./services/ghlConnect";
@@ -1241,6 +1242,9 @@ export function createApp(deps: AppDeps) {
     const query = c.req.query("q") || "";
     return c.json(await geocodeAddress(deps.db, query, fetch, deps.now()));
   });
+
+  // Pin for the estimate / job / customer map. Keyless (Census, Photon, offline town table), cached.
+  authed.get("/geocode/locate", async (c) => c.json(await locateAddress(deps.db, c.req.query("q") || "", fetch)));
 
   authed.get("/geocode/suggest", async (c) => {
     const query = c.req.query("q") || "";

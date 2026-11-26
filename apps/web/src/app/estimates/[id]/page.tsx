@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AddressMap } from "@/components/address-map";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,7 @@ type Estimate = {
   bookingHold?: string | null;
   route?: RouteNote;
   routePlanning?: boolean;
-  customer: { firstName: string; lastName: string; phone: string | null; phoneType?: string; smsOptedOut?: boolean; email: string | null; address1: string | null; city: string | null; state: string | null } | null;
+  customer: { id?: string; firstName: string; lastName: string; phone: string | null; phoneType?: string; smsOptedOut?: boolean; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode?: string | null } | null;
   termsVersion?: { version: number; newer: boolean } | null;
   termsSlug?: string;
   assignee: { id: string; name: string } | null;
@@ -336,10 +337,7 @@ export default function EstimateDetailPage() {
             <p className="mt-1 text-[12px]">{customer?.phone}<br />{customer?.email}</p>
             <p className="mt-2 text-[11px] text-muted">Notifications on · Deposit {estimate.payments && estimate.payments.deposit.amount > 0 ? <PaymentBadge status={estimate.payments.deposit.status} /> : "none"}</p>
           </section>
-          <section className="rounded-lg border border-line bg-white p-3 text-[12px]">
-            <div className="grid h-28 place-items-center rounded bg-paper text-muted">Map</div>
-            <p className="mt-1 text-[10px] uppercase text-muted">Location on</p>
-          </section>
+          <AddressMap address={customer ?? {}} editHref={customer?.id ? `/customers/${customer.id}` : undefined} label="Job location" />
           {["Checklists", "Tasks", "Estimate tags", "Attachments"].map((title) => (
             <section key={title} className="rounded-lg border border-line bg-white p-3 text-[12px]"><div className="flex justify-between"><span>{title}</span><span className="text-accent">+</span></div></section>
           ))}

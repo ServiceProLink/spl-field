@@ -1,2 +1,2 @@
 /** Shown in the pipeline footer so we can tell which build a browser is running. Bump on each demo deploy. */
-export const BUILD_TAG = "drag-diag-3 (archive)";
+export const BUILD_TAG = "drag-diag-4 (map)";

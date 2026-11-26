@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { ApiError, api, type Job } from "@/lib/api";
 import { AddressFieldsState } from "@/components/address-fields";
+import { AddressMap } from "@/components/address-map";
 
 type CustomerEstimate = { id: string; number: string; status: string; pipelineStage: string | null; jobId: string | null; total: number; scheduledStart: string | null; summary: string | null; createdAt: string };
 type Customer = { id: string; firstName: string; lastName: string; phone: string | null; phoneType?: string; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null; smsOptedOut: boolean };
@@ -92,6 +93,9 @@ export default function CustomerPage() {
             <p>{customer.smsOptedOut ? "Text consent: opted out" : "Text consent: can be texted"}</p>
             {office ? <button className="mt-2 rounded-full border border-line px-3 py-1" type="button" onClick={() => void api(`/customers/${customer.id}`, { method: "PATCH", body: JSON.stringify({ smsOptedOut: !customer.smsOptedOut }) }).then(() => setCustomer({ ...customer, smsOptedOut: !customer.smsOptedOut }))}>{customer.smsOptedOut ? "Clear opt-out" : "Mark opted out"}</button> : null}
           </section>
+        )}
+        {editing ? null : (
+          <AddressMap address={customer} label="Home / job site" />
         )}
         <section className="rounded-lg border border-line bg-white p-4 text-xs">
           <h2 className="text-sm font-medium">Jobs</h2>

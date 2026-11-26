@@ -12,6 +12,7 @@ import { JobProfitPanel } from "@/components/job-profit";
 import { MemberSelect, ServiceTypeSelect, SourceSelect } from "@/components/pickers";
 import { DeleteButton } from "@/components/confirm-delete";
 import { AddressFields } from "@/components/address-fields";
+import { AddressMap } from "@/components/address-map";
 
 const TZ = "America/Chicago";
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
@@ -168,6 +169,7 @@ export default function JobPage() {
             <p className="mt-1">{job.customer.phone ? displayPhone(job.customer.phone) : "No phone"}</p>
             <Link className="mt-2 inline-block font-semibold text-accent" href={`/customers/${job.customer.id}`}>Customer profile</Link>
           </section>
+          <AddressMap address={job} label="Job site" />
           <section className="space-y-2 rounded-lg border border-line bg-white p-3 text-xs">
             <label className="grid gap-1"><span className="font-semibold">Lead source</span>
               <SourceSelect value={job.leadSource} disabled={!office} onChange={(value) => void patchJob({ leadSource: value || null }, "Lead source saved.")} />
