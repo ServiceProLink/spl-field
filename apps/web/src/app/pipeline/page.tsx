@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { MarkWonButton, MarkWonDialog, MoveBackDialog, WON_STAGE } from "@/components/mark-won";
-import { api, ApiError, type Job } from "@/lib/api";
+import { api, ApiError, DEMO_MODE, type Job } from "@/lib/api";
+import { BUILD_TAG } from "@/lib/build-tag";
+import { DragTrace } from "@/lib/drag-trace";
 import { initials, money, prettyDate } from "@/lib/palette";
 
 type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; notes: string | null; ai?: { conversationId: string; status: string; label: string } | null };
@@ -47,6 +49,8 @@ export default function PipelinePage() {
   const edgeDir = useRef(0);
   const edgeSince = useRef(0);
   const didDrag = useRef(false);
+  const savingRef = useRef(false);
+  const [picking, setPicking] = useState<string | null>(null);
 
   function load() {
     return api<{ leads: Lead[]; estimates: Estimate[]; jobs: Job[] }>("/pipeline").then((data) => {
@@ -206,26 +210,28 @@ export default function PipelinePage() {
     if (kind === "jobs") setJobs((rows) => rows.map((row) => (row.id === id ? { ...row, pipelineStage: stage } : row)));
   }
 
-  async function moveCard(kind: Board, id: string, stage: string) {
-    if (saving) return;
+  async function moveCard(kind: Board, id: string, stage: string): Promise<string> {
+    if (saving || savingRef.current) return "skipped:still-saving-previous-move";
     setNotice("");
     if (kind === "estimates") {
       const estimate = estimates.find((item) => item.id === id);
       const current = estimate ? currentEstimateStage(estimate) : "";
-      if (stage === current) return;
+      if (stage === current) return "skipped:same-stage";
       if (stage === WON_STAGE && estimate) {
         setWinning({ id, number: estimate.number, customerName: estimate.customer ? `${estimate.customer.firstName} ${estimate.customer.lastName}` : "", total: estimate.total });
-        return;
+        return "dialog:mark-won";
       }
       if (current === WON_STAGE && estimate) {
         setMovingBack({ id, number: estimate.number, target: stage });
-        return;
+        return "dialog:move-back";
       }
     }
-    if (kind === tab && cards.some((card) => card.id === id && card.stage === stage)) return;
+    if (kind === tab && cards.some((card) => card.id === id && card.stage === stage)) return "skipped:same-stage";
     const snapshot = { leads, estimates, jobs };
     paint(kind, id, stage);
     setSaving(true);
+    savingRef.current = true;
+    let outcome = "saved";
     try {
       if (kind === "leads") await api(`/leads/${id}`, { method: "PATCH", body: JSON.stringify({ status: stage }) });
       if (kind === "jobs") await api(`/jobs/${id}/stage`, { method: "PATCH", body: JSON.stringify({ pipelineStage: stage }) });
@@ -233,22 +239,26 @@ export default function PipelinePage() {
       try {
         await load();
       } catch {
+        outcome = "saved:reload-failed";
         setNotice("Saved. Refresh the page if the board looks stale.");
       }
     } catch (err) {
       setLeads(snapshot.leads);
       setEstimates(snapshot.estimates);
       setJobs(snapshot.jobs);
+      outcome = `error:${err instanceof ApiError ? err.status : 0}:${err instanceof Error ? err.message.slice(0, 120) : "unknown"}`;
       setNotice(err instanceof ApiError || err instanceof Error ? err.message : "That move didn't save.");
     } finally {
       setSaving(false);
+      savingRef.current = false;
     }
+    return outcome;
   }
 
-  async function drop(raw: string, stage: string) {
+  async function drop(raw: string, stage: string): Promise<string> {
     const [kind, id] = raw.includes(":") ? (raw.split(":") as [Board, string]) : [tab, raw];
-    if (!id || (kind !== "leads" && kind !== "estimates" && kind !== "jobs")) return;
-    await moveCard(kind, id, stage);
+    if (!id || (kind !== "leads" && kind !== "estimates" && kind !== "jobs")) return "skipped:no-card-id";
+    return moveCard(kind, id, stage);
   }
 
   function stageFromPoint(clientX: number, clientY: number): string | null {
@@ -265,9 +275,14 @@ export default function PipelinePage() {
     // The drop column is read where the pointer is released, or else the last column hovered,
     // so a release that arrives as pointercancel / lostpointercapture / mouseup (Windows precision
     // touchpads, pens, touch screens) or with odd coordinates still lands where the card was shown.
-    if (!office) return;
+    if (!office) {
+      if (DEMO_MODE) new DragTrace({ board: tab, card: card.number, from: card.stage, pointerType: event.pointerType }).send({ result: "skipped:not-office-user" });
+      return;
+    }
     if (event.pointerType === "mouse" && event.button !== 0) return;
     if ((event.target as HTMLElement).closest("select, button, input, textarea")) return;
+    const trace = DEMO_MODE ? new DragTrace({ board: tab, card: card.number, from: card.stage, pointerType: event.pointerType, button: event.button, buttons: event.buttons }) : null;
+    trace?.event(event.nativeEvent);
     // Stop text selection and native link/image drag from taking over the pointer.
     if (event.pointerType === "mouse") event.preventDefault();
     const pointerId = event.pointerId;
@@ -299,6 +314,7 @@ export default function PipelinePage() {
       if (!started && distance < 8) return;
       if (!started) {
         started = true;
+        trace?.note("drag-started", { x: Math.round(next.clientX), y: Math.round(next.clientY) });
         startDrag();
         try { source.setPointerCapture(pointerId); } catch { /* already released */ }
         ghost = document.createElement("div");
@@ -319,6 +335,7 @@ export default function PipelinePage() {
       }
       const hovered = stageFromPoint(lastX, lastY);
       if (hovered !== lastStage) {
+        trace?.note("hover", { col: hovered });
         lastStage = hovered;
         mark(hovered);
       }
@@ -338,12 +355,23 @@ export default function PipelinePage() {
       mark(null);
       const moved = started;
       endDrag();
-      if (!moved) return;
+      trace?.note("finish", { via: next.type, moved });
+      if (!moved) {
+        // A plain click doesn't need a trace, but an early cancel during a press does.
+        if (next.type !== "pointerup" && next.type !== "mouseup") trace?.send({ result: `no-drag:${next.type}` });
+        return;
+      }
       if (next.cancelable) next.preventDefault();
       const x = typeof pointer.clientX === "number" && (pointer.clientX || pointer.clientY) ? pointer.clientX : lastX;
       const y = typeof pointer.clientY === "number" && (pointer.clientX || pointer.clientY) ? pointer.clientY : lastY;
-      const stage = (next.type === "pointerup" || next.type === "mouseup" ? stageFromPoint(x, y) : null) ?? lastStage;
-      if (stage && stage !== card.stage) void drop(`${tab}:${card.id}`, stage);
+      const atRelease = next.type === "pointerup" || next.type === "mouseup" ? stageFromPoint(x, y) : null;
+      const stage = atRelease ?? lastStage;
+      const resolved = { via: next.type, releaseX: Math.round(x), releaseY: Math.round(y), atRelease, lastHovered: lastStage, target: stage };
+      if (stage && stage !== card.stage) {
+        void drop(`${tab}:${card.id}`, stage).then((result) => trace?.send({ ...resolved, result }), (err: unknown) => trace?.send({ ...resolved, result: `threw:${String(err).slice(0, 120)}` }));
+      } else {
+        trace?.send({ ...resolved, result: stage ? "skipped:released-over-own-column" : "skipped:no-column-under-pointer" });
+      }
     };
     window.addEventListener("pointermove", move, { passive: false });
     window.addEventListener("pointerup", finish);
@@ -394,6 +422,7 @@ export default function PipelinePage() {
             </div>
             <button type="button" aria-label="Next stage" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-white text-base disabled:opacity-40" disabled={active >= stages.length - 1} onClick={() => scrollToStage(active + 1)}>›</button>
           </div>
+          {office ? <p className="mt-1 hidden text-[11px] text-muted sm:block" data-testid="move-hint">Drag a card to another column, or click <span className="font-semibold text-accent">Move</span> on a card and pick the column.</p> : null}
           <p className="mt-1 text-[10px] text-muted sm:hidden">Swipe sideways to see every stage, or drag a card onto a stage tab. Stage {active + 1} of {stages.length}.</p>
           <div ref={boardRef} onScroll={onBoardScroll} data-testid="pipeline-board"
             onDragOver={(event) => { event.preventDefault(); autoScrollAt(event.clientX); }}
@@ -427,6 +456,7 @@ export default function PipelinePage() {
                       </Link>
                       {office ? (
                         <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-line pt-2" onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+                          <button type="button" className="h-7 rounded-full bg-accent px-3 text-[11px] font-semibold text-white" aria-expanded={picking === card.id} aria-label={`Move ${card.number}`} data-testid="move-button" onClick={() => setPicking(picking === card.id ? null : card.id)}>Move</button>
                           <select aria-label={`Move ${card.number} to stage`} className="h-7 min-w-0 flex-1 rounded-full border border-line bg-white px-2 text-[11px]" value={card.stage} onChange={(event) => void moveCard(tab, card.id, event.target.value)}>
                             {stages.map((option) => <option key={option} value={option}>{option === card.stage ? `In: ${option}` : `Move to ${option}`}</option>)}
                           </select>
@@ -434,6 +464,16 @@ export default function PipelinePage() {
                             <MarkWonButton estimate={{ id: card.id, number: card.number, customerName: card.customer, total: card.value }} label="Won job" variant="outline" onChanged={load} />
                           ) : null}
                           {estimateCard && card.stage === WON_STAGE && estimateCard.jobId ? <Link className="text-[11px] font-semibold text-[#1b5e20]" href={`/jobs/${estimateCard.jobId}`}>Open job</Link> : null}
+                        </div>
+                      ) : null}
+                      {office && picking === card.id ? (
+                        <div className="mt-2 grid gap-1" role="menu" aria-label={`Pick a column for ${card.number}`} data-testid="move-picker">
+                          {stages.filter((option) => option !== card.stage).map((option) => (
+                            <button key={option} type="button" role="menuitem" className="rounded-md border border-line bg-white px-2 py-1 text-left text-[11px] hover:border-accent hover:bg-tint"
+                              onClick={() => { setPicking(null); void moveCard(tab, card.id, option); }}>
+                              → {option}
+                            </button>
+                          ))}
                         </div>
                       ) : null}
                     </div>
@@ -448,6 +488,7 @@ export default function PipelinePage() {
           <div className="flex justify-center gap-1.5 sm:hidden" aria-hidden="true">
             {stages.map((stage, index) => <span key={stage} className={`h-1.5 rounded-full transition-all ${index === active ? "w-4 bg-accent" : "w-1.5 bg-line"}`} />)}
           </div>
+          <p className="mt-2 text-right text-[10px] text-muted" data-testid="build-tag">build {BUILD_TAG}</p>
         </div>
       ) : (
         <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">

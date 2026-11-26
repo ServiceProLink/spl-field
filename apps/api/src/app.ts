@@ -514,6 +514,21 @@ export function createApp(deps: AppDeps) {
       const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 24 * 7);
       return c.json({ token, mustChangePassword: false, user: publicUser(user) });
     });
+
+    // Demo only: the pipeline board posts one trace per drag (pointer event types, pointer type,
+    // buttons, hovered column, resolved drop column, save result) so `fly logs` shows what a real
+    // browser sent. Sample data only; no names, phones or addresses are included by the client.
+    let traceWindow = { at: 0, count: 0 };
+    app.post("/debug/drag-trace", async (c) => {
+      const now = Date.now();
+      if (now - traceWindow.at > 60_000) traceWindow = { at: now, count: 0 };
+      if (++traceWindow.count > 120) return c.json({ ok: false }, 429);
+      const raw = (await c.req.text().catch(() => "")).slice(0, 24_000);
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(raw); } catch { parsed = { unparsed: raw.slice(0, 2000) }; }
+      console.log(`[drag-trace] ${JSON.stringify({ at: new Date(now).toISOString(), ua: c.req.header("user-agent") ?? "", trace: parsed })}`);
+      return c.json({ ok: true });
+    });
   }
 
   const authed = new Hono();
