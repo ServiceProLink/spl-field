@@ -261,7 +261,20 @@ type GoogleComponent = { longText?: string; shortText?: string; types?: string[]
  * Only predictions here (no per-row details call); the pick resolves the ZIP once via googlePlaceAddress.
  */
 async function googleSuggest(query: string, key: string, fetchImpl: typeof fetch, session?: string): Promise<Located[]> {
+  // Inside the service area first (Google's bias alone still lists other states), then anywhere in the US.
+  const [local, wide] = await Promise.all([
+    googleAutocomplete(query, key, fetchImpl, session, true).catch(() => [] as Located[]),
+    googleAutocomplete(query, key, fetchImpl, session, false),
+  ]);
+  const seen = new Set<string>();
+  return [...local, ...wide].filter((item) => (seen.has(item.placeId ?? item.label) ? false : (seen.add(item.placeId ?? item.label), true)));
+}
+
+async function googleAutocomplete(query: string, key: string, fetchImpl: typeof fetch, session: string | undefined, insideArea: boolean): Promise<Located[]> {
   const center = serviceCenter();
+  const area = insideArea
+    ? { locationRestriction: { rectangle: { low: { latitude: center.lat - 1.45, longitude: center.lng - 1.7 }, high: { latitude: center.lat + 1.45, longitude: center.lng + 1.7 } } } }
+    : { locationBias: { circle: { center: { latitude: center.lat, longitude: center.lng }, radius: 50000 } } };
   const response = await fetchImpl("https://places.googleapis.com/v1/places:autocomplete", {
     method: "POST",
     headers: { "content-type": "application/json", "X-Goog-Api-Key": key },
@@ -269,7 +282,7 @@ async function googleSuggest(query: string, key: string, fetchImpl: typeof fetch
       input: query,
       includedRegionCodes: ["us"],
       includedPrimaryTypes: ["street_address", "premise", "subpremise", "route"],
-      locationBias: { circle: { center: { latitude: center.lat, longitude: center.lng }, radius: 50000 } },
+      ...area,
       ...(session ? { sessionToken: session } : {}),
     }),
     signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
