@@ -152,7 +152,7 @@ import {
 } from "./services/leads";
 import { createPriceBookItem, listPriceBook, reorderPriceBook, updatePriceBookItem } from "./services/priceBook";
 import { importPriceBook, SAMPLE_PRICE_BOOK_CSV } from "./services/priceBookImport";
-import { suggestAddresses, type AddressSuggestion } from "./services/addressSuggest";
+import { googlePlaceAddress, suggestAddresses, type AddressSuggestion } from "./services/addressSuggest";
 import {
   connectPayments,
   createInvoiceForJob,
@@ -1244,6 +1244,12 @@ export function createApp(deps: AppDeps) {
   });
 
   // Pin for the estimate / job / customer map. Keyless (Census, Photon, offline town table), cached.
+  // ZIP and exact street for a picked Google suggestion.
+  authed.get("/geocode/place", async (c) => {
+    const address = await googlePlaceAddress(c.req.query("id") || "", fetch, (c.req.query("session") || "").slice(0, 64) || undefined).catch(() => null);
+    return c.json({ address });
+  });
+
   authed.get("/geocode/locate", async (c) => c.json(await locateAddress(deps.db, c.req.query("q") || "", fetch)));
 
   authed.get("/geocode/suggest", async (c) => {
@@ -1260,7 +1266,8 @@ export function createApp(deps: AppDeps) {
       const postalCode = row.postal_code ?? "";
       return [{ address1: row.address1, city, state, postalCode, label: [row.address1, city, state, postalCode].filter(Boolean).join(", ") }];
     });
-    return c.json({ suggestions: await suggestAddresses(query, known, fetch) });
+    const session = (c.req.query("session") || "").slice(0, 64) || undefined;
+    return c.json({ suggestions: await suggestAddresses(query, known, fetch, { session }) });
   });
 
   authed.get("/leads", (c) => c.json({ leads: listLeads(deps.db, c.get("user")), stages: LEAD_STAGES }));

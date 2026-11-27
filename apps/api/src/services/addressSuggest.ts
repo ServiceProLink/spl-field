@@ -6,6 +6,8 @@ export type AddressSuggestion = {
   city: string;
   state: string;
   postalCode: string;
+  /** Google place id; the ZIP is filled in by GET /geocode/place when the user picks the row. */
+  placeId?: string;
 };
 
 /** Provider rows carry where they are so the closest ones to the service area list first. */
@@ -251,31 +253,59 @@ async function censusSuggest(query: string, fetchImpl: typeof fetch): Promise<Lo
   }).filter((item) => item.address1 && item.city && item.postalCode);
 }
 
-type GooglePrediction = { place_id?: string; description?: string };
-type GoogleComponent = { long_name?: string; short_name?: string; types?: string[] };
+type GoogleSuggestion = { placePrediction?: { placeId?: string; text?: { text?: string }; structuredFormat?: { mainText?: { text?: string }; secondaryText?: { text?: string } } } };
+type GoogleComponent = { longText?: string; shortText?: string; types?: string[] };
 
-async function googleSuggest(query: string, key: string, fetchImpl: typeof fetch): Promise<Located[]> {
-  const auto = await fetchImpl(`https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(query)}&types=address&components=country:us&key=${encodeURIComponent(key)}`);
-  if (!auto.ok) return [];
-  const predictions = ((await auto.json()) as { predictions?: GooglePrediction[] }).predictions ?? [];
-  const suggestions: AddressSuggestion[] = [];
-  for (const prediction of predictions.slice(0, 5)) {
-    if (!prediction.place_id) continue;
-    const details = await fetchImpl(`https://maps.googleapis.com/maps/api/place/details/json?place_id=${encodeURIComponent(prediction.place_id)}&fields=address_component&key=${encodeURIComponent(key)}`);
-    if (!details.ok) continue;
-    const components = ((await details.json()) as { result?: { address_components?: GoogleComponent[] } }).result?.address_components ?? [];
-    const find = (type: string, short = false) => {
-      const component = components.find((item) => item.types?.includes(type));
-      return (short ? component?.short_name : component?.long_name) || "";
-    };
-    const address1 = [find("street_number"), find("route")].filter(Boolean).join(" ");
-    const city = find("locality") || find("postal_town") || find("sublocality");
-    const state = find("administrative_area_level_1", true);
-    const postalCode = find("postal_code");
-    if (!address1 || !city || !postalCode) continue;
-    suggestions.push(row(address1, city, state, postalCode));
+/**
+ * Google Places API (New) autocomplete, biased to the service area and limited to US street addresses.
+ * Only predictions here (no per-row details call); the pick resolves the ZIP once via googlePlaceAddress.
+ */
+async function googleSuggest(query: string, key: string, fetchImpl: typeof fetch, session?: string): Promise<Located[]> {
+  const center = serviceCenter();
+  const response = await fetchImpl("https://places.googleapis.com/v1/places:autocomplete", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Goog-Api-Key": key },
+    body: JSON.stringify({
+      input: query,
+      includedRegionCodes: ["us"],
+      includedPrimaryTypes: ["street_address", "premise", "subpremise", "route"],
+      locationBias: { circle: { center: { latitude: center.lat, longitude: center.lng }, radius: 50000 } },
+      ...(session ? { sessionToken: session } : {}),
+    }),
+    signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`google ${response.status}`);
+  const suggestions = ((await response.json()) as { suggestions?: GoogleSuggestion[] }).suggestions ?? [];
+  const out: Located[] = [];
+  for (const item of suggestions.slice(0, 6)) {
+    const prediction = item.placePrediction;
+    const address1 = prediction?.structuredFormat?.mainText?.text ?? "";
+    // "Pensacola, FL, USA" -> city and state; the ZIP comes with the pick.
+    const [city = "", state = ""] = (prediction?.structuredFormat?.secondaryText?.text ?? "").split(",").map((part) => part.trim());
+    if (!prediction?.placeId || !address1 || !city) continue;
+    out.push({ label: prediction.text?.text?.replace(/, USA$/, "") || `${address1}, ${city}, ${state}`, address1, city, state: stateCode(state), postalCode: "", placeId: prediction.placeId });
   }
-  return suggestions;
+  return out;
+}
+
+/** Full street, city, state and ZIP for a picked Google suggestion (ends the billing session). */
+export async function googlePlaceAddress(placeId: string, fetchImpl: typeof fetch = fetch, session?: string): Promise<AddressSuggestion | null> {
+  const key = process.env.GOOGLE_PLACES_API_KEY?.trim();
+  if (!key || !/^[A-Za-z0-9_-]{10,300}$/.test(placeId)) return null;
+  const url = `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}${session ? `?sessionToken=${encodeURIComponent(session)}` : ""}`;
+  const response = await fetchImpl(url, { headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "addressComponents" }, signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS) });
+  if (!response.ok) return null;
+  const components = ((await response.json()) as { addressComponents?: GoogleComponent[] }).addressComponents ?? [];
+  const find = (type: string, short = false) => {
+    const component = components.find((item) => item.types?.includes(type));
+    return (short ? component?.shortText : component?.longText) || "";
+  };
+  const address1 = [find("street_number"), find("route", true)].filter(Boolean).join(" ");
+  const city = find("locality") || find("postal_town") || find("sublocality") || find("administrative_area_level_3");
+  const state = find("administrative_area_level_1", true);
+  const postalCode = find("postal_code");
+  if (!address1 || !city) return null;
+  return row(address1, city, state, postalCode);
 }
 
 /**
@@ -283,13 +313,13 @@ async function googleSuggest(query: string, key: string, fetchImpl: typeof fetch
  * addresses always work. Outside tests the keyless providers run: Photon
  * (OpenStreetMap, handles half-typed lines) and the US Census geocoder
  * (complete addresses), each with a short timeout and a 6-hour cache.
- * Google Places runs only when GOOGLE_PLACES_API_KEY is set, and a failure falls back.
+ * Google Places API (New) runs only when GOOGLE_PLACES_API_KEY is set; any failure falls back to the keyless ones.
  */
 export async function suggestAddresses(
   query: string,
   known: AddressSuggestion[] = [],
   fetchImpl: typeof fetch = fetch,
-  options: { network?: boolean } = {},
+  options: { network?: boolean; session?: string } = {},
 ): Promise<AddressSuggestion[]> {
   const local = matchLocal(query, known);
   if (query.trim().length < 3) return local;
@@ -299,7 +329,7 @@ export async function suggestAddresses(
   const cacheKey = query.trim().toLowerCase().replace(/\s+/g, " ");
   if (allowNetwork && googleKey) {
     try {
-      remote.push(...await cached(`g:${cacheKey}`, () => googleSuggest(query, googleKey, fetchImpl)));
+      remote.push(...await cached(`g:${cacheKey}`, () => googleSuggest(query, googleKey, fetchImpl, options.session)));
     } catch {
       /* fall through to the keyless providers and local rows */
     }
@@ -349,7 +379,7 @@ export async function suggestAddresses(
     const key = `${expandStreetWords(item.address1)}|${item.city}`.toLowerCase().replace(/\b(street|st|drive|dr|road|rd|avenue|ave|boulevard|blvd|parkway|pkwy|highway|hwy|lane|ln|court|ct)\b/g, "").replace(/\s+/g, " ");
     if (seen.has(key)) continue;
     seen.add(key);
-    merged.push({ label: item.label, address1: item.address1, city: item.city, state: item.state, postalCode: item.postalCode });
+    merged.push({ label: item.label, address1: item.address1, city: item.city, state: item.state, postalCode: item.postalCode, ...(item.placeId ? { placeId: item.placeId } : {}) });
     if (merged.length >= 8) break;
   }
   return merged;

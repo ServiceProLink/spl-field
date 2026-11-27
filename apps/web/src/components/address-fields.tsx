@@ -6,7 +6,11 @@ import { Input, Label } from "@/components/ui/input";
 
 export type AddressValue = { address1: string; city: string; state: string; postalCode: string };
 
-type Suggestion = AddressValue & { label: string };
+type Suggestion = AddressValue & { label: string; placeId?: string };
+
+function newSession(): string {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
 
 export function AddressFields({
   value,
@@ -27,6 +31,8 @@ export function AddressFields({
   const box = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
   const chosen = useRef<string | null>(null);
+  // One Google billing session per address typed, ended by the pick.
+  const session = useRef<string>("");
 
   useEffect(() => {
     const query = value.address1.trim();
@@ -40,7 +46,8 @@ export function AddressFields({
     }
     const timer = window.setTimeout(() => {
       setSearching(true);
-      void api<{ suggestions: Suggestion[] }>(`/geocode/suggest?q=${encodeURIComponent(query)}`)
+      if (!session.current) session.current = newSession();
+      void api<{ suggestions: Suggestion[] }>(`/geocode/suggest?q=${encodeURIComponent(query)}&session=${session.current}`)
         .then((data) => {
           if (ticket === seq.current) {
             setSuggestions(data.suggestions);
@@ -73,6 +80,18 @@ export function AddressFields({
     onChange({ address1: item.address1, city: item.city, state: item.state, postalCode: item.postalCode });
     setSuggestions([]);
     setOpen(false);
+    const token = session.current;
+    session.current = "";
+    if (item.placeId) {
+      // Google rows carry no ZIP until picked; fill it (and the exact street) in.
+      void api<{ address: AddressValue | null }>(`/geocode/place?id=${encodeURIComponent(item.placeId)}&session=${token}`)
+        .then(({ address }) => {
+          if (!address) return;
+          chosen.current = address.address1;
+          onChange({ address1: address.address1, city: address.city || item.city, state: address.state || item.state, postalCode: address.postalCode });
+        })
+        .catch(() => undefined);
+    }
   }
 
   return (
