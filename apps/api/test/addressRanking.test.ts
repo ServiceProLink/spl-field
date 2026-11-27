@@ -88,3 +88,18 @@ test("when Photon refuses the connection, Census (with the service-area state ad
   assert.equal(calls.filter((href) => href.includes("photon")).length, photonBefore, "Photon is not asked again while paused");
   resetPhotonPause();
 });
+
+test("a direction letter (400 S Palafox St) still gets the Census lookup with the state added", async () => {
+  clearAddressCache();
+  resetPhotonPause();
+  const asked: string[] = [];
+  const fetchImpl = (async (url: string | URL) => {
+    const href = decodeURIComponent(String(url));
+    asked.push(href);
+    if (href.includes("photon")) return json({ features: [] });
+    if (href.includes("400 S Palafox St, FL")) return json({ result: { addressMatches: [{ coordinates: { x: -87.21, y: 30.41 }, addressComponents: { preDirection: "S", streetName: "PALAFOX", suffixType: "ST", city: "PENSACOLA", state: "FL", zip: "32502" } }] } });
+    return json({ result: { addressMatches: [] } });
+  }) as typeof fetch;
+  const result = await suggestAddresses("400 S Palafox St", [], fetchImpl, { network: true });
+  assert.equal(result[0]?.label, "400 S Palafox St, Pensacola, FL 32502", JSON.stringify({ result, asked }));
+});

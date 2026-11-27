@@ -309,13 +309,17 @@ export async function suggestAddresses(
     // Census needs a state to find most street addresses; add the service-area state unless one was typed.
     const homeState = (process.env.SERVICE_AREA_STATE || "FL").trim();
     const typedPlace = /,\s*[A-Za-z .]+\s*(\d{5})?\s*$|\b\d{5}\s*$/.test(query.trim()) || /\b[A-Z]{2}\b\s*(\d{5})?\s*$/.test(query.trim());
-    const withState = typedPlace || !/^\s*\d+\s+\S{2,}/.test(query) ? "" : `${query.trim()}, ${homeState}`;
-    const [censusTyped, censusState, photon] = await Promise.all([
+    const withState = typedPlace || !/^\s*\d+[A-Za-z]?\s+\S.*[A-Za-z]{2,}/.test(query) ? "" : `${query.trim()}, ${homeState}`;
+    // ...and the service area's main city, which Census matches when the state alone returns other towns.
+    const homeCity = (process.env.SERVICE_AREA_CITY || "Pensacola").trim();
+    const withCity = withState && homeCity ? `${query.trim()}, ${homeCity}, ${homeState}` : "";
+    const [censusTyped, censusState, censusCity, photon] = await Promise.all([
       cached(`c:${cacheKey}`, () => censusSuggest(query, fetchImpl)).catch(() => [] as Located[]),
       withState ? cached(`cs:${cacheKey}`, () => censusSuggest(withState, fetchImpl)).catch(() => [] as Located[]) : Promise.resolve([] as Located[]),
+      withCity ? cached(`cc:${cacheKey}`, () => censusSuggest(withCity, fetchImpl)).catch(() => [] as Located[]) : Promise.resolve([] as Located[]),
       cached(`p:${cacheKey}`, () => photonSuggest(query, fetchImpl)).catch(() => [] as Located[]),
     ]);
-    const census = [...censusState, ...censusTyped];
+    const census = [...censusState, ...censusCity, ...censusTyped];
     // Exact house matches before street-level guesses; within each, service-area rows before far-away ones.
     const center = serviceCenter();
     // A typed direction ("W Main St") should beat the same number on the plain street ("Main St").
