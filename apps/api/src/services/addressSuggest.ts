@@ -1,3 +1,5 @@
+import { zipTown } from "./places";
+
 export type AddressSuggestion = {
   label: string;
   address1: string;
@@ -5,6 +7,22 @@ export type AddressSuggestion = {
   state: string;
   postalCode: string;
 };
+
+/** Provider rows carry where they are so the closest ones to the service area list first. */
+type Located = AddressSuggestion & { lat?: number; lng?: number };
+
+/** Center of the service area (Gulf Breeze / Pensacola by default). SERVICE_AREA_CENTER="lat,lng" overrides. */
+function serviceCenter(): { lat: number; lng: number } {
+  const [lat, lng] = String(process.env.SERVICE_AREA_CENTER ?? "").split(",").map(Number);
+  return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? { lat, lng } : { lat: 30.36, lng: -87.16 };
+}
+const LOCAL_KM = 160;
+function kmFrom(center: { lat: number; lng: number }, item: Located): number {
+  if (item.lat === undefined || item.lng === undefined) return Number.POSITIVE_INFINITY;
+  const rad = Math.PI / 180;
+  const h = Math.sin(((item.lat - center.lat) * rad) / 2) ** 2 + Math.cos(center.lat * rad) * Math.cos(item.lat * rad) * Math.sin(((item.lng - center.lng) * rad) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
 
 /** Sample streets already used on the demo board. Not real customer homes. */
 const SAMPLES: AddressSuggestion[] = [
@@ -63,6 +81,7 @@ export function stateCode(value: string): string {
 }
 
 type PhotonFeature = {
+  geometry?: { coordinates?: [number, number] };
   properties?: {
     housenumber?: string;
     name?: string;
@@ -95,25 +114,51 @@ export function expandStreetWords(query: string): string {
   return query.replace(/\b([A-Za-z]+)\.?(?=\s|,|$)/g, (word, bare: string) => STREET_WORDS[bare.toLowerCase()] ?? word);
 }
 
-async function photonFetch(query: string, fetchImpl: typeof fetch): Promise<PhotonFeature[]> {
-  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=10&lang=en&lat=30.36&lon=-87.16`;
+async function photonFetchOnce(query: string, fetchImpl: typeof fetch, bbox?: string): Promise<PhotonFeature[]> {
+  const center = serviceCenter();
+  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=10&lang=en&lat=${center.lat}&lon=${center.lng}${bbox ? `&bbox=${bbox}` : ""}`;
   const response = await fetchImpl(url, { headers: { accept: "application/json", "user-agent": "ServiceProLink/1.0 (field app address suggestions)" }, signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS) });
-  if (!response.ok) return [];
+  if (!response.ok) throw new Error(`photon ${response.status}`);
   return ((await response.json()) as { features?: PhotonFeature[] }).features ?? [];
 }
 
-export async function photonSuggest(query: string, fetchImpl: typeof fetch): Promise<AddressSuggestion[]> {
+/** The public Photon servers drop the odd request; one quick retry makes the list steady. */
+async function photonFetch(query: string, fetchImpl: typeof fetch, bbox?: string): Promise<PhotonFeature[]> {
+  try {
+    return await photonFetchOnce(query, fetchImpl, bbox);
+  } catch {
+    try {
+      return await photonFetchOnce(query, fetchImpl, bbox);
+    } catch {
+      return [];
+    }
+  }
+}
+
+/** About 160 km around the service area, as Photon's minLon,minLat,maxLon,maxLat. */
+function serviceBox(): string {
+  const { lat, lng } = serviceCenter();
+  return [lng - 1.7, lat - 1.45, lng + 1.7, lat + 1.45].map((value) => value.toFixed(3)).join(",");
+}
+
+const DIRECTIONS = new Set(["north", "south", "east", "west"]);
+
+export async function photonSuggest(query: string, fetchImpl: typeof fetch): Promise<Located[]> {
   const expanded = expandStreetWords(query.trim());
   const typedNumber = /^\s*(\d+[A-Za-z]?)\b/.exec(expanded)?.[1] ?? "";
   const streetOnly = typedNumber ? expanded.slice(expanded.indexOf(typedNumber) + typedNumber.length).trim() : "";
-  // Ask for the whole line and, when a house number was typed, for the street alone (OSM rarely has every house number).
-  const [whole, street] = await Promise.all([
-    photonFetch(expanded, fetchImpl).catch(() => [] as PhotonFeature[]),
-    streetOnly.length >= 3 ? photonFetch(streetOnly, fetchImpl).catch(() => [] as PhotonFeature[]) : Promise.resolve([] as PhotonFeature[]),
+  const box = serviceBox();
+  // The whole line inside the service area first, then anywhere (customers out of town), and when a house
+  // number was typed, the street alone in the service area (OSM rarely has every house number).
+  const [local, anywhere, street] = await Promise.all([
+    photonFetch(expanded, fetchImpl, box),
+    photonFetch(expanded, fetchImpl),
+    streetOnly.length >= 3 ? photonFetch(streetOnly, fetchImpl, box) : Promise.resolve([] as PhotonFeature[]),
   ]);
-  const firstWord = streetOnly.split(/\s+/)[0]?.toLowerCase() ?? "";
-  const out: AddressSuggestion[] = [];
-  for (const feature of [...whole, ...street]) {
+  // The first real word of the street ("Palafox" in "S Palafox St") must be in the result's street name.
+  const firstWord = streetOnly.toLowerCase().split(/[\s,]+/).find((word) => word && !DIRECTIONS.has(word)) ?? "";
+  const out: Located[] = [];
+  for (const feature of [...local, ...street, ...anywhere]) {
     const p = feature.properties ?? {};
     const streetName = (p.type === "house" ? p.street : p.name) ?? "";
     if (firstWord && !streetName.toLowerCase().includes(firstWord)) continue;
@@ -125,16 +170,18 @@ export async function photonSuggest(query: string, fetchImpl: typeof fetch): Pro
     }
     else if (p.type === "street" && p.name) address1 = [typedNumber, p.name].filter(Boolean).join(" ");
     else continue;
-    const city = p.city || p.locality || p.district || "";
-    const state = stateCode(p.state || "");
     const postalCode = (p.postcode || "").slice(0, 5);
+    // Unincorporated streets (e.g. Mobile Highway) often have no city in OSM; use the ZIP's town.
+    const city = p.city || p.locality || p.district || zipTown(postalCode) || "";
+    const state = stateCode(p.state || "");
     if (!address1 || !city || !state) continue;
-    out.push(row(address1, city, state, postalCode));
+    const [lng, lat] = feature.geometry?.coordinates ?? [];
+    out.push({ ...row(address1, city, state, postalCode), ...(Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : {}) });
   }
   return out;
 }
 
-type CacheEntry = { at: number; value: AddressSuggestion[] };
+type CacheEntry = { at: number; value: Located[] };
 const remoteCache = new Map<string, CacheEntry>();
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const CACHE_MAX = 500;
@@ -144,7 +191,7 @@ export function clearAddressCache(): void {
   remoteCache.clear();
 }
 
-async function cached(key: string, load: () => Promise<AddressSuggestion[]>, now = Date.now()): Promise<AddressSuggestion[]> {
+async function cached(key: string, load: () => Promise<Located[]>, now = Date.now()): Promise<Located[]> {
   const hit = remoteCache.get(key);
   if (hit && now - hit.at < CACHE_TTL_MS) return hit.value;
   const value = await load();
@@ -157,6 +204,7 @@ async function cached(key: string, load: () => Promise<AddressSuggestion[]>, now
 
 type CensusMatch = {
   matchedAddress?: string;
+  coordinates?: { x?: number; y?: number };
   addressComponents?: {
     fromAddress?: string;
     preDirection?: string;
@@ -168,7 +216,7 @@ type CensusMatch = {
   };
 };
 
-async function censusSuggest(query: string, fetchImpl: typeof fetch): Promise<AddressSuggestion[]> {
+async function censusSuggest(query: string, fetchImpl: typeof fetch): Promise<Located[]> {
   const url = `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(query)}&benchmark=Public_AR_Current&vintage=Current_Current&format=json`;
   const response = await fetchImpl(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS) });
   if (!response.ok) return [];
@@ -182,14 +230,16 @@ async function censusSuggest(query: string, fetchImpl: typeof fetch): Promise<Ad
     const city = titleCase(part.city || "");
     const state = (part.state || "").toUpperCase();
     const postalCode = part.zip || "";
-    return row(address1, city, state, postalCode);
+    const x = Number(match.coordinates?.x);
+    const y = Number(match.coordinates?.y);
+    return { ...row(address1, city, state, postalCode), ...(Number.isFinite(x) && Number.isFinite(y) && match.coordinates ? { lat: y, lng: x } : {}) } as Located;
   }).filter((item) => item.address1 && item.city && item.postalCode);
 }
 
 type GooglePrediction = { place_id?: string; description?: string };
 type GoogleComponent = { long_name?: string; short_name?: string; types?: string[] };
 
-async function googleSuggest(query: string, key: string, fetchImpl: typeof fetch): Promise<AddressSuggestion[]> {
+async function googleSuggest(query: string, key: string, fetchImpl: typeof fetch): Promise<Located[]> {
   const auto = await fetchImpl(`https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(query)}&types=address&components=country:us&key=${encodeURIComponent(key)}`);
   if (!auto.ok) return [];
   const predictions = ((await auto.json()) as { predictions?: GooglePrediction[] }).predictions ?? [];
@@ -228,7 +278,7 @@ export async function suggestAddresses(
 ): Promise<AddressSuggestion[]> {
   const local = matchLocal(query, known);
   if (query.trim().length < 3) return local;
-  const remote: AddressSuggestion[] = [];
+  const remote: Located[] = [];
   const allowNetwork = options.network ?? (process.env.NODE_ENV !== "test" && process.env.ADDRESS_AUTOCOMPLETE !== "offline");
   const googleKey = process.env.GOOGLE_PLACES_API_KEY?.trim();
   const cacheKey = query.trim().toLowerCase().replace(/\s+/g, " ");
@@ -242,18 +292,30 @@ export async function suggestAddresses(
   if (allowNetwork && remote.length === 0) {
     // Census only matches complete addresses; Photon handles half-typed ones. Ask both at once.
     const [census, photon] = await Promise.all([
-      cached(`c:${cacheKey}`, () => censusSuggest(query, fetchImpl)).catch(() => [] as AddressSuggestion[]),
-      cached(`p:${cacheKey}`, () => photonSuggest(query, fetchImpl)).catch(() => [] as AddressSuggestion[]),
+      cached(`c:${cacheKey}`, () => censusSuggest(query, fetchImpl)).catch(() => [] as Located[]),
+      cached(`p:${cacheKey}`, () => photonSuggest(query, fetchImpl)).catch(() => [] as Located[]),
     ]);
-    remote.push(...census, ...photon);
+    // Exact house matches before street-level guesses; within each, service-area rows before far-away ones.
+    const center = serviceCenter();
+    // A typed direction ("W Main St") should beat the same number on the plain street ("Main St").
+    const typedDirection = expandStreetWords(query).toLowerCase().split(/[\s,]+/).find((word) => DIRECTIONS.has(word));
+    const ranked = [...census, ...photon].map((item, index) => ({
+      item,
+      index,
+      local: kmFrom(center, item) <= LOCAL_KM,
+      direction: !typedDirection || expandStreetWords(item.address1).toLowerCase().split(/\s+/).includes(typedDirection),
+    }));
+    ranked.sort((a, b) => Number(b.local) - Number(a.local) || Number(b.direction) - Number(a.direction) || a.index - b.index);
+    remote.push(...ranked.map((entry) => entry.item));
   }
   const seen = new Set<string>();
   const merged: AddressSuggestion[] = [];
   for (const item of [...remote, ...local]) {
-    const key = `${item.address1}|${item.city}|${item.postalCode}`.toLowerCase();
+    // One row per street address and town; ZIP variants of the same street segment collapse.
+    const key = `${item.address1}|${item.city}`.toLowerCase().replace(/\b(street|st|drive|dr|road|rd|avenue|ave|boulevard|blvd|parkway|pkwy|highway|hwy|lane|ln|court|ct)\b/g, "").replace(/\s+/g, " ");
     if (seen.has(key)) continue;
     seen.add(key);
-    merged.push(item);
+    merged.push({ label: item.label, address1: item.address1, city: item.city, state: item.state, postalCode: item.postalCode });
     if (merged.length >= 8) break;
   }
   return merged;

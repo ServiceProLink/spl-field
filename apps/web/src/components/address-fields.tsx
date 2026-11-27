@@ -23,6 +23,7 @@ export function AddressFields({
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [open, setOpen] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [noMatch, setNoMatch] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
   const chosen = useRef<string | null>(null);
@@ -31,6 +32,7 @@ export function AddressFields({
     const query = value.address1.trim();
     const ticket = ++seq.current;
     // Don't search again for the line the user just picked.
+    setNoMatch(false);
     if (query.length < 2 || chosen.current === value.address1) {
       setSuggestions([]);
       setSearching(false);
@@ -40,10 +42,16 @@ export function AddressFields({
       setSearching(true);
       void api<{ suggestions: Suggestion[] }>(`/geocode/suggest?q=${encodeURIComponent(query)}`)
         .then((data) => {
-          if (ticket === seq.current) setSuggestions(data.suggestions);
+          if (ticket === seq.current) {
+            setSuggestions(data.suggestions);
+            setNoMatch(data.suggestions.length === 0 && query.length >= 5);
+          }
         })
         .catch(() => {
-          if (ticket === seq.current) setSuggestions([]);
+          if (ticket === seq.current) {
+            setSuggestions([]);
+            setNoMatch(query.length >= 5);
+          }
         })
         .finally(() => {
           if (ticket === seq.current) setSearching(false);
@@ -92,6 +100,11 @@ export function AddressFields({
           }}
         />
         {open && searching && suggestions.length === 0 ? <p className="absolute z-20 mt-1 w-full rounded-md border border-line bg-white px-3 py-1.5 text-xs text-muted shadow-lg">Looking up addresses…</p> : null}
+        {open && !searching && noMatch && suggestions.length === 0 ? (
+          <p data-testid="address-no-match" className="absolute z-20 mt-1 w-full rounded-md border border-line bg-white px-3 py-1.5 text-xs text-muted shadow-lg">
+            No match yet. Keep typing the street name, or just fill in City, State and ZIP below — the address saves as typed.
+          </p>
+        ) : null}
         {open && suggestions.length > 0 ? (
           <ul id={`${listId}-list`} role="listbox" data-testid="address-suggestions" className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border border-line bg-white py-1 text-xs shadow-lg">
             {suggestions.map((item) => (

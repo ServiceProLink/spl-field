@@ -83,6 +83,12 @@ export function offlinePlace(query: string | null | undefined): Place | null {
   return base;
 }
 
+/** Town name for a ZIP in the offline table, or "" when unknown. */
+export function zipTown(zip: string | null | undefined): string {
+  const key = String(zip ?? "").slice(0, 5);
+  return ZIPS[key]?.[2] ?? "";
+}
+
 /** Straight-line miles between two points. */
 export function milesBetween(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const rad = (value: number) => (value * Math.PI) / 180;

@@ -102,6 +102,7 @@ export default function EstimateDetailPage() {
   const [pickId, setPickId] = useState("");
   const [pickOption, setPickOption] = useState("");
   const [pickColor, setPickColor] = useState("");
+  const [pickQty, setPickQty] = useState("");
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [visit, setVisit] = useState({ date: "", start: "09:00", end: "10:00" });
   const [copying, setCopying] = useState(false);
@@ -113,14 +114,40 @@ export default function EstimateDetailPage() {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; name: string } | null>(null);
 
+  // The add row (price book item, color, qty) as a line, or null when nothing is picked.
+  function pendingLine(): Line | null {
+    const item = [...book.services, ...book.materials].find((entry) => entry.id === pickId);
+    if (!item) return null;
+    const qty = Number(pickQty);
+    const color = pickColor.trim();
+    return { kind: item.kind, itemId: item.id, name: item.name, description: item.description, color: color || null, unit: item.unit, qty: Number.isFinite(qty) && qty > 0 ? qty : 1, unitPrice: item.unitPrice, ...(item.unitCost !== undefined ? { unitCost: item.unitCost } : {}) };
+  }
+  function clearPick() {
+    setPickId("");
+    setPickOption("");
+    setPickColor("");
+    setPickQty("");
+  }
+  function addPicked(): Line[] {
+    const line = pendingLine();
+    if (!line) return lines;
+    const next = [...lines, line];
+    editLines(next);
+    clearPick();
+    return next;
+  }
+
   async function saveLines(): Promise<boolean> {
     if (!estimate) return false;
+    // A picked item still sitting in the add row is saved too, so "Save lines" never drops it.
+    const pending = pendingLine();
+    const toSave = pending ? addPicked() : lines;
     setLinesSaving(true);
     setLinesNote(null);
     try {
-      await api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ optionId, lines }) });
+      await api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ optionId, lines: toSave }) });
       linesDirty.current = false;
-      setLinesNote({ ok: true, text: "Lines saved. Nothing was sent to the customer." });
+      setLinesNote({ ok: true, text: pending ? `Added ${pending.name} (${pending.qty} ${pending.unit || "unit"}) and saved the lines. Nothing was sent to the customer.` : "Lines saved. Nothing was sent to the customer." });
       return true;
     } catch (err) {
       setLinesNote({ ok: false, text: err instanceof Error ? `Lines didn't save: ${err.message}` : "Lines didn't save. Try again." });
@@ -419,16 +446,24 @@ export default function EstimateDetailPage() {
                   <option value="">Color / flake (optional)</option>
                   {picked.options.map((option) => <option key={option}>{option}</option>)}
                 </select>
-              ) : null}
-              <input aria-label="Line color" className="h-8 w-28 rounded-full border border-line px-3" placeholder="Color" value={pickColor} onChange={(event) => setPickColor(event.target.value)} />
-              <Button type="button" size="sm" disabled={!picked} onClick={() => {
-                if (!picked) return;
-                const color = pickColor.trim();
-                editLines([...lines, { kind: picked.kind, itemId: picked.id, name: picked.name, description: picked.description, color: color || null, unit: picked.unit, qty: 1, unitPrice: picked.unitPrice, ...(picked.unitCost !== undefined ? { unitCost: picked.unitCost } : {}) }]);
-                setPickId("");
-                setPickOption("");
-                setPickColor("");
-              }}>Add line</Button>
+              ) : (
+                <input aria-label="Line color" className="h-8 w-32 rounded-full border border-line px-3" placeholder="Color (optional)" value={pickColor} onChange={(event) => setPickColor(event.target.value)} />
+              )}
+              <label className="flex items-center gap-1">
+                <span className="font-semibold">Qty</span>
+                <input
+                  aria-label="Quantity to add"
+                  data-testid="add-line-qty"
+                  className="h-8 w-20 rounded-full border border-accent px-3"
+                  inputMode="decimal"
+                  placeholder="1"
+                  value={pickQty}
+                  onChange={(event) => { if (/^\d*\.?\d*$/.test(event.target.value)) setPickQty(event.target.value); }}
+                  onKeyDown={(event) => { if (event.key === "Enter" && picked) { event.preventDefault(); addPicked(); } }}
+                />
+                {picked ? <span className="whitespace-nowrap text-muted">{picked.unit === "each" ? "each" : picked.unit}</span> : null}
+              </label>
+              <Button type="button" size="sm" disabled={!picked} onClick={() => { addPicked(); }}>Add line</Button>
               <Link className="text-accent" href="/price-book">Edit price book</Link>
             </div>
             <div className="mt-2 overflow-x-auto">
