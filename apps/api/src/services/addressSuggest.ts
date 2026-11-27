@@ -122,17 +122,31 @@ async function photonFetchOnce(query: string, fetchImpl: typeof fetch, bbox?: st
   return ((await response.json()) as { features?: PhotonFeature[] }).features ?? [];
 }
 
-/** The public Photon servers drop the odd request; one quick retry makes the list steady. */
+// When Photon refuses our connection (its public servers block busy IPs for a while), stop asking for a
+// few minutes so every keystroke isn't held up by it; Census still answers.
+let photonPausedUntil = 0;
+const PHOTON_PAUSE_MS = 5 * 60 * 1000;
+
+/** Exposed for tests. */
+export function resetPhotonPause(): void {
+  photonPausedUntil = 0;
+}
+
+/** The public Photon servers drop the odd request; one quick retry on a busy reply makes the list steady. */
 async function photonFetch(query: string, fetchImpl: typeof fetch, bbox?: string): Promise<PhotonFeature[]> {
-  try {
-    return await photonFetchOnce(query, fetchImpl, bbox);
-  } catch {
+  if (Date.now() < photonPausedUntil) return [];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       return await photonFetchOnce(query, fetchImpl, bbox);
-    } catch {
-      return [];
+    } catch (err) {
+      const refused = err instanceof TypeError || /ECONNREFUSED|ENOTFOUND|EAI_AGAIN/.test(String((err as { cause?: { code?: string } })?.cause?.code ?? ""));
+      if (refused) {
+        photonPausedUntil = Date.now() + PHOTON_PAUSE_MS;
+        return [];
+      }
     }
   }
+  return [];
 }
 
 /** About 160 km around the service area, as Photon's minLon,minLat,maxLon,maxLat. */
@@ -148,13 +162,14 @@ export async function photonSuggest(query: string, fetchImpl: typeof fetch): Pro
   const typedNumber = /^\s*(\d+[A-Za-z]?)\b/.exec(expanded)?.[1] ?? "";
   const streetOnly = typedNumber ? expanded.slice(expanded.indexOf(typedNumber) + typedNumber.length).trim() : "";
   const box = serviceBox();
-  // The whole line inside the service area first, then anywhere (customers out of town), and when a house
-  // number was typed, the street alone in the service area (OSM rarely has every house number).
-  const [local, anywhere, street] = await Promise.all([
+  // The whole line inside the service area, and when a house number was typed, the street alone there too
+  // (OSM rarely has every house number).
+  const [local, street] = await Promise.all([
     photonFetch(expanded, fetchImpl, box),
-    photonFetch(expanded, fetchImpl),
     streetOnly.length >= 3 ? photonFetch(streetOnly, fetchImpl, box) : Promise.resolve([] as PhotonFeature[]),
   ]);
+  // Only look outside the service area when nothing local matched (out-of-town customers).
+  const anywhere = local.length === 0 && street.length === 0 ? await photonFetch(expanded, fetchImpl) : [];
   // The first real word of the street ("Palafox" in "S Palafox St") must be in the result's street name.
   const firstWord = streetOnly.toLowerCase().split(/[\s,]+/).find((word) => word && !DIRECTIONS.has(word)) ?? "";
   const out: Located[] = [];
@@ -222,7 +237,7 @@ async function censusSuggest(query: string, fetchImpl: typeof fetch): Promise<Lo
   if (!response.ok) return [];
   const body = (await response.json()) as { result?: { addressMatches?: CensusMatch[] } };
   const typedNumber = /^\s*(\d+[A-Za-z]?)\b/.exec(query)?.[1] ?? "";
-  return (body.result?.addressMatches ?? []).slice(0, 5).map((match) => {
+  return (body.result?.addressMatches ?? []).slice(0, 20).map((match) => {
     const part = match.addressComponents ?? {};
     // fromAddress is the start of the block range, not the house; keep the number the user typed.
     const street = [typedNumber || part.fromAddress, part.preDirection, part.streetName, part.suffixType].filter(Boolean).join(" ");
@@ -291,28 +306,43 @@ export async function suggestAddresses(
   }
   if (allowNetwork && remote.length === 0) {
     // Census only matches complete addresses; Photon handles half-typed ones. Ask both at once.
-    const [census, photon] = await Promise.all([
+    // Census needs a state to find most street addresses; add the service-area state unless one was typed.
+    const homeState = (process.env.SERVICE_AREA_STATE || "FL").trim();
+    const typedPlace = /,\s*[A-Za-z .]+\s*(\d{5})?\s*$|\b\d{5}\s*$/.test(query.trim()) || /\b[A-Z]{2}\b\s*(\d{5})?\s*$/.test(query.trim());
+    const withState = typedPlace || !/^\s*\d+\s+\S{2,}/.test(query) ? "" : `${query.trim()}, ${homeState}`;
+    const [censusTyped, censusState, photon] = await Promise.all([
       cached(`c:${cacheKey}`, () => censusSuggest(query, fetchImpl)).catch(() => [] as Located[]),
+      withState ? cached(`cs:${cacheKey}`, () => censusSuggest(withState, fetchImpl)).catch(() => [] as Located[]) : Promise.resolve([] as Located[]),
       cached(`p:${cacheKey}`, () => photonSuggest(query, fetchImpl)).catch(() => [] as Located[]),
     ]);
+    const census = [...censusState, ...censusTyped];
     // Exact house matches before street-level guesses; within each, service-area rows before far-away ones.
     const center = serviceCenter();
     // A typed direction ("W Main St") should beat the same number on the plain street ("Main St").
     const typedDirection = expandStreetWords(query).toLowerCase().split(/[\s,]+/).find((word) => DIRECTIONS.has(word));
-    const ranked = [...census, ...photon].map((item, index) => ({
-      item,
-      index,
-      local: kmFrom(center, item) <= LOCAL_KM,
-      direction: !typedDirection || expandStreetWords(item.address1).toLowerCase().split(/\s+/).includes(typedDirection),
-    }));
-    ranked.sort((a, b) => Number(b.local) - Number(a.local) || Number(b.direction) - Number(a.direction) || a.index - b.index);
+    // Every typed street word ("pensacola", "boulevard") should be in the result; fuzzy look-alikes go lower.
+    const typedWords = expandStreetWords(query).toLowerCase().split(/,/)[0].split(/\s+/).filter((word) => word && !/^\d/.test(word) && !DIRECTIONS.has(word));
+    const ranked = [...census, ...photon].map((item, index) => {
+      const words = expandStreetWords(item.address1).toLowerCase().split(/\s+/);
+      const km = kmFrom(center, item);
+      return {
+        item,
+        index,
+        local: km <= LOCAL_KM,
+        // Partly typed last word ("airp") counts when a result word starts with it.
+        named: typedWords.every((word, at) => words.includes(word) || (at === typedWords.length - 1 && words.some((have) => have.startsWith(word)))),
+        direction: !typedDirection || words.includes(typedDirection),
+        ring: Number.isFinite(km) ? Math.floor(km / 40) : 99,
+      };
+    });
+    ranked.sort((a, b) => Number(b.local) - Number(a.local) || Number(b.named) - Number(a.named) || Number(b.direction) - Number(a.direction) || a.ring - b.ring || a.index - b.index);
     remote.push(...ranked.map((entry) => entry.item));
   }
   const seen = new Set<string>();
   const merged: AddressSuggestion[] = [];
   for (const item of [...remote, ...local]) {
     // One row per street address and town; ZIP variants of the same street segment collapse.
-    const key = `${item.address1}|${item.city}`.toLowerCase().replace(/\b(street|st|drive|dr|road|rd|avenue|ave|boulevard|blvd|parkway|pkwy|highway|hwy|lane|ln|court|ct)\b/g, "").replace(/\s+/g, " ");
+    const key = `${expandStreetWords(item.address1)}|${item.city}`.toLowerCase().replace(/\b(street|st|drive|dr|road|rd|avenue|ave|boulevard|blvd|parkway|pkwy|highway|hwy|lane|ln|court|ct)\b/g, "").replace(/\s+/g, " ");
     if (seen.has(key)) continue;
     seen.add(key);
     merged.push({ label: item.label, address1: item.address1, city: item.city, state: item.state, postalCode: item.postalCode });

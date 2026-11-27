@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clearAddressCache, suggestAddresses } from "../src/services/addressSuggest";
+import { clearAddressCache, resetPhotonPause, suggestAddresses } from "../src/services/addressSuggest";
 import { auth, createContext, login } from "./helpers";
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -38,6 +38,7 @@ test("a typed direction keeps S Palafox, and a street with no city in OpenStreet
 
 test("a dropped Photon request is retried once", async () => {
   clearAddressCache();
+  resetPhotonPause();
   let photonCalls = 0;
   const fetchImpl = (async (url: string | URL) => {
     const href = String(url);
@@ -66,4 +67,24 @@ test("a 400 sq ft flake line saves its quantity and totals $2,600 at $6.50 / sq 
   assert.equal(line.qty, 400);
   assert.equal(line.color, "Domino");
   assert.equal(body.estimate.subtotal, 2600);
+});
+
+test("when Photon refuses the connection, Census (with the service-area state added) still finds the house, and Photon is paused", async () => {
+  clearAddressCache();
+  resetPhotonPause();
+  const calls: string[] = [];
+  const fetchImpl = (async (url: string | URL) => {
+    const href = decodeURIComponent(String(url));
+    calls.push(href);
+    if (href.includes("photon")) throw new TypeError("fetch failed");
+    if (href.includes("Creighton Rd, FL")) return json({ result: { addressMatches: [{ coordinates: { x: -87.19, y: 30.5 }, addressComponents: { streetName: "CREIGHTON", suffixType: "RD", city: "PENSACOLA", state: "FL", zip: "32504" } }] } });
+    return json({ result: { addressMatches: [] } });
+  }) as typeof fetch;
+  const result = await suggestAddresses("1750 Creighton Rd", [], fetchImpl, { network: true });
+  assert.equal(result[0]?.label, "1750 Creighton Rd, Pensacola, FL 32504", JSON.stringify(result));
+  const photonBefore = calls.filter((href) => href.includes("photon")).length;
+  clearAddressCache();
+  await suggestAddresses("1750 Creighton Road", [], fetchImpl, { network: true });
+  assert.equal(calls.filter((href) => href.includes("photon")).length, photonBefore, "Photon is not asked again while paused");
+  resetPhotonPause();
 });
