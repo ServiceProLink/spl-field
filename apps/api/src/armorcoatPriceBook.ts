@@ -28,6 +28,10 @@ const CUBIC_IN_PER_GAL = 231;
 /** Linear feet one 10-gallon Fix kit (5 gal A + 5 gal B) fills at the assumed width and depth. */
 export const FIX_KIT_LINEAR_FT = Math.round((CRACK_ASSUMPTION.kitGallons * CUBIC_IN_PER_GAL) / (CRACK_ASSUMPTION.widthIn * CRACK_ASSUMPTION.depthIn * 12) / (1 + CRACK_ASSUMPTION.wastePct / 100));
 
+/** Armidex MCH (ArmorCoat Vapor Barrier): tech sheet gives 150-250 sq ft per gallon; low end used. */
+export const VB_SQFT_PER_GAL = 150;
+export const ARMIDEX_TDS = "https://allsourcesupplyinc.com/wp-content/uploads/2026/04/Armidex-Tech-Sheet-5-7-2026.pdf";
+
 /** Grind-and-Shine kit: posted TDS (NP521 water-based urethane, 2:1, 3 gal and 15 gal kits) gives 320-500 sq ft/gal per coat at 3-5 mils; low end used. */
 export const GS_SQFT_PER_GAL = 320;
 
@@ -62,8 +66,8 @@ export const ARMORCOAT_MATERIALS: SeedItem[] = [
     sourceNote: "Site price $376.35. No separate outdoor TDS found; coverage assumed same as Fix." }),
   m({ category: "crack_repair", name: "Outdoor Fix B, 5 gal", unitCost: 376.35, unitSize: "5 gal pail (10-gal kit with Outdoor Fix A)", coverage: FIX_KIT_LINEAR_FT, coverageUnit: "linear ft", sourceUrl: SITE + "outdoor-armorcoat-fix-b/",
     sourceNote: "Site price $376.35. Coverage assumed same as Fix." }),
-  m({ category: "moisture_mitigation", name: "Vapor Barrier (moisture vapor block), 5 gal", unitCost: 350, unitSize: "5 gal pail", sourceUrl: SITE + "armorcoat-vapor-barrier/",
-    sourceNote: "Site price $350. NO COVERAGE FOUND: no Vapor Barrier TDS is posted (handbook p.20: 'Request the Vapor Barrier TDS and SDS from ArmorCoat'). Bucket photo label reads ARMIDEX MCH (Moisture Controller, Hardener and Densifier, made by Allsource Supply): ask ArmorCoat for the TDS. Coverage left blank." }),
+  m({ category: "moisture_mitigation", name: "Vapor Barrier (moisture vapor block), 5 gal", unitCost: 350, unitSize: "5 gal bucket", coverage: VB_SQFT_PER_GAL * 5, coverageUnit: "sq ft", sourceUrl: ARMIDEX_TDS,
+    sourceNote: `Site price $350, sold in 5-gallon buckets (product page). Bucket photo label reads ARMIDEX MCH (Allsource Supply), so coverage is from the Armidex MCH tech sheet p.1 (rev. 3/2024, posted 5-7-2026): 150-250 sq ft per gal on new or existing concrete, depending on porosity. Low end used: ${VB_SQFT_PER_GAL} x 5 = ${VB_SQFT_PER_GAL * 5} sq ft per bucket (high end ${250 * 5}). The tech sheet gives NO moisture limits (no MVER or RH): it says MCH controls moisture and hardens concrete, grind or shot blast to CSP-2 first, wait 24 hours before coating on existing concrete. Confirm that ArmorCoat Vapor Barrier is Armidex MCH.` }),
   m({ category: "other", name: "Shark Grip anti-slip additive, 19 lb unit", unitCost: 205, unitSize: "19 lb unit (20# grit)", sourceUrl: SITE + "shark-grip/",
     sourceNote: "Site price $205 per 19-lb unit. No TDS posted (handbook p.13: 'Request'). Dosage and coverage left blank." }),
   m({ category: "grind_and_shine", name: "Polishing Guard, 5 gal", unitCost: 300, unitSize: "5 gal pail", sourceUrl: SITE + "polishing-guard/",
@@ -100,9 +104,13 @@ export const CRACK_COST_PER_LINEAR_FT = round4(perSqft("Fix A (fast") + perSqft(
 /** Grind and Shine material cost per sq ft per coat, 15-gal kit. Polishing Guard and densifier are not included (no coverage data). */
 export const GRIND_SHINE_COST_PER_SQFT = round4(perSqft("Grind-and-Shine kit, 15 gal"));
 
+/** Moisture vapor block material cost per sq ft = $350 bucket / (5 gal x sq ft per gal). Primer only; labor and grinding excluded. */
+export const VAPOR_BARRIER_COST_PER_SQFT = round4(perSqft("Vapor Barrier"));
+
 /** Service rows whose cost comes from the materials above. Sell prices: existing demo prices kept; new service left at 0. */
 export const ARMORCOAT_SERVICE_COSTS = {
   flake: { name: "Full-broadcast flake system", unitCost: FLAKE_SYSTEM_COST_PER_SQFT, note: "Material cost per sq ft = Foundation A+B, Final A+B, Flake, Nano Shield and Acetone, each unit cost / coverage (owner sheet coverage), summed. Matches the owner's $2.38 (site costs: $2.3791; sheet costs: $2.3805). TDS-based alternative in the sourcing sheet." },
   crack: { name: "Crack repair", unitCost: CRACK_COST_PER_LINEAR_FT, note: `Material cost per linear ft = (Fix A + Fix B) / ${FIX_KIT_LINEAR_FT} linear ft per 10-gal kit. Assumes ${CRACK_ASSUMPTION.widthIn} in. wide x ${CRACK_ASSUMPTION.depthIn} in. deep, ${CRACK_ASSUMPTION.wastePct}% waste; not from the TDS (it gives no rate). Labor and grinding not included.` },
+  vapor: { name: "Moisture vapor barrier primer", unitCost: VAPOR_BARRIER_COST_PER_SQFT, note: `Material cost per sq ft = ArmorCoat Vapor Barrier $350 per 5-gal bucket / ${VB_SQFT_PER_GAL * 5} sq ft (150 sq ft/gal, low end of the Armidex MCH tech sheet range of 150-250; high end would be $${round4(350 / 1250)}). One coat. The tech sheet lists no moisture limits. Labor and grinding not included.` },
   grind: { name: "Grind and Shine (polished concrete)", unitCost: GRIND_SHINE_COST_PER_SQFT, note: `Material cost per sq ft per coat = 15-gal Grind-and-Shine kit $2,547 / ${15 * GS_SQFT_PER_GAL} sq ft (low end of the NP521-type TDS, 1 coat). Excludes Polishing Guard and densifier (no coverage data), tint, diamonds, and labor. Sell price not set.` },
 } as const;

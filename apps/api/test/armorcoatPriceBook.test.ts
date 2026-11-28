@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ARMORCOAT_MATERIALS, CRACK_ASSUMPTION, FIX_KIT_LINEAR_FT, FLAKE_SYSTEM_COST_PER_SQFT, CRACK_COST_PER_LINEAR_FT, GRIND_SHINE_COST_PER_SQFT } from "../src/armorcoatPriceBook";
+import { ARMORCOAT_MATERIALS, CRACK_ASSUMPTION, FIX_KIT_LINEAR_FT, FLAKE_SYSTEM_COST_PER_SQFT, CRACK_COST_PER_LINEAR_FT, GRIND_SHINE_COST_PER_SQFT, VAPOR_BARRIER_COST_PER_SQFT } from "../src/armorcoatPriceBook";
 import { DEMO_PRICE_BOOK } from "../src/demo";
 import { seedPriceBook } from "../src/services/priceBook";
 import { DAWN_EMAIL } from "../src/seed";
@@ -25,6 +25,7 @@ test("armorcoat: the formula-derived service costs match the owner's sheet and t
   assert.deepEqual([CRACK_ASSUMPTION.widthIn, CRACK_ASSUMPTION.depthIn], [0.25, 0.5]);
   assert.equal(CRACK_COST_PER_LINEAR_FT, 0.4888);
   assert.equal(GRIND_SHINE_COST_PER_SQFT, 0.5306);
+  assert.equal(VAPOR_BARRIER_COST_PER_SQFT, 0.4667);
   assert.equal(DEMO_PRICE_BOOK.filter((row) => row.kind === "material").length, ARMORCOAT_MATERIALS.length);
 });
 
@@ -47,7 +48,11 @@ test("armorcoat: the owner sees unit cost, coverage and cost per sq ft; items wi
   assert.equal(guard.unitCost, 300);
   assert.equal(guard.coverage, null);
   assert.equal(guard.costPerCoverage, null);
-  assert.equal(get("Vapor Barrier").coverage, null);
+  const vb = get("Vapor Barrier");
+  assert.deepEqual([vb.unitCost, vb.coverage, vb.coverageUnit, vb.costPerCoverage], [350, 750, "sq ft", 0.4667]);
+  assert.match(vb.sourceUrl ?? "", /Armidex-Tech-Sheet/);
+  assert.equal(get("Moisture vapor barrier primer").unitCost, 0.4667);
+  assert.equal(get("Moisture vapor barrier primer").unitPrice, 2.25, "existing sell price kept");
   assert.equal(get("Grind-and-Shine kit, 15 gal").costPerCoverage, 0.5306);
   assert.match(get("Foundation A").sourceUrl ?? "", /^https:\/\/armorcoatordering\.com\//);
 

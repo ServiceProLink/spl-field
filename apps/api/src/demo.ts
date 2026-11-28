@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { dateKeyInZone, zonedTimeToUtc } from "@serviceprolink/shared";
 import { many, one, run, type DB } from "./db";
 import { IDS } from "./seed";
-import { ARMORCOAT_MATERIALS, ARMORCOAT_SERVICE_COSTS, TDS } from "./armorcoatPriceBook";
+import { ARMIDEX_TDS, ARMORCOAT_MATERIALS, ARMORCOAT_SERVICE_COSTS, TDS } from "./armorcoatPriceBook";
 import { seedPriceBook, type SeedItem } from "./services/priceBook";
 import { ensureTermsHistory, saveTermsVersion } from "./services/compliance";
 import { FORTRESS_TERMS } from "./fortressTerms";
@@ -132,7 +132,7 @@ export const DEMO_PRICE_BOOK: SeedItem[] = [
   { kind: "service", category: "quartz", name: "Quartz broadcast system", unit: "sq ft", unitPrice: 8.25, unitCost: 3, description: "Double broadcast quartz for high-traffic floors.", options: ["Graphite", "Sandstone"] },
   { kind: "service", category: "polyaspartic_topcoat", name: "Extra polyaspartic topcoat", unit: "sq ft", unitPrice: 1.75, unitCost: 0.55, description: "Additional UV-stable clear coat." },
   { kind: "service", category: "crack_repair", name: "Crack repair", unit: "linear ft", unitPrice: 8, unitCost: ARMORCOAT_SERVICE_COSTS.crack.unitCost, sourceUrl: TDS.fix, sourceNote: ARMORCOAT_SERVICE_COSTS.crack.note, description: "Route and fill with polyurea." },
-  { kind: "service", category: "moisture_mitigation", name: "Moisture vapor barrier primer", unit: "sq ft", unitPrice: 2.25, unitCost: 0.9, sourceNote: "SAMPLE cost, not ArmorCoat. Vapor Barrier is $350 per 5-gal pail but no TDS coverage is posted, so a per-sq-ft cost can't be calculated yet. Replace this when ArmorCoat sends the TDS.", description: "For slabs that test high for moisture." },
+  { kind: "service", category: "moisture_mitigation", name: "Moisture vapor barrier primer", unit: "sq ft", unitPrice: 2.25, unitCost: ARMORCOAT_SERVICE_COSTS.vapor.unitCost, sourceUrl: ARMIDEX_TDS, sourceNote: ARMORCOAT_SERVICE_COSTS.vapor.note, description: "For slabs that test high for moisture." },
   { kind: "service", category: "grind_and_shine", name: ARMORCOAT_SERVICE_COSTS.grind.name, unit: "sq ft", unitPrice: 0, unitCost: ARMORCOAT_SERVICE_COSTS.grind.unitCost, sourceUrl: TDS.urethane, sourceNote: ARMORCOAT_SERVICE_COSTS.grind.note, description: "Grind, densify and polish concrete to a satin or high-gloss finish." },
   { kind: "service", category: "stairs", name: "Stair tread and riser", unit: "each", unitPrice: 85, unitCost: 22 },
   { kind: "service", category: "cove_base", name: "4 in. cove base", unit: "linear ft", unitPrice: 12, unitCost: 3.5 },
