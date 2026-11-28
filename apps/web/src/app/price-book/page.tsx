@@ -357,7 +357,7 @@ export default function PriceBookPage() {
                   {tab === "cost" ? (
                     <>
                       <td className="px-3 py-2 text-[11px]" data-testid="unit-size-cell">{item.unitSize || <span className="text-muted">—</span>}</td>
-                      <td className="px-3 py-2 text-[11px] whitespace-nowrap" data-testid="coverage-cell">{item.coverage ? `${item.coverage.toLocaleString()} ${item.coverageUnit ?? "sq ft"}` : <span className="text-muted">needs data sheet</span>}</td>
+                      <td className="px-3 py-2 text-[11px] whitespace-nowrap" data-testid="coverage-cell">{item.coverage ? `${item.coverage.toLocaleString()} ${item.coverageUnit ?? "sq ft"}` : <span className="text-muted">{item.kind === "material" ? "needs data sheet" : "—"}</span>}</td>
                       <td className="px-3 py-2 text-[11px] whitespace-nowrap" data-testid="cost-per-coverage-cell">{item.costPerCoverage != null ? <>{`$${item.costPerCoverage.toFixed(4)} / ${item.coverageUnit === "linear ft" ? "lf" : "sq ft"}`}{item.sourceUrl ? <a className="ml-1 text-accent" href={item.sourceUrl} target="_blank" rel="noreferrer" title={item.sourceNote ?? "Source"}>source</a> : null}</> : <span className="text-muted">—</span>}</td>
                     </>
                   ) : null}
