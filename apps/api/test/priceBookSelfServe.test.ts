@@ -66,7 +66,7 @@ test("self-serve: an owner imports price AND cost with category/type, previews f
   assert.equal(exported.status, 200);
   assert.match(exported.headers.get("content-type") ?? "", /text\/csv/);
   const csv = await exported.text();
-  assert.match(csv.split("\n")[0]!, /^item,description,unit,price,cost,category,type,color$/);
+  assert.match(csv.split("\n")[0]!, /^item,description,unit,price,cost,category,type,color,unit size,coverage,coverage unit,cost per coverage unit,source,notes$/);
   assert.ok(csv.includes("Test metallic epoxy"));
   assert.ok(csv.includes("Pearl; Bronze"));
   const roundTrip = await json<{ created: number; updated: number }>(await post(ctx, owner.token, "/price-book/import", { filename: "price-book.csv", csv }));
@@ -105,7 +105,7 @@ test("self-serve: a dispatcher without see_margins can import prices but never r
   assert.equal(dawnBook.items.find((row) => row.name === seeded.name)?.unitPrice, 12.5);
 
   const exported = await (await ctx.app.request("/price-book/export.csv", { headers: auth(dawn.token) })).text();
-  assert.equal(exported.split("\n")[0], "item,description,unit,price,category,type,color");
+  assert.equal(exported.split("\n")[0], "item,description,unit,price,category,type,color,unit size,coverage,coverage unit");
   assert.equal(exported.includes("99"), false);
 });
 

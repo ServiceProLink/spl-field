@@ -50,6 +50,12 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimate_lines", "item_id", "TEXT");
   ensureColumn(db, "estimate_lines", "description", "TEXT");
   ensureColumn(db, "estimate_lines", "color", "TEXT");
+  // Cost book detail: how the item is sold, what one unit covers, and where the numbers came from.
+  ensureColumn(db, "price_book_items", "unit_size", "TEXT");
+  ensureColumn(db, "price_book_items", "coverage", "REAL");
+  ensureColumn(db, "price_book_items", "coverage_unit", "TEXT");
+  ensureColumn(db, "price_book_items", "source_url", "TEXT");
+  ensureColumn(db, "price_book_items", "source_note", "TEXT");
   db.exec(`CREATE TABLE IF NOT EXISTS job_lines (
     id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL,

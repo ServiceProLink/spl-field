@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { dateKeyInZone, zonedTimeToUtc } from "@serviceprolink/shared";
 import { many, one, run, type DB } from "./db";
 import { IDS } from "./seed";
+import { ARMORCOAT_MATERIALS, ARMORCOAT_SERVICE_COSTS, TDS } from "./armorcoatPriceBook";
 import { seedPriceBook, type SeedItem } from "./services/priceBook";
 import { ensureTermsHistory, saveTermsVersion } from "./services/compliance";
 import { FORTRESS_TERMS } from "./fortressTerms";
@@ -124,22 +125,20 @@ export function applyDemoData(db: DB, now = new Date()): void {
   seedDemoPayments(db, now, stamp);
 }
 
-/** Made-up "Demo Floor Coatings" catalog. Prices are samples, not anyone's real pricing. */
+/** "Demo Floor Coatings" catalog. Sell prices are made-up samples. Material costs are the real ArmorCoat costs (see armorcoatPriceBook.ts). */
 export const DEMO_PRICE_BOOK: SeedItem[] = [
-  { kind: "service", category: "flake", name: "Full-broadcast flake system", unit: "sq ft", unitPrice: 6.5, unitCost: 2.1, description: "Grind, crack fill, base coat, full flake broadcast, polyaspartic clear.", options: ["Domino", "Gravel", "Nightfall", "Tidal Wave", "Saddle Tan"] },
+  { kind: "service", category: "flake", name: "Full-broadcast flake system", unit: "sq ft", unitPrice: 6.5, unitCost: ARMORCOAT_SERVICE_COSTS.flake.unitCost, sourceNote: ARMORCOAT_SERVICE_COSTS.flake.note, description: "Grind, crack fill, base coat, full flake broadcast, polyaspartic clear.", options: ["Domino", "Gravel", "Nightfall", "Tidal Wave", "Saddle Tan"] },
   { kind: "service", category: "metallic", name: "Metallic epoxy system", unit: "sq ft", unitPrice: 9.5, unitCost: 3.4, description: "Primer, metallic epoxy pour, clear topcoat.", options: ["Silver Storm", "Copper Penny", "Ocean Blue", "Charcoal"] },
   { kind: "service", category: "quartz", name: "Quartz broadcast system", unit: "sq ft", unitPrice: 8.25, unitCost: 3, description: "Double broadcast quartz for high-traffic floors.", options: ["Graphite", "Sandstone"] },
   { kind: "service", category: "polyaspartic_topcoat", name: "Extra polyaspartic topcoat", unit: "sq ft", unitPrice: 1.75, unitCost: 0.55, description: "Additional UV-stable clear coat." },
-  { kind: "service", category: "crack_repair", name: "Crack repair", unit: "linear ft", unitPrice: 8, unitCost: 2.25, description: "Route and fill with polyurea." },
-  { kind: "service", category: "moisture_mitigation", name: "Moisture vapor barrier primer", unit: "sq ft", unitPrice: 2.25, unitCost: 0.9, description: "For slabs that test high for moisture." },
+  { kind: "service", category: "crack_repair", name: "Crack repair", unit: "linear ft", unitPrice: 8, unitCost: ARMORCOAT_SERVICE_COSTS.crack.unitCost, sourceUrl: TDS.fix, sourceNote: ARMORCOAT_SERVICE_COSTS.crack.note, description: "Route and fill with polyurea." },
+  { kind: "service", category: "moisture_mitigation", name: "Moisture vapor barrier primer", unit: "sq ft", unitPrice: 2.25, unitCost: 0.9, sourceNote: "SAMPLE cost, not ArmorCoat. Vapor Barrier is $350 per 5-gal pail but no TDS coverage is posted, so a per-sq-ft cost can't be calculated yet. Replace this when ArmorCoat sends the TDS.", description: "For slabs that test high for moisture." },
+  { kind: "service", category: "grind_and_shine", name: ARMORCOAT_SERVICE_COSTS.grind.name, unit: "sq ft", unitPrice: 0, unitCost: ARMORCOAT_SERVICE_COSTS.grind.unitCost, sourceUrl: TDS.urethane, sourceNote: ARMORCOAT_SERVICE_COSTS.grind.note, description: "Grind, densify and polish concrete to a satin or high-gloss finish." },
   { kind: "service", category: "stairs", name: "Stair tread and riser", unit: "each", unitPrice: 85, unitCost: 22 },
   { kind: "service", category: "cove_base", name: "4 in. cove base", unit: "linear ft", unitPrice: 12, unitCost: 3.5 },
   { kind: "service", category: "prep", name: "Diamond grinding prep", unit: "sq ft", unitPrice: 1, unitCost: 0.3 },
   { kind: "service", category: "other", name: "Extra crew hour", unit: "hour", unitPrice: 75, unitCost: 35 },
-  { kind: "material", category: "flake", name: "Flake chips, 1/4 in. blend (40 lb box)", unit: "each", unitPrice: 95, unitCost: 48, options: ["Domino", "Gravel", "Nightfall"] },
-  { kind: "material", category: "polyaspartic_topcoat", name: "Polyaspartic topcoat kit", unit: "each", unitPrice: 165, unitCost: 92 },
-  { kind: "material", category: "metallic", name: "Metallic pigment pack", unit: "each", unitPrice: 45, unitCost: 18 },
-  { kind: "material", category: "crack_repair", name: "Polyurea crack filler", unit: "each", unitPrice: 38, unitCost: 16 },
+  ...ARMORCOAT_MATERIALS,
 ];
 
 function seedDemoPayments(db: DB, now: Date, stamp: string): void {

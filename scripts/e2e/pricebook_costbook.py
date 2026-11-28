@@ -38,6 +38,16 @@ with sync_playwright() as p:
     goto(pg, owner, "/price-book")
     pg.get_by_role("heading", name="Price book and cost book").wait_for(timeout=30000)
     check("owner sees Cost book tab and Export CSV", pg.get_by_test_id("cost-book-tab").is_visible() and pg.get_by_test_id("export-csv").is_visible())
+    # ArmorCoat materials on the demo Fortress cost book (seeded in code): coverage and cost per sq ft show for the owner only
+    book = items(owner, False)
+    fnd = next((i for i in book if i["name"].startswith("Foundation A")), None)
+    check("Fortress demo book carries ArmorCoat costs with coverage and cost per sq ft", fnd and fnd["unitCost"] == 850 and fnd["coverage"] == 3000 and fnd["costPerCoverage"] == 0.2833, str(fnd and fnd.get("costPerCoverage")))
+    gs = next((i for i in book if i["name"].startswith("Grind and Shine")), None)
+    check("Grind and Shine service exists with a cost and no invented sell price", gs and gs["unitPrice"] == 0 and gs["unitCost"] > 0.5)
+    check("dispatcher sees coverage but no cost fields", "costPerCoverage" not in json.dumps(items(disp, False)) and "unitCost" not in json.dumps(items(disp, False)))
+    pg.get_by_test_id("cost-book-tab").click(); pg.wait_for_timeout(400)
+    check("cost book shows coverage and cost per coverage cells", pg.get_by_test_id("coverage-cell").count() > 5 and pg.get_by_test_id("cost-per-coverage-cell").count() > 5)
+    pg.reload(wait_until="networkidle"); pg.get_by_role("heading", name="Price book and cost book").wait_for(timeout=30000)
     if SHOTS:
         pg.screenshot(path=SHOTS + "/01-price-book.png")
         pg.get_by_test_id("cost-book-tab").click(); pg.wait_for_timeout(400); top(pg)

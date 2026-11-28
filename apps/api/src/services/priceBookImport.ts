@@ -1,7 +1,7 @@
 import { inflateRawSync } from "node:zlib";
 import { id, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
-import { canManage, canSeeCosts, listPriceBook, PRICE_BOOK_CATEGORIES, PRICE_BOOK_UNITS, type PriceBookUnit } from "./priceBook";
+import { canManage, canSeeCosts, COVERAGE_UNITS, listPriceBook, PRICE_BOOK_CATEGORIES, PRICE_BOOK_UNITS, type PriceBookUnit } from "./priceBook";
 import type { SessionUser } from "./types";
 
 export const SAMPLE_PRICE_BOOK_CSV = [
@@ -21,6 +21,11 @@ type ImportedRow = {
   category?: string;
   kind?: "service" | "material";
   cost?: number;
+  unitSize?: string;
+  coverage?: number | null;
+  coverageUnit?: string;
+  sourceUrl?: string;
+  sourceNote?: string;
 };
 
 export const MAX_IMPORT_ROWS = 2000;
@@ -95,6 +100,11 @@ export function rowsFromTable(table: string[][]): ImportedRow[] {
   const categoryAt = headerIndex(headers, ["category"]);
   const kindAt = headerIndex(headers, ["type", "kind"]);
   const costAt = headerIndex(headers, ["cost", "unit cost", "unitcost", "internal cost"]);
+  const unitSizeAt = headerIndex(headers, ["unit size", "size", "package"]);
+  const coverageAt = headerIndex(headers, ["coverage", "coverage per unit"]);
+  const coverageUnitAt = headerIndex(headers, ["coverage unit"]);
+  const sourceAt = headerIndex(headers, ["source", "source url"]);
+  const notesAt = headerIndex(headers, ["notes", "source note"]);
   if (nameAt < 0 || (priceAt < 0 && costAt < 0)) {
     throw new ApiError(400, "BAD_COLUMNS", "The file needs an item column and a price or cost column. Description, unit, color, category, type, and cost are optional.");
   }
@@ -112,6 +122,17 @@ export function rowsFromTable(table: string[][]): ImportedRow[] {
     if (costAt >= 0 && cell(raw[costAt] ?? "") !== "") row.cost = money(cell(raw[costAt] ?? ""), "Cost", name);
     if (colorAt >= 0) row.color = cell(raw[colorAt] ?? "").slice(0, 40);
     if (categoryAt >= 0) row.category = categoryKey(cell(raw[categoryAt] ?? ""));
+    if (unitSizeAt >= 0) row.unitSize = cell(raw[unitSizeAt] ?? "").slice(0, 80);
+    if (coverageAt >= 0) {
+      const text = cell(raw[coverageAt] ?? "");
+      row.coverage = text === "" ? null : money(text, "Coverage", name);
+    }
+    if (coverageUnitAt >= 0) {
+      const u = cell(raw[coverageUnitAt] ?? "").toLowerCase();
+      row.coverageUnit = u.startsWith("lin") || u === "lf" ? "linear ft" : "sq ft";
+    }
+    if (sourceAt >= 0) row.sourceUrl = cell(raw[sourceAt] ?? "").slice(0, 300);
+    if (notesAt >= 0) row.sourceNote = cell(raw[notesAt] ?? "").slice(0, 1000);
     if (kindAt >= 0) {
       const k = cell(raw[kindAt] ?? "").toLowerCase();
       if (k) row.kind = k.startsWith("mat") ? "material" : "service";
@@ -221,6 +242,11 @@ export function importPriceBook(db: DB, user: SessionUser, input: { csv?: string
         if (item.color !== undefined) { sets.push("options_json = ?"); values.push(colorOptions(item.color)); }
         if (item.category !== undefined) { sets.push("category = ?"); values.push(item.category); }
         if (writeCost) { sets.push("unit_cost = ?"); values.push(item.cost as number); }
+        if (item.unitSize !== undefined) { sets.push("unit_size = ?"); values.push(item.unitSize || null); }
+        if (item.coverage !== undefined) { sets.push("coverage = ?"); values.push(item.coverage && item.coverage > 0 ? item.coverage : null); }
+        if (item.coverageUnit !== undefined) { sets.push("coverage_unit = ?"); values.push((COVERAGE_UNITS as readonly string[]).includes(item.coverageUnit) ? item.coverageUnit : "sq ft"); }
+        if (seesCosts && item.sourceUrl !== undefined) { sets.push("source_url = ?"); values.push(item.sourceUrl || null); }
+        if (seesCosts && item.sourceNote !== undefined) { sets.push("source_note = ?"); values.push(item.sourceNote || null); }
         sets.push("updated_at = ?");
         values.push(now);
         run(db, `UPDATE price_book_items SET ${sets.join(", ")} WHERE id = ? AND company_id = ?`, ...values, existing.id, user.companyId);
@@ -232,8 +258,8 @@ export function importPriceBook(db: DB, user: SessionUser, input: { csv?: string
         const last = one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) AS n FROM price_book_items WHERE company_id = ? AND kind = ?`, user.companyId, kind);
         run(
           db,
-          `INSERT INTO price_book_items (id, company_id, kind, category, name, description, unit, unit_price, unit_cost, options_json, position, archived, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          `INSERT INTO price_book_items (id, company_id, kind, category, name, description, unit, unit_price, unit_cost, options_json, position, archived, created_at, updated_at, unit_size, coverage, coverage_unit, source_url, source_note)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)`,
           id("pbi"),
           user.companyId,
           kind,
@@ -247,6 +273,11 @@ export function importPriceBook(db: DB, user: SessionUser, input: { csv?: string
           (last?.n ?? 0) + 1,
           now,
           now,
+          item.unitSize || null,
+          item.coverage && item.coverage > 0 ? item.coverage : null,
+          item.coverage && item.coverage > 0 ? ((COVERAGE_UNITS as readonly string[]).includes(item.coverageUnit ?? "") ? (item.coverageUnit as string) : "sq ft") : null,
+          seesCosts ? item.sourceUrl || null : null,
+          seesCosts ? item.sourceNote || null : null,
         );
       }
     }

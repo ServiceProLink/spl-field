@@ -17,6 +17,12 @@ type PriceBookItem = {
   unit: string;
   unitPrice: number;
   unitCost?: number;
+  unitSize: string | null;
+  coverage: number | null;
+  coverageUnit: string | null;
+  costPerCoverage?: number | null;
+  sourceUrl?: string | null;
+  sourceNote?: string | null;
   options: string[];
   position: number;
   archived: boolean;
@@ -31,9 +37,9 @@ type PriceBook = {
   canManage: boolean;
 };
 
-type Draft = { id?: string; kind: "service" | "material"; category: string; name: string; description: string; unit: string; unitPrice: string; unitCost: string; options: string };
+type Draft = { id?: string; kind: "service" | "material"; category: string; name: string; description: string; unit: string; unitPrice: string; unitCost: string; options: string; unitSize: string; coverage: string; coverageUnit: string; sourceUrl: string; sourceNote: string };
 
-const EMPTY: Draft = { kind: "service", category: "flake", name: "", description: "", unit: "sq ft", unitPrice: "", unitCost: "", options: "" };
+const EMPTY: Draft = { kind: "service", category: "flake", name: "", description: "", unit: "sq ft", unitPrice: "", unitCost: "", options: "", unitSize: "", coverage: "", coverageUnit: "sq ft", sourceUrl: "", sourceNote: "" };
 
 function toDraft(item: PriceBookItem): Draft {
   return {
@@ -46,6 +52,11 @@ function toDraft(item: PriceBookItem): Draft {
     unitPrice: String(item.unitPrice),
     unitCost: item.unitCost === undefined ? "" : String(item.unitCost),
     options: item.options.join(", "),
+    unitSize: item.unitSize ?? "",
+    coverage: item.coverage ? String(item.coverage) : "",
+    coverageUnit: item.coverageUnit ?? "sq ft",
+    sourceUrl: item.sourceUrl ?? "",
+    sourceNote: item.sourceNote ?? "",
   };
 }
 
@@ -107,6 +118,10 @@ export default function PriceBookPage() {
       unitPrice: Number(draft.unitPrice || 0),
       ...(book!.canSeeCosts ? { unitCost: Number(draft.unitCost || 0) } : {}),
       options: draft.options.split(",").map((item) => item.trim()).filter(Boolean),
+      unitSize: draft.unitSize,
+      coverage: draft.coverage ? Number(draft.coverage) : 0,
+      coverageUnit: draft.coverageUnit,
+      ...(book!.canSeeCosts ? { sourceUrl: draft.sourceUrl, sourceNote: draft.sourceNote } : {}),
     };
     try {
       if (draft.id) await api(`/price-book/items/${draft.id}`, { method: "PATCH", body: JSON.stringify(body) });
@@ -288,6 +303,17 @@ export default function PriceBookPage() {
               {book.canSeeCosts ? (
                 <label className="text-[11px] text-muted">Internal unit cost (owner-only, never shown to customers)<input inputMode="decimal" className="mt-1 h-9 w-full rounded border border-line bg-paper px-2 text-[13px] text-ink" value={draft.unitCost} onChange={(event) => setDraft({ ...draft, unitCost: event.target.value })} placeholder="0.00" /></label>
               ) : null}
+              <label className="text-[11px] text-muted">How it is sold (unit size)<input className="mt-1 h-9 w-full rounded border border-line px-2 text-[13px] text-ink" data-testid="draft-unit-size" value={draft.unitSize} onChange={(event) => setDraft({ ...draft, unitSize: event.target.value })} placeholder="5 gal pail" /></label>
+              <div className="grid grid-cols-[1fr_110px] gap-2">
+                <label className="text-[11px] text-muted">Coverage per unit<input inputMode="decimal" className="mt-1 h-9 w-full rounded border border-line px-2 text-[13px] text-ink" data-testid="draft-coverage" value={draft.coverage} onChange={(event) => setDraft({ ...draft, coverage: event.target.value })} placeholder="1000" /></label>
+                <label className="text-[11px] text-muted">per<select className="mt-1 h-9 w-full rounded border border-line bg-white px-1 text-[13px] text-ink" value={draft.coverageUnit} onChange={(event) => setDraft({ ...draft, coverageUnit: event.target.value })}><option value="sq ft">sq ft</option><option value="linear ft">linear ft</option></select></label>
+              </div>
+              {book.canSeeCosts ? (
+                <>
+                  <label className="text-[11px] text-muted">Source link (data sheet or product page)<input className="mt-1 h-9 w-full rounded border border-line bg-paper px-2 text-[13px] text-ink" value={draft.sourceUrl} onChange={(event) => setDraft({ ...draft, sourceUrl: event.target.value })} /></label>
+                  <label className="text-[11px] text-muted">Cost notes (owner-only)<input className="mt-1 h-9 w-full rounded border border-line bg-paper px-2 text-[13px] text-ink" value={draft.sourceNote} onChange={(event) => setDraft({ ...draft, sourceNote: event.target.value })} /></label>
+                </>
+              ) : null}
               <label className="text-[11px] text-muted sm:col-span-2">Color / flake options (optional, comma separated)<input className="mt-1 h-9 w-full rounded border border-line px-2 text-[13px] text-ink" value={draft.options} onChange={(event) => setDraft({ ...draft, options: event.target.value })} placeholder="Domino, Gravel, Nightfall" /></label>
             </div>
             <div className="mt-3 flex gap-2">
@@ -306,7 +332,7 @@ export default function PriceBookPage() {
                 <th className="px-3 py-2">Unit</th>
                 <th className="px-3 py-2">Customer price</th>
                 {book.canSeeCosts ? <th className="px-3 py-2">Unit cost (owner)</th> : null}
-                {tab === "cost" ? <th className="px-3 py-2">Margin</th> : null}
+                {tab === "cost" ? <><th className="px-3 py-2">Sold as</th><th className="px-3 py-2">Coverage</th><th className="px-3 py-2">Cost per coverage</th><th className="px-3 py-2">Margin</th></> : null}
                 <th className="px-3 py-2">Options</th>
                 <th className="px-3 py-2" />
               </tr>
@@ -328,6 +354,13 @@ export default function PriceBookPage() {
                   <td className="px-3 py-2">{item.unit}</td>
                   <td className="px-3 py-2 font-medium">{book.canManage ? <InlineMoney label={`Price for ${item.name}`} testId="inline-price" value={item.unitPrice} onSave={(raw) => void saveField(item, "unitPrice", raw)} /> : money(item.unitPrice)}</td>
                   {book.canSeeCosts ? <td className="px-3 py-2 text-muted">{book.canManage ? <InlineMoney label={`Cost for ${item.name}`} testId="inline-cost" value={item.unitCost ?? 0} onSave={(raw) => void saveField(item, "unitCost", raw)} /> : money(item.unitCost ?? 0)}</td> : null}
+                  {tab === "cost" ? (
+                    <>
+                      <td className="px-3 py-2 text-[11px]" data-testid="unit-size-cell">{item.unitSize || <span className="text-muted">—</span>}</td>
+                      <td className="px-3 py-2 text-[11px] whitespace-nowrap" data-testid="coverage-cell">{item.coverage ? `${item.coverage.toLocaleString()} ${item.coverageUnit ?? "sq ft"}` : <span className="text-muted">needs data sheet</span>}</td>
+                      <td className="px-3 py-2 text-[11px] whitespace-nowrap" data-testid="cost-per-coverage-cell">{item.costPerCoverage != null ? <>{`$${item.costPerCoverage.toFixed(4)} / ${item.coverageUnit === "linear ft" ? "lf" : "sq ft"}`}{item.sourceUrl ? <a className="ml-1 text-accent" href={item.sourceUrl} target="_blank" rel="noreferrer" title={item.sourceNote ?? "Source"}>source</a> : null}</> : <span className="text-muted">—</span>}</td>
+                    </>
+                  ) : null}
                   {tab === "cost" ? <td className="px-3 py-2 text-[11px] whitespace-nowrap" data-testid="margin-cell">{item.unitPrice > 0 ? `${money(item.unitPrice - (item.unitCost ?? 0))} (${Math.round(((item.unitPrice - (item.unitCost ?? 0)) / item.unitPrice) * 100)}%)` : <span className="text-muted">—</span>}</td> : null}
                   <td className="px-3 py-2 text-[11px]">{item.options.length ? item.options.join(", ") : <span className="text-muted">—</span>}</td>
                   <td className="px-3 py-2 whitespace-nowrap">
