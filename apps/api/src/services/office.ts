@@ -472,6 +472,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     termsVersion: versionBrief(db, row.company_id, row.terms_version_id),
     approvedTermsVersion: versionBrief(db, row.company_id, row.approved_terms_version_id),
     approval: approvalBrief(db, row.id),
+    decline: declineBrief(db, row.id),
     payments: internalEstimatePayments(db, row.id, row.deposit_amount),
     createdAt: row.created_at,
   };
@@ -486,13 +487,33 @@ function versionBrief(db: DB, companyId: string, versionId: string | null) {
 }
 
 function approvalBrief(db: DB, estimateId: string) {
-  const row = one<{ signer_name: string; ip_address: string | null; user_agent: string | null; signed_at: string; timezone: string; terms_version_id: string | null }>(
+  const row = one<{ signer_name: string; ip_address: string | null; user_agent: string | null; signed_at: string; timezone: string; terms_version_id: string | null; consent_given: number | null; consent_text: string | null; option_id: string | null }>(
     db,
-    `SELECT signer_name, ip_address, user_agent, signed_at, timezone, terms_version_id FROM estimate_approvals WHERE estimate_id = ? ORDER BY signed_at DESC LIMIT 1`,
+    `SELECT signer_name, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id FROM estimate_approvals WHERE estimate_id = ? ORDER BY signed_at DESC LIMIT 1`,
     estimateId,
   );
   if (!row) return null;
-  return { signerName: row.signer_name, ipAddress: row.ip_address, userAgent: row.user_agent, signedAt: row.signed_at, timezone: row.timezone, termsVersionId: row.terms_version_id };
+  return {
+    signerName: row.signer_name,
+    ipAddress: row.ip_address,
+    userAgent: row.user_agent,
+    signedAt: row.signed_at,
+    timezone: row.timezone,
+    termsVersionId: row.terms_version_id,
+    consentGiven: Boolean(row.consent_given),
+    consentText: row.consent_text,
+    optionId: row.option_id,
+  };
+}
+
+function declineBrief(db: DB, estimateId: string) {
+  const row = one<{ signer_name: string | null; reason: string | null; ip_address: string | null; user_agent: string | null; declined_at: string; timezone: string; terms_version_id: string | null }>(
+    db,
+    `SELECT signer_name, reason, ip_address, user_agent, declined_at, timezone, terms_version_id FROM estimate_declines WHERE estimate_id = ? ORDER BY declined_at DESC LIMIT 1`,
+    estimateId,
+  );
+  if (!row) return null;
+  return { signerName: row.signer_name, reason: row.reason, ipAddress: row.ip_address, userAgent: row.user_agent, declinedAt: row.declined_at, timezone: row.timezone };
 }
 
 function loadEstimate(db: DB, companyId: string, estimateId: string): EstimateRow {
@@ -948,6 +969,7 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
     termsVersion: estimate.termsVersion,
     approvedTermsVersion: estimate.approvedTermsVersion,
     approval: estimate.approval,
+    decline: estimate.decline ? { signerName: estimate.decline.signerName, reason: estimate.decline.reason, declinedAt: estimate.decline.declinedAt, timezone: estimate.decline.timezone } : null,
   };
 }
 
@@ -955,11 +977,74 @@ function withDeposit(db: DB, row: EstimateRow, estimate: ReturnType<typeof toPub
   return { ...estimate, deposit: publicDeposit(db, row.id, row.deposit_amount) };
 }
 
+export function declinePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {
+  const row = one<EstimateRow>(deps.db, `SELECT * FROM estimates WHERE public_token = ?`, token);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "ALREADY_APPROVED", "This estimate was already approved, so it can't be declined here. Please contact the company.");
+  if (row.status === "declined") return publicEstimate(deps.db, token);
+  const reason = String(input.reason ?? "").trim().slice(0, 1000) || null;
+  const signer = String(input.signerName ?? "").trim().slice(0, 120) || null;
+  const now = deps.now().toISOString();
+  const companyRow = loadCompany(deps.db, row.company_id);
+  const ip = meta?.ip || "0.0.0.0";
+  const userAgent = meta?.userAgent || "";
+  // The card moves to the Lost column. The customer's reason is kept; nothing is deleted and the office can move it back.
+  run(deps.db, `UPDATE estimates SET status = 'declined', pipeline_stage = 'Lost', updated_at = ? WHERE id = ?`, now, row.id);
+  run(
+    deps.db,
+    `INSERT INTO estimate_declines (id, company_id, estimate_id, signer_name, reason, ip_address, user_agent, declined_at, timezone, terms_version_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id("decl"),
+    row.company_id,
+    row.id,
+    signer,
+    reason,
+    ip,
+    userAgent,
+    now,
+    companyRow.timezone,
+    row.terms_version_id,
+  );
+  run(
+    deps.db,
+    `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'declined', ?, ?)`,
+    id("eact"),
+    row.company_id,
+    row.id,
+    `${signer ?? "The customer"} declined the estimate at ${now} ${companyRow.timezone}. IP ${ip}.${reason ? ` Reason: ${reason}` : " No reason given."} Moved to Lost. No message was sent.`,
+    now,
+  );
+  const team = listNotifications(deps.db, row.company_id).find((item) => item.key === "team_estimate_decided");
+  if (team?.enabled) {
+    void recordCustomerSend(deps, {
+      companyId: row.company_id,
+      estimateId: row.id,
+      channel: "email",
+      to: companyRow.support_email,
+      subject: "Estimate decision",
+      body: `${signer ?? "The customer"} declined the estimate.${reason ? ` Reason: ${reason}` : ""}`,
+      html: null,
+      attachmentName: null,
+      actorId: null,
+    });
+  }
+  return publicEstimate(deps.db, token);
+}
+
+/** The terms version this estimate is tied to (the one approved, else the one sent, else the company's latest). Customer-facing, so it carries the full text. */
+function publicTerms(db: DB, row: EstimateRow) {
+  const history = listTermsVersions(db, row.company_id);
+  const pinnedId = row.approved_terms_version_id ?? row.terms_version_id;
+  const shown = history.find((item) => item.id === pinnedId) ?? history.at(-1) ?? ensureTermsHistory(db, row.company_id, null, new Date().toISOString());
+  const latest = history.at(-1) ?? shown;
+  return { version: shown.version, body: shown.body, savedAt: shown.savedAt, newer: latest.version > shown.version };
+}
+
 export function publicEstimate(db: DB, token: string) {
   const row = one<EstimateRow>(db, `SELECT * FROM estimates WHERE public_token = ?`, token);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   const company = presentCompany(loadCompany(db, row.company_id));
-  return { company, estimate: withDeposit(db, row, toPublicEstimate(presentEstimate(db, row))), payments: publicPaymentOptions(db, row.company_id) };
+  return { company, estimate: { ...withDeposit(db, row, toPublicEstimate(presentEstimate(db, row))), terms: publicTerms(db, row) }, payments: publicPaymentOptions(db, row.company_id) };
 }
 
 export function approvePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {
@@ -970,6 +1055,8 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
   if (!option) throw new ApiError(400, "OPTION_REQUIRED", "Choose an option.");
   const signer = String(input.signerName ?? "").trim();
   if (!signer) throw new ApiError(400, "NAME_REQUIRED", "Type your name to approve.");
+  if (input.agreedToTerms !== true) throw new ApiError(400, "CONSENT_REQUIRED", "Tick the box to agree to the Terms and Conditions before approving.");
+  if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "ALREADY_APPROVED", "This estimate has already been approved.");
   const now = deps.now().toISOString();
   const companyRow = loadCompany(deps.db, row.company_id);
   const terms = row.terms_version_id
@@ -977,11 +1064,13 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     : ensureTermsHistory(deps.db, row.company_id, null, now);
   const ip = meta?.ip || "0.0.0.0";
   const userAgent = meta?.userAgent || "";
-  run(deps.db, `UPDATE estimates SET status = 'customer_approved', approved_terms_version_id = ?, terms_version_id = COALESCE(terms_version_id, ?), updated_at = ? WHERE id = ?`, terms.id, terms.id, now, row.id);
+  const consentText = `I have read and agree to the ${companyRow.name} Terms and Conditions (version ${terms.version}).`;
+  // The card moves to "Customer approved" (reports count it as won). A card already on "Won Job" stays there.
+  run(deps.db, `UPDATE estimates SET status = 'customer_approved', pipeline_stage = CASE WHEN job_id IS NOT NULL OR pipeline_stage = 'Won Job' THEN 'Won Job' ELSE 'Customer approved' END, approved_terms_version_id = ?, terms_version_id = COALESCE(terms_version_id, ?), updated_at = ? WHERE id = ?`, terms.id, terms.id, now, row.id);
   run(
     deps.db,
-    `INSERT INTO estimate_approvals (id, company_id, estimate_id, signer_name, signature_data, ip_address, user_agent, signed_at, timezone, terms_version_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO estimate_approvals (id, company_id, estimate_id, signer_name, signature_data, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
     id("sign"),
     row.company_id,
     row.id,
@@ -992,6 +1081,8 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     now,
     companyRow.timezone,
     terms.id,
+    consentText,
+    optionId,
   );
   run(
     deps.db,
@@ -999,7 +1090,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     id("eact"),
     row.company_id,
     row.id,
-    `${signer} approved option ${optionId} at ${now} ${companyRow.timezone}. IP ${ip}. Terms version ${terms.version}. No message was sent.`,
+    `${signer} approved option ${optionId} at ${now} ${companyRow.timezone}. IP ${ip}. Agreed to Terms and Conditions version ${terms.version}. No message was sent.`,
     now,
   );
   const company = loadCompany(deps.db, row.company_id);
@@ -1123,8 +1214,10 @@ export function renderEstimatePdf(db: DB, token: string, publicApiUrl = "https:/
           `IP ${estimate.approval.ipAddress ?? ""}`,
           `Agent ${estimate.approval.userAgent ?? ""}`,
           `Terms version ${estimate.approvedTermsVersion?.version ?? estimate.termsVersion?.version ?? ""}`,
+          estimate.approval.consentText ?? "",
         ]
       : []),
+    ...(estimate.decline ? ["Declined", `${estimate.decline.signerName ? `Declined by ${estimate.decline.signerName}. ` : ""}${estimate.decline.declinedAt} ${estimate.decline.timezone}`, estimate.decline.reason ? `Reason: ${estimate.decline.reason}` : ""] : []),
   ].filter((line) => line && line.trim());
   return simplePdf(lines, decodePngDataUrl(company.logoDataUrl || ""));
 }
@@ -1143,8 +1236,12 @@ function termsNote(db: DB, token: string): string {
 
 function approvalBlock(db: DB, token: string): string {
   const { estimate } = publicEstimate(db, token);
+  if (estimate.decline) {
+    const d = estimate.decline;
+    return `<section class="option"><h2>Declined</h2><p>${d.signerName ? `Declined by ${escapeHtml(d.signerName)}<br>` : ""}${escapeHtml(d.declinedAt)} ${escapeHtml(d.timezone)}${d.reason ? `<br>Reason: ${escapeHtml(d.reason)}` : ""}</p></section>`;
+  }
   if (!estimate.approval) return "";
-  return `<section class="option"><h2>Approval</h2><p>Signed by ${escapeHtml(estimate.approval.signerName)}<br>${escapeHtml(estimate.approval.signedAt)} ${escapeHtml(estimate.approval.timezone)}<br>IP ${escapeHtml(estimate.approval.ipAddress ?? "")}<br>${escapeHtml(estimate.approval.userAgent ?? "")}<br>Terms version ${estimate.approvedTermsVersion?.version ?? ""}</p></section>`;
+  return `<section class="option"><h2>Approval</h2><p>Signed by ${escapeHtml(estimate.approval.signerName)}<br>${escapeHtml(estimate.approval.signedAt)} ${escapeHtml(estimate.approval.timezone)}<br>IP ${escapeHtml(estimate.approval.ipAddress ?? "")}<br>${escapeHtml(estimate.approval.userAgent ?? "")}<br>Terms version ${estimate.approvedTermsVersion?.version ?? ""}${estimate.approval.consentText ? `<br>${escapeHtml(estimate.approval.consentText)}` : ""}</p></section>`;
 }
 
 function simplePdf(lines: string[], image?: { width: number; height: number; rgb: Buffer } | null): Uint8Array {

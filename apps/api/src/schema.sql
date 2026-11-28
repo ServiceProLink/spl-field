@@ -468,6 +468,19 @@ CREATE TABLE IF NOT EXISTS estimate_approvals (
   terms_version_id TEXT
 );
 
+CREATE TABLE IF NOT EXISTS estimate_declines (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  estimate_id TEXT NOT NULL REFERENCES estimates(id),
+  signer_name TEXT,
+  reason TEXT,
+  ip_address TEXT,
+  user_agent TEXT,
+  declined_at TEXT NOT NULL,
+  timezone TEXT NOT NULL,
+  terms_version_id TEXT
+);
+
 CREATE TABLE IF NOT EXISTS leads (
   id TEXT PRIMARY KEY,
   company_id TEXT NOT NULL REFERENCES companies(id),

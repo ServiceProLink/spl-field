@@ -3,6 +3,8 @@ import { dateKeyInZone, zonedTimeToUtc } from "@serviceprolink/shared";
 import { many, one, run, type DB } from "./db";
 import { IDS } from "./seed";
 import { seedPriceBook, type SeedItem } from "./services/priceBook";
+import { ensureTermsHistory, listTermsVersions, saveTermsVersion } from "./services/compliance";
+import { FORTRESS_TERMS } from "./fortressTerms";
 
 /**
  * Public demo mode. Off unless DEMO_MODE=1. When on, the API seeds only made-up
@@ -86,6 +88,17 @@ export function applyDemoData(db: DB, now = new Date()): void {
     IDS.company,
   );
   run(db, `UPDATE offices SET address = '100 Demo Way' WHERE id = ?`, IDS.gulf);
+  // The demo company carries the Fortress Floor Coatings of NWFL Standard Terms and Conditions (exact Housecall Pro text) so the
+  // customer approve/decline flow shows real terms. Version 1 is replaced in place when it is still the only version, so estimates
+  // already pinned to it show the Fortress text; a real company would save a new version in Settings instead.
+  run(db, `UPDATE companies SET terms_text = ? WHERE id = ?`, FORTRESS_TERMS, IDS.company);
+  const termsHistory = listTermsVersions(db, IDS.company);
+  if (termsHistory.length <= 1) {
+    ensureTermsHistory(db, IDS.company, null, now.toISOString());
+    run(db, `UPDATE terms_versions SET body = ? WHERE company_id = ? AND version = 1`, FORTRESS_TERMS, IDS.company);
+  } else {
+    saveTermsVersion(db, IDS.company, FORTRESS_TERMS, null, now.toISOString());
+  }
   run(db, `UPDATE message_templates SET body = REPLACE(body, 'Fortress Floor Coatings', ?) WHERE company_id = ?`, DEMO_COMPANY_NAME, IDS.company);
   run(
     db,

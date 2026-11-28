@@ -34,6 +34,10 @@ export function migrate(db: DB): void {
   ensureColumn(db, "customers", "phone_type", "TEXT NOT NULL DEFAULT 'mobile'");
   ensureColumn(db, "estimates", "terms_version_id", "TEXT");
   ensureColumn(db, "estimates", "approved_terms_version_id", "TEXT");
+  // Customer consent to the company terms is recorded with the approval (what they ticked, for which version).
+  ensureColumn(db, "estimate_approvals", "consent_given", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "estimate_approvals", "consent_text", "TEXT");
+  ensureColumn(db, "estimate_approvals", "option_id", "TEXT");
   ensureColumn(db, "estimates", "pipeline_stage", "TEXT");
   ensureColumn(db, "jobs", "pipeline_stage", "TEXT");
   // "Won Job" replaces the old "Created on Job" estimate stage; undo info for "Mark as won job".

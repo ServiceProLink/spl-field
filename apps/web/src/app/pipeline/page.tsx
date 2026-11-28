@@ -599,6 +599,7 @@ function ageLabel(value: string | null | undefined): string {
 
 function estimateStage(item: Estimate): string {
   if (item.jobId) return WON_STAGE;
+  if (item.status === "declined") return "Lost";
   if (item.status === "pro_approved") return "Pro approved";
   if (item.status === "awaiting_approval") return "Awaiting approval";
   if (item.status === "customer_approved") return "Customer approved";

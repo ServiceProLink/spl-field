@@ -173,6 +173,7 @@ import {
 } from "./services/payments";
 import {
   approvePublicEstimate,
+  declinePublicEstimate,
   calendarPayload,
   copyEstimateToJob,
   createEstimate,
@@ -397,6 +398,11 @@ export function createApp(deps: AppDeps) {
     // Fly-Client-IP is set by the edge and can't be spoofed by the browser; X-Forwarded-For is a fallback for local runs.
     const ip = c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
     return c.json(await approvePublicEstimate(deps, c.req.param("token"), await readJson(c), { ip, userAgent: c.req.header("user-agent") || "" }));
+  });
+
+  app.post("/public/estimates/:token/decline", async (c) => {
+    const ip = c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "127.0.0.1";
+    return c.json(await declinePublicEstimate(deps, c.req.param("token"), await readJson(c), { ip, userAgent: c.req.header("user-agent") || "" }));
   });
 
   app.get("/public/invoices/:token", (c) => c.json(publicInvoice(deps.db, c.req.param("token"))));

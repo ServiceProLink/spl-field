@@ -123,7 +123,7 @@ test("custom material on an estimate keeps its cost internal; deposit is collect
   const approved = await ctx.app.request("/public/estimates/pubcaseysample/approve", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ optionId: option.id, signerName: "Casey Sample" }),
+    body: JSON.stringify({ optionId: option.id, signerName: "Casey Sample", agreedToTerms: true }),
   });
   assert.equal(approved.status, 200);
 
@@ -164,7 +164,7 @@ test("invoice: pay link goes to the outbox only, public pay page is customer-saf
   await ctx.app.request("/settings/payments/connect", { method: "POST", headers: auth(owner.token) });
   await ctx.app.request("/estimates/est_casey", { method: "PATCH", headers: auth(owner.token), body: JSON.stringify({ depositAmount: 600 }) });
   const option = (await json<{ estimate: { options: { id: string }[] } }>(await ctx.app.request("/estimates/est_casey", { headers: auth(owner.token) }))).estimate.options[0]!;
-  await ctx.app.request("/public/estimates/pubcaseysample/approve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ optionId: option.id, signerName: "Casey Sample" }) });
+  await ctx.app.request("/public/estimates/pubcaseysample/approve", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ optionId: option.id, signerName: "Casey Sample", agreedToTerms: true }) });
   await ctx.app.request("/public/estimates/pubcaseysample/deposit/demo-pay", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cardNumber: "4242424242424242" }) });
   const copy = await json<{ jobId: string }>(await ctx.app.request("/estimates/est_casey/copy", { method: "POST", headers: auth(owner.token) }));
 

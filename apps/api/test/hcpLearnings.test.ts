@@ -114,7 +114,7 @@ test("online approval stores the signer, IP, agent, time, and terms version", as
   const approved = await ctx.app.request(`/public/estimates/${token.publicToken}/approve`, {
     method: "POST",
     headers: { "content-type": "application/json", "user-agent": "SampleBrowser/1", "x-forwarded-for": "203.0.113.10" },
-    body: JSON.stringify({ optionId: token.options[0].id, signerName: "Casey Sample" }),
+    body: JSON.stringify({ optionId: token.options[0].id, signerName: "Casey Sample", agreedToTerms: true }),
   });
   assert.equal(approved.status, 200);
   const saved = await ctx.app.request("/estimates/est_casey", { headers: auth(sample.token) });

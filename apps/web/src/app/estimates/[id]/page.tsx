@@ -47,6 +47,9 @@ type Estimate = {
   routePlanning?: boolean;
   customer: { id?: string; firstName: string; lastName: string; phone: string | null; phoneType?: string; smsOptedOut?: boolean; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode?: string | null } | null;
   termsVersion?: { version: number; newer: boolean } | null;
+  approvedTermsVersion?: { version: number; newer: boolean } | null;
+  approval?: { signerName: string; ipAddress: string | null; userAgent: string | null; signedAt: string; timezone: string; consentGiven?: boolean; consentText?: string | null } | null;
+  decline?: { signerName: string | null; reason: string | null; ipAddress: string | null; userAgent: string | null; declinedAt: string; timezone: string } | null;
   termsSlug?: string;
   assignee: { id: string; name: string } | null;
   options: Option[];
@@ -75,7 +78,7 @@ function lineTotal(line: Line): number {
 const FIELD_VISIT = ["scheduled", "on_my_way", "finished"];
 
 function sentOrLater(status: string): boolean {
-  return status === "awaiting_approval" || status === "customer_approved" || status === "pro_approved";
+  return status === "awaiting_approval" || status === "customer_approved" || status === "pro_approved" || status === "declined";
 }
 
 export default function EstimateDetailPage() {
@@ -417,6 +420,33 @@ export default function EstimateDetailPage() {
             </div>
             {message ? <p className="mt-2 text-[12px]" role="status">{message}</p> : null}
           </section>
+          {estimate.approval || estimate.decline ? (
+            <section className="rounded-lg border border-line bg-white p-4 text-[12px]" data-testid="customer-decision">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-medium">Customer decision</h2>
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${estimate.status === "declined" ? "bg-[#fdecea] text-[#b3261e]" : "bg-[#e8f5e9] text-[#1b5e20]"}`} data-testid="decision-chip">{estimate.status === "declined" ? "Declined (moved to Lost)" : "Approved by customer (Customer approved)"}</span>
+              </div>
+              {estimate.status !== "declined" && estimate.approval ? (
+                <dl className="mt-2 grid grid-cols-[130px_1fr] gap-x-3 gap-y-1" data-testid="consent-record">
+                  <dt className="text-muted">Approved by</dt><dd>{estimate.approval.signerName} (typed name)</dd>
+                  <dt className="text-muted">When</dt><dd>{new Date(estimate.approval.signedAt).toLocaleString("en-US", { timeZone: estimate.approval.timezone, dateStyle: "medium", timeStyle: "short" })} ({estimate.approval.timezone})</dd>
+                  <dt className="text-muted">Terms agreed</dt><dd>{estimate.approval.consentGiven ? "Yes" : "Not recorded (approved before the consent box existed)"}{estimate.approvedTermsVersion ? <> · <Link className="text-accent" href={`/terms/${estimate.termsSlug}/v/${estimate.approvedTermsVersion.version}`}>Terms version {estimate.approvedTermsVersion.version}</Link></> : null}</dd>
+                  {estimate.approval.consentText ? (<><dt className="text-muted">Consent wording</dt><dd>“{estimate.approval.consentText}”</dd></>) : null}
+                  <dt className="text-muted">IP address</dt><dd>{estimate.approval.ipAddress ?? "unknown"}</dd>
+                  <dt className="text-muted">Browser</dt><dd className="break-all">{estimate.approval.userAgent || "unknown"}</dd>
+                </dl>
+              ) : null}
+              {estimate.status === "declined" && estimate.decline ? (
+                <dl className="mt-2 grid grid-cols-[130px_1fr] gap-x-3 gap-y-1" data-testid="decline-record">
+                  <dt className="text-muted">Declined by</dt><dd>{estimate.decline.signerName || "The customer (no name given)"}</dd>
+                  <dt className="text-muted">When</dt><dd>{new Date(estimate.decline.declinedAt).toLocaleString("en-US", { timeZone: estimate.decline.timezone, dateStyle: "medium", timeStyle: "short" })} ({estimate.decline.timezone})</dd>
+                  <dt className="text-muted">Reason</dt><dd>{estimate.decline.reason || "No reason given"}</dd>
+                  <dt className="text-muted">IP address</dt><dd>{estimate.decline.ipAddress ?? "unknown"}</dd>
+                  <dt className="text-muted">Browser</dt><dd className="break-all">{estimate.decline.userAgent || "unknown"}</dd>
+                </dl>
+              ) : null}
+            </section>
+          ) : null}
           <section className="rounded-lg border border-line bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-medium">{estimate.number}</h2>
