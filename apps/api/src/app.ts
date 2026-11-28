@@ -150,7 +150,7 @@ import {
   updateLeadStage,
   verifySignature,
 } from "./services/leads";
-import { createPriceBookItem, listPriceBook, reorderPriceBook, updatePriceBookItem } from "./services/priceBook";
+import { bulkPriceBook, createPriceBookItem, exportPriceBookCsv, listPriceBook, reorderPriceBook, updatePriceBookItem } from "./services/priceBook";
 import { importPriceBook, SAMPLE_PRICE_BOOK_CSV } from "./services/priceBookImport";
 import { googlePlaceAddress, suggestAddresses, type AddressSuggestion } from "./services/addressSuggest";
 import {
@@ -1475,6 +1475,12 @@ export function createApp(deps: AppDeps) {
     requireDispatch(c.get("user"));
     return c.body(SAMPLE_PRICE_BOOK_CSV, 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": "attachment; filename=\"sample-price-book.csv\"" });
   });
+
+  authed.get("/price-book/export.csv", (c) =>
+    c.body(exportPriceBookCsv(deps.db, c.get("user")), 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": "attachment; filename=\"price-book.csv\"" }),
+  );
+
+  authed.post("/price-book/bulk", async (c) => c.json(bulkPriceBook(deps.db, c.get("user"), await readJson(c))));
 
   authed.post("/price-book/import", async (c) => c.json(importPriceBook(deps.db, c.get("user"), await readJson(c))));
 

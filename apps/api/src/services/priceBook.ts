@@ -259,3 +259,63 @@ export function priceBookUnitByName(db: DB, companyId: string, name: string): st
   if (exact) return exact.unit;
   return DEFAULT_PRICE_BOOK.find((item) => item.name === name)?.unit;
 }
+
+function csvCell(value: string | number, text = true): string {
+  let out = String(value ?? "");
+  // Spreadsheet formula guard for text cells.
+  if (text && /^[=+\-@\t\r]/.test(out)) out = `'${out}`;
+  return /[",\n\r]/.test(out) ? `"${out.replace(/"/g, '""')}"` : out;
+}
+
+/**
+ * CSV of this company's active price book. The cost column is included only for roles with see_margins.
+ * The columns match what Import reads, so an export can be edited and imported back.
+ */
+export function exportPriceBookCsv(db: DB, user: SessionUser): string {
+  if (!canManage(db, user)) throw new ApiError(403, "FORBIDDEN", "Your role can't export the price book.");
+  ensurePriceBook(db, user.companyId);
+  const withCost = canSeeCosts(db, user);
+  const rows = many<ItemRow>(db, `SELECT * FROM price_book_items WHERE company_id = ? AND archived = 0 ORDER BY kind DESC, position, created_at`, user.companyId);
+  const header = ["item", "description", "unit", "price", ...(withCost ? ["cost"] : []), "category", "type", "color"];
+  const lines = [header.join(",")];
+  for (const row of rows) {
+    const options = (() => {
+      try {
+        const parsed = JSON.parse(row.options_json || "[]");
+        return Array.isArray(parsed) ? parsed.map(String).filter(Boolean).join("; ") : "";
+      } catch {
+        return "";
+      }
+    })();
+    lines.push(
+      [
+        csvCell(row.name),
+        csvCell(row.description ?? ""),
+        csvCell(row.unit),
+        csvCell(Number(row.unit_price) || 0, false),
+        ...(withCost ? [csvCell(Number(row.unit_cost) || 0, false)] : []),
+        csvCell(PRICE_BOOK_CATEGORIES.find((item) => item.key === row.category)?.label ?? "Other"),
+        csvCell(row.kind === "material" ? "material" : "service"),
+        csvCell(options),
+      ].join(","),
+    );
+  }
+  return lines.join("\n") + "\n";
+}
+
+/** Archive or restore several of this company's items at once. */
+export function bulkPriceBook(db: DB, user: SessionUser, input: Record<string, unknown>) {
+  if (!canManage(db, user)) throw new ApiError(403, "FORBIDDEN", "Your role can't edit the price book.");
+  const ids = Array.isArray(input.ids) ? [...new Set(input.ids.map(String))] : [];
+  if (ids.length === 0) throw new ApiError(400, "IDS_REQUIRED", "Pick at least one item.");
+  if (ids.length > 500) throw new ApiError(400, "TOO_MANY", "Pick up to 500 items at a time.");
+  const action = input.action === "archive" ? 1 : input.action === "restore" ? 0 : null;
+  if (action === null) throw new ApiError(400, "BAD_ACTION", "Action must be archive or restore.");
+  const owned = new Set(many<{ id: string }>(db, `SELECT id FROM price_book_items WHERE company_id = ?`, user.companyId).map((row) => row.id));
+  if (ids.some((itemId) => !owned.has(itemId))) throw new ApiError(404, "NOT_FOUND", "One of those items is not in this price book.");
+  const now = new Date().toISOString();
+  tx(db, () => {
+    for (const itemId of ids) run(db, `UPDATE price_book_items SET archived = ?, updated_at = ? WHERE id = ? AND company_id = ?`, action, now, itemId, user.companyId);
+  });
+  return { changed: ids.length, book: listPriceBook(db, user, true) };
+}

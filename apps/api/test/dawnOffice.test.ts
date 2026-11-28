@@ -26,7 +26,7 @@ test("a CSV price book import is pickable, including an optional color", async (
   });
   assert.equal(imported.status, 200);
   const body = (await imported.json()) as { imported: number; book: { services: { name: string; unitPrice: number; options: string[]; description: string | null }[] } };
-  assert.equal(body.imported, 3);
+  assert.equal(body.imported, 4);
   const flake = body.book.services.find((item) => item.name === "Sample garage flake");
   assert.equal(flake?.unitPrice, 6.5);
   assert.deepEqual(flake?.options, ["Domino"]);

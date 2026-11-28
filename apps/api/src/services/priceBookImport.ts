@@ -1,17 +1,29 @@
 import { inflateRawSync } from "node:zlib";
 import { id, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
-import { canManage, canSeeCosts, listPriceBook, PRICE_BOOK_UNITS, type PriceBookUnit } from "./priceBook";
+import { canManage, canSeeCosts, listPriceBook, PRICE_BOOK_CATEGORIES, PRICE_BOOK_UNITS, type PriceBookUnit } from "./priceBook";
 import type { SessionUser } from "./types";
 
 export const SAMPLE_PRICE_BOOK_CSV = [
-  "item,description,unit,price,color",
-  "Sample garage flake,Made-up full-broadcast flake coat,sq ft,6.50,Domino",
-  "Sample patio coat,Made-up patio resurface,sq ft,7.25,Tan",
-  "Sample crack repair,Made-up crack and spall fill,each,150,",
+  "item,description,unit,price,color,category,type,cost",
+  "Sample garage flake,Made-up full-broadcast flake coat,sq ft,6.50,Domino,Flake,service,2.10",
+  "Sample patio coat,Made-up patio resurface,sq ft,7.25,Tan,Flake,service,2.40",
+  "Sample crack repair,Made-up crack and spall fill,each,150,,Crack repair,service,40",
+  "Sample flake broadcast,Made-up flake material,sq ft,1.25,,Flake,material,0.40",
 ].join("\n");
 
-type ImportedRow = { name: string; description: string; unit: string; price: number; color: string };
+type ImportedRow = {
+  name: string;
+  description?: string;
+  unit?: string;
+  price?: number;
+  color?: string;
+  category?: string;
+  kind?: "service" | "material";
+  cost?: number;
+};
+
+export const MAX_IMPORT_ROWS = 2000;
 
 function cell(value: string): string {
   return value.trim().replace(/^"|"$/g, "").replace(/""/g, "\"");
@@ -54,33 +66,60 @@ function headerIndex(headers: string[], names: string[]): number {
   return headers.findIndex((header) => names.includes(header));
 }
 
+function colorOptions(color: string | undefined): string {
+  return JSON.stringify([...new Set((color ?? "").split(";").map((part) => part.trim()).filter(Boolean))].slice(0, 40));
+}
+
+function money(text: string, label: string, name: string): number {
+  const n = Number(text.replace(/[$,\s]/g, ""));
+  if (!Number.isFinite(n) || n < 0) throw new ApiError(400, "BAD_PRICE", `${label} for ${name} isn't a number.`);
+  if (n > 1_000_000) throw new ApiError(400, "BAD_PRICE", `${label} for ${name} must be $1,000,000 or less.`);
+  return Math.round(n * 10000) / 10000;
+}
+
+function categoryKey(text: string): string | undefined {
+  const t = text.trim().toLowerCase();
+  if (!t) return undefined;
+  const hit = PRICE_BOOK_CATEGORIES.find((item) => item.key === t || item.label.toLowerCase() === t);
+  return hit?.key ?? "other";
+}
+
 export function rowsFromTable(table: string[][]): ImportedRow[] {
   if (table.length < 2) throw new ApiError(400, "EMPTY_FILE", "The file needs a header row and at least one item.");
   const headers = table[0].map((header) => header.trim().toLowerCase());
   const nameAt = headerIndex(headers, ["item", "name", "item name"]);
   const descriptionAt = headerIndex(headers, ["description", "desc"]);
   const unitAt = headerIndex(headers, ["unit", "units"]);
-  const priceAt = headerIndex(headers, ["price", "unit price", "unitprice"]);
-  const colorAt = headerIndex(headers, ["color", "colour"]);
-  if (nameAt < 0 || priceAt < 0) throw new ApiError(400, "BAD_COLUMNS", "The file needs item and price columns. Description, unit, and color are optional.");
+  const priceAt = headerIndex(headers, ["price", "unit price", "unitprice", "customer price"]);
+  const colorAt = headerIndex(headers, ["color", "colour", "options"]);
+  const categoryAt = headerIndex(headers, ["category"]);
+  const kindAt = headerIndex(headers, ["type", "kind"]);
+  const costAt = headerIndex(headers, ["cost", "unit cost", "unitcost", "internal cost"]);
+  if (nameAt < 0 || (priceAt < 0 && costAt < 0)) {
+    throw new ApiError(400, "BAD_COLUMNS", "The file needs an item column and a price or cost column. Description, unit, color, category, type, and cost are optional.");
+  }
   const items: ImportedRow[] = [];
   for (const raw of table.slice(1)) {
     const name = cell(raw[nameAt] ?? "");
     if (!name) continue;
-    const unitText = cell(raw[unitAt] ?? "").toLowerCase();
-    const unit = (PRICE_BOOK_UNITS as readonly string[]).includes(unitText) ? unitText : unitText === "sqft" || unitText === "sf" ? "sq ft" : unitText === "lf" ? "linear ft" : "each";
-    const price = Number(cell(raw[priceAt] ?? "").replace(/[$,]/g, ""));
-    if (!Number.isFinite(price) || price < 0) throw new ApiError(400, "BAD_PRICE", `Price for ${name} isn't a number.`);
-    items.push({
-      name: name.slice(0, 120),
-      description: cell(raw[descriptionAt] ?? "").slice(0, 400),
-      unit,
-      price,
-      color: cell(raw[colorAt] ?? "").slice(0, 40),
-    });
+    const row: ImportedRow = { name: name.slice(0, 120) };
+    if (descriptionAt >= 0) row.description = cell(raw[descriptionAt] ?? "").slice(0, 400);
+    if (unitAt >= 0) {
+      const unitText = cell(raw[unitAt] ?? "").toLowerCase();
+      row.unit = (PRICE_BOOK_UNITS as readonly string[]).includes(unitText) ? unitText : unitText === "sqft" || unitText === "sf" ? "sq ft" : unitText === "lf" ? "linear ft" : "each";
+    }
+    if (priceAt >= 0) row.price = money(cell(raw[priceAt] ?? ""), "Price", name);
+    if (costAt >= 0 && cell(raw[costAt] ?? "") !== "") row.cost = money(cell(raw[costAt] ?? ""), "Cost", name);
+    if (colorAt >= 0) row.color = cell(raw[colorAt] ?? "").slice(0, 40);
+    if (categoryAt >= 0) row.category = categoryKey(cell(raw[categoryAt] ?? ""));
+    if (kindAt >= 0) {
+      const k = cell(raw[kindAt] ?? "").toLowerCase();
+      if (k) row.kind = k.startsWith("mat") ? "material" : "service";
+    }
+    items.push(row);
   }
   if (!items.length) throw new ApiError(400, "EMPTY_FILE", "No items were found under the header row.");
-  if (items.length > 500) throw new ApiError(400, "TOO_MANY", "Import up to 500 items at a time.");
+  if (items.length > MAX_IMPORT_ROWS) throw new ApiError(400, "TOO_MANY", `Import up to ${MAX_IMPORT_ROWS} items at a time.`);
   return items;
 }
 
@@ -144,7 +183,7 @@ export function parseXlsx(buffer: Buffer): string[][] {
   return rows;
 }
 
-export function importPriceBook(db: DB, user: SessionUser, input: { csv?: string; filename?: string; dataBase64?: string }) {
+export function importPriceBook(db: DB, user: SessionUser, input: { csv?: string; filename?: string; dataBase64?: string; dryRun?: boolean }) {
   if (!canManage(db, user)) throw new ApiError(403, "FORBIDDEN", "Only the office can import the price book.");
   const filename = String(input.filename ?? "").toLowerCase();
   let table: string[][];
@@ -154,37 +193,57 @@ export function importPriceBook(db: DB, user: SessionUser, input: { csv?: string
     table = parseCsv(input.csv);
   } else throw new ApiError(400, "EMPTY_FILE", "Upload a CSV or XLSX price book.");
   const items = rowsFromTable(table);
+  const seesCosts = canSeeCosts(db, user);
+  const dryRun = Boolean(input.dryRun);
   const now = new Date().toISOString();
+  let created = 0;
+  let updated = 0;
+  let costsUpdated = 0;
+  let costIgnored = false;
   tx(db, () => {
     for (const item of items) {
-      const existing = one<{ id: string }>(db, `SELECT id FROM price_book_items WHERE company_id = ? AND lower(name) = lower(?) AND archived = 0`, user.companyId, item.name);
-      const options = item.color ? JSON.stringify([item.color]) : "[]";
-      const unit = item.unit as PriceBookUnit;
+      // Rows with the same name in the same file collapse onto one item (later rows win), like a re-import.
+      const existing = item.kind
+        ? one<{ id: string }>(db, `SELECT id FROM price_book_items WHERE company_id = ? AND lower(name) = lower(?) AND kind = ? AND archived = 0`, user.companyId, item.name, item.kind)
+        : one<{ id: string }>(db, `SELECT id FROM price_book_items WHERE company_id = ? AND lower(name) = lower(?) AND archived = 0`, user.companyId, item.name);
+      const hasCost = item.cost !== undefined;
+      if (hasCost && !seesCosts) costIgnored = true;
+      const writeCost = hasCost && seesCosts;
       if (existing) {
-        run(
-          db,
-          `UPDATE price_book_items SET description = ?, unit = ?, unit_price = ?, options_json = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
-          item.description || null,
-          unit,
-          item.price,
-          options,
-          now,
-          existing.id,
-          user.companyId,
-        );
+        updated += 1;
+        if (writeCost) costsUpdated += 1;
+        if (dryRun) continue;
+        const sets: string[] = [];
+        const values: (string | number | null)[] = [];
+        if (item.description !== undefined) { sets.push("description = ?"); values.push(item.description || null); }
+        if (item.unit !== undefined) { sets.push("unit = ?"); values.push(item.unit); }
+        if (item.price !== undefined) { sets.push("unit_price = ?"); values.push(item.price); }
+        if (item.color !== undefined) { sets.push("options_json = ?"); values.push(colorOptions(item.color)); }
+        if (item.category !== undefined) { sets.push("category = ?"); values.push(item.category); }
+        if (writeCost) { sets.push("unit_cost = ?"); values.push(item.cost as number); }
+        sets.push("updated_at = ?");
+        values.push(now);
+        run(db, `UPDATE price_book_items SET ${sets.join(", ")} WHERE id = ? AND company_id = ?`, ...values, existing.id, user.companyId);
       } else {
-        const last = one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) AS n FROM price_book_items WHERE company_id = ? AND kind = 'service'`, user.companyId);
+        created += 1;
+        if (writeCost) costsUpdated += 1;
+        if (dryRun) continue;
+        const kind = item.kind ?? "service";
+        const last = one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) AS n FROM price_book_items WHERE company_id = ? AND kind = ?`, user.companyId, kind);
         run(
           db,
           `INSERT INTO price_book_items (id, company_id, kind, category, name, description, unit, unit_price, unit_cost, options_json, position, archived, created_at, updated_at)
-           VALUES (?, ?, 'service', 'other', ?, ?, ?, ?, 0, ?, ?, 0, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
           id("pbi"),
           user.companyId,
+          kind,
+          item.category ?? "other",
           item.name,
           item.description || null,
-          unit,
-          item.price,
-          options,
+          (item.unit ?? "each") as PriceBookUnit,
+          item.price ?? 0,
+          writeCost ? (item.cost as number) : 0,
+          colorOptions(item.color),
           (last?.n ?? 0) + 1,
           now,
           now,
@@ -192,5 +251,5 @@ export function importPriceBook(db: DB, user: SessionUser, input: { csv?: string
       }
     }
   });
-  return { imported: items.length, book: listPriceBook(db, user, false), canSeeCosts: canSeeCosts(db, user) };
+  return { imported: items.length, created, updated, costsUpdated, costIgnored, dryRun, book: listPriceBook(db, user, false), canSeeCosts: seesCosts };
 }

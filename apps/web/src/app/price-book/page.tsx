@@ -49,9 +49,31 @@ function toDraft(item: PriceBookItem): Draft {
   };
 }
 
+function InlineMoney({ value, label, testId, onSave }: { value: number; label: string; testId: string; onSave: (raw: string) => void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  return (
+    <span className="inline-flex items-center">
+      <span className="mr-0.5 text-muted">$</span>
+      <input
+        aria-label={label}
+        data-testid={testId}
+        inputMode="decimal"
+        className="h-7 w-20 rounded border border-transparent bg-transparent px-1 text-[12px] hover:border-line focus:border-accent focus:bg-white"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onBlur={() => { if (text.trim() !== String(value)) onSave(text); }}
+        onKeyDown={(event) => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); if (event.key === "Escape") { setText(String(value)); (event.target as HTMLInputElement).blur(); } }}
+      />
+    </span>
+  );
+}
+
 export default function PriceBookPage() {
   const [book, setBook] = useState<PriceBook | null>(null);
-  const [tab, setTab] = useState<"service" | "material">("service");
+  const [tab, setTab] = useState<"service" | "material" | "cost">("service");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [pending, setPending] = useState<{ body: Record<string, string>; fileName: string; created: number; updated: number; costsUpdated: number; costIgnored: boolean } | null>(null);
   const [category, setCategory] = useState("all");
   const [showArchived, setShowArchived] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -65,10 +87,10 @@ export default function PriceBookPage() {
   const rows = useMemo(() => {
     if (!book) return [];
     return book.items
-      .filter((item) => item.kind === tab)
+      .filter((item) => tab === "cost" || item.kind === tab)
       .filter((item) => showArchived || !item.archived)
       .filter((item) => category === "all" || item.category === category)
-      .sort((a, b) => a.position - b.position);
+      .sort((a, b) => (tab === "cost" ? a.name.localeCompare(b.name) : a.position - b.position));
   }, [book, tab, category, showArchived]);
 
   if (!book) return <p className="text-xs text-muted">{message || "Loading the price book…"}</p>;
@@ -90,7 +112,7 @@ export default function PriceBookPage() {
       if (draft.id) await api(`/price-book/items/${draft.id}`, { method: "PATCH", body: JSON.stringify(body) });
       else await api(`/price-book/items`, { method: "POST", body: JSON.stringify(body) });
       setMessage(draft.id ? `Saved ${draft.name}.` : `Added ${draft.name}. It's now in the estimate pickers.`);
-      setTab(draft.kind);
+      if (tab !== "cost") setTab(draft.kind);
       setDraft(null);
       load();
     } catch (err) {
@@ -108,6 +130,50 @@ export default function PriceBookPage() {
     setBook(next);
   }
 
+  async function saveField(item: PriceBookItem, field: "unitPrice" | "unitCost", raw: string) {
+    const value = Number(raw.replace(/[$,]/g, ""));
+    if (!Number.isFinite(value) || value < 0) { setMessage(`${field === "unitPrice" ? "Price" : "Cost"} must be a number, zero or more.`); load(); return; }
+    if (value === (field === "unitPrice" ? item.unitPrice : item.unitCost ?? 0)) return;
+    try {
+      await api(`/price-book/items/${item.id}`, { method: "PATCH", body: JSON.stringify({ [field]: value }) });
+      setMessage(`Saved ${field === "unitPrice" ? "price" : "cost"} for ${item.name}.`);
+      load();
+    } catch (err) { setMessage(err instanceof Error ? err.message : "Couldn't save."); load(); }
+  }
+
+  async function bulk(action: "archive" | "restore") {
+    const ids = [...selected];
+    if (!ids.length) return;
+    try {
+      await api("/price-book/bulk", { method: "POST", body: JSON.stringify({ ids, action }) });
+      setMessage(`${action === "archive" ? "Archived" : "Restored"} ${ids.length} item${ids.length === 1 ? "" : "s"}.`);
+      setSelected(new Set());
+      load();
+    } catch (err) { setMessage(err instanceof Error ? err.message : "Couldn't update those items."); }
+  }
+
+  async function exportCsv() {
+    const response = await fetch(`${API_URL}/price-book/export.csv`, { headers: { authorization: `Bearer ${getToken() ?? ""}` } });
+    if (!response.ok) { setMessage("Export didn't work."); return; }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "price-book.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function confirmImport() {
+    if (!pending) return;
+    try {
+      const data = await api<{ imported: number; created: number; updated: number }>("/price-book/import", { method: "POST", body: JSON.stringify(pending.body) });
+      setMessage(`Imported ${data.imported} item${data.imported === 1 ? "" : "s"}: ${data.created} added, ${data.updated} updated. They show up when you add a line.`);
+      setPending(null);
+      load();
+    } catch (err) { setMessage(err instanceof Error ? err.message : "Import didn't work."); setPending(null); }
+  }
+
   async function archive(item: PriceBookItem, archived: boolean) {
     await api(`/price-book/items/${item.id}`, { method: "PATCH", body: JSON.stringify({ archived }) });
     setMessage(archived ? `Archived ${item.name}. It no longer shows in estimate pickers.` : `Restored ${item.name}.`);
@@ -120,11 +186,12 @@ export default function PriceBookPage() {
       <div>
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-medium">Price book</h1>
-            <p className="text-xs text-muted">Services and materials for this company only. Other contractor logins keep their own price book.</p>
+            <h1 className="text-2xl font-medium">Price book and cost book</h1>
+            <p className="text-xs text-muted">Services and materials for this company only. Edit prices and costs right in the table. Other companies keep their own price book and cost book.</p>
           </div>
           {book.canManage ? (
             <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" data-testid="export-csv" onClick={() => void exportCsv()}>Export CSV</Button>
               <Button type="button" variant="outline" onClick={() => void fetch(`${API_URL}/price-book/sample.csv`, { headers: { authorization: `Bearer ${getToken() ?? ""}` } }).then(async (response) => {
                 const blob = await response.blob();
                 const url = URL.createObjectURL(blob);
@@ -143,18 +210,18 @@ export default function PriceBookPage() {
                   const reader = new FileReader();
                   reader.onload = () => {
                     const result = String(reader.result ?? "");
-                    const body = file.name.toLowerCase().endsWith(".xlsx")
+                    const body: Record<string, string> = file.name.toLowerCase().endsWith(".xlsx")
                       ? { filename: file.name, dataBase64: result.split(",")[1] ?? "" }
                       : { filename: file.name, csv: result };
-                    void api<{ imported: number }>("/price-book/import", { method: "POST", body: JSON.stringify(body) })
-                      .then((data) => { setMessage(`Imported ${data.imported} price book item${data.imported === 1 ? "" : "s"}. They show up when you add a line.`); load(); })
+                    void api<{ created: number; updated: number; costsUpdated: number; costIgnored: boolean }>("/price-book/import", { method: "POST", body: JSON.stringify({ ...body, dryRun: true }) })
+                      .then((data) => setPending({ body, fileName: file.name, created: data.created, updated: data.updated, costsUpdated: data.costsUpdated, costIgnored: data.costIgnored }))
                       .catch((err) => setMessage(err instanceof Error ? err.message : "Import didn't work."));
                   };
                   if (file.name.toLowerCase().endsWith(".xlsx")) reader.readAsDataURL(file);
                   else reader.readAsText(file);
                 }} />
               </label>
-              <Button type="button" onClick={() => setDraft({ ...EMPTY, kind: tab, unit: tab === "material" ? "each" : "sq ft" })}>+ Add {tab === "service" ? "service" : "material"}</Button>
+              <Button type="button" onClick={() => setDraft({ ...EMPTY, kind: tab === "material" ? "material" : "service", unit: tab === "material" ? "each" : "sq ft" })}>+ Add {tab === "material" ? "material" : "service"}</Button>
             </div>
           ) : null}
         </div>
@@ -164,12 +231,36 @@ export default function PriceBookPage() {
               {kind === "service" ? "Services" : "Materials"} ({book.items.filter((item) => item.kind === kind && !item.archived).length})
             </button>
           ))}
+          {book.canSeeCosts ? (
+            <button type="button" data-testid="cost-book-tab" className={`rounded-full px-3 py-1 ${tab === "cost" ? "bg-accent font-semibold text-white" : "bg-tint"}`} onClick={() => setTab("cost")}>
+              Cost book
+            </button>
+          ) : null}
           <select aria-label="Category" className="h-7 rounded-full border border-line bg-white px-2" value={category} onChange={(event) => setCategory(event.target.value)}>
             <option value="all">All categories</option>
             {book.categories.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
           </select>
           <label className="flex items-center gap-1"><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} /> Show archived</label>
         </div>
+        {pending ? (
+          <div className="mt-3 rounded-lg border border-accent bg-white p-3 text-xs" data-testid="import-preview">
+            <p className="font-medium">Import preview: {pending.fileName}</p>
+            <p className="mt-1">{pending.created} new, {pending.updated} to update{pending.costsUpdated ? `, ${pending.costsUpdated} with unit costs` : ""}. Nothing is saved until you confirm.</p>
+            {pending.costIgnored ? <p className="mt-1 text-muted">Your role can't see costs, so the cost column will be ignored.</p> : null}
+            <div className="mt-2 flex gap-2">
+              <Button type="button" data-testid="import-confirm" onClick={() => void confirmImport()}>Import</Button>
+              <Button type="button" variant="ghost" onClick={() => setPending(null)}>Cancel</Button>
+            </div>
+          </div>
+        ) : null}
+        {book.canManage && selected.size > 0 ? (
+          <div className="mt-3 flex items-center gap-2 text-xs" data-testid="bulk-bar">
+            <span>{selected.size} selected</span>
+            <Button type="button" variant="outline" onClick={() => void bulk("archive")}>Archive selected</Button>
+            <Button type="button" variant="outline" onClick={() => void bulk("restore")}>Restore selected</Button>
+            <Button type="button" variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
+          </div>
+        ) : null}
         {!book.canSeeCosts ? <p className="mt-2 text-[11px] text-muted">Unit cost is owner-only and hidden for your role.</p> : null}
         {draft ? (
           <form className="mt-4 rounded-lg border border-accent bg-white p-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -209,12 +300,13 @@ export default function PriceBookPage() {
           <table className="min-w-full text-left text-[12px]">
             <thead className="text-[10px] uppercase text-muted">
               <tr>
-                <th className="px-3 py-2">Order</th>
-                <th className="px-3 py-2">{tab === "service" ? "Service" : "Material"}</th>
+                <th className="px-3 py-2">{book.canManage ? <input type="checkbox" aria-label="Select all shown" checked={rows.length > 0 && rows.every((row) => selected.has(row.id))} onChange={(event) => setSelected(event.target.checked ? new Set(rows.map((row) => row.id)) : new Set())} /> : null} {tab === "cost" ? "" : "Order"}</th>
+                <th className="px-3 py-2">{tab === "cost" ? "Item" : tab === "service" ? "Service" : "Material"}</th>
                 <th className="px-3 py-2">Category</th>
                 <th className="px-3 py-2">Unit</th>
                 <th className="px-3 py-2">Customer price</th>
                 {book.canSeeCosts ? <th className="px-3 py-2">Unit cost (owner)</th> : null}
+                {tab === "cost" ? <th className="px-3 py-2">Margin</th> : null}
                 <th className="px-3 py-2">Options</th>
                 <th className="px-3 py-2" />
               </tr>
@@ -223,7 +315,8 @@ export default function PriceBookPage() {
               {rows.map((item) => (
                 <tr key={item.id} className={`border-t border-line ${item.archived ? "opacity-50" : ""}`}>
                   <td className="px-3 py-2 whitespace-nowrap">
-                    {book.canManage ? (
+                    {book.canManage ? <input type="checkbox" aria-label={`Select ${item.name}`} className="mr-1" checked={selected.has(item.id)} onChange={(event) => setSelected((prev) => { const next = new Set(prev); if (event.target.checked) next.add(item.id); else next.delete(item.id); return next; })} /> : null}
+                    {book.canManage && tab !== "cost" ? (
                       <>
                         <button type="button" aria-label={`Move ${item.name} up`} className="px-1 text-accent" onClick={() => void move(item, -1)}>▲</button>
                         <button type="button" aria-label={`Move ${item.name} down`} className="px-1 text-accent" onClick={() => void move(item, 1)}>▼</button>
@@ -233,8 +326,9 @@ export default function PriceBookPage() {
                   <td className="px-3 py-2"><span className="font-medium">{item.name}</span>{item.archived ? <span className="ml-1 rounded bg-tint px-1 text-[10px]">archived</span> : null}{item.description ? <span className="block text-[11px] text-muted">{item.description}</span> : null}</td>
                   <td className="px-3 py-2">{item.categoryLabel}</td>
                   <td className="px-3 py-2">{item.unit}</td>
-                  <td className="px-3 py-2 font-medium">{money(item.unitPrice)}</td>
-                  {book.canSeeCosts ? <td className="px-3 py-2 text-muted">{money(item.unitCost ?? 0)}</td> : null}
+                  <td className="px-3 py-2 font-medium">{book.canManage ? <InlineMoney label={`Price for ${item.name}`} testId="inline-price" value={item.unitPrice} onSave={(raw) => void saveField(item, "unitPrice", raw)} /> : money(item.unitPrice)}</td>
+                  {book.canSeeCosts ? <td className="px-3 py-2 text-muted">{book.canManage ? <InlineMoney label={`Cost for ${item.name}`} testId="inline-cost" value={item.unitCost ?? 0} onSave={(raw) => void saveField(item, "unitCost", raw)} /> : money(item.unitCost ?? 0)}</td> : null}
+                  {tab === "cost" ? <td className="px-3 py-2 text-[11px] whitespace-nowrap" data-testid="margin-cell">{item.unitPrice > 0 ? `${money(item.unitPrice - (item.unitCost ?? 0))} (${Math.round(((item.unitPrice - (item.unitCost ?? 0)) / item.unitPrice) * 100)}%)` : <span className="text-muted">—</span>}</td> : null}
                   <td className="px-3 py-2 text-[11px]">{item.options.length ? item.options.join(", ") : <span className="text-muted">—</span>}</td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     {book.canManage ? (
