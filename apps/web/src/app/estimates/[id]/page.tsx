@@ -428,7 +428,7 @@ export default function EstimateDetailPage() {
               </div>
               {estimate.status !== "declined" && estimate.approval ? (
                 <dl className="mt-2 grid grid-cols-[130px_1fr] gap-x-3 gap-y-1" data-testid="consent-record">
-                  <dt className="text-muted">Approved by</dt><dd>{estimate.approval.signerName} (typed name)</dd>
+                  <dt className="text-muted">Approved by</dt><dd>{estimate.approval.signerName || "Approved online"}</dd>
                   <dt className="text-muted">When</dt><dd>{new Date(estimate.approval.signedAt).toLocaleString("en-US", { timeZone: estimate.approval.timezone, dateStyle: "medium", timeStyle: "short" })} ({estimate.approval.timezone})</dd>
                   <dt className="text-muted">Terms agreed</dt><dd>{estimate.approval.consentGiven ? "Yes" : "Not recorded (approved before the consent box existed)"}{estimate.approvedTermsVersion ? <> · <Link className="text-accent" href={`/terms/${estimate.termsSlug}/v/${estimate.approvedTermsVersion.version}`}>Terms version {estimate.approvedTermsVersion.version}</Link></> : null}</dd>
                   {estimate.approval.consentText ? (<><dt className="text-muted">Consent wording</dt><dd>“{estimate.approval.consentText}”</dd></>) : null}

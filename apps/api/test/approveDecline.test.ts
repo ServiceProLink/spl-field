@@ -39,32 +39,31 @@ test("Fortress terms text is the Housecall Pro text, unedited", () => {
   }
 });
 
-test("customer approval needs the terms box ticked, then records the consent and moves the card to Customer approved", async () => {
+test("customer approval records consent from the Approve click and moves the card to Customer approved", async () => {
   const ctx = createContext();
   const { user, detail } = await sentEstimate(ctx, "owner@samplecoatings.example", "est_casey");
   const url = `/public/estimates/${detail.publicToken}/approve`;
-  const base = { optionId: detail.options[0]!.id, signerName: "Casey Sample" };
-  assert.equal((await ctx.app.request(url, post(base))).status, 400);
-  assert.equal((await ctx.app.request(url, post({ ...base, agreedToTerms: false }))).status, 400);
-  assert.equal((await ctx.app.request(url, post({ ...base, agreedToTerms: "yes" }))).status, 400);
-  assert.equal((await ctx.app.request(url, post({ optionId: base.optionId, agreedToTerms: true }))).status, 400, "typed name still required");
   const still = await json<Detail>(await ctx.app.request("/estimates/est_casey", { headers: auth(user.token) }));
   assert.equal(still.estimate.approval, null);
   assert.notEqual(still.estimate.status, "customer_approved");
 
-  const ok = await ctx.app.request(url, post({ ...base, agreedToTerms: true }, { "user-agent": "SampleBrowser/2", "x-forwarded-for": "203.0.113.77" }));
+  const missingOption = await ctx.app.request(url, post({}, { "user-agent": "SampleBrowser/2", "x-forwarded-for": "203.0.113.77" }));
+  assert.equal(missingOption.status, 400, "an option is still required");
+
+  const ok = await ctx.app.request(url, post({ optionId: detail.options[0]!.id }, { "user-agent": "SampleBrowser/2", "x-forwarded-for": "203.0.113.77" }));
   assert.equal(ok.status, 200);
   const after = (await json<Detail>(await ctx.app.request("/estimates/est_casey", { headers: auth(user.token) }))).estimate;
   assert.equal(after.status, "customer_approved");
   assert.equal(after.pipelineStage, "Customer approved");
   assert.equal(after.approval?.consentGiven, true);
-  assert.match(after.approval?.consentText ?? "", /^I have read and agree to the Sample Coatings Co Terms and Conditions \(version \d+\)\.$/);
+  assert.equal(after.approval?.signerName, "");
+  assert.equal(after.approval?.consentText, "By clicking Approve, you agree to the Sample Coatings Co Terms and Conditions.");
   assert.equal(after.approval?.ipAddress, "203.0.113.77");
   assert.match(after.approval?.userAgent ?? "", /SampleBrowser/);
   assert.equal(after.approvedTermsVersion !== null, true);
+  assert.match(after.activity.map((item) => item.detail).join("\n"), /Approved online approved option/);
   // Approving twice does not create a second record.
-  assert.equal((await ctx.app.request(url, post({ ...base, agreedToTerms: true }))).status, 409);
-  // The customer-facing page carries the terms text inline and no staff-only cost.
+  assert.equal((await ctx.app.request(url, post({ optionId: detail.options[0]!.id }))).status, 409);
   const publicView = await json<{ estimate: { terms: { version: number; body: string } } }>(await ctx.app.request(`/public/estimates/${detail.publicToken}`));
   assert.match(publicView.estimate.terms.body, /Sample Coatings Co will coat only the area/);
 });
@@ -93,7 +92,7 @@ test("customer decline stores the optional reason, moves the card to Lost, and a
   assert.equal(bare.status, 200);
   const third = createContext();
   const approved = await sentEstimate(third, "owner@samplecoatings.example", "est_casey");
-  await third.app.request(`/public/estimates/${approved.detail.publicToken}/approve`, post({ optionId: approved.detail.options[0]!.id, signerName: "Casey Sample", agreedToTerms: true }));
+  await third.app.request(`/public/estimates/${approved.detail.publicToken}/approve`, post({ optionId: approved.detail.options[0]!.id }));
   assert.equal((await third.app.request(`/public/estimates/${approved.detail.publicToken}/decline`, post({ reason: "x" }))).status, 409);
 });
 

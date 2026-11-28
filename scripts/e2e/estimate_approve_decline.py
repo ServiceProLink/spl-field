@@ -1,5 +1,5 @@
-"""Customer estimate Approve (with required Terms and Conditions consent) and Decline, plus the office view of the
-consent record and the pipeline move. Sample customers only (Sample ApproveFlow / Sample DeclineFlow).
+"""Customer estimate Approve (click Approve; fine print agrees to Terms and Conditions) and Decline, plus the office
+view of the consent record and the pipeline move. Sample customers only (Sample ApproveFlow / Sample DeclineFlow).
 Usage: API=... WEB=... [SHOTS=dir] python3 scripts/e2e/estimate_approve_decline.py"""
 import json, os, urllib.request, urllib.error
 from playwright.sync_api import sync_playwright
@@ -29,36 +29,26 @@ with sync_playwright() as p:
     pg = ctx.new_page()
     # ---------- Approve ----------
     pg.goto(f"{WEB}/e/{A['publicToken']}", wait_until="networkidle")
-    pg.get_by_test_id("terms-inline").wait_for(timeout=20000)
+    pg.get_by_test_id("approve-button").wait_for(timeout=20000)
     check("Approve and Decline buttons shown", pg.get_by_test_id("approve-button").is_visible() and pg.get_by_test_id("decline-button").is_visible())
-    check("consent checkbox required + unchecked", pg.get_by_test_id("terms-consent").get_attribute("required") is not None and not pg.get_by_test_id("terms-consent").is_checked())
-    pg.get_by_label("Type your name").fill("Sample ApproveFlow")
+    check("no typed-name field", pg.get_by_label("Type your name").count() == 0)
+    check("no consent checkbox and no inline T&C", pg.get_by_test_id("terms-consent").count() == 0 and pg.get_by_test_id("terms-inline").count() == 0 and pg.get_by_test_id("terms-text").count() == 0)
+    fine = pg.get_by_test_id("approve-fine-print")
+    check("fine print agrees by clicking Approve", "By clicking Approve, you agree to the" in fine.inner_text() and "Terms and Conditions" in fine.inner_text(), fine.inner_text())
+    link = pg.get_by_test_id("terms-link")
+    href = link.get_attribute("href") or ""
+    check("Terms and Conditions is a new-tab link", link.is_visible() and link.get_attribute("target") == "_blank" and "/terms/" in href and "/v/" in href, href)
     pg.get_by_test_id("approve-button").scroll_into_view_if_needed()
     if SHOTS: pg.screenshot(path=f"{SHOTS}/01-customer-estimate-approve-form.png", full_page=True)
-    pg.locator("summary").click()
-    t = pg.get_by_test_id("terms-text"); t.wait_for()
-    text = t.inner_text()
-    check("T&C inline: Fortress title", text.startswith("Fortress Floor Coatings of NWFL - Standard Terms and Conditions"))
-    check("T&C inline: 6.2 cure times", "6.2. Return-to-use: 12 hours for light foot traffic; 24 hours for lightweight items; 48-72 hours for full use." in text)
-    pg.evaluate("() => { const el = document.querySelector('[data-testid=terms-text]'); const i = el.innerText.indexOf('6. Project Timeline'); el.scrollTop = el.scrollHeight * (i / el.innerText.length) - 40; }")
-    if SHOTS: pg.screenshot(path=f"{SHOTS}/02-customer-terms-inline-section-6.png", full_page=True)
-    # server refuses without consent (the browser also blocks the submit because the box is required)
-    r = req("POST", f"/public/estimates/{A['publicToken']}/approve", None, {"optionId": A["options"][0]["id"], "signerName": "Sample ApproveFlow"}, raw=True)
-    check("API refuses approval without consent", r.get("status") == 400 and r.get("code") == "CONSENT_REQUIRED", str(r.get("code")))
     pg.get_by_test_id("approve-button").click()
-    pg.wait_for_timeout(500)
-    check("browser blocks submit with box unticked", req("GET", f"/estimates/{A['id']}", tok)["estimate"]["status"] == "awaiting_approval")
-    pg.get_by_test_id("terms-consent").check(); pg.wait_for_timeout(2500)
-    if SHOTS: pg.screenshot(path=f"{SHOTS}/03-customer-consent-ticked.png", full_page=True)
-    pg.get_by_test_id("approve-button").click()
-    pg.get_by_text("This estimate has been approved by Sample ApproveFlow").wait_for(timeout=20000)
-    check("customer sees approved", True)
-    pg.wait_for_timeout(1200)
-    if SHOTS: pg.screenshot(path=f"{SHOTS}/04-customer-approved.png", full_page=True)
+    pg.get_by_text("This estimate has been approved").wait_for(timeout=20000)
+    check("customer sees approved (no signer name)", "by " not in pg.locator("p").filter(has_text="This estimate has been approved").inner_text().lower())
+    pg.wait_for_timeout(800)
+    if SHOTS: pg.screenshot(path=f"{SHOTS}/02-customer-approved.png", full_page=True)
     ea = req("GET", f"/estimates/{A['id']}", tok)["estimate"]
     check("status customer_approved / stage Customer approved", ea["status"] == "customer_approved" and ea["pipelineStage"] == "Customer approved", f'{ea["status"]} / {ea["pipelineStage"]}')
     ap = ea["approval"]
-    check("consent record: name, time, version, IP, agent", ap and ap["signerName"] == "Sample ApproveFlow" and ap["consentGiven"] and ap["signedAt"] and ap["ipAddress"] and "SampleCustomer" in (ap["userAgent"] or "") and ea["approvedTermsVersion"], json.dumps({k: ap[k] for k in ("consentText", "ipAddress")}))
+    check("consent record: time, version, wording, IP, agent", ap and ap["consentGiven"] and ap["signedAt"] and ap["ipAddress"] and "SampleCustomer" in (ap["userAgent"] or "") and ea["approvedTermsVersion"] and (ap.get("consentText") or "").startswith("By clicking Approve, you agree to the") and not ap.get("signerName"), json.dumps({k: ap[k] for k in ("consentText", "ipAddress", "signerName")}))
     # ---------- Decline ----------
     pg.goto(f"{WEB}/e/{D['publicToken']}", wait_until="networkidle")
     pg.get_by_test_id("decline-button").wait_for(timeout=20000)
@@ -78,7 +68,7 @@ with sync_playwright() as p:
     off.goto(f"{WEB}/estimates/{A['id']}", wait_until="networkidle")
     off.get_by_test_id("customer-decision").wait_for(timeout=20000)
     rec = off.get_by_test_id("consent-record").inner_text()
-    check("office shows approval + consent record", "Sample ApproveFlow" in rec and "Terms version" in rec and "I have read and agree to the" in rec and "IP address" in rec and "SampleCustomer" in rec, rec.replace("\n", " | ")[:300])
+    check("office shows approval + consent record", "Approved online" in rec and "Terms version" in rec and "By clicking Approve, you agree to the" in rec and "IP address" in rec and "SampleCustomer" in rec, rec.replace("\n", " | ")[:300])
     off.get_by_test_id("customer-decision").scroll_into_view_if_needed()
     if SHOTS: off.get_by_test_id("customer-decision").screenshot(path=f"{SHOTS}/07-office-approval-consent-record.png")
     off.goto(f"{WEB}/estimates/{D['id']}", wait_until="networkidle")

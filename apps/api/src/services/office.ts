@@ -1053,9 +1053,8 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
   const optionId = String(input.optionId ?? "");
   const option = one(deps.db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, optionId, row.id);
   if (!option) throw new ApiError(400, "OPTION_REQUIRED", "Choose an option.");
-  const signer = String(input.signerName ?? "").trim();
-  if (!signer) throw new ApiError(400, "NAME_REQUIRED", "Type your name to approve.");
-  if (input.agreedToTerms !== true) throw new ApiError(400, "CONSENT_REQUIRED", "Tick the box to agree to the Terms and Conditions before approving.");
+  // A typed name is optional (kept if the client sends one). Clicking Approve is the consent.
+  const signer = String(input.signerName ?? "").trim().slice(0, 120);
   if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "ALREADY_APPROVED", "This estimate has already been approved.");
   const now = deps.now().toISOString();
   const companyRow = loadCompany(deps.db, row.company_id);
@@ -1064,7 +1063,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     : ensureTermsHistory(deps.db, row.company_id, null, now);
   const ip = meta?.ip || "0.0.0.0";
   const userAgent = meta?.userAgent || "";
-  const consentText = `I have read and agree to the ${companyRow.name} Terms and Conditions (version ${terms.version}).`;
+  const consentText = `By clicking Approve, you agree to the ${companyRow.name} Terms and Conditions.`;
   // The card moves to "Customer approved" (reports count it as won). A card already on "Won Job" stays there.
   run(deps.db, `UPDATE estimates SET status = 'customer_approved', pipeline_stage = CASE WHEN job_id IS NOT NULL OR pipeline_stage = 'Won Job' THEN 'Won Job' ELSE 'Customer approved' END, approved_terms_version_id = ?, terms_version_id = COALESCE(terms_version_id, ?), updated_at = ? WHERE id = ?`, terms.id, terms.id, now, row.id);
   run(
@@ -1090,7 +1089,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     id("eact"),
     row.company_id,
     row.id,
-    `${signer} approved option ${optionId} at ${now} ${companyRow.timezone}. IP ${ip}. Agreed to Terms and Conditions version ${terms.version}. No message was sent.`,
+    `${signer || "Approved online"} approved option ${optionId} at ${now} ${companyRow.timezone}. IP ${ip}. Agreed to Terms and Conditions version ${terms.version}. No message was sent.`,
     now,
   );
   const company = loadCompany(deps.db, row.company_id);
@@ -1102,7 +1101,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
       channel: "email",
       to: company.support_email,
       subject: "Estimate decision",
-      body: appendCustomerLinks(`${signer} approved the estimate.`, estimateLink(deps, row.public_token), termsLink(deps, company.slug, terms.version)),
+      body: appendCustomerLinks(`${signer || "A customer"} approved the estimate.`, estimateLink(deps, row.public_token), termsLink(deps, company.slug, terms.version)),
       html: null,
       attachmentName: null,
       actorId: null,
@@ -1209,7 +1208,7 @@ export function renderEstimatePdf(db: DB, token: string, publicApiUrl = "https:/
     ...(estimate.approval
       ? [
           "Approval",
-          `Signed by ${estimate.approval.signerName}`,
+          estimate.approval.signerName ? `Signed by ${estimate.approval.signerName}` : "Approved online",
           `${estimate.approval.signedAt} ${estimate.approval.timezone}`,
           `IP ${estimate.approval.ipAddress ?? ""}`,
           `Agent ${estimate.approval.userAgent ?? ""}`,
@@ -1241,7 +1240,8 @@ function approvalBlock(db: DB, token: string): string {
     return `<section class="option"><h2>Declined</h2><p>${d.signerName ? `Declined by ${escapeHtml(d.signerName)}<br>` : ""}${escapeHtml(d.declinedAt)} ${escapeHtml(d.timezone)}${d.reason ? `<br>Reason: ${escapeHtml(d.reason)}` : ""}</p></section>`;
   }
   if (!estimate.approval) return "";
-  return `<section class="option"><h2>Approval</h2><p>Signed by ${escapeHtml(estimate.approval.signerName)}<br>${escapeHtml(estimate.approval.signedAt)} ${escapeHtml(estimate.approval.timezone)}<br>IP ${escapeHtml(estimate.approval.ipAddress ?? "")}<br>${escapeHtml(estimate.approval.userAgent ?? "")}<br>Terms version ${estimate.approvedTermsVersion?.version ?? ""}${estimate.approval.consentText ? `<br>${escapeHtml(estimate.approval.consentText)}` : ""}</p></section>`;
+  const who = estimate.approval.signerName ? `Signed by ${escapeHtml(estimate.approval.signerName)}` : "Approved online";
+  return `<section class="option"><h2>Approval</h2><p>${who}<br>${escapeHtml(estimate.approval.signedAt)} ${escapeHtml(estimate.approval.timezone)}<br>IP ${escapeHtml(estimate.approval.ipAddress ?? "")}<br>${escapeHtml(estimate.approval.userAgent ?? "")}<br>Terms version ${estimate.approvedTermsVersion?.version ?? ""}${estimate.approval.consentText ? `<br>${escapeHtml(estimate.approval.consentText)}` : ""}</p></section>`;
 }
 
 function simplePdf(lines: string[], image?: { width: number; height: number; rgb: Buffer } | null): Uint8Array {
