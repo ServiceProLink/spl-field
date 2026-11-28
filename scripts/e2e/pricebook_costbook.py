@@ -43,7 +43,7 @@ with sync_playwright() as p:
     fnd = next((i for i in book if i["name"].startswith("Foundation A")), None)
     check("Fortress demo book carries ArmorCoat costs with coverage and cost per sq ft", fnd and fnd["unitCost"] == 850 and fnd["coverage"] == 3000 and fnd["costPerCoverage"] == 0.2833, str(fnd and fnd.get("costPerCoverage")))
     gs = next((i for i in book if i["name"].startswith("Grind and Shine")), None)
-    check("Grind and Shine service exists with a cost and no invented sell price", gs and gs["unitPrice"] == 0 and gs["unitCost"] > 0.5)
+    check("Grind and Shine service exists with the 2026 list sell price", gs and gs["unitPrice"] == 5.25 and gs["unitCost"] > 0.5)
     check("dispatcher sees coverage but no cost fields", "costPerCoverage" not in json.dumps(items(disp, False)) and "unitCost" not in json.dumps(items(disp, False)))
     pg.get_by_test_id("cost-book-tab").click(); pg.wait_for_timeout(400)
     check("cost book shows coverage and cost per coverage cells", pg.get_by_test_id("coverage-cell").count() > 5 and pg.get_by_test_id("cost-per-coverage-cell").count() > 5)

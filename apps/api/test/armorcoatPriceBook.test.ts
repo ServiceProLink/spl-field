@@ -48,22 +48,39 @@ test("armorcoat: the owner sees unit cost, coverage and cost per sq ft; items wi
   assert.equal(guard.unitCost, 300);
   assert.equal(guard.coverage, null);
   assert.equal(guard.costPerCoverage, null);
-  const vb = get("Vapor Barrier");
+  const vb = get("Moisture Vapor Block, 5 gal");
   assert.deepEqual([vb.unitCost, vb.coverage, vb.coverageUnit, vb.costPerCoverage], [350, 750, "sq ft", 0.4667]);
   assert.match(vb.sourceUrl ?? "", /Armidex-Tech-Sheet/);
-  assert.equal(get("Moisture vapor barrier primer").unitCost, 0.4667);
-  assert.equal(get("Moisture vapor barrier primer").unitPrice, 2.25, "existing sell price kept");
+  assert.equal(get("Moisture Vapor Block").unitCost, 0.4667);
+  assert.equal(get("Moisture Vapor Block").unitPrice, 1.5, "2026 list: Moisture barrier $1.50/sqft");
+  assert.equal(get("Moisture Vapor Block").kind, "service");
+  assert.match(get("Moisture Vapor Block").sourceNote ?? "", /2nd day/i);
+  assert.match(vb.sourceNote ?? "", /SBIINT0037/);
+  assert.match(vb.sourceNote ?? "", /ArmorCoat Vapor Barrier/);
   assert.equal(get("Grind-and-Shine kit, 15 gal").costPerCoverage, 0.5306);
   assert.match(get("Foundation A").sourceUrl ?? "", /^https:\/\/armorcoatordering\.com\//);
 
   const flake = get("Full-broadcast flake system");
-  assert.equal(flake.unitPrice, 6.5, "existing sell price kept");
+  assert.equal(flake.unitPrice, 6.5, "2026 list: garage/patio $6.50/sqft");
   assert.equal(flake.unitCost, 2.3791);
-  assert.equal(get("Crack repair").unitCost, 0.4888);
+  const crack = get("Crack repair");
+  assert.equal(crack.unit, "each");
+  assert.equal(crack.unitPrice, 150, "2026 list: Cracks $150 per crack");
+  assert.equal(crack.unitCost, 0, "per-crack material cost needs a length");
+  const crackLf = items.find((row) => row.name === "Crack repair, per linear ft")!;
+  assert.equal(crackLf.unit, "linear ft");
+  assert.equal(crackLf.unitPrice, 0);
+  assert.equal(crackLf.unitCost, 0.4888);
   const gs = get("Grind and Shine");
   assert.equal(gs.kind, "service");
-  assert.equal(gs.unitPrice, 0, "no invented sell price");
+  assert.equal(gs.name, "Grind and Shine");
+  assert.equal(gs.unitPrice, 5.25, "2026 list");
+  assert.equal(gs.unitCost, 0.5306);
   assert.equal(gs.category, "grind_and_shine");
+  const stain = get("Grind and Shine with stain");
+  assert.equal(stain.unitPrice, 5.5);
+  assert.equal(stain.unitCost, 0.5306, "tint coverage not published, cost = G&S only");
+  assert.match(stain.sourceNote ?? "", /not included/);
 });
 
 test("armorcoat: a dispatcher without see_margins sees sizes and coverage but never cost, cost per sq ft or sources", async () => {
