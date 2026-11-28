@@ -31,6 +31,8 @@ async function sentEstimate(ctx: ReturnType<typeof createContext>, email: string
 test("Fortress terms text is the Housecall Pro text, unedited", () => {
   assert.match(FORTRESS_TERMS, /^Fortress Floor Coatings of NWFL - Standard Terms and Conditions\n\nEffective Date: December 1, 2024/);
   assert.match(FORTRESS_TERMS, /6\.2\. Return-to-use: 12 hours for light foot traffic; 24 hours for lightweight items; 48-72 hours for full use\./);
+  assert.match(FORTRESS_TERMS, /principal place of business at 3106 Gulf Breeze Pkwy/);
+  assert.doesNotMatch(FORTRESS_TERMS, /3104 Gulf Breeze Pkwy/);
   assert.match(FORTRESS_TERMS, /16\. Customer Acknowledgement[\s\S]*\(D\) Is bound\.$/);
   const source = "/workspace/fortress-warranty/housecallpro-terms.txt";
   if (existsSync(source)) {
