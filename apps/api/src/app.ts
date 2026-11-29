@@ -188,6 +188,8 @@ import {
   publicEstimate,
   renderEstimatePage,
   renderEstimatePdf,
+  companyLogo,
+  previewEstimateSend,
   renderTermsPage,
   sendEstimate,
   updateCalendarSettings,
@@ -386,11 +388,18 @@ export function createApp(deps: AppDeps) {
     }
   });
 
-  app.get("/public/estimates/:token/page", (c) => c.html(renderEstimatePage(deps.db, c.req.param("token"), c.req.query("layout") || "simple")));
+  app.get("/public/estimates/:token/page", (c) => c.html(renderEstimatePage(deps, c.req.param("token"), c.req.query("layout") || "simple", { embed: c.req.query("embed") === "1" })));
 
   app.get("/public/estimates/:token/document.pdf", (c) => {
-    const pdf = renderEstimatePdf(deps.db, c.req.param("token"), deps.publicApiUrl);
-    return c.body(Buffer.from(pdf), 200, { "content-type": "application/pdf" });
+    const pdf = renderEstimatePdf(deps, c.req.param("token"));
+    const number = one<{ number: string }>(deps.db, `SELECT number FROM estimates WHERE public_token = ?`, c.req.param("token"))?.number ?? "estimate";
+    return c.body(Buffer.from(pdf), 200, { "content-type": "application/pdf", "content-disposition": `inline; filename="${number.replace(/[^A-Za-z0-9_-]/g, "")}.pdf"` });
+  });
+
+  app.get("/public/companies/:slug/logo", (c) => {
+    const logo = companyLogo(deps.db, c.req.param("slug"));
+    if (!logo) return c.json({ error: { code: "NOT_FOUND", message: "No logo." } }, 404);
+    return c.body(new Uint8Array(logo.bytes), 200, { "content-type": logo.type, "cache-control": "public, max-age=3600" });
   });
 
   app.get("/public/estimates/:token", (c) => c.json(publicEstimate(deps.db, c.req.param("token"))));
@@ -1460,6 +1469,7 @@ export function createApp(deps: AppDeps) {
   authed.post("/estimates/:id/won", (c) => c.json(markEstimateWon(deps, c.get("user"), c.req.param("id"))));
   authed.post("/estimates/:id/won/undo", (c) => c.json(undoEstimateWon(deps, c.get("user"), c.req.param("id"))));
 
+  authed.get("/estimates/:id/send-preview", (c) => c.json(previewEstimateSend(deps, c.get("user"), c.req.param("id"))));
   authed.post("/estimates/:id/send", async (c) => c.json(await sendEstimate(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
   // Measure from satellite (and AR later): areas saved with the estimate, total applied to a line qty.

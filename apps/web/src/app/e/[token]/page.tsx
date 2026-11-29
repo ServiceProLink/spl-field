@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API_URL } from "@/lib/api";
 import { money } from "@/lib/palette";
 import { PayBox, PaymentBadge, type PublicPaymentOptions } from "@/components/demo-pay-form";
@@ -10,6 +10,8 @@ type PublicOption = { id: string; name: string; description: string | null; subt
 type PublicEstimate = {
   number: string;
   status: string;
+  taxRate?: number;
+  discountAmount?: number;
   options: PublicOption[];
   approval?: { signerName: string } | null;
   decline?: { signerName: string | null; reason: string | null } | null;
@@ -18,18 +20,32 @@ type PublicEstimate = {
 };
 type Company = { name: string; phone: string | null; slug?: string };
 
+/** Same math as the estimate document: (option subtotal - discount) + tax. */
+function optionTotal(estimate: PublicEstimate, option: PublicOption): number {
+  const discount = Math.min(Math.max(Number(estimate.discountAmount) || 0, 0), option.subtotal);
+  const taxed = (option.subtotal - discount) * (1 + (Number(estimate.taxRate) || 0) / 100);
+  return Math.round(taxed * 100) / 100;
+}
+
+function telHref(phone: string | null | undefined): string {
+  return `tel:${(phone ?? "").replace(/[^\d+]/g, "")}`;
+}
+
 export default function PublicEstimatePage() {
   const params = useParams<{ token: string }>();
   const [estimate, setEstimate] = useState<PublicEstimate | null>(null);
   const [optionId, setOptionId] = useState("");
-  const [done, setDone] = useState("");
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const [company, setCompany] = useState<Company | null>(null);
   const [frameKey, setFrameKey] = useState(0);
+  const [frameHeight, setFrameHeight] = useState(900);
   const [payOptions, setPayOptions] = useState<PublicPaymentOptions | null>(null);
   const [linkState, setLinkState] = useState<"loading" | "ok" | "missing" | "offline">("loading");
+  const approveRef = useRef<HTMLFormElement | null>(null);
+
   useEffect(() => {
     fetch(`${API_URL}/public/estimates/${params.token}`)
       .then(async (response) => {
@@ -45,6 +61,17 @@ export default function PublicEstimatePage() {
       })
       .catch(() => setLinkState("offline"));
   }, [params.token]);
+
+  // The embedded estimate document reports its height so the page scrolls as one (no box-in-a-box scrolling on phones).
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      const data = event.data as { type?: string; height?: number } | null;
+      if (data?.type === "spl-estimate-height" && typeof data.height === "number" && data.height > 200) setFrameHeight(Math.min(Math.ceil(data.height) + 4, 20000));
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
   if (linkState === "missing" || linkState === "offline") {
     return (
       <div className="mx-auto max-w-3xl p-4">
@@ -56,119 +83,179 @@ export default function PublicEstimatePage() {
     );
   }
   const declined = estimate?.status === "declined" || Boolean(estimate?.decline);
-  const approved = !declined && (estimate?.status === "customer_approved" || Boolean(estimate?.approval) || done.startsWith("Approved"));
+  const approved = !declined && (estimate?.status === "customer_approved" || estimate?.status === "pro_approved" || Boolean(estimate?.approval));
+  const open = Boolean(estimate) && !declined && !approved;
   const termsName = company?.name ?? "the company";
   const termsHref = company?.slug && estimate?.terms ? `/terms/${company.slug}/v/${estimate.terms.version}` : null;
+  const options = estimate?.options ?? [];
+  const chosen = options.find((option) => option.id === optionId) ?? options[0];
+  const chosenTotal = estimate && chosen ? optionTotal(estimate, chosen) : 0;
+
   return (
-    <div className="mx-auto max-w-3xl p-4">
-      <iframe key={frameKey} title="Customer estimate" className="min-h-[720px] w-full rounded-lg border border-line bg-white" src={`${API_URL}/public/estimates/${params.token}/page`} />
-      {declined ? (
-        <div className="mt-4 space-y-2" data-testid="declined-note">
-          <p className="rounded-lg border border-line bg-white p-4 text-sm">You declined this estimate{estimate?.decline?.reason ? `. Your reason: “${estimate.decline.reason}”` : ""}. {termsName} has been told. If you change your mind, please contact {termsName}{company?.phone ? ` at ${company.phone}` : ""}.</p>
-        </div>
-      ) : approved ? (
-        <div className="mt-4 space-y-3">
-          <p className="rounded-lg border border-line bg-white p-4 text-sm">This estimate has been approved{estimate?.approval?.signerName ? ` by ${estimate.approval.signerName}` : ""}.</p>
-          {estimate?.deposit && estimate.deposit.amount > 0 ? (
-            estimate.deposit.balance > 0 ? (
-              <div>
-                <p className="mb-2 text-[12px]">{company?.name ?? "The company"} asks for a {money(estimate.deposit.amount)} deposit to hold your spot. You can pay it now, or later from this same link. <PaymentBadge status={estimate.deposit.status} /></p>
-                <PayBox
-                  basePath={`/public/estimates/${params.token}/deposit`}
-                  amount={estimate.deposit.balance}
-                  allowPartial={false}
-                  options={payOptions ?? { mode: "off", demo: false, enabled: false, acceptCard: true, acceptAch: true }}
-                  label={`Pay deposit for ${estimate.number}`}
-                  onPaid={(data) => {
-                    const next = (data as { estimate?: PublicEstimate }).estimate;
-                    if (next) { setEstimate(next); setFrameKey((value) => value + 1); }
-                  }}
-                />
-              </div>
-            ) : (
-              <p className="rounded-lg border border-[#b7dfb9] bg-[#e8f5e9] p-4 text-sm text-[#1b5e20]">Deposit of {money(estimate.deposit.paid)} received. Thank you! <PaymentBadge status="paid" /></p>
-            )
-          ) : null}
-        </div>
-      ) : (
-        <form
-          className="mt-4 rounded-lg border border-line bg-white p-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setError("");
-            const chosen = optionId || estimate?.options[0]?.id || "";
-            void fetch(`${API_URL}/public/estimates/${params.token}/approve`, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ optionId: chosen }),
-            }).then(async (response) => {
-              if (!response.ok) { setError(response.status === 409 ? "This estimate was already decided. Refresh the page." : "Choose an option and click Approve."); return; }
-              setDone("Approved. Nothing was emailed or texted.");
-              setFrameKey((value) => value + 1);
-              const data = (await response.json()) as { estimate?: PublicEstimate };
-              if (data.estimate) setEstimate(data.estimate);
-            });
-          }}
-        >
-          <h2 className="text-sm font-medium">Approve online</h2>
-          <p className="mt-1 text-[12px] text-muted">Review the estimate above, choose an option, and click Approve.</p>
-          <fieldset className="mt-3 space-y-2">
-            <legend className="text-[12px] font-medium">Option</legend>
-            {(estimate?.options ?? []).map((option) => (
-              <label key={option.id} className="flex items-start gap-2 rounded border border-line px-3 py-2 text-[12px]">
-                <input className="mt-0.5" type="radio" name="option" checked={optionId === option.id} onChange={() => setOptionId(option.id)} />
-                <span>
-                  <span className="font-medium">{option.name}</span>
-                  {option.description ? <span className="block text-muted">{option.description}</span> : null}
-                  <span className="block">{money(option.subtotal)}</span>
-                </span>
-              </label>
-            ))}
-          </fieldset>
-          {estimate?.deposit && estimate.deposit.amount > 0 ? <p className="mt-3 text-[12px]">A {money(estimate.deposit.amount)} deposit is requested after you approve. You can pay it right away or later.</p> : null}
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button className="rounded-full bg-accent px-4 py-2 text-[12px] font-semibold text-white" type="submit" data-testid="approve-button">Approve</button>
-            <button className="rounded-full border border-line bg-white px-4 py-2 text-[12px] font-semibold" type="button" data-testid="decline-button" onClick={() => { setDeclining((value) => !value); setError(""); }}>Decline</button>
+    <div className={`mx-auto max-w-[860px] px-0 pt-0 sm:px-4 sm:pt-4 ${open ? "pb-28 sm:pb-8" : "pb-8"}`}>
+      <div className="overflow-hidden bg-white sm:rounded-2xl sm:border sm:border-line sm:shadow-[0_8px_30px_rgba(13,43,78,0.06)]">
+        <iframe
+          key={frameKey}
+          title="Your estimate"
+          className="block w-full border-0 bg-white"
+          style={{ height: frameHeight }}
+          scrolling="no"
+          src={`${API_URL}/public/estimates/${params.token}/page?embed=1`}
+        />
+      </div>
+
+      <div className="px-3 sm:px-0">
+        {declined ? (
+          <div className="mt-4 space-y-2" data-testid="declined-note">
+            <p className="rounded-xl border border-line bg-white p-4 text-sm">You declined this estimate{estimate?.decline?.reason ? `. Your reason: “${estimate.decline.reason}”` : ""}. {termsName} has been told. If you change your mind, please contact {termsName}{company?.phone ? ` at ${company.phone}` : ""}.</p>
           </div>
-          <p className="mt-2 text-[11px] text-muted" data-testid="approve-fine-print">
-            By clicking Approve, you agree to the {termsName}{" "}
-            {termsHref ? (
-              <a className="text-accent" href={termsHref} target="_blank" rel="noreferrer" data-testid="terms-link">Terms and Conditions</a>
-            ) : (
-              <span>Terms and Conditions</span>
-            )}
-            .
-          </p>
-          {declining ? (
-            <div className="mt-3 rounded border border-line p-3 text-[12px]" data-testid="decline-form">
-              <label className="block">Reason for declining (optional)
-                <textarea className="mt-1 min-h-16 w-full rounded-md border border-line p-2 text-xs" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} data-testid="decline-reason" />
-              </label>
-              <button
-                className="mt-2 rounded-full bg-[#b3261e] px-4 py-2 text-[12px] font-semibold text-white"
-                type="button"
-                data-testid="decline-confirm"
-                onClick={() => {
-                  setError("");
-                  void fetch(`${API_URL}/public/estimates/${params.token}/decline`, {
-                    method: "POST",
-                    headers: { "content-type": "application/json" },
-                    body: JSON.stringify({ reason }),
-                  }).then(async (response) => {
-                    if (!response.ok) { setError(response.status === 409 ? "This estimate was already approved, so it can't be declined here. Please contact the company." : "We couldn't record that. Please try again."); return; }
-                    const data = (await response.json()) as { estimate?: PublicEstimate };
-                    if (data.estimate) setEstimate(data.estimate);
-                    setFrameKey((value) => value + 1);
-                  });
-                }}
-              >Confirm decline</button>
-              <p className="mt-2 text-[11px] text-muted">Nothing is charged. {termsName} is told you declined; no text or email is sent from this page.</p>
+        ) : approved ? (
+          <div className="mt-4 space-y-3">
+            <div className="rounded-xl border border-[#b7dfb9] bg-[#e8f5e9] p-5 text-[#1b5e20]">
+              <p className="text-base font-semibold">This estimate has been approved.</p>
+              <p className="mt-1 text-sm">Thank you! {termsName} will contact you to schedule your install.</p>
             </div>
-          ) : null}
-          {error ? <p className="mt-2 text-xs text-attention" role="alert" data-testid="approve-error">{error}</p> : null}
-          {done ? <p className="mt-2 text-xs">{done}</p> : null}
-        </form>
-      )}
+            {estimate?.deposit && estimate.deposit.amount > 0 ? (
+              estimate.deposit.balance > 0 ? (
+                <div className="rounded-xl border border-line bg-white p-4">
+                  <p className="mb-2 text-sm">{company?.name ?? "The company"} asks for a {money(estimate.deposit.amount)} deposit to hold your spot. You can pay it now, or later from this same link. <PaymentBadge status={estimate.deposit.status} /></p>
+                  <PayBox
+                    basePath={`/public/estimates/${params.token}/deposit`}
+                    amount={estimate.deposit.balance}
+                    allowPartial={false}
+                    options={payOptions ?? { mode: "off", demo: false, enabled: false, acceptCard: true, acceptAch: true }}
+                    label={`Pay deposit for ${estimate.number}`}
+                    onPaid={(data) => {
+                      const next = (data as { estimate?: PublicEstimate }).estimate;
+                      if (next) { setEstimate(next); setFrameKey((value) => value + 1); }
+                    }}
+                  />
+                </div>
+              ) : (
+                <p className="rounded-xl border border-[#b7dfb9] bg-[#e8f5e9] p-4 text-sm text-[#1b5e20]">Deposit of {money(estimate.deposit.paid)} received. Thank you! <PaymentBadge status="paid" /></p>
+              )
+            ) : null}
+          </div>
+        ) : estimate ? (
+          <form
+            id="approve"
+            ref={approveRef}
+            className="mt-4 rounded-2xl border border-line bg-white p-5 shadow-[0_8px_30px_rgba(13,43,78,0.06)] sm:p-6"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (busy) return;
+              setError("");
+              setBusy(true);
+              const picked = optionId || options[0]?.id || "";
+              void fetch(`${API_URL}/public/estimates/${params.token}/approve`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ optionId: picked }),
+              })
+                .then(async (response) => {
+                  if (!response.ok) { setError(response.status === 409 ? "This estimate was already decided. Refresh the page." : "Choose an option and tap Approve estimate."); return; }
+                  const data = (await response.json()) as { estimate?: PublicEstimate };
+                  if (data.estimate) setEstimate(data.estimate);
+                  setFrameKey((value) => value + 1);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                })
+                .finally(() => setBusy(false));
+            }}
+          >
+            <h2 className="text-lg font-semibold">Ready to move forward?</h2>
+            <p className="mt-1 text-[13px] text-muted">{options.length > 1 ? "Choose the option you want, then approve." : "Review the estimate above, then approve it here. No signature needed."}</p>
+            {options.length > 1 ? (
+              <fieldset className="mt-4 space-y-2">
+                <legend className="sr-only">Option</legend>
+                {options.map((option, index) => (
+                  <label key={option.id} className={`flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 text-sm ${optionId === option.id ? "border-accent bg-tint/40" : "border-line"}`}>
+                    <input className="mt-1 accent-[#0057ff]" type="radio" name="option" checked={optionId === option.id} onChange={() => setOptionId(option.id)} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-accent">Option {index + 1}</span>
+                      <span className="block font-semibold">{option.name}</span>
+                      {option.description ? <span className="block text-[12.5px] text-muted">{option.description}</span> : null}
+                    </span>
+                    <span className="whitespace-nowrap font-semibold tabular-nums">{money(optionTotal(estimate, option))}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : null}
+            <div className="mt-4 flex items-baseline justify-between border-t border-line pt-4">
+              <span className="text-sm text-muted">Total{options.length > 1 ? " for your choice" : ""}</span>
+              <span className="text-2xl font-extrabold tabular-nums">{money(chosenTotal)}</span>
+            </div>
+            {estimate.deposit && estimate.deposit.amount > 0 ? <p className="mt-1 text-right text-[13px] text-muted">Deposit due at approval: <strong className="text-ink">{money(estimate.deposit.amount)}</strong>. You can pay it right away or later.</p> : null}
+            <button
+              className="mt-4 w-full rounded-full bg-accent px-6 py-3.5 text-base font-bold text-white shadow-[0_6px_18px_rgba(0,87,255,0.28)] hover:bg-accent-deep disabled:opacity-60"
+              type="submit"
+              disabled={busy}
+              data-testid="approve-button"
+            >
+              {busy ? "Approving…" : "Approve estimate"}
+            </button>
+            <p className="mt-2 text-center text-[12.5px] text-muted" data-testid="approve-fine-print">
+              By clicking Approve, you agree to the {termsName}{" "}
+              {termsHref ? (
+                <a className="font-semibold text-accent underline" href={termsHref} target="_blank" rel="noreferrer" data-testid="terms-link">Terms and Conditions</a>
+              ) : (
+                <span>Terms and Conditions</span>
+              )}
+              .
+            </p>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-line pt-3 text-[13px]">
+              {company?.phone ? <a className="font-semibold text-ink" href={telHref(company.phone)}>Questions? Call {company.phone}</a> : null}
+              <button className="text-muted underline" type="button" data-testid="decline-button" onClick={() => { setDeclining((value) => !value); setError(""); }}>Decline</button>
+            </div>
+            {declining ? (
+              <div className="mt-3 rounded-xl border border-line p-3 text-[13px]" data-testid="decline-form">
+                <label className="block">Reason for declining (optional)
+                  <textarea className="mt-1 min-h-16 w-full rounded-md border border-line p-2 text-sm" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} data-testid="decline-reason" />
+                </label>
+                <button
+                  className="mt-2 rounded-full bg-[#b3261e] px-4 py-2 text-[13px] font-semibold text-white"
+                  type="button"
+                  data-testid="decline-confirm"
+                  onClick={() => {
+                    setError("");
+                    void fetch(`${API_URL}/public/estimates/${params.token}/decline`, {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify({ reason }),
+                    }).then(async (response) => {
+                      if (!response.ok) { setError(response.status === 409 ? "This estimate was already approved, so it can't be declined here. Please contact the company." : "We couldn't record that. Please try again."); return; }
+                      const data = (await response.json()) as { estimate?: PublicEstimate };
+                      if (data.estimate) setEstimate(data.estimate);
+                      setFrameKey((value) => value + 1);
+                    });
+                  }}
+                >Confirm decline</button>
+                <p className="mt-2 text-[12px] text-muted">Nothing is charged. {termsName} is told you declined.</p>
+              </div>
+            ) : null}
+            {error ? <p className="mt-2 text-sm text-attention" role="alert" data-testid="approve-error">{error}</p> : null}
+          </form>
+        ) : (
+          <p className="mt-4 text-sm text-muted">Loading your estimate…</p>
+        )}
+      </div>
+
+      {open ? (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white/95 px-4 py-3 backdrop-blur sm:hidden" data-testid="sticky-approve">
+          <div className="mx-auto flex max-w-[860px] items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] uppercase tracking-wide text-muted">{estimate?.number}</div>
+              <div className="text-lg font-extrabold tabular-nums">{money(chosenTotal)}</div>
+            </div>
+            <button
+              type="button"
+              className="rounded-full bg-accent px-5 py-3 text-[15px] font-bold text-white"
+              onClick={() => approveRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            >
+              Approve estimate
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -20,6 +20,8 @@ type Company = {
   postalCode: string | null;
   description: string | null;
   footerMessage: string | null;
+  estimatePaymentTerms: string | null;
+  estimateCareNote: string | null;
   terms: string | null;
   logoDataUrl: string | null;
   slug: string;
@@ -86,6 +88,9 @@ export default function CompanySettingsPage() {
         </div>
         <label className="mt-3 block text-[11px] font-medium">Description<textarea name="description" className="mt-1 w-full rounded-md border border-line p-2 text-xs" defaultValue={company.description ?? ""} /></label>
         <label className="mt-3 block text-[11px] font-medium">Message on invoice, receipt, and estimate<textarea name="footerMessage" className="mt-1 w-full rounded-md border border-line p-2 text-xs" value={company.footerMessage ?? ""} onChange={(event) => setCompany({ ...company, footerMessage: event.target.value })} /></label>
+        <label className="mt-3 block text-[11px] font-medium">Payment terms on the customer estimate<textarea name="estimatePaymentTerms" className="mt-1 w-full rounded-md border border-line p-2 text-xs" placeholder="Example: deposit due at approval, balance due on completion. Leave blank to show only the deposit." defaultValue={company.estimatePaymentTerms ?? ""} /></label>
+        <label className="mt-3 block text-[11px] font-medium">&quot;After your install&quot; note on the customer estimate (cure times)<textarea name="estimateCareNote" className="mt-1 w-full rounded-md border border-line p-2 text-xs" placeholder="Light foot traffic: 12 hours&#10;Lightweight items: 24 hours&#10;Full use: 48–72 hours" defaultValue={company.estimateCareNote ?? ""} /></label>
+        <p className="mt-1 text-[11px] text-muted">Shown on the online estimate, the estimate email and the PDF. Leave blank to hide.</p>
         <label className="mt-3 block text-[11px] font-medium">Terms and conditions<textarea className="mt-1 min-h-40 w-full rounded-md border border-line p-2 text-xs" value={company.terms ?? ""} onChange={(event) => setCompany({ ...company, terms: event.target.value })} /></label>
         <p className="mt-2 text-[11px] text-muted">Public page <Link className="text-accent" href={`/terms/${company.slug}`}>{company.termsUrl}</Link>. Saving creates a new version. Older versions stay as they were.</p>
         <h2 className="mt-4 text-sm font-medium">Version history</h2>

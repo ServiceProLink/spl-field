@@ -7,7 +7,7 @@ import { IDS, resolveSeedPassword } from "./seed";
 import { NOTIFICATION_DEFAULTS, defaultHours, defaultPermissions } from "./services/office";
 
 const STARTER_TERMS =
-  "1. Scope. The crew will install the coating described on the approved option.\n2. Return to use. Walk on the floor after 24 hours and drive on it after 48.\n3. Samples. Color chips are a guide.";
+  "1. Scope. The crew will install the coating described on the approved option.\n2. Return to use. 12 hours for light foot traffic, 24 hours for lightweight items, 48-72 hours for full use.\n3. Samples. Color chips are a guide.";
 
 function productionSeed(): boolean {
   return process.env.NODE_ENV === "production" && process.env.DEMO_MODE !== "1";
@@ -67,7 +67,7 @@ const BRANDS: Brand[] = [
     license: "SC-1001",
     legal: "Sample Coatings Co",
     footer: "Sample Coatings Co installs practice floors for training. This is not a customer invoice.",
-    terms: "1. Scope. Sample Coatings Co will coat only the area named in the chosen option.\n2. Cure. Walk on the floor after 24 hours and drive on it after 48.\n3. Color. Printed chips are samples, not a promise of an exact match.",
+    terms: "1. Scope. Sample Coatings Co will coat only the area named in the chosen option.\n2. Cure. 12 hours for light foot traffic, 24 hours for lightweight items, 48-72 hours for full use.\n3. Color. Printed chips are samples, not a promise of an exact match.",
     description: "A demo contractor used to show branding. Not a real customer.",
     logo: logo("SC", "#0057FF"),
     ownerId: "usr_sample_owner",

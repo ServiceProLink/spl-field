@@ -4,7 +4,7 @@
  * Oct 21 approved wording.
  */
 export const JOB_COMPLETE_TEXT =
-  "Your new floor is finished! You can walk on it in 24 hours and drive on it in 48. Thanks for choosing {company_name}.";
+  "Your new floor is finished! Allow 12 hours for light foot traffic, 24 hours for lightweight items and 48-72 hours for full use. Thanks for choosing {company_name}.";
 
 export type MessageTemplateKey = "day_before" | "job_scheduled" | "on_my_way" | "job_complete";
 

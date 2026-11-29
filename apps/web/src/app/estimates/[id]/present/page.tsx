@@ -25,6 +25,15 @@ export default function PresentPage() {
   const [sendOpen, setSendOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [missing, setMissing] = useState(false);
+  const [frameHeight, setFrameHeight] = useState(900);
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      const data = event.data as { type?: string; height?: number } | null;
+      if (data?.type === "spl-estimate-height" && typeof data.height === "number" && data.height > 200) setFrameHeight(Math.min(Math.ceil(data.height) + 4, 20000));
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   function load() {
     api<{ estimate: Estimate }>(`/estimates/${params.id}`).then((data) => {
@@ -47,7 +56,7 @@ export default function PresentPage() {
         <div>
           <Link href={`/estimates/${params.id}`} className="text-[12px] text-accent">Close</Link>
           <h1 className="text-xl font-medium">Review & send</h1>
-          <p className="text-[12px] text-muted">This is the customer view. Unit cost and profit are never shown here, in the PDF, or in the message.</p>
+          <p className="text-[12px] text-muted">This is the customer view (the same page the text and email link opens). Unit cost and profit are never shown here, in the PDF, or in the message.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[12px]">
           {["simple", "side", "stacked"].map((item) => (
@@ -80,7 +89,7 @@ export default function PresentPage() {
           <Button type="button" onClick={() => void api<{ jobId: string }>(`/estimates/${estimate.id}/copy`, { method: "POST" }).then((result) => { if (result.jobId) router.push(`/jobs/${result.jobId}`); })}>Convert to job</Button>
         </div>
       ) : null}
-      <iframe title="Customer estimate" className="min-h-[800px] w-full rounded-lg border border-line bg-white" src={`${API_URL}/public/estimates/${token}/page?layout=${layout}`} />
+      <iframe title="Customer estimate" className="w-full rounded-lg border border-line bg-white" style={{ height: frameHeight }} src={`${API_URL}/public/estimates/${token}/page?layout=${layout}&embed=1`} />
       {sendOpen ? (
         <SendDialog
           estimate={estimate}

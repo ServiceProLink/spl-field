@@ -123,6 +123,61 @@ export function applyDemoData(db: DB, now = new Date()): void {
 
   seedWeek(db, now, stamp);
   seedDemoPayments(db, now, stamp);
+  seedShowcaseEstimate(db, now, stamp);
+}
+
+/** Exact return-to-use times Michael approved. Shown on the customer estimate as "After your install". */
+export const DEMO_CARE_NOTE = "Light foot traffic: 12 hours\nLightweight items: 24 hours\nFull use: 48–72 hours";
+/** Payment terms are Michael's call (deposit %, when the balance is due, payment methods). The demo shows a clear placeholder. */
+export const DEMO_PAYMENT_TERMS_PLACEHOLDER = "[Placeholder for owner to confirm: deposit percentage, when the remaining balance is due, and accepted payment methods.]";
+
+/**
+ * Sample estimate EST-1205 that shows the polished customer estimate: two options from the price book (flake system, and
+ * flake + Moisture Vapor Block), a military/veteran discount, a deposit, valid-until date. Made-up customer.
+ */
+function seedShowcaseEstimate(db: DB, now: Date, stamp: string): void {
+  run(db, `UPDATE companies SET estimate_care_note = COALESCE(estimate_care_note, ?), estimate_payment_terms = COALESCE(estimate_payment_terms, ?) WHERE id = ?`, DEMO_CARE_NOTE, DEMO_PAYMENT_TERMS_PLACEHOLDER, IDS.company);
+  run(
+    db,
+    `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
+     VALUES ('cus_demo_1205', ?, NULL, 'Jordan', 'Sample', '+18505550188', 'jordan.sample@example.com', '123 Sample Ave', 'Pensacola', 'FL', '32503', 0, ?)
+     ON CONFLICT(id) DO NOTHING`,
+    IDS.company,
+    stamp,
+  );
+  const valid = new Date(now);
+  valid.setUTCDate(valid.getUTCDate() + 30);
+  run(
+    db,
+    `INSERT INTO estimates (
+      id, company_id, number, customer_id, status, assignee_user_id, expiration_date, customer_can_approve, layout, summary, lead_source,
+      tax_rate, discount_name, discount_amount, deposit_amount, public_token, created_at, updated_at
+    ) VALUES ('est_demo_1205', ?, 'EST-1205', 'cus_demo_1205', 'awaiting_approval', 'usr_rick', ?, 'one', 'simple', ?, 'Office',
+      0, 'Military / Veteran discount', 150, 742.5, 'pubdemo1205', ?, ?)
+    ON CONFLICT(id) DO NOTHING`,
+    IDS.company,
+    dateKeyInZone(valid, "America/Chicago"),
+    "Two-car garage, about 480 sq ft. We grind the concrete, repair cracks, then install a polyurea base coat, a full broadcast of decorative flake in your color, and a UV-stable polyaspartic clear topcoat. Sample estimate, not a real customer.",
+    stamp,
+    stamp,
+  );
+  const flake = ARMORCOAT_SERVICE_COSTS.flake;
+  const vapor = ARMORCOAT_SERVICE_COSTS.vapor;
+  const flakeText = "Grind, crack fill, base coat, full flake broadcast, polyaspartic clear.";
+  run(db, `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES ('opt_demo_1205_a', 'est_demo_1205', 1, 'Full flake garage floor', 'Our standard system for garages. Usually done in one day.') ON CONFLICT(id) DO NOTHING`);
+  run(db, `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES ('opt_demo_1205_b', 'est_demo_1205', 2, 'Full flake + Moisture Vapor Block', 'Adds a moisture block for slabs that test high for moisture. A second day is required.') ON CONFLICT(id) DO NOTHING`);
+  const line = (lineId: string, optionId: string, position: number, name: string, qty: number, unitPrice: number, unitCost: number, unit: string, description: string, color: string | null) =>
+    run(
+      db,
+      `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost, unit, description, color) VALUES (?, ?, ?, 'service', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
+      lineId, optionId, position, name, qty, unitPrice, unitCost, unit, description, color,
+    );
+  line("line_demo_1205_a1", "opt_demo_1205_a", 1, flake.name, 480, flake.unitPrice, flake.unitCost, "sq ft", flakeText, "Domino");
+  line("line_demo_1205_b1", "opt_demo_1205_b", 1, flake.name, 480, flake.unitPrice, flake.unitCost, "sq ft", flakeText, "Domino");
+  line("line_demo_1205_b2", "opt_demo_1205_b", 2, vapor.name, 480, vapor.unitPrice, vapor.unitCost, "sq ft", "Penetrating moisture vapor block applied before the base coat.", null);
+  const terms = one<{ id: string }>(db, `SELECT id FROM terms_versions WHERE company_id = ? ORDER BY version DESC LIMIT 1`, IDS.company);
+  if (terms) run(db, `UPDATE estimates SET terms_version_id = COALESCE(terms_version_id, ?) WHERE id = 'est_demo_1205'`, terms.id);
+  run(db, `UPDATE counters SET value = MAX(value, 1205) WHERE company_id = ? AND name = 'estimate'`, IDS.company);
 }
 
 /** "Demo Floor Coatings" catalog. Sell prices are made-up samples. Material costs are the real ArmorCoat costs (see armorcoatPriceBook.ts). */

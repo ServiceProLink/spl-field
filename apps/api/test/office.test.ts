@@ -49,7 +49,8 @@ test("sending an estimate records the terms link and does not call GoHighLevel w
   for (const message of body.messages) {
     assert.equal(message.status, "blocked");
     assert.match(message.body, /\/public\/companies\/sample-coatings\/terms/);
-    assert.match(message.body, /\/public\/estimates\/pubcaseysample\/page/);
+    // The customer link opens the web approval page (estimate + Approve button), not the bare API document.
+    assert.match(message.body, /\/e\/pubcaseysample/);
   }
   assert.equal(body.estimate.activity.some((item) => item.detail.includes("/public/companies/sample-coatings/terms")), true);
   assert.equal(ctx.ghl.calls.filter((call) => call.op === "sendSms").length, before);

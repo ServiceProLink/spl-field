@@ -7,7 +7,7 @@ import { runScheduledMessaging } from "../src/services/reminders";
 import { auth, createAssignedJob, createContext, fillChecklist, login, messageRows, postWebhook, scheduledPayload } from "./helpers";
 
 const APPROVED =
-  "Your new floor is finished! You can walk on it in 24 hours and drive on it in 48. Thanks for choosing Fortress Floor Coatings.";
+  "Your new floor is finished! Allow 12 hours for light foot traffic, 24 hours for lightweight items and 48-72 hours for full use. Thanks for choosing Fortress Floor Coatings.";
 
 test("webhook creates one job and a second delivery does not duplicate it", async () => {
   const ctx = createContext();

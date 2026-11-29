@@ -9,7 +9,18 @@ import type { AppDeps, SessionUser } from "./types";
 import { canSeeCosts, priceBookLookup, priceBookUnitByName } from "./priceBook";
 import { rememberSource, resolveSourceName } from "./leads";
 import { classifyService } from "./serviceTypes";
-import { internalEstimatePayments, publicDeposit, publicPaymentOptions } from "./payments";
+import { internalEstimatePayments, publicDeposit, publicPaymentOptions, publicWebUrl } from "./payments";
+import {
+  composeEstimateEmailText,
+  composeEstimateText,
+  ESTIMATE_EMAIL_DEFAULT,
+  ESTIMATE_TEXT_DEFAULT,
+  LEGACY_ESTIMATE_EMAIL,
+  LEGACY_ESTIMATE_TEXT,
+  renderEstimateDocument,
+  renderEstimateEmail,
+  renderEstimatePdfDocument,
+} from "./estimateDocument";
 import { ghlFor } from "./ghlConnect";
 
 export const PERMISSIONS = [
@@ -98,6 +109,8 @@ type CompanyRow = {
   logo_data_url: string | null;
   description: string | null;
   business_hours_json: string | null;
+  estimate_payment_terms?: string | null;
+  estimate_care_note?: string | null;
 };
 
 export function loadCompany(db: DB, companyId: string): CompanyRow {
@@ -126,6 +139,10 @@ export function presentCompany(row: CompanyRow) {
     logoDataUrl: row.logo_data_url,
     description: row.description,
     businessHours: row.business_hours_json ? (JSON.parse(row.business_hours_json) as Hours) : defaultHours(),
+    /** Shown on the customer estimate (page, email, PDF) under Payment. Empty = only the deposit line shows. */
+    estimatePaymentTerms: row.estimate_payment_terms ?? null,
+    /** Shown on the customer estimate as "After your install" (cure times). Empty = hidden. */
+    estimateCareNote: row.estimate_care_note ?? null,
     termsUrl: `/public/companies/${row.slug}/terms`,
   };
 }
@@ -157,6 +174,12 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
     hours,
     user.companyId,
   );
+  if (input.estimatePaymentTerms !== undefined) {
+    run(db, `UPDATE companies SET estimate_payment_terms = ? WHERE id = ?`, String(input.estimatePaymentTerms ?? "").trim().slice(0, 1000) || null, user.companyId);
+  }
+  if (input.estimateCareNote !== undefined) {
+    run(db, `UPDATE companies SET estimate_care_note = ? WHERE id = ?`, String(input.estimateCareNote ?? "").trim().slice(0, 1000) || null, user.companyId);
+  }
   if (input.ghlDirectSend !== undefined) {
     run(db, `UPDATE companies SET ghl_direct_send = ? WHERE id = ?`, input.ghlDirectSend ? 1 : 0, user.companyId);
   }
@@ -173,8 +196,8 @@ export const NOTIFICATION_DEFAULTS: { key: string; channel: "text" | "email"; na
   { key: "estimate_scheduled", channel: "text", name: "Scheduled", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}." },
   { key: "estimate_omw", channel: "text", name: "On my way", group: "Estimates", locked: false, subject: null, body: "{Technician First Name} from {Company Name} is en route now." },
   { key: "estimate_finished", channel: "text", name: "Finished", group: "Estimates", locked: false, subject: null, body: "Work with {Company Name} has finished." },
-  { key: "estimate_sent", channel: "email", name: "Sent", group: "Estimates", locked: true, subject: "Estimate {Estimate Number} from {Company Name}", body: "Hi {Customer First Name}, Attached please find estimate {Estimate Number} from {Company Name}. Thank you." },
-  { key: "estimate_sent", channel: "text", name: "Sent", group: "Estimates", locked: true, subject: null, body: "Click to view your estimate from {Company Name}." },
+  { key: "estimate_sent", channel: "email", name: "Sent", group: "Estimates", locked: true, subject: "Estimate {Estimate Number} from {Company Name}", body: ESTIMATE_EMAIL_DEFAULT },
+  { key: "estimate_sent", channel: "text", name: "Sent", group: "Estimates", locked: true, subject: null, body: ESTIMATE_TEXT_DEFAULT },
   { key: "estimate_followup_1", channel: "text", name: "Follow-up, 1 day", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, your estimate from {Company Name} is ready to review.", config: { daysAfter: 1 } },
   { key: "estimate_followup_3", channel: "text", name: "Follow-up, 3 days", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, following up on your estimate from {Company Name}.", config: { daysAfter: 3 } },
   { key: "estimate_followup_5", channel: "text", name: "Follow-up, 5 days", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, this is a last note on your estimate from {Company Name}.", config: { daysAfter: 5 } },
@@ -248,8 +271,17 @@ export function termsLink(deps: AppDeps, slug: string, version?: number): string
   return version ? `${base}/v/${version}` : base;
 }
 
+/** The customer link in texts and emails opens the web approval page (estimate + Approve), not the bare API document. */
 export function estimateLink(deps: AppDeps, token: string): string {
-  return `${deps.publicApiUrl.replace(/\/$/, "")}/public/estimates/${token}/page`;
+  return `${publicWebUrl(deps)}/e/${token}`;
+}
+
+export function estimatePdfLink(deps: AppDeps, token: string): string {
+  return `${deps.publicApiUrl.replace(/\/$/, "")}/public/estimates/${token}/document.pdf`;
+}
+
+export function companyLogoLink(deps: AppDeps, company: { slug: string; logoDataUrl: string | null }): string | null {
+  return company.logoDataUrl && /^data:image\/[\w+.-]+[;,]/.test(company.logoDataUrl) ? `${deps.publicApiUrl.replace(/\/$/, "")}/public/companies/${company.slug}/logo` : null;
 }
 
 function appendCustomerLinks(body: string, estimateUrl: string, termsUrl: string): string {
@@ -363,14 +395,6 @@ export function formatQty(value: number): string {
 
 function priceBookUnit(db: DB, companyId: string, name: string): string | undefined {
   return priceBookUnitByName(db, companyId, name);
-}
-
-function prettyDay(value: string | null | undefined): string {
-  if (!value) return "";
-  const key = value.slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return value;
-  const [year, month, day] = key.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
 export function presentEstimate(db: DB, row: EstimateRow) {
@@ -764,56 +788,93 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
   return getEstimate(db, user, row.id);
 }
 
-export function emailHtml(company: ReturnType<typeof presentCompany>, message: string, estimateUrl: string, termsUrl: string): string {
-  const logo = company.logoDataUrl ? `<img alt="" src="${company.logoDataUrl}" width="56" height="56" />` : "";
-  return `<!doctype html><html><body style="font-family:Manrope,Inter,sans-serif;color:#1c2430;background:#f4f6fb;padding:24px">
-    <table style="max-width:560px;margin:0 auto;background:#fff;border:1px solid #e6eaf2;border-radius:8px;padding:24px">
-      <tr><td>${logo}</td><td style="text-align:right;font-size:12px;color:#5c6b7a">${escapeHtml(company.name)}<br>${escapeHtml(company.phone ?? "")}</td></tr>
-      <tr><td colspan="2" style="padding-top:16px;font-size:14px;white-space:pre-wrap">${escapeHtml(message)}</td></tr>
-      <tr><td colspan="2" style="padding-top:16px"><a href="${estimateUrl}" style="background:#0057ff;color:#fff;text-decoration:none;border-radius:999px;padding:8px 14px;font-size:12px">View estimate</a></td></tr>
-      <tr><td colspan="2" style="padding-top:18px;font-size:11px;color:#5c6b7a">${escapeHtml(company.footerMessage ?? "")}<br><a href="${termsUrl}">Terms and Conditions</a></td></tr>
-    </table></body></html>`;
+/** Customer-safe document inputs for an estimate (public estimate + company), plus every customer link. */
+function customerDocument(deps: AppDeps, row: EstimateRow) {
+  const { company, estimate } = publicEstimate(deps.db, row.public_token);
+  // Approved version, else the version pinned at send, else the company's latest (the one a send would pin).
+  const pinned = estimate.approvedTermsVersion?.version ?? estimate.termsVersion?.version ?? listTermsVersions(deps.db, row.company_id).at(-1)?.version;
+  const links = {
+    approveUrl: estimateLink(deps, row.public_token),
+    termsUrl: termsLink(deps, company.slug, pinned),
+    pdfUrl: estimatePdfLink(deps, row.public_token),
+    logoUrl: companyLogoLink(deps, company),
+  };
+  return { company, estimate, links };
+}
+
+/** Builds the exact email (subject, text, HTML) and text message the customer gets. Used by send and by the preview. */
+export function buildEstimateMessages(deps: AppDeps, companyId: string, row: EstimateRow) {
+  const { company, estimate, links } = customerDocument(deps, row);
+  const templates = listNotifications(deps.db, companyId);
+  const emailTemplate = templates.find((item) => item.key === "estimate_sent" && item.channel === "email");
+  const textTemplate = templates.find((item) => item.key === "estimate_sent" && item.channel === "text");
+  const customer = estimate.customer;
+  const vars = {
+    "Customer First Name": customer?.firstName ?? "",
+    "Customer Display Name": `${customer?.firstName ?? ""} ${customer?.lastName ?? ""}`.trim(),
+    "Company Name": company.name,
+    "Company Phone": company.phone ?? "",
+    "Estimate Number": estimate.number,
+  };
+  // Companies that never edited the old one-line defaults get the new wording.
+  const emailBody = !emailTemplate || emailTemplate.body.trim() === LEGACY_ESTIMATE_EMAIL ? ESTIMATE_EMAIL_DEFAULT : emailTemplate.body;
+  const textBody = !textTemplate || textTemplate.body.trim() === LEGACY_ESTIMATE_TEXT ? ESTIMATE_TEXT_DEFAULT : textTemplate.body;
+  const emailMessage = fill(emailBody, vars);
+  return {
+    links,
+    email: {
+      enabled: Boolean(emailTemplate?.enabled),
+      to: one<{ email: string | null }>(deps.db, `SELECT email FROM customers WHERE id = ?`, row.customer_id)?.email ?? null,
+      subject: fill(emailTemplate?.subject ?? "Estimate {Estimate Number} from {Company Name}", vars),
+      body: composeEstimateEmailText(emailMessage, links),
+      html: renderEstimateEmail(company, estimate, emailMessage, links),
+      attachmentName: `${estimate.number}.pdf`,
+    },
+    text: {
+      enabled: Boolean(textTemplate?.enabled),
+      body: withStopFooter(composeEstimateText(fill(textBody, vars), links, company.phone)),
+    },
+  };
+}
+
+/** Office preview of the exact customer email and text. Records nothing and sends nothing. */
+export function previewEstimateSend(deps: AppDeps, user: SessionUser, estimateId: string) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can preview estimate messages.");
+  const row = loadEstimate(deps.db, user.companyId, estimateId);
+  const built = buildEstimateMessages(deps, user.companyId, row);
+  const estimate = presentEstimate(deps.db, row);
+  return { ...built, textTo: estimate.customer?.phone ?? null, outbound: outboundOpen() ? "open" : "blocked" };
 }
 
 export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId: string, input: Record<string, unknown>) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can send estimates.");
   const row = loadEstimate(deps.db, user.companyId, estimateId);
   const estimate = presentEstimate(deps.db, row);
-  const company = presentCompany(loadCompany(deps.db, user.companyId));
   const terms = ensureTermsHistory(deps.db, user.companyId, user.id, deps.now().toISOString());
   const pinnedId = row.terms_version_id ?? terms.id;
   const pinned = listTermsVersions(deps.db, user.companyId).find((item) => item.id === pinnedId) ?? terms;
-  if (!row.terms_version_id) run(deps.db, `UPDATE estimates SET terms_version_id = ? WHERE id = ?`, pinned.id, row.id);
-  const estimateUrl = estimateLink(deps, row.public_token);
-  const termsUrl = termsLink(deps, company.slug, pinned.version);
-  const templates = listNotifications(deps.db, user.companyId);
-  const emailTemplate = templates.find((item) => item.key === "estimate_sent" && item.channel === "email");
-  const textTemplate = templates.find((item) => item.key === "estimate_sent" && item.channel === "text");
-  const vars = {
-    "Customer First Name": estimate.customer?.firstName ?? "",
-    "Customer Display Name": `${estimate.customer?.firstName ?? ""} ${estimate.customer?.lastName ?? ""}`.trim(),
-    "Company Name": company.name,
-    "Estimate Number": estimate.number,
-  };
+  if (!row.terms_version_id) {
+    run(deps.db, `UPDATE estimates SET terms_version_id = ? WHERE id = ?`, pinned.id, row.id);
+    row.terms_version_id = pinned.id;
+  }
+  const built = buildEstimateMessages(deps, user.companyId, row);
   const results = [];
-  if (input.email !== false && emailTemplate?.enabled) {
-    const message = appendCustomerLinks(fill(emailTemplate.body, vars), estimateUrl, termsUrl);
-    const subject = fill(emailTemplate.subject ?? "Estimate {Estimate Number} from {Company Name}", vars);
+  if (input.email !== false && built.email.enabled) {
     results.push(
       await recordCustomerSend(deps, {
         companyId: user.companyId,
         estimateId: row.id,
         channel: "email",
         to: estimate.customer?.email ?? null,
-        subject,
-        body: message,
-        html: emailHtml(company, message, estimateUrl, termsUrl),
-        attachmentName: `${estimate.number}.pdf`,
+        subject: built.email.subject,
+        body: built.email.body,
+        html: built.email.html,
+        attachmentName: built.email.attachmentName,
         actorId: user.id,
       }),
     );
   }
-  if (input.text !== false && textTemplate?.enabled) {
+  if (input.text !== false && built.text.enabled) {
     const phoneType = estimate.customer?.phoneType ?? "mobile";
     const optedOut = Boolean(estimate.customer?.smsOptedOut);
     const textBlock = !estimate.customer?.phone
@@ -823,7 +884,6 @@ export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId:
         : phoneType !== "mobile"
           ? `Text is only sent to mobile numbers. This number is a ${phoneType}.`
           : null;
-    const message = withStopFooter(appendCustomerLinks(fill(textTemplate.body, vars), estimateUrl, termsUrl));
     results.push(
       await recordCustomerSend(deps, {
         companyId: user.companyId,
@@ -831,7 +891,7 @@ export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId:
         channel: "text",
         to: estimate.customer?.phone ?? null,
         subject: null,
-        body: message,
+        body: built.text.body,
         html: null,
         attachmentName: null,
         actorId: user.id,
@@ -930,6 +990,7 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
     customerCanApprove: estimate.customerCanApprove,
     layout: estimate.layout,
     summary: estimate.summary,
+    createdAt: estimate.createdAt,
     taxRate: estimate.taxRate,
     discountName: estimate.discountName,
     discountAmount: estimate.discountAmount,
@@ -959,6 +1020,7 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
         kind: line.kind,
         name: line.name,
         description: line.description,
+        color: line.color,
         unit: line.unit,
         qty: Number(line.qty) || 0,
         unitPrice: line.unitPrice,
@@ -1124,166 +1186,37 @@ export function renderTermsPage(db: DB, slug: string, versionNumber?: number): s
     <body><main><h1>${escapeHtml(row.name)} Terms and Conditions</h1><p>Version ${shown.version}</p>${newer}<p>${body}</p></main></body></html>`;
 }
 
-export function renderEstimatePage(db: DB, token: string, layout = "simple"): string {
-  const { company, estimate } = publicEstimate(db, token);
-  const address = [company.address1, company.city, company.state, company.postalCode].filter(Boolean).join(", ");
-  const options = estimate.options
-    .map((option) => {
-      const priceHeader = option.lines.every((line) => line.unit === "sq ft") ? "Price per sq ft" : "Unit price";
-      const rows = option.lines
-        .map(
-          (line) =>
-            `<tr><td>${escapeHtml(line.name)}</td><td>${formatQty(line.qty)}</td><td>${usd(line.unitPrice)}</td><td>${usd(line.total)}</td></tr>`,
-        )
-        .join("");
-      return `<section class="option"><h2>${escapeHtml(option.name)}</h2>${option.description ? `<p class="desc">${escapeHtml(option.description)}</p>` : ""}
-        <table class="lines"><thead><tr><th>Services</th><th>Qty</th><th>${priceHeader}</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
-        <table class="totals"><tr><td>Services subtotal</td><td>${usd(option.subtotal)}</td></tr></table></section>`;
-    })
-    .join("");
-  const stacked = layout === "stacked" || estimate.layout === "stacked" ? "stacked" : layout === "side" || estimate.layout === "side" ? "side" : "simple";
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Estimate for ${escapeHtml(estimate.customer?.firstName ?? "")} ${escapeHtml(estimate.customer?.lastName ?? "")}</title>
-    <style>
-      body{font-family:Manrope,Inter,sans-serif;background:#f7f8fb;color:#1c2430;margin:0}
-      main{max-width:760px;margin:16px auto;background:#fff;border:1px solid #e6eaf2;border-radius:8px;padding:20px 24px 28px}
-      header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;font-size:10px;line-height:1.35;color:#5c6b7a}
-      header img{width:48px;height:48px;border-radius:8px}
-      .number{margin:14px 0 0;font-size:11px;color:#5c6b7a}
-      h1{font-size:20px;font-weight:600;margin:2px 0 10px;letter-spacing:0}
-      .meta{display:grid;grid-template-columns:1fr 1fr;gap:2px 24px;font-size:12px;margin:0 0 12px}
-      .summary{font-size:12px;line-height:1.45;margin:0 0 14px}
-      .options{display:${stacked === "side" ? "grid" : "block"};grid-template-columns:1fr 1fr;gap:12px}
-      .option{border:1px solid #e6eaf2;border-radius:8px;padding:12px 14px 8px;margin-top:0}
-      .option + .option{margin-top:${stacked === "simple" ? "12px" : "0"}}
-      .option h2{font-size:14px;font-weight:600;margin:0}
-      .desc{margin:2px 0 8px;font-size:12px;color:#5c6b7a}
-      table.lines{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
-      table.lines th{font-size:10px;text-transform:uppercase;letter-spacing:.02em;color:#5c6b7a;font-weight:600;text-align:left;padding:4px 0;border-bottom:1px solid #e6eaf2}
-      table.lines td{padding:6px 0;border-bottom:1px solid #eef1f6}
-      table.lines th:nth-child(n+2),table.lines td:nth-child(n+2){text-align:right}
-      table.totals{width:220px;margin:8px 0 4px auto;border-collapse:collapse;font-size:12px}
-      table.totals td{padding:3px 0;border:0}
-      table.totals td:last-child{text-align:right}
-      table.totals tr.grand td{font-weight:600;border-top:1px solid #e6eaf2;padding-top:6px}
-      footer{margin-top:18px;text-align:center;font-size:10px;line-height:1.45;color:#5c6b7a}
-      a{color:#0057ff}
-    </style></head><body><main>
-      <header><div>${escapeHtml(company.name)}<br>${escapeHtml(address)}<br>${escapeHtml(company.phone ?? "")}${company.email ? ` | ${escapeHtml(company.email)}` : ""}</div>
-      ${company.logoDataUrl ? `<img alt="" src="${company.logoDataUrl}" width="48" height="48"/>` : ""}</header>
-      <p class="number">${escapeHtml(estimate.number)}</p>
-      <h1>Estimate for ${escapeHtml(`${estimate.customer?.firstName ?? ""} ${estimate.customer?.lastName ?? ""}`.trim())}</h1>
-      <div class="meta"><div>For: ${escapeHtml(estimate.customer?.address1 ?? "")}</div><div>Expires on: ${escapeHtml(prettyDay(estimate.expirationDate))}</div></div>
-      <p class="summary">${escapeHtml(estimate.summary || "Use this area to share a quick overview of the work.")}</p>
-      <div class="options">${options}</div>
-      <table class="totals">
-        <tr><td>Subtotal</td><td>${usd(estimate.subtotal)}</td></tr>
-        <tr><td>Discount</td><td>${usd(estimate.discountAmount)}</td></tr>
-        <tr><td>Tax</td><td>${usd(estimate.tax)}</td></tr>
-        <tr class="grand"><td>Total</td><td>${usd(estimate.total)}</td></tr>
-        ${estimate.deposit.amount > 0 ? `<tr><td>Deposit due at approval</td><td>${usd(estimate.deposit.amount)}</td></tr>${estimate.deposit.paid > 0 ? `<tr><td>Deposit paid</td><td>${usd(estimate.deposit.paid)}</td></tr>` : ""}` : ""}
-      </table>
-      <footer>${escapeHtml(company.footerMessage ?? "")}<br><a href="${termsHref(db, token)}">Please make sure to read our Terms and Conditions</a>${termsNote(db, token)}</footer>
-      ${approvalBlock(db, token)}
-    </main></body></html>`;
+export function renderEstimatePage(deps: AppDeps, token: string, layout = "simple", options: { embed?: boolean } = {}): string {
+  const row = one<EstimateRow>(deps.db, `SELECT * FROM estimates WHERE public_token = ?`, token);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  const { company, estimate, links } = customerDocument(deps, row);
+  const chosen = layout === "stacked" || estimate.layout === "stacked" ? "stacked" : layout === "side" || estimate.layout === "side" ? "side" : "simple";
+  return renderEstimateDocument(company, estimate, { ...links, termsHref: links.termsUrl }, { embed: options.embed, layout: chosen, now: deps.now() });
 }
 
-export function renderEstimatePdf(db: DB, token: string, publicApiUrl = "https://serviceprolink.local"): Uint8Array {
-  const { company, estimate } = publicEstimate(db, token);
-  const lines = [
-    company.name,
-    [company.address1, company.city, company.state, company.postalCode].filter(Boolean).join(", "),
-    [company.phone, company.email].filter(Boolean).join(" | "),
-    estimate.number,
-    `Estimate for ${estimate.customer?.firstName ?? ""} ${estimate.customer?.lastName ?? ""}`.trim(),
-    `For: ${estimate.customer?.address1 ?? ""}`,
-    `Expires on: ${prettyDay(estimate.expirationDate)}`,
-    estimate.summary || "",
-    ...estimate.options.flatMap((option) => [option.name, ...option.lines.map((line) => `${line.name}  ${formatQty(line.qty)} x ${usd(line.unitPrice)} = ${usd(line.total)}`), `Option total ${usd(option.subtotal)}`]),
-    `Total ${usd(estimate.total)}`,
-    estimate.deposit.amount > 0 ? `Deposit due at approval ${usd(estimate.deposit.amount)}` : "",
-    company.footerMessage || "",
-    "Please make sure to read our Terms and Conditions",
-    termsLink({ publicApiUrl } as AppDeps, company.slug, estimate.termsVersion?.version),
-    estimate.termsVersion?.newer ? "A newer version of these terms exists." : "",
-    ...(estimate.approval
-      ? [
-          "Approval",
-          estimate.approval.signerName ? `Signed by ${estimate.approval.signerName}` : "Approved online",
-          `${estimate.approval.signedAt} ${estimate.approval.timezone}`,
-          `IP ${estimate.approval.ipAddress ?? ""}`,
-          `Agent ${estimate.approval.userAgent ?? ""}`,
-          `Terms version ${estimate.approvedTermsVersion?.version ?? estimate.termsVersion?.version ?? ""}`,
-          estimate.approval.consentText ?? "",
-        ]
-      : []),
-    ...(estimate.decline ? ["Declined", `${estimate.decline.signerName ? `Declined by ${estimate.decline.signerName}. ` : ""}${estimate.decline.declinedAt} ${estimate.decline.timezone}`, estimate.decline.reason ? `Reason: ${estimate.decline.reason}` : ""] : []),
-  ].filter((line) => line && line.trim());
-  return simplePdf(lines, decodePngDataUrl(company.logoDataUrl || ""));
+export function renderEstimatePdf(deps: AppDeps, token: string): Uint8Array {
+  const row = one<EstimateRow>(deps.db, `SELECT * FROM estimates WHERE public_token = ?`, token);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  const { company, estimate, links } = customerDocument(deps, row);
+  return renderEstimatePdfDocument(company, estimate, links, decodePngDataUrl(company.logoDataUrl || ""), deps.now());
 }
 
-function termsHref(db: DB, token: string): string {
-  const { company, estimate } = publicEstimate(db, token);
-  const version = estimate.approvedTermsVersion?.version ?? estimate.termsVersion?.version;
-  return version ? `/public/companies/${company.slug}/terms/v/${version}` : `/public/companies/${company.slug}/terms`;
+/** The company logo as an image file, so emails can link it (many inboxes block inline data: images). */
+export function companyLogo(db: DB, slug: string): { type: string; bytes: Buffer } | null {
+  const row = one<{ logo_data_url: string | null }>(db, `SELECT logo_data_url FROM companies WHERE slug = ?`, slug);
+  return decodeLogoDataUrl(row?.logo_data_url ?? null);
 }
 
-function termsNote(db: DB, token: string): string {
-  const { estimate } = publicEstimate(db, token);
-  const pinned = estimate.approvedTermsVersion ?? estimate.termsVersion;
-  return pinned?.newer ? `<br>A newer version of these terms exists.` : "";
-}
-
-function approvalBlock(db: DB, token: string): string {
-  const { estimate } = publicEstimate(db, token);
-  if (estimate.decline) {
-    const d = estimate.decline;
-    return `<section class="option"><h2>Declined</h2><p>${d.signerName ? `Declined by ${escapeHtml(d.signerName)}<br>` : ""}${escapeHtml(d.declinedAt)} ${escapeHtml(d.timezone)}${d.reason ? `<br>Reason: ${escapeHtml(d.reason)}` : ""}</p></section>`;
+function decodeLogoDataUrl(value: string | null): { type: string; bytes: Buffer } | null {
+  const match = value?.match(/^data:(image\/(?:png|jpeg|jpg|gif|webp|svg\+xml))(;base64)?,(.*)$/s);
+  if (!match) return null;
+  try {
+    return { type: match[1]!, bytes: match[2] ? Buffer.from(match[3]!, "base64") : Buffer.from(decodeURIComponent(match[3]!), "utf8") };
+  } catch {
+    return null;
   }
-  if (!estimate.approval) return "";
-  const who = estimate.approval.signerName ? `Signed by ${escapeHtml(estimate.approval.signerName)}` : "Approved online";
-  return `<section class="option"><h2>Approval</h2><p>${who}<br>${escapeHtml(estimate.approval.signedAt)} ${escapeHtml(estimate.approval.timezone)}<br>IP ${escapeHtml(estimate.approval.ipAddress ?? "")}<br>${escapeHtml(estimate.approval.userAgent ?? "")}<br>Terms version ${estimate.approvedTermsVersion?.version ?? ""}${estimate.approval.consentText ? `<br>${escapeHtml(estimate.approval.consentText)}` : ""}</p></section>`;
 }
 
-function simplePdf(lines: string[], image?: { width: number; height: number; rgb: Buffer } | null): Uint8Array {
-  const commands = ["0 0 0 rg"];
-  if (image) commands.push("q 48 0 0 48 520 730 cm /Im1 Do Q");
-  lines.forEach((line, index) => {
-    commands.push(`BT /F1 11 Tf 48 ${700 - index * 14} Td (${pdfEscape(line.slice(0, 110))}) Tj ET`);
-  });
-  const stream = Buffer.from(commands.join("\n"));
-  const objects: Buffer[] = [];
-  const push = (body: string | Buffer) => {
-    objects.push(Buffer.isBuffer(body) ? body : Buffer.from(body));
-  };
-  push("1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n");
-  push("2 0 obj<< /Type /Pages /Count 1 /Kids [3 0 R] >>endobj\n");
-  const resources = image ? "/Resources<< /Font<< /F1 5 0 R >> /XObject<< /Im1 6 0 R >> >>" : "/Resources<< /Font<< /F1 5 0 R >> >>";
-  push(`3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R ${resources} >>endobj\n`);
-  push(Buffer.concat([Buffer.from(`4 0 obj<< /Length ${stream.length} >>stream\n`), stream, Buffer.from("\nendstream endobj\n")]));
-  push("5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n");
-  if (image) {
-    push(Buffer.concat([
-      Buffer.from(`6 0 obj<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${image.rgb.length} >>stream\n`),
-      image.rgb,
-      Buffer.from("\nendstream endobj\n"),
-    ]));
-  }
-  let body = Buffer.from("%PDF-1.4\n");
-  const offsets = [0];
-  for (const object of objects) {
-    offsets.push(body.length);
-    body = Buffer.concat([body, object]);
-  }
-  const xref = body.length;
-  let trailer = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (let index = 1; index < offsets.length; index += 1) trailer += `${String(offsets[index]).padStart(10, "0")} 00000 n \n`;
-  trailer += `trailer<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return Buffer.concat([body, Buffer.from(trailer)]);
-}
-
-function pdfEscape(value: string): string {
-  return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
-}
 
 export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char);
