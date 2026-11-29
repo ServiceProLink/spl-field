@@ -199,6 +199,7 @@ import {
   loadCompany,
 } from "./services/office";
 import type { SignatureStroke } from "@serviceprolink/shared";
+import { applyMeasurements, jobMeasurements, listMeasurements, saveMeasurements } from "./services/measure";
 
 export function createApp(deps: AppDeps) {
   const app = new Hono();
@@ -1461,6 +1462,11 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/estimates/:id/send", async (c) => c.json(await sendEstimate(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
+  // Measure from satellite (and AR later): areas saved with the estimate, total applied to a line qty.
+  authed.get("/estimates/:id/measurements", (c) => c.json(listMeasurements(deps.db, c.get("user"), c.req.param("id"))));
+  authed.put("/estimates/:id/measurements", async (c) => c.json(saveMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/estimates/:id/measurements/apply", async (c) => c.json(applyMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.get("/jobs/:id/measurements", (c) => c.json(jobMeasurements(deps.db, c.get("user"), c.req.param("id"))));
   authed.post("/estimates/:id/copy", (c) => c.json(copyEstimateToJob(deps, c.get("user"), c.req.param("id"))));
 
   authed.get("/price-book", (c) => c.json(listPriceBook(deps.db, c.get("user"), c.req.query("archived") === "1")));

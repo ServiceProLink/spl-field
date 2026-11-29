@@ -7,3 +7,4 @@ export * from "./offlineQueue";
 export * from "./phone";
 export * from "./bookingChannel";
 export * from "./ghlFields";
+export * from "./measure";

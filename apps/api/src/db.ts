@@ -28,6 +28,9 @@ export function migrate(db: DB): void {
   ensureColumn(db, "companies", "logo_data_url", "TEXT");
   ensureColumn(db, "companies", "description", "TEXT");
   ensureColumn(db, "companies", "business_hours_json", "TEXT");
+  // Customer estimate: payment terms text and the "After your install" (cure times) note. Nullable; empty = hidden.
+  ensureColumn(db, "companies", "estimate_payment_terms", "TEXT");
+  ensureColumn(db, "companies", "estimate_care_note", "TEXT");
   ensureColumn(db, "jobs", "assignee_user_id", "TEXT");
   ensureColumn(db, "jobs", "recurrence", "TEXT");
   ensureColumn(db, "companies", "ghl_direct_send", "INTEGER NOT NULL DEFAULT 0");
@@ -92,6 +95,24 @@ export function migrate(db: DB): void {
   ensureColumn(db, "lead_sources", "archived", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "lead_sources", "position", "INTEGER NOT NULL DEFAULT 0");
   migrateTenancy(db);
+  // Satellite / AR measured areas saved with an estimate.
+  db.exec(`CREATE TABLE IF NOT EXISTS measured_areas (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    estimate_id TEXT NOT NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    label TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'other',
+    source TEXT NOT NULL DEFAULT 'satellite',
+    geometry_json TEXT NOT NULL,
+    sq_ft REAL NOT NULL,
+    accuracy_json TEXT,
+    captured_with TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS measured_areas_estimate ON measured_areas (company_id, estimate_id, position)`);
 }
 
 /** Child tables that only pointed at a parent row. Each now carries company_id, filled by a trigger. */
