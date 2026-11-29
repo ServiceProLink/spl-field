@@ -273,7 +273,13 @@ export function termsLink(deps: AppDeps, slug: string, version?: number): string
 
 /** The customer link in texts and emails opens the web approval page (estimate + Approve), not the bare API document. */
 export function estimateLink(deps: AppDeps, token: string): string {
-  return `${publicWebUrl(deps)}/e/${token}`;
+  const web = publicWebUrl(deps);
+  const api = deps.publicApiUrl.replace(/\/$/, "");
+  // Safety: if the web URL was never configured (falls back to a local address) on a public API, keep the API page link,
+  // which shows its own "Review & approve estimate" button, rather than texting a customer a localhost link.
+  const local = (url: string) => /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0)(:|\/|$)/.test(url);
+  if (local(web) && !local(api)) return `${api}/public/estimates/${token}/page`;
+  return `${web}/e/${token}`;
 }
 
 export function estimatePdfLink(deps: AppDeps, token: string): string {

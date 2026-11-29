@@ -77,7 +77,7 @@ test("customer estimate page: branded header, dates, customer + job address, lin
   assert.match(html, /href="http:\/\/api\.test\/public\/companies\/sample-coatings\/terms\/v\/\d+"/, "terms link pinned to a version");
   assert.match(html, /Thank you for choosing|Sample Coatings Co installs practice floors/);
   // Standalone page (old links) shows the approve button that opens the web approval page.
-  assert.match(html, /<a class="btn" href="http:\/\/127\.0\.0\.1:4311\/e\/pubcaseysample">Review &amp; approve estimate<\/a>/);
+  assert.match(html, /<a class="btn" href="http:\/\/web\.test\/e\/pubcaseysample">Review &amp; approve estimate<\/a>/);
   assert.equal(COST_TEXT.test(html), false, html.match(COST_TEXT)?.[0]);
   assert.equal(html.includes("INTERNAL ONLY"), false, "private notes never shown");
   assert.equal(SIGNATURE.test(html), false, "no signature line");
@@ -136,7 +136,7 @@ test("send preview: polished email (logo URL, line items, totals, approve button
   assert.match(html, /Military \/ Veteran discount/);
   assert.match(html, /\$2,961\.63/);
   assert.match(html, /Deposit due at approval/);
-  assert.match(html, /<a href="http:\/\/127\.0\.0\.1:4311\/e\/pubcaseysample"[^>]*>Review &amp; approve estimate<\/a>/);
+  assert.match(html, /<a href="http:\/\/web\.test\/e\/pubcaseysample"[^>]*>Review &amp; approve estimate<\/a>/);
   assert.match(html, /public\/estimates\/pubcaseysample\/document\.pdf/);
   assert.match(html, /Terms and Conditions/);
   assert.match(html, /Valid until:<\/strong> Dec 31, 2026/);
@@ -148,7 +148,7 @@ test("send preview: polished email (logo URL, line items, totals, approve button
   const sms = preview.text.body;
   assert.equal(
     sms,
-    "Hi Casey, your estimate EST-1001 from Sample Coatings Co is ready. Review and approve it here:\nhttp://127.0.0.1:4311/e/pubcaseysample\n\nQuestions? Call (850) 555-0140.\n\nTerms: http://api.test/public/companies/sample-coatings/terms/v/1\n\nReply STOP to opt out",
+    "Hi Casey, your estimate EST-1001 from Sample Coatings Co is ready. Review and approve it here:\nhttp://web.test/e/pubcaseysample\n\nQuestions? Call (850) 555-0140.\n\nTerms: http://api.test/public/companies/sample-coatings/terms/v/1\n\nReply STOP to opt out",
   );
   assert.ok(sms.length < 320, `text stays short (${sms.length})`);
   assert.equal(/\$/.test(sms), false, "no prices or costs in the text");
@@ -233,4 +233,14 @@ test("customer-facing seeds and templates never use the old 'walk 24 / drive 48'
   const ctx = createContext();
   const terms = await (await ctx.app.request("/public/companies/sample-coatings/terms")).text();
   assert.equal(OLD_CURE.test(terms), false);
+});
+
+test("if the web URL was never configured, the customer link falls back to the API estimate page (never a localhost link)", async () => {
+  const { estimateLink } = await import("../src/services/office");
+  const base = { publicApiUrl: "https://api.example.com" } as Parameters<typeof estimateLink>[0];
+  const previous = process.env.PUBLIC_WEB_URL;
+  delete process.env.PUBLIC_WEB_URL;
+  assert.equal(estimateLink(base, "tok1"), "https://api.example.com/public/estimates/tok1/page");
+  assert.equal(estimateLink({ ...base, publicWebUrl: "https://web.example.com/" }, "tok1"), "https://web.example.com/e/tok1");
+  if (previous !== undefined) process.env.PUBLIC_WEB_URL = previous;
 });

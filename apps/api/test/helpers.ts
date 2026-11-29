@@ -27,6 +27,7 @@ export function createContext(options?: { inProgressStageId?: string }) {
     uploadDir,
     authSecret: "test-secret",
     publicApiUrl: "http://api.test",
+    publicWebUrl: "http://web.test",
   });
   return { db, ghl, app, now, uploadDir };
 }
