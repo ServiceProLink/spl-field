@@ -1,0 +1,316 @@
+"use client";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useEffect, useMemo, useRef, useState } from "react";
+import { geometrySqFt, MEASURE_KINDS, totalSqFt, type GeoPoint, type MeasureKind, type MeasuredArea } from "@serviceprolink/shared";
+import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api";
+import { addressLine, type MapAddress } from "@/components/address-map";
+
+type Located = { found: true; lat: number; lng: number; precision: string } | { found: false; reason: string };
+type TargetLine = { name: string; unit?: string | null; qty: number };
+type BookItem = { id: string; name: string; unit: string; unitPrice: number };
+type Draft = { id: string; label: string; kind: MeasureKind; points: GeoPoint[] };
+
+const COLORS = ["#ffcc00", "#00e5ff", "#ff5cf0", "#7CFF4F", "#ff8a3d", "#b18cff"];
+/** Keyless satellite imagery. A Google Map Tiles key can replace this later (see AR-MEASURE-PLAN.md, decisions). */
+const IMAGERY = {
+  url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+  labels: "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+  attribution: "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community",
+  name: "Esri World Imagery",
+};
+
+function fmt(n: number): string {
+  return n.toLocaleString("en-US", { maximumFractionDigits: 1 });
+}
+function newId(): string {
+  return `area_${Math.random().toString(36).slice(2, 10)}`;
+}
+function sq(points: GeoPoint[]): number {
+  return points.length >= 3 ? geometrySqFt({ type: "geo", points }) : 0;
+}
+
+export function SatelliteMeasure({
+  estimateId,
+  optionId,
+  address,
+  lines,
+  items,
+  canApply,
+  beforeApply,
+  onApplied,
+  onClose,
+}: {
+  estimateId: string;
+  optionId: string;
+  address: MapAddress;
+  lines: TargetLine[];
+  items: BookItem[];
+  canApply: boolean;
+  /** Saves unsaved line edits first so row numbers match the server. Return false to stop. */
+  beforeApply: () => Promise<boolean>;
+  onApplied: (text: string) => void;
+  onClose: () => void;
+}) {
+  const host = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<any>(null);
+  const LRef = useRef<any>(null);
+  const layerRef = useRef<any>(null);
+  const [ready, setReady] = useState(false);
+  const [mapNote, setMapNote] = useState("");
+  const [areas, setAreas] = useState<Draft[]>([]);
+  const [drawing, setDrawing] = useState<GeoPoint[] | null>(null);
+  const [newKind, setNewKind] = useState<MeasureKind>("driveway");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const sqftLineIndex = lines.findIndex((line) => (line.unit ?? "").toLowerCase().includes("sq"));
+  const [target, setTarget] = useState<string>(sqftLineIndex >= 0 ? `line:${sqftLineIndex}` : items[0] ? `item:${items[0].id}` : "");
+  const drawingRef = useRef<GeoPoint[] | null>(null);
+  drawingRef.current = drawing;
+
+  const total = useMemo(() => totalSqFt(areas.map((area) => ({ id: area.id, sqFt: sq(area.points) }))), [areas]);
+  const line = addressLine(address);
+
+  // Load saved areas + center the map on the job address.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const [saved, spot] = await Promise.all([
+        api<{ areas: MeasuredArea[] }>(`/estimates/${estimateId}/measurements`).catch(() => ({ areas: [] as MeasuredArea[] })),
+        line ? api<Located>(`/geocode/locate?q=${encodeURIComponent(line)}`).catch(() => ({ found: false, reason: "lookup_failed" }) as Located) : Promise.resolve({ found: false, reason: "no_address" } as Located),
+      ]);
+      if (cancelled) return;
+      const drafts = saved.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points }));
+      setAreas(drafts);
+      const L = await loadLeaflet().catch(() => null);
+      if (cancelled || !host.current) return;
+      if (!L) { setMapNote("The map didn't load. Check the connection and reopen."); return; }
+      LRef.current = L;
+      const map = L.map(host.current, { maxZoom: 21, zoomControl: true, doubleClickZoom: false });
+      mapRef.current = map;
+      const tiles = L.tileLayer(IMAGERY.url, { attribution: IMAGERY.attribution, maxZoom: 21, maxNativeZoom: 19 });
+      tiles.on("tileerror", () => setMapNote("Some imagery tiles didn't load. Zoom out a step or try again."));
+      tiles.addTo(map);
+      L.tileLayer(IMAGERY.labels, { maxZoom: 21, maxNativeZoom: 19, opacity: 0.8 }).addTo(map);
+      layerRef.current = L.layerGroup().addTo(map);
+      // The dialog lays out after the map is created; keep Leaflet's size in step so every tile loads.
+      const observer = new ResizeObserver(() => map.invalidateSize());
+      observer.observe(host.current);
+      map.on("unload", () => observer.disconnect());
+      setTimeout(() => map.invalidateSize(), 50);
+      if (drafts.length) {
+        map.fitBounds(L.latLngBounds(drafts.flatMap((d) => d.points.map((p) => [p.lat, p.lng]))), { padding: [40, 40], maxZoom: 20 });
+      } else if (spot.found) {
+        map.setView([spot.lat, spot.lng], spot.precision === "address" ? 20 : 17);
+        if (spot.precision !== "address") setMapNote("We couldn't pin the exact house. Pan to the property before tracing.");
+      } else {
+        map.setView([30.4213, -87.2169], 13);
+        setMapNote(line ? "We couldn't find that address on the map. Pan and zoom to the property." : "This estimate has no address yet. Pan and zoom to the property.");
+      }
+      map.on("click", (event: any) => {
+        if (!drawingRef.current) return;
+        setDrawing([...(drawingRef.current ?? []), { lat: event.latlng.lat, lng: event.latlng.lng }]);
+      });
+      setReady(true);
+    })();
+    return () => { cancelled = true; mapRef.current?.remove(); mapRef.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [estimateId]);
+
+  useEffect(() => {
+    const el = mapRef.current?.getContainer?.();
+    if (el) el.style.cursor = drawing ? "crosshair" : "";
+  }, [drawing, ready]);
+
+  // Redraw shapes whenever they change.
+  useEffect(() => {
+    const L = LRef.current;
+    const group = layerRef.current;
+    if (!ready || !L || !group) return;
+    group.clearLayers();
+    areas.forEach((area, index) => {
+      const color = COLORS[index % COLORS.length];
+      const poly = L.polygon(area.points.map((p) => [p.lat, p.lng]), { color, weight: 3, fillOpacity: editing === area.id ? 0.35 : 0.22 });
+      poly.bindTooltip(`${area.label}: ${fmt(sq(area.points))} sq ft`, { permanent: true, direction: "center", className: "spl-measure-label" });
+      poly.on("click", () => { if (!drawingRef.current) setEditing(editing === area.id ? null : area.id); });
+      poly.addTo(group);
+      if (editing === area.id) {
+        area.points.forEach((point, pointIndex) => {
+          const handle = L.marker([point.lat, point.lng], { draggable: true, icon: L.divIcon({ className: "", html: `<span data-testid="measure-handle" style="display:block;width:14px;height:14px;border-radius:999px;background:#fff;border:3px solid ${color};box-shadow:0 1px 3px rgba(0,0,0,.5)"></span>`, iconSize: [14, 14], iconAnchor: [7, 7] }) });
+          handle.on("dragend", (event: any) => {
+            const ll = event.target.getLatLng();
+            setAreas((list) => list.map((item) => item.id === area.id ? { ...item, points: item.points.map((p, i) => i === pointIndex ? { lat: ll.lat, lng: ll.lng } : p) } : item));
+            setDirty(true);
+          });
+          handle.on("contextmenu", () => {
+            setAreas((list) => list.map((item) => item.id === area.id && item.points.length > 3 ? { ...item, points: item.points.filter((_, i) => i !== pointIndex) } : item));
+            setDirty(true);
+          });
+          handle.addTo(group);
+        });
+      }
+    });
+    if (drawing && drawing.length) {
+      L.polyline(drawing.map((p) => [p.lat, p.lng]), { color: "#ffffff", weight: 2, dashArray: "6 4" }).addTo(group);
+      if (drawing.length >= 3) L.polygon(drawing.map((p) => [p.lat, p.lng]), { color: "#ffffff", weight: 0, fillOpacity: 0.15 }).addTo(group);
+      drawing.forEach((p, i) => {
+        const dot = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "", html: `<span style="display:block;width:${i === 0 ? 16 : 10}px;height:${i === 0 ? 16 : 10}px;border-radius:999px;background:${i === 0 ? "#ffcc00" : "#fff"};border:2px solid #111"></span>`, iconSize: [i === 0 ? 16 : 10, i === 0 ? 16 : 10], iconAnchor: [i === 0 ? 8 : 5, i === 0 ? 8 : 5] }) });
+        // Tapping the first corner closes the shape.
+        if (i === 0) dot.on("click", () => finishDrawing());
+        dot.addTo(group);
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [areas, drawing, editing, ready]);
+
+  function startDrawing() {
+    setEditing(null);
+    setStatus(null);
+    setDrawing([]);
+  }
+  function finishDrawing() {
+    const pts = drawingRef.current;
+    if (!pts || pts.length < 3) { setStatus({ ok: false, text: "Tap at least 3 corners on the map first." }); return; }
+    const label = MEASURE_KINDS.find((k) => k.value === newKind)!.label.replace(/ \(.*\)$/, "");
+    const count = areas.filter((a) => a.kind === newKind).length;
+    setAreas((list) => [...list, { id: newId(), label: count ? `${label} ${count + 1}` : label, kind: newKind, points: pts }]);
+    setDrawing(null);
+    setDirty(true);
+  }
+
+  async function save(): Promise<boolean> {
+    setBusy(true);
+    try {
+      const result = await api<{ areas: MeasuredArea[] }>(`/estimates/${estimateId}/measurements`, {
+        method: "PUT",
+        body: JSON.stringify({ areas: areas.map((area) => ({ id: area.id, label: area.label, kind: area.kind, source: "satellite", geometry: { type: "geo", points: area.points }, accuracy: { method: "imagery", estErrorPct: 8 }, capturedWith: IMAGERY.name })) }),
+      });
+      setAreas(result.areas.map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points })));
+      setDirty(false);
+      setStatus({ ok: true, text: `Saved ${result.areas.length} area${result.areas.length === 1 ? "" : "s"} with this estimate.` });
+      return true;
+    } catch (err) {
+      setStatus({ ok: false, text: err instanceof Error ? `Didn't save: ${err.message}` : "Didn't save. Try again." });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function apply() {
+    if (!target) { setStatus({ ok: false, text: "Pick the line to fill in." }); return; }
+    if (!(total > 0)) { setStatus({ ok: false, text: "Trace at least one area first." }); return; }
+    if (!(await beforeApply())) return;
+    if (dirty && !(await save())) return;
+    setBusy(true);
+    try {
+      const [kind, value] = target.split(":");
+      const body = kind === "line" ? { optionId, lineIndex: Number(value) } : { optionId, itemId: value };
+      const result = await api<{ applied: { qty: number; lineName: string } }>(`/estimates/${estimateId}/measurements/apply`, { method: "POST", body: JSON.stringify(body) });
+      onApplied(`Measured ${fmt(result.applied.qty)} sq ft from satellite and put it on ${result.applied.lineName}. Confirm garage interiors on site. Nothing was sent to the customer.`);
+    } catch (err) {
+      setStatus({ ok: false, text: err instanceof Error ? err.message : "That didn't apply." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[1100] isolate flex flex-col bg-ink/60 p-2 sm:p-4" role="dialog" aria-modal="true" aria-label="Measure from satellite" data-testid="satellite-measure">
+      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+      <style>{`.spl-measure-label{background:rgba(17,17,17,.78);color:#fff;border:0;font-weight:700;font-size:12px;padding:2px 6px;border-radius:6px;box-shadow:none}.spl-measure-label:before{display:none}`}</style>
+      <div className="mx-auto flex h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold">Measure from satellite</h2>
+            <p className="truncate text-[11px] text-muted">{line || "No address on this estimate"}</p>
+          </div>
+          <Button type="button" size="sm" variant="ghost" onClick={() => { if (!dirty || window.confirm("Close without saving these areas?")) onClose(); }}>Close</Button>
+        </div>
+        <div className="grid min-h-0 flex-1 lg:grid-cols-[1fr_320px]">
+          <div className="relative min-h-[320px]">
+            {/* Leaflet owns this element's classes, so React must never re-render its className. */}
+            <div ref={host} className="absolute inset-0" data-testid="satellite-map" />
+            {drawing ? (
+              <div className="absolute left-1/2 top-2 z-[500] flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full bg-ink/85 px-3 py-1.5 text-[12px] text-white" data-testid="drawing-bar">
+                <span>Tap each corner. {drawing.length} corner{drawing.length === 1 ? "" : "s"}{drawing.length >= 3 ? ` · ${fmt(sq(drawing))} sq ft` : ""}</span>
+                <button type="button" className="rounded-full bg-white/20 px-2 py-0.5" disabled={!drawing.length} onClick={() => setDrawing(drawing.slice(0, -1))}>Undo corner</button>
+                <button type="button" className="rounded-full bg-accent px-2 py-0.5 font-semibold" onClick={finishDrawing} data-testid="finish-area">Finish area</button>
+                <button type="button" className="rounded-full bg-white/20 px-2 py-0.5" onClick={() => setDrawing(null)}>Cancel</button>
+              </div>
+            ) : null}
+            {mapNote ? <p className="absolute bottom-6 left-2 z-[500] max-w-[80%] rounded bg-white/90 px-2 py-1 text-[11px]">{mapNote}</p> : null}
+          </div>
+          <aside className="flex min-h-0 flex-col gap-2 overflow-y-auto border-t border-line p-3 text-[12px] lg:border-l lg:border-t-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <select aria-label="Area type" className="h-8 rounded-full border border-line bg-white px-2" value={newKind} onChange={(event) => setNewKind(event.target.value as MeasureKind)} disabled={Boolean(drawing)}>
+                {MEASURE_KINDS.map((kind) => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
+              </select>
+              <Button type="button" size="sm" onClick={startDrawing} disabled={!ready || Boolean(drawing)} data-testid="trace-area">+ Trace area</Button>
+            </div>
+            <ul className="space-y-1.5" data-testid="area-list">
+              {areas.length === 0 ? <li className="rounded bg-paper px-2 py-2 text-muted">No areas yet. Pick a type, tap + Trace area, then tap each corner of the driveway, patio or pool deck on the map.</li> : null}
+              {areas.map((area, index) => (
+                <li key={area.id} className={`rounded border px-2 py-1.5 ${editing === area.id ? "border-accent bg-tint" : "border-line"}`} data-testid="area-row">
+                  <div className="flex items-center gap-2">
+                    <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: COLORS[index % COLORS.length] }} />
+                    <input aria-label="Area name" className="h-7 min-w-0 flex-1 rounded border border-line px-2" value={area.label} maxLength={60} onChange={(event) => { setAreas(areas.map((item) => item.id === area.id ? { ...item, label: event.target.value } : item)); setDirty(true); }} />
+                    <b className="whitespace-nowrap" data-testid="area-sqft">{fmt(sq(area.points))} sq ft</b>
+                  </div>
+                  <div className="mt-1 flex gap-3 pl-5 text-[11px]">
+                    <button type="button" className="text-accent" onClick={() => setEditing(editing === area.id ? null : area.id)}>{editing === area.id ? "Done editing" : "Edit corners"}</button>
+                    <button type="button" className="text-attention" onClick={() => { setAreas(areas.filter((item) => item.id !== area.id)); setEditing(null); setDirty(true); }}>Delete</button>
+                    {area.kind === "garage" ? <span className="text-[#8a5a00]">Confirm inside size on site</span> : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {editing ? <p className="text-[11px] text-muted">Drag the white handles to the true corners. Right-click a handle to remove that corner.</p> : null}
+            <div className="flex items-center justify-between rounded bg-ink px-3 py-2 text-white" data-testid="measure-total">
+              <span>Total</span><b className="text-base">{fmt(total)} sq ft</b>
+            </div>
+            <p className="rounded border border-[#e7c66a] bg-[#fff8e1] px-2 py-1.5 text-[11px] text-[#5c4300]" data-testid="garage-note">
+              Satellite shows the outside footprint only. Interior garage size (walls, steps, stem walls) must be confirmed on site, along with moisture testing, before final pricing.
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled={busy || !dirty} onClick={() => void save()}>{dirty ? "Save areas" : "Areas saved"}</Button>
+            {canApply ? (
+              <div className="mt-1 space-y-1.5 border-t border-dashed border-line pt-2">
+                <p className="font-medium">Put the total on the estimate</p>
+                <select aria-label="Line to fill in" className="h-8 w-full rounded-full border border-line bg-white px-2" value={target} onChange={(event) => setTarget(event.target.value)} data-testid="apply-target">
+                  <option value="">Pick a line…</option>
+                  {lines.length ? <optgroup label="Set qty on a line in this option">
+                    {lines.map((item, index) => <option key={`l${index}`} value={`line:${index}`}>{item.name} (now {fmt(Number(item.qty) || 0)} {item.unit || "unit"})</option>)}
+                  </optgroup> : null}
+                  {items.length ? <optgroup label="Add a new line from the price book">
+                    {items.map((item) => <option key={item.id} value={`item:${item.id}`}>{item.name} (${item.unitPrice} / {item.unit})</option>)}
+                  </optgroup> : null}
+                </select>
+                <Button type="button" className="w-full" disabled={busy || !(total > 0) || !target} onClick={() => void apply()} data-testid="apply-measure">Apply {fmt(total)} sq ft to estimate</Button>
+              </div>
+            ) : <p className="text-[11px] text-muted">The office puts the total on the estimate.</p>}
+            {status ? <p className={`rounded px-2 py-1 text-[11px] ${status.ok ? "bg-[#e8f5e9] text-[#1b5e20]" : "bg-[#fdecea] text-[#b3261e]"}`} role="status">{status.text}</p> : null}
+            <p className="mt-auto text-[10px] text-muted">{IMAGERY.attribution}. Imagery dates vary; trees and roofs can hide edges.</p>
+          </aside>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+let leafletLoading: Promise<any> | null = null;
+function loadLeaflet(): Promise<any> {
+  const existing = (window as unknown as { L?: any }).L;
+  if (existing) return Promise.resolve(existing);
+  if (leafletLoading) return leafletLoading;
+  leafletLoading = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+    script.onload = () => resolve((window as unknown as { L: any }).L);
+    script.onerror = () => { leafletLoading = null; reject(new Error("leaflet")); };
+    document.body.appendChild(script);
+  });
+  return leafletLoading;
+}

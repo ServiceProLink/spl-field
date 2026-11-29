@@ -13,6 +13,7 @@ import { money, prettyDate } from "@/lib/palette";
 import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-planner";
 import { DeleteButton } from "@/components/confirm-delete";
 import { MarkWonButton, MoveBackDialog } from "@/components/mark-won";
+import { SatelliteMeasure } from "@/components/satellite-measure";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -116,6 +117,7 @@ export default function EstimateDetailPage() {
   const [movingBack, setMovingBack] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; name: string } | null>(null);
+  const [measuring, setMeasuring] = useState(false);
 
   // The add row (price book item, color, qty) as a line, or null when nothing is picked.
   function pendingLine(): Line | null {
@@ -331,6 +333,19 @@ export default function EstimateDetailPage() {
           {office && estimate.canUndoWon ? <button type="button" className="ml-auto rounded-full border border-[#2e7d32] bg-white px-2 py-0.5 text-[11px]" onClick={() => setMovingBack(true)}>Move back (undo won)</button> : null}
         </div>
       ) : null}
+      {measuring ? (
+        <SatelliteMeasure
+          estimateId={estimate.id}
+          optionId={optionId}
+          address={customer ?? {}}
+          lines={lines.map((line) => ({ name: line.name, unit: unitForLine(line, book), qty: line.qty }))}
+          items={book.services.filter((item) => item.unit === "sq ft")}
+          canApply={office}
+          beforeApply={async () => (linesDirty.current || pendingLine() ? saveLines() : true)}
+          onApplied={(text) => { setMeasuring(false); linesDirty.current = false; setLinesNote({ ok: true, text }); load(); }}
+          onClose={() => setMeasuring(false)}
+        />
+      ) : null}
       {movingBack ? <MoveBackDialog estimate={{ id: estimate.id, number: estimate.number }} onClose={(changed) => { setMovingBack(false); if (changed) load(); }} /> : null}
       <div className="mt-3 flex gap-1 overflow-x-auto">
         {estimate.options.map((option) => (
@@ -460,7 +475,10 @@ export default function EstimateDetailPage() {
             <p className="mt-3 text-[12px]">{estimate.summary}</p>
             <div className="mt-3 flex items-center justify-between">
               <p className="text-sm font-medium">Line items</p>
-              <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
+              <div className="flex items-center gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => setMeasuring(true)} data-testid="open-satellite-measure">Measure from satellite</Button>
+                <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
+              </div>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
               <select aria-label="Add from price book" className="h-8 max-w-full rounded-full border border-accent bg-white px-2" value={pickId} onChange={(event) => { setPickId(event.target.value); setPickOption(""); }}>
