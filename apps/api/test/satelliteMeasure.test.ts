@@ -128,3 +128,17 @@ test("apply needs areas and a target, crew can't apply, other companies get 404,
   const lineId = (ctx.db.prepare(`SELECT id FROM estimate_lines WHERE option_id = ? ORDER BY position LIMIT 1`).get(optionId) as { id: string }).id;
   assert.equal((await ctx.app.request(`/estimates/${estimate.id}/measurements/apply`, { method: "POST", headers: auth(dawn.token), body: JSON.stringify({ optionId, lineId }) })).status, 409);
 });
+
+test("AR areas (floor-plane meters) use the same model: saved next to satellite areas and counted in the total", async () => {
+  const { ctx, dawn, estimate } = await setup();
+  const ar = { label: "Garage (AR)", kind: "garage", source: "ar", geometry: { type: "local", units: "m", points: [{ x: 0, y: 0 }, { x: 6.1, y: 0 }, { x: 6.1, y: 7.3 }, { x: 0, y: 7.3 }] }, accuracy: { method: "lidar", estErrorPct: 2 }, capturedWith: "Sample iPhone Pro (LiDAR)" };
+  const res = await ctx.app.request(`/estimates/${estimate.id}/measurements`, { method: "PUT", headers: auth(dawn.token), body: JSON.stringify({ areas: [AREAS[0], ar] }) });
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as { areas: { source: string; sqFt: number; accuracy: { method: string } | null }[]; totalSqFt: number };
+  const garage = body.areas.find((a) => a.source === "ar")!;
+  assert.ok(Math.abs(garage.sqFt - 479.3) < 0.2);
+  assert.equal(garage.accuracy?.method, "lidar");
+  assert.ok(body.totalSqFt >= 1439 && body.totalSqFt <= 1442, `total ${body.totalSqFt}`);
+  const wrong = await ctx.app.request(`/estimates/${estimate.id}/measurements`, { method: "PUT", headers: auth(dawn.token), body: JSON.stringify({ areas: [{ ...ar, geometry: AREAS[0].geometry }] }) });
+  assert.equal(wrong.status, 400, "an AR area must carry floor-plane points");
+});

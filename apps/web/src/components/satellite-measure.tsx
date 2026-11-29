@@ -6,6 +6,7 @@ import { geometrySqFt, MEASURE_KINDS, totalSqFt, type GeoPoint, type MeasureKind
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { addressLine, type MapAddress } from "@/components/address-map";
+import { AR_MEASURE_FLAG, arMeasureAvailability, measureWithAr } from "@/lib/arMeasure";
 
 type Located = { found: true; lat: number; lng: number; precision: string } | { found: false; reason: string };
 type TargetLine = { name: string; unit?: string | null; qty: number };
@@ -60,6 +61,8 @@ export function SatelliteMeasure({
   const [ready, setReady] = useState(false);
   const [mapNote, setMapNote] = useState("");
   const [areas, setAreas] = useState<Draft[]>([]);
+  // AR / manual areas saved elsewhere: kept and counted, never dropped when satellite traces are saved.
+  const [otherAreas, setOtherAreas] = useState<MeasuredArea[]>([]);
   const [drawing, setDrawing] = useState<GeoPoint[] | null>(null);
   const [newKind, setNewKind] = useState<MeasureKind>("driveway");
   const [editing, setEditing] = useState<string | null>(null);
@@ -71,7 +74,8 @@ export function SatelliteMeasure({
   const drawingRef = useRef<GeoPoint[] | null>(null);
   drawingRef.current = drawing;
 
-  const total = useMemo(() => totalSqFt(areas.map((area) => ({ id: area.id, sqFt: sq(area.points) }))), [areas]);
+  const total = useMemo(() => totalSqFt([...areas.map((area) => ({ id: area.id, sqFt: sq(area.points) })), ...otherAreas]), [areas, otherAreas]);
+  const ar = useMemo(() => arMeasureAvailability(), []);
   const line = addressLine(address);
 
   // Load saved areas + center the map on the job address.
@@ -85,6 +89,7 @@ export function SatelliteMeasure({
       if (cancelled) return;
       const drafts = saved.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points }));
       setAreas(drafts);
+      setOtherAreas(saved.areas.filter((area) => area.geometry.type !== "geo"));
       const L = await loadLeaflet().catch(() => null);
       if (cancelled || !host.current) return;
       if (!L) { setMapNote("The map didn't load. Check the connection and reopen."); return; }
@@ -186,9 +191,10 @@ export function SatelliteMeasure({
     try {
       const result = await api<{ areas: MeasuredArea[] }>(`/estimates/${estimateId}/measurements`, {
         method: "PUT",
-        body: JSON.stringify({ areas: areas.map((area) => ({ id: area.id, label: area.label, kind: area.kind, source: "satellite", geometry: { type: "geo", points: area.points }, accuracy: { method: "imagery", estErrorPct: 8 }, capturedWith: IMAGERY.name })) }),
+        body: JSON.stringify({ areas: [...areas.map((area) => ({ id: area.id, label: area.label, kind: area.kind, source: "satellite", geometry: { type: "geo", points: area.points }, accuracy: { method: "imagery", estErrorPct: 8 }, capturedWith: IMAGERY.name })), ...otherAreas] }),
       });
-      setAreas(result.areas.map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points })));
+      setOtherAreas(result.areas.filter((area) => area.geometry.type !== "geo"));
+      setAreas(result.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points })));
       setDirty(false);
       setStatus({ ok: true, text: `Saved ${result.areas.length} area${result.areas.length === 1 ? "" : "s"} with this estimate.` });
       return true;
@@ -268,6 +274,18 @@ export function SatelliteMeasure({
                 </li>
               ))}
             </ul>
+            {otherAreas.map((area) => (
+              <div key={area.id} className="flex items-center justify-between rounded border border-dashed border-line px-2 py-1.5" data-testid="other-area-row">
+                <span>{area.label} <span className="text-muted">({area.source === "ar" ? "AR on site" : "typed in"})</span></span>
+                <span className="flex items-center gap-2"><b>{fmt(area.sqFt)} sq ft</b><button type="button" className="text-[11px] text-attention" onClick={() => { setOtherAreas(otherAreas.filter((item) => item.id !== area.id)); setDirty(true); }}>Delete</button></span>
+              </div>
+            ))}
+            {AR_MEASURE_FLAG ? (
+              <div className="rounded border border-line px-2 py-1.5 text-[11px]" data-testid="ar-measure-entry">
+                <Button type="button" size="sm" variant="outline" disabled={!ar.available || busy} onClick={() => void measureWithAr(MEASURE_KINDS.find((k) => k.value === newKind)!.label.replace(/ \(.*\)$/, ""), newKind).then((area) => { if (area) { setOtherAreas((list) => [...list, area]); setDirty(true); } })}>Measure with phone AR</Button>
+                {!ar.available ? <p className="mt-1 text-muted">AR measuring works in the SPL phone app (coming with the store apps). In a browser, trace from satellite or type the sq ft.</p> : null}
+              </div>
+            ) : null}
             {editing ? <p className="text-[11px] text-muted">Drag the white handles to the true corners. Right-click a handle to remove that corner.</p> : null}
             <div className="flex items-center justify-between rounded bg-ink px-3 py-2 text-white" data-testid="measure-total">
               <span>Total</span><b className="text-base">{fmt(total)} sq ft</b>

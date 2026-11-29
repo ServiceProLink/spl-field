@@ -1,0 +1,16 @@
+// SCAFFOLD: Expo module for ARCore floor measuring. Not built yet.
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+apply plugin: 'expo-module-gradle-plugin'
+
+group = 'io.serviceprolink.armeasure'
+version = '0.0.1'
+
+android {
+  namespace 'io.serviceprolink.armeasure'
+}
+
+dependencies {
+  // ARCore SDK for Android (Apache-2.0). "AR Optional" so phones without ARCore can still install the app.
+  implementation 'com.google.ar:core:1.47.0'
+}

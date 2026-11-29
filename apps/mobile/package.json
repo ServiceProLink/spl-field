@@ -26,5 +26,12 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web --port 4312"
+  },
+  "expo": {
+    "autolinking": {
+      "exclude": [
+        "spl-ar-measure"
+      ]
+    }
   }
 }

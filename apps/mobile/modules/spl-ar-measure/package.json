@@ -1,0 +1,8 @@
+{
+  "name": "spl-ar-measure",
+  "version": "0.0.1",
+  "private": true,
+  "description": "SPL AR floor measure: ARKit (iOS) / ARCore (Android) Expo module. Scaffold only; not built or shipped yet.",
+  "main": "src/index.ts",
+  "license": "UNLICENSED"
+}

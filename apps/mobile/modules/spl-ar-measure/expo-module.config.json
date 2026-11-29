@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["SplArMeasureModule"] },
+  "android": { "modules": ["io.serviceprolink.armeasure.SplArMeasureModule"] }
+}
