@@ -21,6 +21,7 @@ import {
   renderEstimateEmail,
   renderEstimatePdfDocument,
 } from "./estimateDocument";
+import { chosenOptionId, effectiveDepositAmount, priceOption, ruleFromRow } from "./estimatePricing";
 import { ghlFor } from "./ghlConnect";
 
 export const PERMISSIONS = [
@@ -111,7 +112,14 @@ type CompanyRow = {
   business_hours_json: string | null;
   estimate_payment_terms?: string | null;
   estimate_care_note?: string | null;
+  estimate_deposit_percent?: number | null;
+  estimate_discount_enabled?: number | null;
+  estimate_discount_label?: string | null;
+  estimate_discount_percent?: number | null;
+  estimate_discount_cap?: number | null;
 };
+
+export const DEFAULT_DISCOUNT_LABEL = "Military / First responder discount";
 
 export function loadCompany(db: DB, companyId: string): CompanyRow {
   const row = one<CompanyRow>(db, `SELECT * FROM companies WHERE id = ?`, companyId);
@@ -143,6 +151,15 @@ export function presentCompany(row: CompanyRow) {
     estimatePaymentTerms: row.estimate_payment_terms ?? null,
     /** Shown on the customer estimate as "After your install" (cure times). Empty = hidden. */
     estimateCareNote: row.estimate_care_note ?? null,
+    /** Deposit percent new estimates start with (of the chosen option total after discount). Null = no default deposit. */
+    estimateDepositPercent: row.estimate_deposit_percent ?? null,
+    /** Military / first responder discount the office can apply to an estimate: percent of each option subtotal, capped. */
+    estimateDiscount: {
+      enabled: Boolean(row.estimate_discount_enabled),
+      label: row.estimate_discount_label || DEFAULT_DISCOUNT_LABEL,
+      percent: row.estimate_discount_percent ?? null,
+      cap: row.estimate_discount_cap ?? null,
+    },
     termsUrl: `/public/companies/${row.slug}/terms`,
   };
 }
@@ -176,6 +193,22 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
   );
   if (input.estimatePaymentTerms !== undefined) {
     run(db, `UPDATE companies SET estimate_payment_terms = ? WHERE id = ?`, String(input.estimatePaymentTerms ?? "").trim().slice(0, 1000) || null, user.companyId);
+  }
+  const optionalPercent = (value: unknown, field: string, max: number): number | null => {
+    if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0 || n > max) throw new ApiError(400, "BAD_NUMBER", `${field} must be between 0 and ${max.toLocaleString("en-US")}.`);
+    return Math.round(n * 100) / 100;
+  };
+  if (input.estimateDepositPercent !== undefined) {
+    run(db, `UPDATE companies SET estimate_deposit_percent = ? WHERE id = ?`, optionalPercent(input.estimateDepositPercent, "Deposit percent", 100), user.companyId);
+  }
+  if (input.estimateDiscount !== undefined && input.estimateDiscount !== null && typeof input.estimateDiscount === "object") {
+    const d = input.estimateDiscount as Record<string, unknown>;
+    if (d.enabled !== undefined) run(db, `UPDATE companies SET estimate_discount_enabled = ? WHERE id = ?`, d.enabled ? 1 : 0, user.companyId);
+    if (d.label !== undefined) run(db, `UPDATE companies SET estimate_discount_label = ? WHERE id = ?`, String(d.label ?? "").trim().slice(0, 80) || null, user.companyId);
+    if (d.percent !== undefined) run(db, `UPDATE companies SET estimate_discount_percent = ? WHERE id = ?`, optionalPercent(d.percent, "Discount percent", 100), user.companyId);
+    if (d.cap !== undefined) run(db, `UPDATE companies SET estimate_discount_cap = ? WHERE id = ?`, optionalPercent(d.cap, "Discount maximum", MAX_MONEY), user.companyId);
   }
   if (input.estimateCareNote !== undefined) {
     run(db, `UPDATE companies SET estimate_care_note = ? WHERE id = ?`, String(input.estimateCareNote ?? "").trim().slice(0, 1000) || null, user.companyId);
@@ -376,6 +409,9 @@ type EstimateRow = {
   discount_name: string | null;
   discount_amount: number;
   deposit_amount: number;
+  discount_percent?: number | null;
+  discount_cap?: number | null;
+  deposit_percent?: number | null;
   public_token: string;
   job_id: string | null;
   terms_version_id: string | null;
@@ -404,6 +440,7 @@ function priceBookUnit(db: DB, companyId: string, name: string): string | undefi
 }
 
 export function presentEstimate(db: DB, row: EstimateRow) {
+  const rule = ruleFromRow(row);
   const customer = one<{ first_name: string; last_name: string; phone: string | null; phone_type: string | null; sms_opted_out: number; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
     db,
     `SELECT first_name, last_name, phone, phone_type, sms_opted_out, email, address1, city, state, postal_code FROM customers WHERE id = ?`,
@@ -435,14 +472,17 @@ export function presentEstimate(db: DB, row: EstimateRow) {
       unitCost: Number(line.unit_cost) || 0,
       total: lineTotal(line.qty, line.unit_price),
     }));
-    const subtotal = lines.reduce((sum, line) => sum + line.total, 0);
-    return { id: option.id, position: option.position, name: option.name, description: option.description, lines, subtotal };
+    const subtotal = Math.round(lines.reduce((sum, line) => sum + line.total, 0) * 100) / 100;
+    return { id: option.id, position: option.position, name: option.name, description: option.description, lines, subtotal, totals: priceOption(rule, subtotal) };
   });
-  const subtotal = options[0]?.subtotal ?? 0;
-  const discount = row.discount_amount;
-  const tax = Math.round((subtotal - discount) * (row.tax_rate / 100) * 100) / 100;
-  const total = Math.round((subtotal - discount + tax) * 100) / 100;
-  const cost = options[0]?.lines.reduce((sum, line) => sum + line.qty * line.unitCost, 0) ?? 0;
+  // Money is about the approved option (or the first one before approval).
+  const chosenId = chosenOptionId(db, row.id);
+  const chosen = options.find((option) => option.id === chosenId) ?? options[0];
+  const subtotal = chosen?.subtotal ?? 0;
+  const discount = chosen?.totals.discount ?? 0;
+  const tax = chosen?.totals.tax ?? 0;
+  const total = chosen?.totals.total ?? 0;
+  const cost = chosen?.lines.reduce((sum, line) => sum + line.qty * line.unitCost, 0) ?? 0;
   const activity = many<{ id: string; type: string; detail: string; created_at: string; actor_name: string | null }>(
     db,
     `SELECT a.id, a.type, a.detail, a.created_at, u.name AS actor_name
@@ -466,7 +506,15 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     taxRate: row.tax_rate,
     discountName: row.discount_name,
     discountAmount: discount,
-    depositAmount: row.deposit_amount,
+    /** Set when the discount is a percent of each option subtotal (stored on the estimate when applied). */
+    discountPercent: rule.discountPercent,
+    discountCap: rule.discountCap,
+    /** The flat discount stored on older estimates (used only when discountPercent is null). */
+    discountFlatAmount: rule.discountAmount,
+    depositAmount: effectiveDepositAmount(db, row.id, row.deposit_amount),
+    /** Set when the deposit is a percent of the chosen option total (copied from Settings when the estimate is created). */
+    depositPercent: rule.depositPercent,
+    chosenOptionId: chosen?.id ?? null,
     publicToken: row.public_token,
     jobId: row.job_id,
     pipelineStage: (row as EstimateRow & { pipeline_stage?: string | null }).pipeline_stage ?? null,
@@ -616,8 +664,8 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
       deps.db,
       `INSERT INTO estimates (
         id, company_id, number, customer_id, status, assignee_user_id, scheduled_start, scheduled_end, expiration_date,
-        customer_can_approve, layout, summary, lead_source, private_notes, public_token, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'one', ?, ?, ?, ?, ?, ?, ?)`,
+        customer_can_approve, layout, summary, lead_source, private_notes, public_token, created_at, updated_at, deposit_percent
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'one', ?, ?, ?, ?, ?, ?, ?, ?)`,
       estimateId,
       user.companyId,
       number,
@@ -634,6 +682,8 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
       id("pub").replace(/_/g, ""),
       now,
       now,
+      // New estimates start with the company's deposit percent from Settings (stored here so later Settings changes don't move it).
+      loadCompany(deps.db, user.companyId).estimate_deposit_percent ?? null,
     );
     run(deps.db, `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES (?, ?, 1, 'Option #1', NULL)`, optionId, estimateId);
     run(
@@ -725,6 +775,35 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     row.id,
     user.companyId,
   );
+  // A flat deposit typed by the office replaces a percent deposit; depositPercent (0-100, or null) sets a percent one.
+  if (input.depositPercent !== undefined) {
+    const value = input.depositPercent === null || input.depositPercent === "" ? null : boundedNumber(input.depositPercent, "Deposit percent", 0, 100);
+    run(db, `UPDATE estimates SET deposit_percent = ? WHERE id = ?`, value, row.id);
+  } else if (input.depositAmount !== undefined) {
+    run(db, `UPDATE estimates SET deposit_percent = NULL WHERE id = ?`, row.id);
+  }
+  // applyCompanyDiscount: true copies the Settings discount (label, percent, cap) onto this estimate; false removes it.
+  if (input.applyCompanyDiscount !== undefined) {
+    if (input.applyCompanyDiscount) {
+      const company = loadCompany(db, user.companyId);
+      if (!company.estimate_discount_enabled || !(Number(company.estimate_discount_percent) > 0)) {
+        throw new ApiError(400, "DISCOUNT_OFF", "Turn on the discount and set its percent in Settings first.");
+      }
+      run(
+        db,
+        `UPDATE estimates SET discount_name = ?, discount_percent = ?, discount_cap = ?, discount_amount = 0 WHERE id = ?`,
+        company.estimate_discount_label || DEFAULT_DISCOUNT_LABEL,
+        Number(company.estimate_discount_percent),
+        company.estimate_discount_cap ?? null,
+        row.id,
+      );
+    } else {
+      run(db, `UPDATE estimates SET discount_name = NULL, discount_percent = NULL, discount_cap = NULL, discount_amount = 0 WHERE id = ?`, row.id);
+    }
+  } else if (input.discountAmount !== undefined) {
+    // A flat discount typed by the office replaces a percent discount.
+    run(db, `UPDATE estimates SET discount_percent = NULL, discount_cap = NULL WHERE id = ?`, row.id);
+  }
   if (Array.isArray(input.lines) && !input.optionId) {
     // Older screens could send lines before the option tab loaded; save them to the first option instead of dropping them.
     const first = one<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ? ORDER BY position LIMIT 1`, row.id);
@@ -1000,7 +1079,10 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
     taxRate: estimate.taxRate,
     discountName: estimate.discountName,
     discountAmount: estimate.discountAmount,
+    discountPercent: estimate.discountPercent,
+    discountCap: estimate.discountCap,
     depositAmount: estimate.depositAmount,
+    depositPercent: estimate.depositPercent,
     subtotal: estimate.subtotal,
     tax: estimate.tax,
     total: estimate.total,
@@ -1020,6 +1102,8 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
       name: option.name,
       description: option.description,
       subtotal: option.subtotal,
+      // Customer-safe per-option money (no cost): subtotal, discount, tax, total, deposit.
+      totals: option.totals,
       lines: option.lines.map((line) => ({
         id: line.id,
         position: line.position,

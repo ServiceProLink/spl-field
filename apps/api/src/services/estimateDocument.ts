@@ -6,6 +6,7 @@
  * These renderers never receive unit cost, cost totals, profit, private notes, lead source or activity, so they
  * cannot print them. There is no signature line: approving online is the customer's acceptance of the terms.
  */
+import { priceOption, type OptionPricing } from "./estimatePricing";
 
 export type DocCompany = {
   name: string;
@@ -25,7 +26,7 @@ export type DocCompany = {
 };
 
 export type DocLine = { id: string; name: string; description: string | null; color?: string | null; unit: string | null; qty: number; unitPrice: number; total: number };
-export type DocOption = { id: string; position: number; name: string; description: string | null; subtotal: number; lines: DocLine[] };
+export type DocOption = { id: string; position: number; name: string; description: string | null; subtotal: number; lines: DocLine[]; totals?: OptionPricing };
 
 export type DocEstimate = {
   number: string;
@@ -36,6 +37,10 @@ export type DocEstimate = {
   taxRate: number;
   discountName: string | null;
   discountAmount: number;
+  discountPercent?: number | null;
+  discountCap?: number | null;
+  depositAmount?: number;
+  depositPercent?: number | null;
   customer: { firstName: string; lastName: string; address1: string | null; city: string | null; state: string | null; postalCode: string | null } | null;
   options: DocOption[];
   deposit: { amount: number; paid: number; balance: number; status: string };
@@ -54,16 +59,44 @@ export type DocLinks = {
   logoUrl?: string | null;
 };
 
-export type OptionTotals = { subtotal: number; discountName: string; discount: number; taxRate: number; tax: number; total: number };
+export type OptionTotals = OptionPricing;
 
-const round = (value: number) => Math.round(value * 100) / 100;
+type TotalsEstimate = Pick<DocEstimate, "discountAmount" | "discountName" | "taxRate" | "discountPercent" | "discountCap" | "depositAmount" | "depositPercent">;
 
-export function optionTotals(estimate: Pick<DocEstimate, "discountAmount" | "discountName" | "taxRate">, option: Pick<DocOption, "subtotal">): OptionTotals {
-  const subtotal = round(option.subtotal);
-  const discount = round(Math.min(Math.max(Number(estimate.discountAmount) || 0, 0), subtotal));
-  const taxRate = Number(estimate.taxRate) || 0;
-  const tax = round((subtotal - discount) * (taxRate / 100));
-  return { subtotal, discountName: estimate.discountName?.trim() || "Discount", discount, taxRate, tax, total: round(subtotal - discount + tax) };
+/** Per-option money. Uses the server-computed totals when present (same rules as deposits and invoices). */
+export function optionTotals(estimate: TotalsEstimate, option: Pick<DocOption, "subtotal" | "totals">): OptionTotals {
+  if (option.totals) return option.totals;
+  return priceOption(
+    {
+      taxRate: estimate.taxRate,
+      discountName: estimate.discountName,
+      discountAmount: estimate.discountAmount,
+      discountPercent: estimate.discountPercent ?? null,
+      discountCap: estimate.discountCap ?? null,
+      depositAmount: estimate.depositAmount ?? 0,
+      depositPercent: estimate.depositPercent ?? null,
+    },
+    option.subtotal,
+  );
+}
+
+/** "Military / First responder discount (10%)". */
+export function discountLabel(totals: OptionTotals): string {
+  return totals.discountPercent ? `${totals.discountName} (${trimNumber(totals.discountPercent)}%)` : totals.discountName;
+}
+
+/** Payment terms typed in Settings, minus owner placeholders like "[Placeholder ...]" so customers never see them. */
+export function customerPaymentTerms(value: string | null | undefined): string {
+  return String(value ?? "")
+    .split("\n")
+    .filter((line) => !/^\s*\[[^\]]*\]\s*$/.test(line))
+    .join("\n")
+    .trim();
+}
+
+/** Deposit wording: "Deposit due at approval (50%)". */
+export function depositLabel(totals: OptionTotals): string {
+  return totals.depositPercent !== null ? `Deposit due at approval (${trimNumber(totals.depositPercent)}%)` : "Deposit due at approval";
 }
 
 export function usd(value: number): string {
@@ -217,22 +250,30 @@ export function renderEstimateDocument(
         </div>
         <table class="totals">
           <tr><td>Subtotal</td><td>${usd(totals.subtotal)}</td></tr>
-          ${totals.discount > 0 ? `<tr class="disc"><td>${esc(totals.discountName)}</td><td>-${usd(totals.discount)}</td></tr>` : ""}
+          ${totals.discount > 0 ? `<tr class="disc"><td>${esc(discountLabel(totals))}</td><td>-${usd(totals.discount)}</td></tr>` : ""}
           <tr><td>Tax${totals.taxRate ? ` (${trimNumber(totals.taxRate)}%)` : ""}</td><td>${usd(totals.tax)}</td></tr>
           <tr class="grand"><td>${multi ? "Option total" : "Total"}</td><td>${usd(totals.total)}</td></tr>
+          ${multi && totals.depositPercent !== null && totals.deposit > 0 ? `<tr class="dep"><td>${esc(depositLabel(totals))}</td><td>${usd(totals.deposit)}</td></tr>` : ""}
         </table>
       </section>`;
     })
     .join("");
 
   const deposit = estimate.deposit;
-  const firstTotal = estimate.options[0] ? optionTotals(estimate, estimate.options[0]).total : 0;
+  const chosenOption = estimate.options.find((option) => option.id === chosenId) ?? estimate.options[0];
+  const chosenTotals = chosenOption ? optionTotals(estimate, chosenOption) : null;
+  // Before approval with several options and a percent deposit, the deposit depends on the option, so say so plainly.
+  const perOption = multi && !chosenId && chosenTotals?.depositPercent !== null && chosenTotals?.depositPercent !== undefined;
   const paymentRows = [
-    deposit.amount > 0 ? `<tr><td>Deposit due at approval</td><td>${usd(deposit.amount)}</td></tr>` : "",
+    perOption && chosenTotals
+      ? `<tr><td>Deposit due at approval</td><td>${esc(trimNumber(chosenTotals.depositPercent ?? 0))}% of the option you choose</td></tr>`
+      : deposit.amount > 0
+        ? `<tr><td>${esc(chosenTotals ? depositLabel(chosenTotals) : "Deposit due at approval")}</td><td>${usd(deposit.amount)}</td></tr>`
+        : "",
     deposit.amount > 0 && deposit.paid > 0 ? `<tr><td>Deposit paid</td><td>${usd(deposit.paid)}</td></tr>` : "",
-    deposit.amount > 0 && !multi ? `<tr><td>Balance after deposit</td><td>${usd(Math.max(firstTotal - deposit.amount, 0))}</td></tr>` : "",
+    deposit.amount > 0 && !perOption && chosenTotals && (!multi || chosenId) ? `<tr><td>Balance after deposit</td><td>${usd(Math.max(chosenTotals.total - deposit.amount, 0))}</td></tr>` : "",
   ].join("");
-  const paymentTerms = company.estimatePaymentTerms?.trim();
+  const paymentTerms = customerPaymentTerms(company.estimatePaymentTerms);
   const payment = paymentRows || paymentTerms
     ? `<section class="block"><h3>Payment</h3>${paymentRows ? `<table class="kv">${paymentRows}</table>` : ""}${paymentTerms ? `<p class="note">${esc(paymentTerms).replace(/\n/g, "<br>")}</p>` : ""}</section>`
     : "";
@@ -317,6 +358,7 @@ a{color:var(--accent);text-decoration:none}
 .totals td{padding:4px 0}.totals td:last-child{text-align:right}
 .totals .disc td{color:var(--ok)}
 .totals .grand td{border-top:2px solid var(--ink);padding-top:9px;font-size:18px;font-weight:800}
+.totals .dep td{color:var(--muted);font-size:13.5px;padding-top:6px}.totals .dep td:last-child{color:var(--ink);font-weight:700}
 .block{border-top:1px solid var(--line);padding:16px 0 4px}
 .block h3{margin:0 0 6px;font-size:14px;font-weight:700}
 .kv{border-collapse:collapse;font-variant-numeric:tabular-nums}.kv td{padding:2px 24px 2px 0}.kv td:last-child{font-weight:700}
@@ -396,12 +438,14 @@ export function renderEstimateEmail(company: DocCompany, estimate: DocEstimate, 
       return `<tr><td colspan="2" style="${cell};padding:${index ? "22px" : "4px"} 0 2px;font-size:15px;font-weight:700">${multi ? `Option ${index + 1}: ` : ""}${esc(option.name)}${option.description ? `<div style="font-weight:400;font-size:13px;color:#5d6b7b">${esc(option.description)}</div>` : ""}</td></tr>
         ${rows}
         <tr><td style="${cell};padding:8px 0 2px;color:#5d6b7b">Subtotal</td><td align="right" style="${cell};padding:8px 0 2px">${usd(totals.subtotal)}</td></tr>
-        ${totals.discount > 0 ? `<tr><td style="${cell};padding:2px 0;color:#1b6e3a">${esc(totals.discountName)}</td><td align="right" style="${cell};padding:2px 0;color:#1b6e3a">-${usd(totals.discount)}</td></tr>` : ""}
+        ${totals.discount > 0 ? `<tr><td style="${cell};padding:2px 0;color:#1b6e3a">${esc(discountLabel(totals))}</td><td align="right" style="${cell};padding:2px 0;color:#1b6e3a">-${usd(totals.discount)}</td></tr>` : ""}
         <tr><td style="${cell};padding:2px 0;color:#5d6b7b">Tax${totals.taxRate ? ` (${trimNumber(totals.taxRate)}%)` : ""}</td><td align="right" style="${cell};padding:2px 0">${usd(totals.tax)}</td></tr>
-        <tr><td style="${cell};padding:10px 0 0;border-top:2px solid #16202c;font-size:17px;font-weight:800">${multi ? "Option total" : "Total"}</td><td align="right" style="${cell};padding:10px 0 0;border-top:2px solid #16202c;font-size:17px;font-weight:800">${usd(totals.total)}</td></tr>`;
+        <tr><td style="${cell};padding:10px 0 0;border-top:2px solid #16202c;font-size:17px;font-weight:800">${multi ? "Option total" : "Total"}</td><td align="right" style="${cell};padding:10px 0 0;border-top:2px solid #16202c;font-size:17px;font-weight:800">${usd(totals.total)}</td></tr>
+        ${totals.depositPercent !== null && totals.deposit > 0 ? `<tr><td style="${cell};padding:6px 0 0;color:#5d6b7b">${esc(depositLabel(totals))}</td><td align="right" style="${cell};padding:6px 0 0;font-weight:700">${usd(totals.deposit)}</td></tr>` : ""}`;
     })
     .join("");
-  const deposit = estimate.deposit.amount > 0
+  const percentDeposit = estimate.options.some((option) => optionTotals(estimate, option).depositPercent !== null);
+  const deposit = !percentDeposit && estimate.deposit.amount > 0
     ? `<tr><td style="${cell};padding:6px 0 0;color:#5d6b7b">Deposit due at approval</td><td align="right" style="${cell};padding:6px 0 0;font-weight:700">${usd(estimate.deposit.amount)}</td></tr>`
     : "";
   const job = jobAddressLines(estimate).join(", ");
@@ -460,11 +504,13 @@ export const ESTIMATE_TEXT_DEFAULT = "Hi {Customer First Name}, your estimate {E
 export const ESTIMATE_EMAIL_DEFAULT =
   "Hi {Customer First Name},\n\nThank you for the opportunity to quote your project. Your estimate {Estimate Number} is below. You can review it and approve it online with one click, and a PDF copy is linked at the bottom.";
 
-/** Short, professional text: greeting, link, a callback number, the terms link. The STOP footer is added by the caller. */
-export function composeEstimateText(body: string, links: { approveUrl: string; termsUrl: string }, phone: string | null): string {
+/**
+ * Short, professional text: greeting, the estimate link and a callback number. No prices and no separate terms link:
+ * the customer reaches the Terms and Conditions through the estimate itself. The STOP footer is added by the caller.
+ */
+export function composeEstimateText(body: string, links: { approveUrl: string }, phone: string | null): string {
   const parts = [`${body.trim()}\n${links.approveUrl}`];
   if (phone) parts.push(`Questions? Call ${phone}.`);
-  parts.push(`Terms: ${links.termsUrl}`);
   return parts.join("\n\n");
 }
 
@@ -639,26 +685,41 @@ export function renderEstimatePdfDocument(
     }
     const totals = optionTotals(estimate, option);
     ensure(80);
-    const tl = 380;
+    // Labels start at x=380 but move left when a long label (e.g. "Military / First responder discount (10%)") would hit the amount.
+    const labels = [discountLabel(totals), depositLabel(totals)];
+    const widest = Math.max(...labels.map((label) => textWidth(label, 10) + textWidth("$00,000.00", 10, true) + 16));
+    const tl = Math.min(380, cAmt - 6 - widest);
     const row = (label: string, value: string, c: Rgb = INK) => { text(tl, y, label, 10, false, c === INK ? MUTED : c); right(cAmt - 6, y, value, 10, false, c); y -= 14; };
     row("Subtotal", usd(totals.subtotal));
-    if (totals.discount > 0) row(totals.discountName, `-${usd(totals.discount)}`, OK);
+    if (totals.discount > 0) row(discountLabel(totals), `-${usd(totals.discount)}`, OK);
     row(`Tax${totals.taxRate ? ` (${trimNumber(totals.taxRate)}%)` : ""}`, usd(totals.tax));
     rule(y + 8, INK, 1.25, tl, cAmt - 6);
     y -= 6;
     text(tl, y, multi ? "Option total" : "Total", 13, true);
     right(cAmt - 6, y, usd(totals.total), 13, true);
-    y -= 26;
+    y -= 18;
+    if (totals.depositPercent !== null && totals.deposit > 0) {
+      text(tl, y, depositLabel(totals), 10, false, MUTED);
+      right(cAmt - 6, y, usd(totals.deposit), 10, true);
+      y -= 14;
+    }
+    y -= 8;
   });
 
   const deposit = estimate.deposit;
-  const paymentTerms = company.estimatePaymentTerms?.trim();
+  const paymentTerms = customerPaymentTerms(company.estimatePaymentTerms);
+  const pdfChosen = estimate.options.find((option) => option.id === estimate.approval?.optionId) ?? estimate.options[0];
+  const pdfTotals = pdfChosen ? optionTotals(estimate, pdfChosen) : null;
+  const pdfPerOption = estimate.options.length > 1 && !estimate.approval?.optionId && pdfTotals?.depositPercent != null;
   if (deposit.amount > 0 || paymentTerms) {
     ensure(50);
     text(L, y, "PAYMENT", 8, true, MUTED);
     y -= 14;
     if (deposit.amount > 0) {
-      text(L, y, `Deposit due at approval: ${usd(deposit.amount)}${deposit.paid > 0 ? `  ·  Paid: ${usd(deposit.paid)}` : ""}`, 10, true);
+      const depositText = pdfPerOption && pdfTotals
+        ? `Deposit due at approval: ${trimNumber(pdfTotals.depositPercent ?? 0)}% of the option you choose`
+        : `${pdfTotals ? depositLabel(pdfTotals) : "Deposit due at approval"}: ${usd(deposit.amount)}${deposit.paid > 0 ? `  ·  Paid: ${usd(deposit.paid)}` : ""}`;
+      text(L, y, depositText, 10, true);
       y -= 13;
     }
     if (paymentTerms) for (const line of wrap(paymentTerms, 9.5, R - L)) { ensure(13); text(L, y, line, 9.5); y -= 12; }

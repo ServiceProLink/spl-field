@@ -48,7 +48,9 @@ test("sending an estimate records the terms link and does not call GoHighLevel w
   assert.equal(body.messages.length, 2);
   for (const message of body.messages) {
     assert.equal(message.status, "blocked");
-    assert.match(message.body, /\/public\/companies\/sample-coatings\/terms/);
+    // The email carries the terms link; the text has none (customers reach the terms through the estimate itself).
+    if (/Reply STOP/.test(message.body)) assert.doesNotMatch(message.body, /terms/i, message.body);
+    else assert.match(message.body, /\/public\/companies\/sample-coatings\/terms/);
     // The customer link opens the web approval page (estimate + Approve button), not the bare API document.
     assert.match(message.body, /\/e\/pubcaseysample/);
   }

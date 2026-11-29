@@ -32,7 +32,11 @@ type Estimate = {
   taxRate: number;
   discountName: string | null;
   discountAmount: number;
+  discountPercent?: number | null;
+  discountCap?: number | null;
+  discountFlatAmount?: number;
   depositAmount: number;
+  depositPercent?: number | null;
   subtotal: number;
   tax: number;
   total: number;
@@ -162,6 +166,7 @@ export default function EstimateDetailPage() {
     }
   }
 
+  const [companyDiscount, setCompanyDiscount] = useState<{ enabled: boolean; label: string; percent: number | null; cap: number | null } | null>(null);
   function load() {
     api<{ estimate: Estimate }>(`/estimates/${params.id}`).then((data) => {
       setEstimate(data.estimate);
@@ -178,6 +183,7 @@ export default function EstimateDetailPage() {
   useEffect(() => {
     load();
     api<Book>("/price-book").then(setBook).catch(() => undefined);
+    api<{ company: { estimateDiscount?: { enabled: boolean; label: string; percent: number | null; cap: number | null } } }>("/settings/company").then((data) => setCompanyDiscount(data.company.estimateDiscount ?? null)).catch(() => setCompanyDiscount(null));
     api<{ user: { role: string } }>("/auth/me").then((me) => setOffice(me.user.role === "owner" || me.user.role === "dispatcher")).catch(() => setOffice(false));
   }, [params.id]);
 
@@ -186,8 +192,18 @@ export default function EstimateDetailPage() {
   const depositInfo = estimate.payments?.deposit;
   const customer = estimate.customer;
   const liveSubtotal = Math.round(lines.reduce((sum, line) => sum + lineTotal(line), 0) * 100) / 100;
-  const liveTax = Math.round((liveSubtotal - estimate.discountAmount) * (estimate.taxRate / 100) * 100) / 100;
-  const liveTotal = Math.round((liveSubtotal - estimate.discountAmount + liveTax) * 100) / 100;
+  // Same rule as the customer estimate: a percent of this option's subtotal up to the cap, or the older flat amount.
+  const percentOff = estimate.discountPercent ?? null;
+  const rawDiscount = percentOff
+    ? Math.min(Math.round(liveSubtotal * percentOff) / 100, estimate.discountCap && estimate.discountCap > 0 ? estimate.discountCap : Number.POSITIVE_INFINITY)
+    : Number(estimate.discountFlatAmount ?? estimate.discountAmount) || 0;
+  const liveDiscount = Math.round(Math.min(Math.max(rawDiscount, 0), Math.max(liveSubtotal, 0)) * 100) / 100;
+  const liveTax = Math.round((liveSubtotal - liveDiscount) * (estimate.taxRate / 100) * 100) / 100;
+  const liveTotal = Math.round((liveSubtotal - liveDiscount + liveTax) * 100) / 100;
+  const liveDeposit = estimate.depositPercent != null ? Math.round(liveTotal * estimate.depositPercent) / 100 : Number(estimate.depositAmount) || 0;
+  const discountApplied = Boolean(percentOff);
+  const patchEstimate = (body: Record<string, unknown>, done: string) =>
+    void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify(body) }).then(() => { setMessage(done); load(); }).catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't save."));
   const liveCost = Math.round(lines.reduce((sum, line) => sum + (Number(line.qty) || 0) * (Number(line.unitCost) || 0), 0) * 100) / 100;
   const liveProfit = Math.round((liveTotal - liveCost) * 100) / 100;
   const scheduled = Boolean(estimate.status && FIELD_VISIT.includes(estimate.status));
@@ -583,7 +599,14 @@ export default function EstimateDetailPage() {
             </div>
             <div className="mt-4 space-y-1 text-right text-[12px]">
               <p>Subtotal {money(liveSubtotal)}</p>
-              <p>Discount {estimate.discountName || "none"} {money(estimate.discountAmount)}</p>
+              <p data-testid="estimate-discount-line">{liveDiscount > 0 ? <>{estimate.discountName || "Discount"}{percentOff ? ` (${percentOff}%${estimate.discountCap ? `, max ${money(estimate.discountCap)}` : ""})` : ""} -{money(liveDiscount)}</> : "No discount"}</p>
+              {companyDiscount?.enabled && companyDiscount.percent ? (
+                <p>
+                  <button type="button" data-testid="toggle-company-discount" className="rounded-full bg-tint px-2 py-0.5 text-[11px] text-accent" onClick={() => patchEstimate({ applyCompanyDiscount: !discountApplied }, discountApplied ? "Discount removed." : "Discount applied to this estimate.")}>
+                    {discountApplied ? `Remove ${companyDiscount.label}` : `Apply ${companyDiscount.label} (${companyDiscount.percent}%${companyDiscount.cap ? `, max ${money(companyDiscount.cap)}` : ""})`}
+                  </button>
+                </p>
+              ) : null}
               <p>Tax rate {estimate.taxRate}% {money(liveTax)}</p>
               <p className="font-semibold">Total {money(liveTotal)}</p>
             </div>
@@ -594,12 +617,12 @@ export default function EstimateDetailPage() {
                   <span className="text-muted">$</span>
                   <input aria-label="Deposit amount" className="h-8 w-24 rounded border border-line px-2" inputMode="decimal" value={deposit} onChange={(event) => setDeposit(event.target.value)} />
                   {[0, 25, 50].map((pct) => (
-                    <button key={pct} type="button" className="rounded-full bg-tint px-2 py-0.5 text-[10px]" onClick={() => setDeposit(String(Math.round(liveTotal * pct) / 100))}>{pct === 0 ? "None" : `${pct}%`}</button>
+                    <button key={pct} type="button" className={`rounded-full px-2 py-0.5 text-[10px] ${estimate.depositPercent === pct ? "bg-accent text-white" : "bg-tint"}`} onClick={() => patchEstimate(pct === 0 ? { depositPercent: null, depositAmount: 0 } : { depositPercent: pct }, pct === 0 ? "No deposit on this estimate." : `Deposit set to ${pct}% of the option total.`)}>{pct === 0 ? "None" : `${pct}%`}</button>
                   ))}
                   <Button type="button" size="sm" variant="outline" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ depositAmount: Number(deposit) || 0 }) }).then(() => { setMessage("Deposit saved. The customer pays it on the approval page."); load(); })}>Save deposit</Button>
                 </div>
               </div>
-              <p className="mt-1 text-[11px] text-muted">Optional. The customer is asked to pay it online right after approving. {depositInfo && depositInfo.amount > 0 ? `Paid ${money(depositInfo.paid)} of ${money(depositInfo.amount)}.` : "No deposit set."}</p>
+              <p className="mt-1 text-[11px] text-muted" data-testid="estimate-deposit-mode">{estimate.depositPercent != null ? `${estimate.depositPercent}% of the option total the customer picks (this option: ${money(liveDeposit)}). ` : ""}Optional. The customer is asked to pay it online right after approving. {depositInfo && depositInfo.amount > 0 ? `Paid ${money(depositInfo.paid)} of ${money(depositInfo.amount)}.` : "No deposit set."}</p>
               {depositInfo && depositInfo.amount > 0 && depositInfo.balance > 0 ? (
                 <form className="mt-2 flex flex-wrap items-center gap-2" onSubmit={(event) => {
                   event.preventDefault();

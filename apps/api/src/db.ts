@@ -31,6 +31,16 @@ export function migrate(db: DB): void {
   // Customer estimate: payment terms text and the "After your install" (cure times) note. Nullable; empty = hidden.
   ensureColumn(db, "companies", "estimate_payment_terms", "TEXT");
   ensureColumn(db, "companies", "estimate_care_note", "TEXT");
+  // Company estimate defaults (Settings): deposit percent and the military / first responder discount.
+  ensureColumn(db, "companies", "estimate_deposit_percent", "REAL");
+  ensureColumn(db, "companies", "estimate_discount_enabled", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "estimate_discount_label", "TEXT");
+  ensureColumn(db, "companies", "estimate_discount_percent", "REAL");
+  ensureColumn(db, "companies", "estimate_discount_cap", "REAL");
+  // Values applied to one estimate (copied from Settings) so later Settings changes don't change a sent estimate.
+  ensureColumn(db, "estimates", "discount_percent", "REAL");
+  ensureColumn(db, "estimates", "discount_cap", "REAL");
+  ensureColumn(db, "estimates", "deposit_percent", "REAL");
   ensureColumn(db, "jobs", "assignee_user_id", "TEXT");
   ensureColumn(db, "jobs", "recurrence", "TEXT");
   ensureColumn(db, "companies", "ghl_direct_send", "INTEGER NOT NULL DEFAULT 0");

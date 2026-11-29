@@ -71,7 +71,8 @@ test("customer estimate page: branded header, dates, customer + job address, lin
   assert.match(html, /Total<\/td><td>\$2,961\.63/);
   assert.match(html, /Deposit due at approval<\/td><td>\$500\.00/);
   assert.match(html, /Balance after deposit<\/td><td>\$2,461\.63/);
-  assert.match(html, /\[Placeholder: payment terms\]/);
+  // Owner placeholders in brackets never reach the customer.
+  assert.doesNotMatch(html, /\[Placeholder/);
   assert.match(html, /After your install/);
   assert.match(html, /Light foot traffic: 12 hours<br>Lightweight items: 24 hours<br>Full use: 48–72 hours/);
   assert.match(html, /href="http:\/\/api\.test\/public\/companies\/sample-coatings\/terms\/v\/\d+"/, "terms link pinned to a version");
@@ -148,10 +149,11 @@ test("send preview: polished email (logo URL, line items, totals, approve button
   const sms = preview.text.body;
   assert.equal(
     sms,
-    "Hi Casey, your estimate EST-1001 from Sample Coatings Co is ready. Review and approve it here:\nhttp://web.test/e/pubcaseysample\n\nQuestions? Call (850) 555-0140.\n\nTerms: http://api.test/public/companies/sample-coatings/terms/v/1\n\nReply STOP to opt out",
+    "Hi Casey, your estimate EST-1001 from Sample Coatings Co is ready. Review and approve it here:\nhttp://web.test/e/pubcaseysample\n\nQuestions? Call (850) 555-0140.\n\nReply STOP to opt out",
   );
   assert.ok(sms.length < 320, `text stays short (${sms.length})`);
   assert.equal(/\$/.test(sms), false, "no prices or costs in the text");
+  assert.equal(/terms/i.test(sms), false, "no separate terms link in the text");
   const after = (await (await ctx.app.request("/outbox", { headers: auth(owner.token) })).json()) as { messages: unknown[] };
   assert.equal(after.messages.length, before.messages.length, "preview records nothing");
   assert.equal(ctx.ghl.messages.length, 0);

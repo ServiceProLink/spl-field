@@ -128,15 +128,23 @@ export function applyDemoData(db: DB, now = new Date()): void {
 
 /** Exact return-to-use times Michael approved. Shown on the customer estimate as "After your install". */
 export const DEMO_CARE_NOTE = "Light foot traffic: 12 hours\nLightweight items: 24 hours\nFull use: 48–72 hours";
-/** Payment terms are Michael's call (deposit %, when the balance is due, payment methods). The demo shows a clear placeholder. */
-export const DEMO_PAYMENT_TERMS_PLACEHOLDER = "[Placeholder for owner to confirm: deposit percentage, when the remaining balance is due, and accepted payment methods.]";
+/** Fortress rules Michael set (Nov 28, 2026): 50% deposit; 10% military and first responders discount, up to $500. */
+export const FORTRESS_ESTIMATE_DEFAULTS = { depositPercent: 50, discountLabel: "Military / First responder discount", discountPercent: 10, discountCap: 500 } as const;
 
 /**
  * Sample estimate EST-1205 that shows the polished customer estimate: two options from the price book (flake system, and
- * flake + Moisture Vapor Block), a military/veteran discount, a deposit, valid-until date. Made-up customer.
+ * flake + Moisture Vapor Block), the 10% military / first responder discount (max $500), a 50% deposit, valid-until date. Made-up customer.
  */
 function seedShowcaseEstimate(db: DB, now: Date, stamp: string): void {
-  run(db, `UPDATE companies SET estimate_care_note = COALESCE(estimate_care_note, ?), estimate_payment_terms = COALESCE(estimate_payment_terms, ?) WHERE id = ?`, DEMO_CARE_NOTE, DEMO_PAYMENT_TERMS_PLACEHOLDER, IDS.company);
+  // Payment terms beyond the deposit (when the balance is due, payment methods) stay empty until the owner fills Settings.
+  run(db, `UPDATE companies SET estimate_care_note = COALESCE(estimate_care_note, ?), estimate_payment_terms = CASE WHEN estimate_payment_terms LIKE '[Placeholder%' THEN NULL ELSE estimate_payment_terms END WHERE id = ?`, DEMO_CARE_NOTE, IDS.company);
+  const d = FORTRESS_ESTIMATE_DEFAULTS;
+  run(
+    db,
+    `UPDATE companies SET estimate_deposit_percent = COALESCE(estimate_deposit_percent, ?), estimate_discount_enabled = 1, estimate_discount_label = COALESCE(estimate_discount_label, ?),
+       estimate_discount_percent = COALESCE(estimate_discount_percent, ?), estimate_discount_cap = COALESCE(estimate_discount_cap, ?) WHERE id = ?`,
+    d.depositPercent, d.discountLabel, d.discountPercent, d.discountCap, IDS.company,
+  );
   run(
     db,
     `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
@@ -151,13 +159,17 @@ function seedShowcaseEstimate(db: DB, now: Date, stamp: string): void {
     db,
     `INSERT INTO estimates (
       id, company_id, number, customer_id, status, assignee_user_id, expiration_date, customer_can_approve, layout, summary, lead_source,
-      tax_rate, discount_name, discount_amount, deposit_amount, public_token, created_at, updated_at
+      tax_rate, discount_name, discount_amount, discount_percent, discount_cap, deposit_amount, deposit_percent, public_token, created_at, updated_at
     ) VALUES ('est_demo_1205', ?, 'EST-1205', 'cus_demo_1205', 'awaiting_approval', 'usr_rick', ?, 'one', 'simple', ?, 'Office',
-      0, 'Military / Veteran discount', 150, 742.5, 'pubdemo1205', ?, ?)
+      0, ?, 0, ?, ?, 0, ?, 'pubdemo1205', ?, ?)
     ON CONFLICT(id) DO NOTHING`,
     IDS.company,
     dateKeyInZone(valid, "America/Chicago"),
     "Two-car garage, about 480 sq ft. We grind the concrete, then install a polyurea base coat, a full broadcast of decorative flake in your color, and a UV-stable polyaspartic clear topcoat. Sample estimate, not a real customer.",
+    d.discountLabel,
+    d.discountPercent,
+    d.discountCap,
+    d.depositPercent,
     stamp,
     stamp,
   );

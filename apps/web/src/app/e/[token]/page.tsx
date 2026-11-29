@@ -6,7 +6,8 @@ import { API_URL } from "@/lib/api";
 import { money } from "@/lib/palette";
 import { PayBox, PaymentBadge, type PublicPaymentOptions } from "@/components/demo-pay-form";
 
-type PublicOption = { id: string; name: string; description: string | null; subtotal: number };
+type OptionTotals = { subtotal: number; discount: number; tax: number; total: number; deposit: number; depositPercent: number | null };
+type PublicOption = { id: string; name: string; description: string | null; subtotal: number; totals?: OptionTotals };
 type PublicEstimate = {
   number: string;
   status: string;
@@ -20,8 +21,9 @@ type PublicEstimate = {
 };
 type Company = { name: string; phone: string | null; slug?: string };
 
-/** Same math as the estimate document: (option subtotal - discount) + tax. */
+/** The server sends each option's total (discount and tax applied, same as the estimate document). */
 function optionTotal(estimate: PublicEstimate, option: PublicOption): number {
+  if (option.totals) return option.totals.total;
   const discount = Math.min(Math.max(Number(estimate.discountAmount) || 0, 0), option.subtotal);
   const taxed = (option.subtotal - discount) * (1 + (Number(estimate.taxRate) || 0) / 100);
   return Math.round(taxed * 100) / 100;
@@ -92,6 +94,10 @@ export default function PublicEstimatePage() {
   const options = estimate?.options ?? [];
   const chosen = options.find((option) => option.id === optionId) ?? options[0];
   const chosenTotal = estimate && chosen ? optionTotal(estimate, chosen) : 0;
+  // Percent deposits follow the chosen option (e.g. 50% of the option total after the discount).
+  const depositPercent = chosen?.totals?.depositPercent ?? null;
+  const chosenDeposit = depositPercent !== null && chosen?.totals ? chosen.totals.deposit : estimate?.deposit?.amount ?? 0;
+  const depositNote = depositPercent !== null ? ` (${depositPercent}%)` : "";
 
   return (
     <div className={`mx-auto max-w-[860px] px-0 pt-0 sm:px-4 sm:pt-4 ${open ? "pb-28 sm:pb-8" : "pb-8"}`}>
@@ -187,7 +193,7 @@ export default function PublicEstimatePage() {
               <span className="text-sm text-muted">Total{options.length > 1 ? " for your choice" : ""}</span>
               <span className="text-2xl font-extrabold tabular-nums">{money(chosenTotal)}</span>
             </div>
-            {estimate.deposit && estimate.deposit.amount > 0 ? <p className="mt-1 text-right text-[13px] text-muted">Deposit due at approval: <strong className="text-ink">{money(estimate.deposit.amount)}</strong>. You can pay it right away or later.</p> : null}
+            {chosenDeposit > 0 ? <p className="mt-1 text-right text-[13px] text-muted" data-testid="approve-deposit">Deposit due at approval{depositNote}: <strong className="text-ink">{money(chosenDeposit)}</strong>. You can pay it right away or later.</p> : null}
             <button
               className="mt-4 w-full rounded-full bg-accent px-6 py-3.5 text-base font-bold text-white shadow-[0_6px_18px_rgba(0,87,255,0.28)] hover:bg-accent-deep disabled:opacity-60"
               type="submit"
@@ -248,6 +254,7 @@ export default function PublicEstimatePage() {
             <div className="min-w-0 flex-1">
               <div className="text-[11px] uppercase tracking-wide text-muted">{estimate?.number}</div>
               <div className="text-lg font-extrabold tabular-nums">{money(chosenTotal)}</div>
+              {chosenDeposit > 0 ? <div className="text-[11px] text-muted" data-testid="sticky-deposit">Deposit{depositNote} {money(chosenDeposit)}</div> : null}
             </div>
             <button
               type="button"

@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { canDispatch } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
 import { withStopFooter } from "./compliance";
+import { effectiveDepositAmount } from "./estimatePricing";
 import { ApiError } from "./errors";
 import { assertPermission, getEstimate, loadCompany, presentCompany, recordCustomerSend, listNotifications } from "./office";
 import type { AppDeps, SessionUser } from "./types";
@@ -274,7 +275,8 @@ function succeededSum(rows: PaymentRow[]): number {
 export function estimateDeposit(db: DB, estimateId: string, depositAmount: number) {
   const rows = depositPayments(db, estimateId);
   const paid = succeededSum(rows);
-  const amount = round2(depositAmount);
+  // Percent deposits follow the chosen option's total (after discount); flat deposits use the stored amount.
+  const amount = round2(effectiveDepositAmount(db, estimateId, depositAmount));
   return {
     amount,
     paid,
@@ -452,7 +454,7 @@ export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: str
   let total: number;
   if (estimateRow) {
     const estimate = getEstimate(deps.db, user, estimateRow.id);
-    const option = estimate.options[0];
+    const option = estimate.options.find((item) => item.id === estimate.chosenOptionId) ?? estimate.options[0];
     lines = (option?.lines ?? []).map((line) => ({
       name: line.name,
       description: (line as { description?: string | null }).description ?? null,

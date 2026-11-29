@@ -65,7 +65,9 @@ test("the public estimate JSON, page, PDF, and send bodies never include unit co
   for (const message of sendBody.messages) {
     assert.equal(COST_TEXT.test(message.body), false, message.body);
     if (message.html) assert.equal(COST_TEXT.test(message.html), false, message.html);
-    assert.match(message.body, /\/public\/companies\/sample-coatings\/terms/);
+    // The email carries the terms link; the text has none (customers reach the terms through the estimate itself).
+    if (/Reply STOP/.test(message.body)) assert.doesNotMatch(message.body, /terms/i, message.body);
+    else assert.match(message.body, /\/public\/companies\/sample-coatings\/terms/);
   }
   const outbox = await ctx.app.request("/outbox", { headers: auth(sample.token) });
   const preview = (await outbox.json()) as { messages: { channel: string; html: string | null; body: string }[] };
