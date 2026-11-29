@@ -157,7 +157,7 @@ function seedShowcaseEstimate(db: DB, now: Date, stamp: string): void {
     ON CONFLICT(id) DO NOTHING`,
     IDS.company,
     dateKeyInZone(valid, "America/Chicago"),
-    "Two-car garage, about 480 sq ft. We grind the concrete, repair cracks, then install a polyurea base coat, a full broadcast of decorative flake in your color, and a UV-stable polyaspartic clear topcoat. Sample estimate, not a real customer.",
+    "Two-car garage, about 480 sq ft. We grind the concrete, then install a polyurea base coat, a full broadcast of decorative flake in your color, and a UV-stable polyaspartic clear topcoat. Sample estimate, not a real customer.",
     stamp,
     stamp,
   );
