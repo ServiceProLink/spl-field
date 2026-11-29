@@ -875,7 +875,8 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
 
 /** Customer-safe document inputs for an estimate (public estimate + company), plus every customer link. */
 function customerDocument(deps: AppDeps, row: EstimateRow) {
-  const { company, estimate } = publicEstimate(deps.db, row.public_token);
+  const { company: profile, estimate, payments } = publicEstimate(deps.db, row.public_token);
+  const company = { ...profile, payment: payments };
   // Approved version, else the version pinned at send, else the company's latest (the one a send would pin).
   const pinned = estimate.approvedTermsVersion?.version ?? estimate.termsVersion?.version ?? listTermsVersions(deps.db, row.company_id).at(-1)?.version;
   const links = {

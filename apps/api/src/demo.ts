@@ -130,6 +130,8 @@ export function applyDemoData(db: DB, now = new Date()): void {
 export const DEMO_CARE_NOTE = "Light foot traffic: 12 hours\nLightweight items: 24 hours\nFull use: 48–72 hours";
 /** Fortress rules Michael set (Nov 28, 2026): 50% deposit; 10% military and first responders discount, up to $500. */
 export const FORTRESS_ESTIMATE_DEFAULTS = { depositPercent: 50, discountLabel: "Military / First responder discount", discountPercent: 10, discountCap: 500 } as const;
+/** Michael (Nov 28, 2026 ~9:32 PM CT): card, ACH, cash or check; customer pays Stripe's published fee on card (2.9% + 30¢) and ACH (0.8%, max $5). */
+export const FORTRESS_PAYMENT_DEFAULTS = { acceptCash: 1, acceptCheck: 1, passProcessingFees: 1, cardFeePercent: 2.9, cardFeeFixed: 0.3, achFeePercent: 0.8, achFeeCap: 5 } as const;
 
 /**
  * Sample estimate EST-1205 that shows the polished customer estimate: two options from the price book (flake system, and
@@ -144,6 +146,13 @@ function seedShowcaseEstimate(db: DB, now: Date, stamp: string): void {
     `UPDATE companies SET estimate_deposit_percent = COALESCE(estimate_deposit_percent, ?), estimate_discount_enabled = 1, estimate_discount_label = COALESCE(estimate_discount_label, ?),
        estimate_discount_percent = COALESCE(estimate_discount_percent, ?), estimate_discount_cap = COALESCE(estimate_discount_cap, ?) WHERE id = ?`,
     d.depositPercent, d.discountLabel, d.discountPercent, d.discountCap, IDS.company,
+  );
+  const pay = FORTRESS_PAYMENT_DEFAULTS;
+  run(
+    db,
+    `UPDATE companies SET accept_cash = ?, accept_check = ?, pass_processing_fees = ?, card_fee_percent = COALESCE(card_fee_percent, ?), card_fee_fixed = COALESCE(card_fee_fixed, ?),
+       ach_fee_percent = COALESCE(ach_fee_percent, ?), ach_fee_cap = COALESCE(ach_fee_cap, ?) WHERE id = ?`,
+    pay.acceptCash, pay.acceptCheck, pay.passProcessingFees, pay.cardFeePercent, pay.cardFeeFixed, pay.achFeePercent, pay.achFeeCap, IDS.company,
   );
   run(
     db,

@@ -14,6 +14,13 @@ type Settings = {
   dashboard: string;
   acceptCard: boolean;
   acceptAch: boolean;
+  acceptCash: boolean;
+  acceptCheck: boolean;
+  passProcessingFees: boolean;
+  cardFeePercent: number;
+  cardFeeFixed: number;
+  achFeePercent: number;
+  achFeeCap: number;
   applicationFeePercent: number;
   onlineReady: boolean;
   stripeConfigured: boolean;
@@ -83,8 +90,39 @@ export default function PaymentSettingsPage() {
               <h2 className="text-sm font-medium">Payment methods</h2>
               <label className="mt-2 flex items-center gap-2"><input type="checkbox" checked={settings.acceptCard} onChange={(event) => void patch({ acceptCard: event.target.checked })} /> Cards (credit and debit)</label>
               <label className="mt-1 flex items-center gap-2"><input type="checkbox" checked={settings.acceptAch} onChange={(event) => void patch({ acceptAch: event.target.checked })} /> Bank transfer (ACH)</label>
-              <p className="mt-2 text-[11px] text-muted">Stripe processing fees are paid by this company out of each payment. ServiceProLink platform fee: {settings.applicationFeePercent}%.</p>
+              <label className="mt-1 flex items-center gap-2"><input type="checkbox" name="acceptCash" checked={settings.acceptCash} onChange={(event) => void patch({ acceptCash: event.target.checked })} /> Cash (paid to the office)</label>
+              <label className="mt-1 flex items-center gap-2"><input type="checkbox" name="acceptCheck" checked={settings.acceptCheck} onChange={(event) => void patch({ acceptCheck: event.target.checked })} /> Check (paid to the office)</label>
+              <p className="mt-2 text-[11px] text-muted">Accepted methods are listed on the customer estimate and on the payment screen. The office records cash and check payments when they come in.</p>
             </section>
+            <form
+              className="rounded-lg border border-line bg-white p-4 text-[12px]"
+              data-testid="processing-fee-settings"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                void patch({
+                  passProcessingFees: form.get("passProcessingFees") === "on",
+                  cardFeePercent: form.get("cardFeePercent"),
+                  cardFeeFixed: form.get("cardFeeFixed"),
+                  achFeePercent: form.get("achFeePercent"),
+                  achFeeCap: form.get("achFeeCap"),
+                });
+              }}
+            >
+              <h2 className="text-sm font-medium">Processing fee paid by the customer</h2>
+              <label className="mt-2 flex items-center gap-2"><input type="checkbox" name="passProcessingFees" defaultChecked={settings.passProcessingFees} /> Add a processing fee to credit card and ACH payments</label>
+              <div className="mt-2 grid gap-3 sm:grid-cols-4">
+                <label className="block text-[11px] font-medium">Card fee (%)<input name="cardFeePercent" inputMode="decimal" className="mt-1 h-8 w-full rounded border border-line px-2" defaultValue={settings.cardFeePercent} /></label>
+                <label className="block text-[11px] font-medium">Card fee per payment ($)<input name="cardFeeFixed" inputMode="decimal" className="mt-1 h-8 w-full rounded border border-line px-2" defaultValue={settings.cardFeeFixed.toFixed(2)} /></label>
+                <label className="block text-[11px] font-medium">ACH fee (%)<input name="achFeePercent" inputMode="decimal" className="mt-1 h-8 w-full rounded border border-line px-2" defaultValue={settings.achFeePercent} /></label>
+                <label className="block text-[11px] font-medium">ACH fee maximum ($)<input name="achFeeCap" inputMode="decimal" className="mt-1 h-8 w-full rounded border border-line px-2" placeholder="0 = no maximum" defaultValue={settings.achFeeCap.toFixed(2)} /></label>
+              </div>
+              <p className="mt-2 text-[11px] text-muted">
+                When this is on, the customer pays the fee on top of the amount: card = amount × card % + per-payment fee; ACH = amount × ACH %, up to the maximum. Cash and check never have a fee. Stripe&apos;s published US rates are 2.9% + $0.30 for cards and 0.8% (max $5.00) for ACH. Each payment keeps the fee it was charged, so changing these doesn&apos;t change payments already recorded.
+                {" "}When this is off, Stripe&apos;s processing fees come out of each payment to this company. ServiceProLink platform fee: {settings.applicationFeePercent}% (separate from the customer&apos;s processing fee).
+              </p>
+              <Button type="submit" className="mt-2" size="sm">Save processing fee</Button>
+            </form>
             {message ? <p className="text-xs">{message}</p> : null}
           </>
         )}

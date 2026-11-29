@@ -23,7 +23,42 @@ export type DocCompany = {
   logoDataUrl: string | null;
   estimatePaymentTerms?: string | null;
   estimateCareNote?: string | null;
+  /** Accepted methods and processing-fee rates (customer-safe; from publicPaymentOptions). */
+  payment?: {
+    enabled: boolean;
+    acceptCard: boolean;
+    acceptAch: boolean;
+    acceptCash?: boolean;
+    acceptCheck?: boolean;
+    fees?: { passFees: boolean; card: { text: string }; ach: { text: string } };
+  } | null;
 };
+
+/**
+ * Short "how to pay" lines for the Payment section: accepted methods, the card/ACH processing fee rates, and that
+ * cash and check have no fee. No fee dollar amounts here: the fee is added only when the customer picks a method.
+ */
+export function paymentMethodLines(company: DocCompany): string[] {
+  const p = company.payment;
+  if (!p) return [];
+  const online = p.enabled;
+  const names = [
+    online && p.acceptCard ? "credit card" : "",
+    online && p.acceptAch ? "ACH bank transfer" : "",
+    p.acceptCash ? "cash" : "",
+    p.acceptCheck ? "check" : "",
+  ].filter(Boolean);
+  if (!names.length) return [];
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0]!;
+  const lines = [`We accept ${list}.`];
+  const fees = p.fees;
+  if (fees?.passFees && online) {
+    const parts = [p.acceptCard ? `credit card ${fees.card.text}` : "", p.acceptAch ? `ACH ${fees.ach.text}` : ""].filter(Boolean);
+    if (parts.length) lines.push(`A processing fee applies to ${parts.length > 1 ? "credit card and ACH" : p.acceptCard ? "credit card" : "ACH"} payments: ${parts.join("; ")} of the amount paid.`);
+  }
+  if (p.acceptCash || p.acceptCheck) lines.push(`${[p.acceptCash ? "Cash" : "", p.acceptCheck ? "check" : ""].filter(Boolean).join(" and ")} ${p.acceptCash && p.acceptCheck ? "have" : "has"} no fee.`);
+  return lines;
+}
 
 export type DocLine = { id: string; name: string; description: string | null; color?: string | null; unit: string | null; qty: number; unitPrice: number; total: number };
 export type DocOption = { id: string; position: number; name: string; description: string | null; subtotal: number; lines: DocLine[]; totals?: OptionPricing };
@@ -274,8 +309,9 @@ export function renderEstimateDocument(
     deposit.amount > 0 && !perOption && chosenTotals && (!multi || chosenId) ? `<tr><td>Balance after deposit</td><td>${usd(Math.max(chosenTotals.total - deposit.amount, 0))}</td></tr>` : "",
   ].join("");
   const paymentTerms = customerPaymentTerms(company.estimatePaymentTerms);
-  const payment = paymentRows || paymentTerms
-    ? `<section class="block"><h3>Payment</h3>${paymentRows ? `<table class="kv">${paymentRows}</table>` : ""}${paymentTerms ? `<p class="note">${esc(paymentTerms).replace(/\n/g, "<br>")}</p>` : ""}</section>`
+  const methods = paymentMethodLines(company);
+  const payment = paymentRows || paymentTerms || methods.length
+    ? `<section class="block"><h3>Payment</h3>${paymentRows ? `<table class="kv">${paymentRows}</table>` : ""}${methods.length ? `<p class="note" data-payment-methods>${methods.map(esc).join("<br>")}</p>` : ""}${paymentTerms ? `<p class="note">${esc(paymentTerms).replace(/\n/g, "<br>")}</p>` : ""}</section>`
     : "";
   const care = company.estimateCareNote?.trim()
     ? `<section class="block"><h3>After your install</h3><p class="note">${esc(company.estimateCareNote!.trim()).replace(/\n/g, "<br>")}</p></section>`
@@ -477,6 +513,7 @@ export function renderEstimateEmail(company: DocCompany, estimate: DocEstimate, 
     </td></tr></table>
   </td></tr>
   <tr><td style="padding:16px 28px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${optionsHtml}${deposit}</table></td></tr>
+  ${paymentMethodLines(company).length ? `<tr><td style="padding:14px 28px 0"><div style="font-family:${font};font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#5d6b7b">Payment</div><div style="font-family:${font};font-size:13.5px;line-height:1.5;color:#344252;padding-top:4px">${paymentMethodLines(company).map(esc).join("<br>")}</div></td></tr>` : ""}
   <tr><td align="center" style="padding:24px 28px 6px">
     <a href="${esc(links.approveUrl)}" style="display:inline-block;background:#0057ff;color:#ffffff;font-family:${font};font-size:16px;font-weight:700;text-decoration:none;border-radius:999px;padding:14px 30px">Review &amp; approve estimate</a>
     <div style="font-family:${font};font-size:13px;color:#5d6b7b;padding-top:12px"><a href="${esc(links.pdfUrl)}" style="color:#0057ff;text-decoration:none">Download a PDF copy</a></div>
@@ -711,7 +748,8 @@ export function renderEstimatePdfDocument(
   const pdfChosen = estimate.options.find((option) => option.id === estimate.approval?.optionId) ?? estimate.options[0];
   const pdfTotals = pdfChosen ? optionTotals(estimate, pdfChosen) : null;
   const pdfPerOption = estimate.options.length > 1 && !estimate.approval?.optionId && pdfTotals?.depositPercent != null;
-  if (deposit.amount > 0 || paymentTerms) {
+  const methodLines = paymentMethodLines(company);
+  if (deposit.amount > 0 || paymentTerms || methodLines.length) {
     ensure(50);
     text(L, y, "PAYMENT", 8, true, MUTED);
     y -= 14;
@@ -722,6 +760,7 @@ export function renderEstimatePdfDocument(
       text(L, y, depositText, 10, true);
       y -= 13;
     }
+    for (const methodLine of methodLines) for (const line of wrap(methodLine, 9.5, R - L)) { ensure(13); text(L, y, line, 9.5); y -= 12; }
     if (paymentTerms) for (const line of wrap(paymentTerms, 9.5, R - L)) { ensure(13); text(L, y, line, 9.5); y -= 12; }
     y -= 8;
   }

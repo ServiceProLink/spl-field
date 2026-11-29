@@ -134,6 +134,7 @@ export default function PublicEstimatePage() {
                     allowPartial={false}
                     options={payOptions ?? { mode: "off", demo: false, enabled: false, acceptCard: true, acceptAch: true }}
                     label={`Pay deposit for ${estimate.number}`}
+                    contactPhone={company?.phone ?? null}
                     onPaid={(data) => {
                       const next = (data as { estimate?: PublicEstimate }).estimate;
                       if (next) { setEstimate(next); setFrameKey((value) => value + 1); }

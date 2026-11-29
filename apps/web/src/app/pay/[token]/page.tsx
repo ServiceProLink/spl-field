@@ -102,6 +102,7 @@ export default function PayInvoicePage() {
                 allowPartial
                 options={data.payments}
                 label="Pay now"
+                contactPhone={data.company.phone ?? null}
                 onPaid={(next) => {
                   const body = next as Partial<Payload>;
                   if (body.invoice && body.company && body.payments) setData(body as Payload);

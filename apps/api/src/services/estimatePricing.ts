@@ -98,3 +98,84 @@ export function effectiveDepositAmount(db: DB, estimateId: string, storedAmount:
   const optionId = chosenOptionId(db, estimateId);
   return priceOption(ruleFromRow(row), optionId ? optionSubtotal(db, optionId) : 0).deposit;
 }
+
+// ---------------------------------------------------------------- customer processing fees
+
+/**
+ * Payment methods the company accepts and the processing fee the customer pays on card and ACH (pass-through of
+ * Stripe's published cost when the company turns it on). Cash and check never have a fee. The fee is always figured
+ * on the server from the method and the amount being paid; a fee sent by the browser is ignored. Each payment stores
+ * the fee it was charged, so a later Settings change never rewrites a recorded payment.
+ */
+export type CustomerPaymentInfo = {
+  card: boolean;
+  ach: boolean;
+  cash: boolean;
+  check: boolean;
+  /** Customer pays the card/ACH processing fee on top of the amount. */
+  passFees: boolean;
+  cardFeePercent: number;
+  cardFeeFixed: number;
+  achFeePercent: number;
+  /** Max ACH fee in dollars; 0 = no maximum. */
+  achFeeCap: number;
+};
+
+export type PayMethod = "card" | "ach" | "cash" | "check";
+
+/** Stripe's published US rates (card 2.9% + 30¢; ACH 0.8% up to $5). Used when the company hasn't typed its own. */
+export const STRIPE_STANDARD_FEES = { cardFeePercent: 2.9, cardFeeFixed: 0.3, achFeePercent: 0.8, achFeeCap: 5 } as const;
+
+type FeeRow = {
+  accept_cash?: number | null;
+  accept_check?: number | null;
+  pass_processing_fees?: number | null;
+  card_fee_percent?: number | null;
+  card_fee_fixed?: number | null;
+  ach_fee_percent?: number | null;
+  ach_fee_cap?: number | null;
+};
+
+const num = (value: unknown, fallback: number) => (value === null || value === undefined || !Number.isFinite(Number(value)) ? fallback : Number(value));
+
+export function customerPaymentInfo(db: DB, companyId: string): CustomerPaymentInfo {
+  const company = one<FeeRow>(db, `SELECT * FROM companies WHERE id = ?`, companyId) ?? {};
+  const account = one<{ accept_card: number; accept_ach: number }>(db, `SELECT accept_card, accept_ach FROM payment_accounts WHERE company_id = ?`, companyId);
+  return {
+    card: account ? Boolean(account.accept_card) : true,
+    ach: account ? Boolean(account.accept_ach) : true,
+    cash: Boolean(company.accept_cash),
+    check: Boolean(company.accept_check),
+    passFees: Boolean(company.pass_processing_fees),
+    cardFeePercent: num(company.card_fee_percent, STRIPE_STANDARD_FEES.cardFeePercent),
+    cardFeeFixed: num(company.card_fee_fixed, STRIPE_STANDARD_FEES.cardFeeFixed),
+    achFeePercent: num(company.ach_fee_percent, STRIPE_STANDARD_FEES.achFeePercent),
+    achFeeCap: num(company.ach_fee_cap, STRIPE_STANDARD_FEES.achFeeCap),
+  };
+}
+
+/** Round half-up to cents (amounts are positive). */
+function cents(value: number): number {
+  return Math.round((value + 1e-9) * 100) / 100;
+}
+
+/** Fee the customer pays on top of `amount` for this method. Card: amount × % + fixed. ACH: amount × %, capped. Cash/check: 0. */
+export function processingFee(method: PayMethod | string, amount: number, info: Pick<CustomerPaymentInfo, "passFees" | "cardFeePercent" | "cardFeeFixed" | "achFeePercent" | "achFeeCap">): number {
+  const base = Math.max(Number(amount) || 0, 0);
+  if (!info.passFees || base <= 0) return 0;
+  if (method === "card") return cents(base * (info.cardFeePercent / 100) + info.cardFeeFixed);
+  if (method === "ach") {
+    const fee = cents(base * (info.achFeePercent / 100));
+    return info.achFeeCap > 0 ? Math.min(fee, round2(info.achFeeCap)) : fee;
+  }
+  return 0;
+}
+
+const pctText = (value: number) => `${Number(value.toFixed(3))}%`;
+const dollars = (value: number) => `$${value.toFixed(2)}`;
+
+/** "2.9% + $0.30" / "0.8% (max $5.00)". */
+export function feeRateText(method: "card" | "ach", info: CustomerPaymentInfo): string {
+  if (method === "card") return info.cardFeeFixed > 0 ? `${pctText(info.cardFeePercent)} + ${dollars(info.cardFeeFixed)}` : pctText(info.cardFeePercent);
+  return info.achFeeCap > 0 ? `${pctText(info.achFeePercent)} (max ${dollars(info.achFeeCap)})` : pctText(info.achFeePercent);
+}

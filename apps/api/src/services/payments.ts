@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { canDispatch } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
 import { withStopFooter } from "./compliance";
-import { effectiveDepositAmount } from "./estimatePricing";
+import { customerPaymentInfo, effectiveDepositAmount, feeRateText, processingFee, type CustomerPaymentInfo } from "./estimatePricing";
 import { ApiError } from "./errors";
 import { assertPermission, getEstimate, loadCompany, presentCompany, recordCustomerSend, listNotifications } from "./office";
 import type { AppDeps, SessionUser } from "./types";
@@ -115,10 +115,24 @@ export function presentPaymentSettings(db: DB, user: SessionUser) {
     dashboard: row?.dashboard ?? "full",
     acceptCard: row ? Boolean(row.accept_card) : true,
     acceptAch: row ? Boolean(row.accept_ach) : true,
+    ...feeSettings(customerPaymentInfo(db, user.companyId)),
     applicationFeePercent: applicationFeePercent(),
     onlineReady: onlineReady(db, user.companyId),
     stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY?.trim()) && mode === "stripe",
     webhookConfigured: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()) && mode === "stripe",
+  };
+}
+
+function feeSettings(info: CustomerPaymentInfo) {
+  return {
+    acceptCash: info.cash,
+    acceptCheck: info.check,
+    /** Customer pays the card/ACH processing fee on top of the amount (cash and check never have a fee). */
+    passProcessingFees: info.passFees,
+    cardFeePercent: info.cardFeePercent,
+    cardFeeFixed: info.cardFeeFixed,
+    achFeePercent: info.achFeePercent,
+    achFeeCap: info.achFeeCap,
   };
 }
 
@@ -221,8 +235,22 @@ export function updatePaymentSettings(deps: AppDeps, user: SessionUser, input: R
   const current = accountRow(deps.db, user.companyId)!;
   const card = input.acceptCard === undefined ? current.accept_card : input.acceptCard ? 1 : 0;
   const ach = input.acceptAch === undefined ? current.accept_ach : input.acceptAch ? 1 : 0;
-  if (!card && !ach) throw new ApiError(400, "METHOD_REQUIRED", "Keep card or bank transfer on.");
+  const company = one<{ accept_cash: number; accept_check: number }>(deps.db, `SELECT accept_cash, accept_check FROM companies WHERE id = ?`, user.companyId);
+  const cash = input.acceptCash === undefined ? Number(company?.accept_cash ?? 0) : input.acceptCash ? 1 : 0;
+  const check = input.acceptCheck === undefined ? Number(company?.accept_check ?? 0) : input.acceptCheck ? 1 : 0;
+  if (!card && !ach && !cash && !check) throw new ApiError(400, "METHOD_REQUIRED", "Keep at least one payment method on.");
   run(deps.db, `UPDATE payment_accounts SET accept_card = ?, accept_ach = ?, updated_at = ? WHERE company_id = ?`, card, ach, now, user.companyId);
+  run(deps.db, `UPDATE companies SET accept_cash = ?, accept_check = ? WHERE id = ?`, cash, check, user.companyId);
+  const rate = (value: unknown, field: string, max: number): number => {
+    const n = typeof value === "string" && value.trim() === "" ? 0 : Number(value);
+    if (!Number.isFinite(n) || n < 0 || n > max) throw new ApiError(400, "BAD_NUMBER", `${field} must be between 0 and ${max}.`);
+    return Math.round(n * 1000) / 1000;
+  };
+  if (input.passProcessingFees !== undefined) run(deps.db, `UPDATE companies SET pass_processing_fees = ? WHERE id = ?`, input.passProcessingFees ? 1 : 0, user.companyId);
+  if (input.cardFeePercent !== undefined) run(deps.db, `UPDATE companies SET card_fee_percent = ? WHERE id = ?`, rate(input.cardFeePercent, "Card fee percent", 10), user.companyId);
+  if (input.cardFeeFixed !== undefined) run(deps.db, `UPDATE companies SET card_fee_fixed = ? WHERE id = ?`, rate(input.cardFeeFixed, "Card fee per payment", 5), user.companyId);
+  if (input.achFeePercent !== undefined) run(deps.db, `UPDATE companies SET ach_fee_percent = ? WHERE id = ?`, rate(input.achFeePercent, "ACH fee percent", 10), user.companyId);
+  if (input.achFeeCap !== undefined) run(deps.db, `UPDATE companies SET ach_fee_cap = ? WHERE id = ?`, rate(input.achFeeCap, "ACH fee maximum", 100), user.companyId);
   return presentPaymentSettings(deps.db, user);
 }
 
@@ -240,6 +268,9 @@ type PaymentRow = {
   provider_ref: string | null;
   amount: number;
   application_fee: number;
+  /** Card/ACH processing fee the customer paid on top of `amount` (0 for cash/check and older payments). */
+  processing_fee?: number;
+  fee_rate?: string | null;
   status: string;
   note: string | null;
   payer_name: string | null;
@@ -257,6 +288,8 @@ function presentPayment(db: DB, row: PaymentRow, internal: boolean) {
     methodLabel: METHOD_LABEL[row.method] ?? row.method,
     provider: row.provider,
     amount: round2(row.amount),
+    processingFee: round2(row.processing_fee ?? 0),
+    totalCharged: round2(row.amount + (row.processing_fee ?? 0)),
     status: row.status,
     createdAt: row.created_at,
     payerName: row.payer_name,
@@ -597,8 +630,8 @@ function insertPayment(db: DB, input: Omit<PaymentRow, "id"> & { id?: string }):
   const paymentId = input.id ?? id("pay");
   run(
     db,
-    `INSERT INTO payments (id, company_id, invoice_id, estimate_id, job_id, purpose, method, provider, provider_ref, amount, application_fee, status, note, payer_name, recorded_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO payments (id, company_id, invoice_id, estimate_id, job_id, purpose, method, provider, provider_ref, amount, application_fee, status, note, payer_name, recorded_by, created_at, processing_fee, fee_rate)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     paymentId,
     input.company_id,
     input.invoice_id,
@@ -615,6 +648,8 @@ function insertPayment(db: DB, input: Omit<PaymentRow, "id"> & { id?: string }):
     input.payer_name,
     input.recorded_by,
     input.created_at,
+    round2(input.processing_fee ?? 0),
+    input.fee_rate ?? null,
   );
   return paymentId;
 }
@@ -715,7 +750,32 @@ export function publicPaymentOptions(db: DB, companyId: string) {
     enabled: onlineReady(db, companyId),
     acceptCard: row ? Boolean(row.accept_card) : true,
     acceptAch: row ? Boolean(row.accept_ach) : true,
+    ...publicFees(customerPaymentInfo(db, companyId)),
   };
+}
+
+/** Customer-safe method list and processing-fee rates (Stripe's published cost when passed through). */
+function publicFees(info: CustomerPaymentInfo) {
+  return {
+    acceptCash: info.cash,
+    acceptCheck: info.check,
+    fees: {
+      passFees: info.passFees,
+      card: { percent: info.cardFeePercent, fixed: info.cardFeeFixed, text: feeRateText("card", info) },
+      ach: { percent: info.achFeePercent, cap: info.achFeeCap, text: feeRateText("ach", info) },
+    },
+  };
+}
+
+/** The fee for an online method, figured here from the company's current rates. Any client-sent fee is ignored. */
+function onlineCharge(db: DB, companyId: string, methodInput: unknown, amount: number) {
+  const info = customerPaymentInfo(db, companyId);
+  const method = methodInput === "ach" ? "ach" : methodInput === "card" || methodInput === undefined || methodInput === null || methodInput === "" ? "card" : String(methodInput);
+  if (method === "cash" || method === "check") throw new ApiError(400, "PAY_OFFICE", "Cash and check are paid to the office directly. There's nothing to charge online.");
+  if (method !== "card" && method !== "ach") throw new ApiError(400, "BAD_METHOD", "Choose card or bank transfer.");
+  if ((method === "card" && !info.card) || (method === "ach" && !info.ach)) throw new ApiError(400, "METHOD_OFF", "This company doesn't take that payment method online.");
+  const fee = processingFee(method, amount, info);
+  return { method: method as "card" | "ach", fee, total: round2(amount + fee), rate: fee > 0 ? feeRateText(method, info) : null };
 }
 
 function loadPublicInvoice(db: DB, token: string): InvoiceRow {
@@ -824,7 +884,8 @@ export async function startCheckout(deps: AppDeps, kind: "invoice" | "deposit", 
   if (!onlineReady(deps.db, payable.companyId)) {
     throw new ApiError(409, "ONLINE_PAY_OFF", "Online payment isn't turned on for this company yet. Please call the office to pay.");
   }
-  if (mode === "demo") return { mode, amount, demo: true, url: null };
+  const charge = onlineCharge(deps.db, payable.companyId, input.method, amount);
+  if (mode === "demo") return { mode, amount, processingFee: charge.fee, total: charge.total, method: charge.method, demo: true, url: null };
   const account = accountRow(deps.db, payable.companyId)!;
   const web = publicWebUrl(deps);
   const form = new URLSearchParams();
@@ -833,23 +894,36 @@ export async function startCheckout(deps: AppDeps, kind: "invoice" | "deposit", 
   form.set("line_items[0][price_data][currency]", "usd");
   form.set("line_items[0][price_data][unit_amount]", String(Math.round(amount * 100)));
   form.set("line_items[0][price_data][product_data][name]", payable.label);
+  if (charge.fee > 0) {
+    form.set("line_items[1][quantity]", "1");
+    form.set("line_items[1][price_data][currency]", "usd");
+    form.set("line_items[1][price_data][unit_amount]", String(Math.round(charge.fee * 100)));
+    form.set("line_items[1][price_data][product_data][name]", `Processing fee (${charge.method === "card" ? "card" : "ACH"} ${charge.rate})`);
+  }
+  // The fee depends on the method, so Checkout offers only the method the customer chose.
+  form.set("payment_method_types[0]", charge.method === "ach" ? "us_bank_account" : "card");
   form.set("success_url", `${web}${payable.returnPath}?paid=1&session_id={CHECKOUT_SESSION_ID}`);
   form.set("cancel_url", `${web}${payable.returnPath}?cancelled=1`);
   if (payable.customerEmail) form.set("customer_email", payable.customerEmail);
   const fee = feeFor(amount);
   if (fee > 0) form.set("payment_intent_data[application_fee_amount]", String(Math.round(fee * 100)));
-  const excluded: string[] = [];
-  if (!account.accept_card) excluded.push("card");
-  if (!account.accept_ach) excluded.push("us_bank_account");
-  excluded.forEach((method, index) => form.set(`excluded_payment_method_types[${index}]`, method));
-  const meta = { spl_company_id: payable.companyId, spl_purpose: payable.purpose, spl_invoice_id: payable.invoiceId ?? "", spl_estimate_id: payable.estimateId ?? "" };
+  const meta = {
+    spl_company_id: payable.companyId,
+    spl_purpose: payable.purpose,
+    spl_invoice_id: payable.invoiceId ?? "",
+    spl_estimate_id: payable.estimateId ?? "",
+    spl_method: charge.method,
+    spl_base_amount: amount.toFixed(2),
+    spl_processing_fee: charge.fee.toFixed(2),
+    spl_fee_rate: charge.rate ?? "",
+  };
   for (const [key, value] of Object.entries(meta)) {
     form.set(`metadata[${key}]`, value);
     form.set(`payment_intent_data[metadata][${key}]`, value);
   }
   form.set("integration_identifier", `spl_field_${payable.purpose}_${randomLetters(8)}`);
   const session = await stripeForm<{ id: string; url: string }>("/v1/checkout/sessions", form, account.account_id!);
-  return { mode, amount, demo: false, url: session.url };
+  return { mode, amount, processingFee: charge.fee, total: charge.total, method: charge.method, demo: false, url: session.url };
 }
 
 function randomLetters(count: number): string {
@@ -865,7 +939,9 @@ export function demoPay(deps: AppDeps, kind: "invoice" | "deposit", token: strin
   const amount = payableAmount(payable, input.amount);
   const card = String(input.cardNumber ?? "").replace(/\D/g, "");
   const name = String(input.name ?? "").trim().slice(0, 80) || null;
-  const method = input.method === "ach" ? "ach" : "card";
+  // The server figures the fee from the method and amount; a fee in the request is ignored.
+  const charge = onlineCharge(deps.db, payable.companyId, input.method, amount);
+  const method = charge.method;
   let outcome: "succeeded" | "failed";
   let message: string;
   if (method === "ach") {
@@ -891,6 +967,8 @@ export function demoPay(deps: AppDeps, kind: "invoice" | "deposit", token: strin
     provider_ref: `demo_${randomBytes(8).toString("hex")}`,
     amount,
     application_fee: feeFor(amount),
+    processing_fee: charge.fee,
+    fee_rate: charge.rate,
     status: outcome,
     note: outcome === "failed" ? "Demo decline" : method === "ach" ? "Demo bank transfer" : `Demo card ending ${card.slice(-4)}`,
     payer_name: name,
@@ -898,7 +976,8 @@ export function demoPay(deps: AppDeps, kind: "invoice" | "deposit", token: strin
     created_at: deps.now().toISOString(),
   });
   if (payable.invoiceId && outcome === "succeeded") markJobPaidIfSettled(deps.db, loadPublicInvoice(deps.db, token));
-  return { ok: outcome === "succeeded", message, amount };
+  const feeNote = charge.fee > 0 ? ` ${usd(amount)} applied, plus a ${usd(charge.fee)} processing fee (total ${usd(charge.total)}).` : "";
+  return { ok: outcome === "succeeded", message: `${message}${outcome === "succeeded" ? feeNote : ""}`, amount, processingFee: charge.fee, total: charge.total, method };
 }
 
 // ---------------------------------------------------------------- Stripe (real path, env-gated)
@@ -984,7 +1063,11 @@ export function handleStripeWebhook(deps: AppDeps, payload: string, signature: s
     if (existing.status !== "succeeded" && !failed) run(deps.db, `UPDATE payments SET status = 'succeeded' WHERE id = ?`, existing.id);
     return { received: true, recorded: false };
   }
-  const amount = round2((session.amount_total ?? 0) / 100);
+  const charged = round2((session.amount_total ?? 0) / 100);
+  // Checkout totals include the customer's processing fee; the base amount (what applies to the balance) is in metadata.
+  const metaFee = Number(meta.spl_processing_fee);
+  const fee = Number.isFinite(metaFee) && metaFee > 0 && metaFee < charged ? round2(metaFee) : 0;
+  const amount = round2(charged - fee);
   const invoiceRow = meta.spl_invoice_id ? one<InvoiceRow>(deps.db, `SELECT * FROM invoices WHERE id = ? AND company_id = ?`, meta.spl_invoice_id, companyId) : undefined;
   insertPayment(deps.db, {
     company_id: companyId,
@@ -992,11 +1075,13 @@ export function handleStripeWebhook(deps: AppDeps, payload: string, signature: s
     estimate_id: meta.spl_estimate_id || null,
     job_id: invoiceRow?.job_id ?? null,
     purpose: meta.spl_purpose === "deposit" ? "deposit" : "invoice",
-    method: "stripe",
+    method: meta.spl_method === "ach" ? "ach" : meta.spl_method === "card" ? "card" : "stripe",
     provider: "stripe",
     provider_ref: session.id,
     amount,
     application_fee: feeFor(amount),
+    processing_fee: fee,
+    fee_rate: meta.spl_fee_rate || null,
     status: failed ? "failed" : "succeeded",
     note: null,
     payer_name: session.customer_details?.name ?? null,

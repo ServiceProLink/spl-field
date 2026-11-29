@@ -41,6 +41,17 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimates", "discount_percent", "REAL");
   ensureColumn(db, "estimates", "discount_cap", "REAL");
   ensureColumn(db, "estimates", "deposit_percent", "REAL");
+  // Accepted payment methods beyond card/ACH, and the processing fee the customer pays on card/ACH (Settings > Payments).
+  ensureColumn(db, "companies", "accept_cash", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "accept_check", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "pass_processing_fees", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "card_fee_percent", "REAL");
+  ensureColumn(db, "companies", "card_fee_fixed", "REAL");
+  ensureColumn(db, "companies", "ach_fee_percent", "REAL");
+  ensureColumn(db, "companies", "ach_fee_cap", "REAL");
+  // Each payment keeps the processing fee it was charged (amount stays the base applied to the deposit/invoice).
+  ensureColumn(db, "payments", "processing_fee", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "payments", "fee_rate", "TEXT");
   ensureColumn(db, "jobs", "assignee_user_id", "TEXT");
   ensureColumn(db, "jobs", "recurrence", "TEXT");
   ensureColumn(db, "companies", "ghl_direct_send", "INTEGER NOT NULL DEFAULT 0");
