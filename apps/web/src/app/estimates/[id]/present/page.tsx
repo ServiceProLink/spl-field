@@ -29,9 +29,11 @@ export default function PresentPage() {
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       const data = event.data as { type?: string; height?: number } | null;
-      if (data?.type === "spl-estimate-height" && typeof data.height === "number" && data.height > 200) setFrameHeight(Math.min(Math.ceil(data.height) + 4, 20000));
+      if (data?.type === "spl-estimate-height" && typeof data.height === "number" && data.height > 200) setFrameHeight((current) => (Math.abs(current - data.height!) > 1 ? Math.min(Math.ceil(data.height!), 20000) : current));
     }
     window.addEventListener("message", onMessage);
+    // The iframe can finish loading before this page hydrates; ask it for its height again.
+    for (const frame of Array.from(document.querySelectorAll("iframe"))) frame.contentWindow?.postMessage({ type: "spl-estimate-ping" }, "*");
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
@@ -89,7 +91,7 @@ export default function PresentPage() {
           <Button type="button" onClick={() => void api<{ jobId: string }>(`/estimates/${estimate.id}/copy`, { method: "POST" }).then((result) => { if (result.jobId) router.push(`/jobs/${result.jobId}`); })}>Convert to job</Button>
         </div>
       ) : null}
-      <iframe title="Customer estimate" className="w-full rounded-lg border border-line bg-white" style={{ height: frameHeight }} src={`${API_URL}/public/estimates/${token}/page?layout=${layout}&embed=1`} />
+      <iframe title="Customer estimate" className="w-full rounded-lg border border-line bg-white" style={{ height: frameHeight }} onLoad={(event) => event.currentTarget.contentWindow?.postMessage({ type: "spl-estimate-ping" }, "*")} src={`${API_URL}/public/estimates/${token}/page?layout=${layout}&embed=1`} />
       {sendOpen ? (
         <SendDialog
           estimate={estimate}

@@ -198,9 +198,8 @@ export function renderEstimateDocument(
       const totals = optionTotals(estimate, option);
       const rows = option.lines
         .map((line) => {
-          const detail = [line.description, line.color ? `Color: ${line.color}` : ""].filter(Boolean).map((text) => esc(text)).join(" · ");
           return `<div class="line" role="row">
-            <div class="d" role="cell"><div class="n">${esc(line.name)}</div>${detail ? `<div class="sub">${detail}</div>` : ""}
+            <div class="d" role="cell"><div class="n">${esc(line.name)}</div>${line.description ? `<div class="sub">${esc(line.description)}</div>` : ""}${line.color ? `<div class="sub">Color: <strong>${esc(line.color)}</strong></div>` : ""}
               <div class="m">${esc(qtyWithUnit(line.qty, line.unit))} × ${esc(unitPriceWithUnit(line.unitPrice, line.unit))}</div></div>
             <div class="q" role="cell">${esc(qtyWithUnit(line.qty, line.unit))}</div>
             <div class="p" role="cell">${esc(usd(line.unitPrice))}</div>
@@ -266,7 +265,7 @@ export function renderEstimateDocument(
     : `<div class="logo mono" aria-hidden="true">${esc(initials(company.name))}</div>`;
 
   const embedScript = options.embed
-    ? `<script>(function(){function s(){try{parent.postMessage({type:"spl-estimate-height",height:Math.ceil(document.documentElement.scrollHeight)},"*")}catch(e){}}addEventListener("load",s);addEventListener("resize",s);if(window.ResizeObserver){new ResizeObserver(s).observe(document.body)}setTimeout(s,50);setTimeout(s,400)})();</script>`
+    ? `<script>(function(){function s(force){try{var d=document.querySelector(".doc");var h=d?Math.ceil(d.getBoundingClientRect().bottom+window.scrollY+parseFloat(getComputedStyle(d).marginBottom||"0")):document.body.scrollHeight;if(force===true||h!==window.__splH){window.__splH=h;parent.postMessage({type:"spl-estimate-height",height:h},"*")}}catch(e){}}addEventListener("load",s);addEventListener("resize",s);addEventListener("message",function(e){if(e.data&&e.data.type==="spl-estimate-ping")s(true)});if(window.ResizeObserver){new ResizeObserver(s).observe(document.body)}setTimeout(s,50);setTimeout(s,400)})();</script>`
     : "";
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -283,7 +282,7 @@ a{color:var(--accent);text-decoration:none}
 .logo.mono{display:grid;place-items:center;background:var(--brand);color:#fff;font-weight:700;font-size:22px}
 .co{font-size:19px;font-weight:700;letter-spacing:-.01em;line-height:1.25}
 .contact{margin-top:4px;font-size:13px;color:var(--muted)}
-.contact a{color:var(--ink);font-weight:600}
+.contact a{color:var(--ink);font-weight:600;white-space:nowrap}
 .dot{margin:0 6px;color:#b7c0cc}
 .addr{font-size:12.5px;color:var(--muted)}
 .meta{text-align:right;flex:none}
@@ -333,6 +332,7 @@ a{color:var(--accent);text-decoration:none}
   .doc{margin:0;border-radius:0;border:0}
   .top{flex-direction:column;padding:20px 18px 16px;gap:14px}
   .logo{width:52px;height:52px}
+  .contact a{display:block;white-space:normal;overflow-wrap:anywhere}.contact .dot{display:none}
   .meta{text-align:left}.meta dl{grid-template-columns:auto 1fr}.meta dd{text-align:left}
   .body{padding:18px 16px 4px}
   .parties{grid-template-columns:1fr}
@@ -558,10 +558,14 @@ export function renderEstimatePdfDocument(
 
   // Header
   rect(0, H - 6, W, 6, BRAND);
-  let nameX = L;
+  let nameX = L + 64;
   if (image) {
     page().push(`q 52 0 0 52 ${L} ${H - 100} cm /Im1 Do Q`);
-    nameX = L + 64;
+  } else {
+    // No PNG logo (e.g. an SVG upload): a brand-colored initials badge.
+    rect(L, H - 100, 52, 52, BRAND);
+    const mark = initials(company.name);
+    text(L + 26 - textWidth(mark, 18, true) / 2, H - 80, mark, 18, true, [1, 1, 1]);
   }
   text(nameX, H - 62, company.name, 16, true);
   const contact = [company.phone, company.email, websiteLabel(company.website)].filter(Boolean).join("  ·  ");
@@ -621,9 +625,8 @@ export function renderEstimatePdfDocument(
     right(cAmt - 6, y, "AMOUNT", 8, true, MUTED);
     y -= 22;
     for (const line of option.lines) {
-      const detail = [line.description, line.color ? `Color: ${line.color}` : ""].filter(Boolean).join(" · ");
       const nameLines = wrap(line.name, 10, 250, true);
-      const detailLines = detail ? wrap(detail, 8.5, 250) : [];
+      const detailLines = [...(line.description ? wrap(line.description, 8.5, 250) : []), ...(line.color ? [`Color: ${line.color}`] : [])];
       ensure(nameLines.length * 12 + detailLines.length * 10 + 10);
       right(cQty, y, qtyWithUnit(line.qty, line.unit), 10);
       right(cPrice, y, usd(line.unitPrice), 10);

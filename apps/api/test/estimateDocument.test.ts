@@ -61,7 +61,7 @@ test("customer estimate page: branded header, dates, customer + job address, lin
   assert.match(html, /Project overview/);
   assert.match(html, /400 sq ft/);
   assert.match(html, /\$6\.50 \/ sq ft/);
-  assert.match(html, /Color: Domino/);
+  assert.match(html, /Color: <strong>Domino<\/strong>/);
   assert.match(html, />3<\/div>/, "qty for an each-priced line has no unit");
   assert.match(html, /\$85\.00 each/);
   // 400 x 6.50 + 3 x 85 = 2,855; less 100 = 2,755; tax 7.5% = 206.63; total 2,961.63

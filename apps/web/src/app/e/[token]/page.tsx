@@ -66,9 +66,11 @@ export default function PublicEstimatePage() {
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       const data = event.data as { type?: string; height?: number } | null;
-      if (data?.type === "spl-estimate-height" && typeof data.height === "number" && data.height > 200) setFrameHeight(Math.min(Math.ceil(data.height) + 4, 20000));
+      if (data?.type === "spl-estimate-height" && typeof data.height === "number" && data.height > 200) setFrameHeight((current) => (Math.abs(current - data.height!) > 1 ? Math.min(Math.ceil(data.height!), 20000) : current));
     }
     window.addEventListener("message", onMessage);
+    // The iframe can finish loading before this page hydrates; ask it for its height again.
+    for (const frame of Array.from(document.querySelectorAll("iframe"))) frame.contentWindow?.postMessage({ type: "spl-estimate-ping" }, "*");
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
@@ -100,6 +102,7 @@ export default function PublicEstimatePage() {
           className="block w-full border-0 bg-white"
           style={{ height: frameHeight }}
           scrolling="no"
+          onLoad={(event) => event.currentTarget.contentWindow?.postMessage({ type: "spl-estimate-ping" }, "*")}
           src={`${API_URL}/public/estimates/${params.token}/page?embed=1`}
         />
       </div>
