@@ -49,7 +49,7 @@ Data is not sold. It is stored on the company API. When the office sets `GHL_MOD
 
 Encryption in transit: HTTPS to the API. The app does not implement its own extra encryption. `ITSAppUsesNonExemptEncryption` is false.
 
-Account deletion: the office can deactivate a user. The stores will ask for a deletion path. Until a self-serve delete screen exists, the privacy policy contact is the Fortress office at (850) 860-1181, and a Play data-deletion URL is still required before production submission. That URL is not built yet.
+Account deletion: in the app, Account → Delete my account (password + type DELETE, `POST /account/delete`). Web request page for people who can't sign in: `/delete-account` on the web app (use it as the Play data-deletion URL). Both ship with the pending live release.
 
 ## Screenshots to capture
 
@@ -67,4 +67,6 @@ Google Play:
 - Feature graphic 1024×500 with the name ServiceProLink Crew
 - No tablet requirement unless you enable a tablet listing
 
-Permission prompts that should appear in review: camera ("photograph the floor before, during, and after a coating job") and photo library ("attach existing job-site photos"). The app does not request location, contacts, or microphone.
+Permission prompts that should appear in review: camera ("photograph the floor before, during, and after a coating job") and, on iOS, photo library ("attach existing job-site photos"). Android uses the system photo picker (no media/storage permission). The app does not request location, contacts, or microphone (RECORD_AUDIO blocked, no iOS microphone prompt).
+
+Full draft packet (listing text, data safety answers, ratings, screenshots, icons): `/workspace/spl-field-app-deploy/store-drafts/` on the ops box.
