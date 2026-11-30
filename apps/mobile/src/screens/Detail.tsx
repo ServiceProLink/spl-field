@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { FORTRESS_GHL, formatTimeInZone, JOB_STATUS_LABEL, type JobStatus, type SignatureStroke } from "@serviceprolink/shared";
+import { formatTimeInZone, JOB_STATUS_LABEL, type JobStatus, type SignatureStroke } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
@@ -109,8 +109,8 @@ export function JobDetailScreen({
           style={styles.secondary}
           onPress={() =>
             Alert.alert(
-              "Call through Fortress",
-              `Place the call in the LeadConnector app so the customer sees ${FORTRESS_GHL.smsFromDisplay}, not your cell. This build does not dial from the phone.`,
+              "Call through the business line",
+              "Place the call in the LeadConnector app so the customer sees your company's business number, not your cell. This build does not dial from the phone.",
             )
           }
         >
@@ -122,7 +122,7 @@ export function JobDetailScreen({
       </View>
       <View style={styles.card}>
         <Text style={styles.cardLabel}>Gate code</Text>
-        <Text style={styles.gate}>{job.gateCode || "None"}</Text>
+        {job.gateCode ? <Text style={styles.gate}>{job.gateCode}</Text> : <Text style={styles.noGate}>No gate code on file</Text>}
         <Text style={styles.meta}>
           {job.areaType?.replaceAll("_", " ") || "Floor"}
           {job.squareFootage ? ` · ${job.squareFootage} sq ft` : ""}
@@ -199,6 +199,7 @@ const styles = StyleSheet.create({
   card: { marginTop: 14, backgroundColor: colors.panel, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: colors.line },
   cardLabel: { marginTop: 16, fontSize: 12, fontWeight: "700", color: colors.muted, textTransform: "uppercase" },
   gate: { fontSize: 36, fontWeight: "700", color: colors.ink },
+  noGate: { fontSize: 16, color: "#6b645b", marginTop: 4 },
   notes: { marginTop: 8, color: colors.ink },
   input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 8, padding: 12, marginTop: 8 },
   error: { color: colors.attention, marginTop: 8 },

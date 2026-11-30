@@ -68,7 +68,7 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
         data={jobs}
         keyExtractor={(job) => job.id}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
-        ListEmptyComponent={loading ? null : <Text style={styles.empty}>Nothing on your crew for this view. Gulf Breeze jobs show up here once they're assigned.</Text>}
+        ListEmptyComponent={loading ? undefined : <Text style={styles.empty}>Nothing assigned to your crew for this view. Jobs show up here once the office assigns them.</Text>}
         renderItem={({ item }) => (
           <Pressable style={styles.card} onPress={() => onOpen(item.id)}>
             <Text style={styles.time}>{item.scheduledStart ? formatTimeInZone(new Date(item.scheduledStart), TZ) : "Unscheduled"}</Text>

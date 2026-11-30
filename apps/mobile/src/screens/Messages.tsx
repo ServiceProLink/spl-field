@@ -1,4 +1,3 @@
-import { FORTRESS_GHL } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
@@ -74,7 +73,7 @@ export function MessagesScreen({ jobId, onBack, onQueued }: { jobId: string; onB
         } else if (result.message.status === "queued") {
           setNotice("Queued until the next 7 AM–8 PM window.");
         } else {
-          setNotice(`${input.label} sent from ${FORTRESS_GHL.smsFromDisplay}.`);
+          setNotice(`${input.label} sent from the business number.`);
         }
       });
       if (outcome === "queued") {
@@ -96,7 +95,7 @@ export function MessagesScreen({ jobId, onBack, onQueued }: { jobId: string; onB
         <Text style={styles.back}>Job</Text>
       </Pressable>
       <Text style={styles.title}>Text {customer || "customer"}</Text>
-      <Text style={styles.meta}>From the Fortress number {FORTRESS_GHL.smsFromDisplay}. Review requests stay in GoHighLevel.</Text>
+      <Text style={styles.meta}>Texts go out from your company's business number, not your cell. Review requests stay in GoHighLevel.</Text>
       {optedOut ? <Text style={styles.error}>Customer opted out – call instead.</Text> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
