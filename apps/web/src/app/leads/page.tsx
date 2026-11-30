@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { SourceSelect, useLeadSources } from "@/components/pickers";
+import { displayPhone } from "@serviceprolink/shared";
 import { api } from "@/lib/api";
 import { DeleteButton } from "@/components/confirm-delete";
 import { Button } from "@/components/ui/button";
@@ -77,7 +78,7 @@ export default function LeadsPage() {
               <tr key={lead.id} className="border-t border-line">
                 <td className="px-3 py-2">{lead.number}</td>
                 <td className="px-3 py-2">{lead.firstName} {lead.lastName}</td>
-                <td className="px-3 py-2">{lead.phone}</td>
+                <td className="whitespace-nowrap px-3 py-2">{lead.phone ? displayPhone(lead.phone) : ""}</td>
                 <td className="px-3 py-2">{lead.status}</td>
                 <td className="px-3 py-2">
                   {lead.ai ? (

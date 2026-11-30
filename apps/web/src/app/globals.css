@@ -56,3 +56,9 @@ main code,
 main .break-anywhere {
   overflow-wrap: anywhere;
 }
+
+/* Scrolling tables: keep absolutely-positioned bits (e.g. sr-only header labels) inside the scroll box so they
+   can't widen the whole page on phones. */
+.overflow-x-auto {
+  position: relative;
+}
