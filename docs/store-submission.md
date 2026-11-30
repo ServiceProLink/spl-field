@@ -1,6 +1,6 @@
 # Store submission checklist
 
-App name: **ServiceProLink Crew**  
+App name: **ServiceProLink** (named by Michael Nov 30, 2026)  
 Bundle id / package: `io.serviceprolink.crew`  
 Version: `0.1.0` (`eas.json` production builds bump `ios.buildNumber` and `android.versionCode` from `app.json`)
 
@@ -64,7 +64,7 @@ Apple (required sizes change; check App Store Connect the week you submit):
 Google Play:
 
 - At least 2 phone screenshots, 1080×1920 or another accepted 9:16 size: job list and checklist with a photo prompt
-- Feature graphic 1024×500 with the name ServiceProLink Crew
+- Feature graphic 1024×500 with the name ServiceProLink
 - No tablet requirement unless you enable a tablet listing
 
 Permission prompts that should appear in review: camera ("photograph the floor before, during, and after a coating job") and, on iOS, photo library ("attach existing job-site photos"). Android uses the system photo picker (no media/storage permission). The app does not request location, contacts, or microphone (RECORD_AUDIO blocked, no iOS microphone prompt).

@@ -4,7 +4,7 @@ export default function PrivacyPage() {
     <article className="mx-auto max-w-2xl px-6 py-12">
       <p className="display text-4xl text-accent">ServiceProLink</p>
       <h1 className="display mt-2 text-4xl">Privacy policy</h1>
-      <p className="mt-4 text-sm text-muted">Applies to the ServiceProLink web app and the ServiceProLink Crew app. Service Pro Link LLC runs the platform; each contractor company that signs up controls its own customer data.</p>
+      <p className="mt-4 text-sm text-muted">Applies to the ServiceProLink web app and the ServiceProLink phone app. Service Pro Link LLC runs the platform; each contractor company that signs up controls its own customer data.</p>
       <h2 className="mt-8 text-xl font-semibold">Who is responsible</h2>
       <p className="mt-2 text-sm">Service Pro Link LLC (“ServiceProLink”) provides the software. The contractor company you work for, or hired, decides what customer and job information it enters and is responsible for it. ServiceProLink processes that information on the company&apos;s behalf.</p>
       <h2 className="mt-8 text-xl font-semibold">What the apps collect</h2>
