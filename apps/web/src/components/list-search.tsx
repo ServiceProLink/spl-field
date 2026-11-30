@@ -28,13 +28,16 @@ export function ListSearchBox({ value, onChange, placeholder, label, testId }: {
   return (
     <div className="relative mt-3 w-full max-w-md">
       <input
-        type="search"
+        type="text"
+        role="searchbox"
+        inputMode="search"
         aria-label={label}
         data-testid={testId}
         className="h-9 w-full rounded-full border border-line bg-white px-4 pr-9 text-[13px]"
         placeholder={placeholder}
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => { if (event.key === "Escape") onChange(""); }}
         autoComplete="off"
       />
       {value ? (
