@@ -20,8 +20,8 @@ const NAV = [
   { href: "/expenses", label: "Expenses", needs: "phase2" },
   { href: "/time", label: "Time clock", needs: "phase2" },
   { href: "/timesheets", label: "Timesheets", needs: "phase2Office" },
-  { href: "/profit", label: "Profit", needs: "finance" },
-  { href: "/reporting", label: "Reporting", needs: "office" },
+  { href: "/profit", label: "Profit", needs: "phase2Finance" },
+  { href: "/reporting", label: "Reporting", needs: "phase2Office" },
   { href: "/ask", label: "Ask", needs: "ai" },
   { href: "/team", label: "Team" },
   { href: "/price-book", label: "Price book" },
@@ -101,6 +101,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     if (needs === "ai") return features.ai;
     if (needs === "aiOffice") return features.ai && features.office;
     if (needs === "finance") return features.finance;
+    if (needs === "phase2Finance") return Boolean(features.phase2 ?? features.ai) && features.finance;
     if (needs === "phase2") return Boolean(features.phase2 ?? features.ai);
     if (needs === "phase2Office") return Boolean(features.phase2 ?? features.ai) && features.office;
     if (needs === "office") return features.office;

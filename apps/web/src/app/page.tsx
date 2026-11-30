@@ -8,10 +8,11 @@ import { colorForName, initials, money } from "@/lib/palette";
 export default function HomePage() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [name, setName] = useState("there");
+  const [reports, setReports] = useState(false);
 
   useEffect(() => {
     api<{ jobs: Job[] }>("/jobs").then((data) => setJobs(data.jobs)).catch(() => setJobs([]));
-    api<Session>("/auth/me").then((me) => setName(me.user.name.split(" ")[0] || me.user.name)).catch(() => undefined);
+    api<Session>("/auth/me").then((me) => { setName(me.user.name.split(" ")[0] || me.user.name); setReports(Boolean(me.features?.phase2 ?? me.features?.ai) && Boolean(me.features?.office)); }).catch(() => undefined);
   }, []);
 
   const openEstimates = jobs.filter((job) => job.source === "estimate" || job.status === "scheduled");
@@ -26,12 +27,12 @@ export default function HomePage() {
         <Card title="Estimates" stat={`${openEstimates.length} Open estimates`} href="/estimates" />
         <Card title="Jobs" stat={`${unscheduled.length} Unscheduled jobs`} href="/jobs" />
         <Card title="Invoices" stat={`${complete.length} Open invoices`} href="/invoices" />
-        <Card title="Reporting" stat="Month to date" href="/reporting" />
+        {reports ? <Card title="Reporting" stat="Month to date" href="/reporting" /> : null}
       </div>
       <section className="mt-4 rounded-lg border border-line bg-white p-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-medium">Month to date</h2>
-          <Link href="/reporting" className="text-xs font-semibold text-accent">View all reports</Link>
+          {reports ? <Link href="/reporting" className="text-xs font-semibold text-accent">View all reports</Link> : null}
         </div>
         <div className="mt-3 grid gap-3 sm:grid-cols-4">
           <Kpi label="Job revenue earned" value={money(revenue)} note="Not profit" />
