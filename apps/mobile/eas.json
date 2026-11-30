@@ -9,7 +9,8 @@
       "distribution": "internal",
       "env": {
         "EXPO_PUBLIC_API_URL": "http://127.0.0.1:4310",
-        "EXPO_PUBLIC_DEMO_HINT": "1"
+        "EXPO_PUBLIC_DEMO_HINT": "1",
+        "EXPO_PUBLIC_WEB_URL": "http://127.0.0.1:4311"
       }
     },
     "preview": {
@@ -19,14 +20,16 @@
       },
       "env": {
         "EXPO_PUBLIC_API_URL": "https://serviceprolink-api.fly.dev",
-        "EXPO_PUBLIC_DEMO_HINT": "0"
+        "EXPO_PUBLIC_DEMO_HINT": "0",
+        "EXPO_PUBLIC_WEB_URL": "https://serviceprolink-web.fly.dev"
       }
     },
     "production": {
       "autoIncrement": true,
       "env": {
         "EXPO_PUBLIC_API_URL": "https://serviceprolink-api.fly.dev",
-        "EXPO_PUBLIC_DEMO_HINT": "0"
+        "EXPO_PUBLIC_DEMO_HINT": "0",
+        "EXPO_PUBLIC_WEB_URL": "https://serviceprolink-web.fly.dev"
       }
     }
   },

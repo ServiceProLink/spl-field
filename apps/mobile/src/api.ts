@@ -2,6 +2,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://127.0.0.1:4310";
 const TOKEN_KEY = "spl.token";
+/** Office web app (privacy policy, terms, account deletion page). */
+export const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || "https://serviceprolink-web.fly.dev";
 
 export async function getToken(): Promise<string | null> {
   return AsyncStorage.getItem(TOKEN_KEY);

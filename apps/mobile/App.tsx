@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
 import { api, getToken, setToken } from "./src/api";
 import { flushQueue, queue } from "./src/offline";
+import { AccountScreen } from "./src/screens/Account";
 import { ChecklistScreen } from "./src/screens/Checklist";
 import { JobDetailScreen } from "./src/screens/Detail";
 import { JobListScreen } from "./src/screens/Jobs";
@@ -15,7 +16,8 @@ type Route =
   | { name: "jobs" }
   | { name: "job"; jobId: string }
   | { name: "checklist"; jobId: string }
-  | { name: "messages"; jobId: string };
+  | { name: "messages"; jobId: string }
+  | { name: "account" };
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -116,20 +118,36 @@ export default function App() {
         {route.name === "checklist" ? (
           <ChecklistScreen jobId={route.jobId} onBack={() => setRoute({ name: "job", jobId: route.jobId })} onQueued={() => void refreshPending()} />
         ) : null}
+        {route.name === "account" ? (
+          <AccountScreen
+            onBack={() => setRoute({ name: "jobs" })}
+            onDeleted={() => {
+              void setToken(null);
+              void queue.clear();
+              setSignedIn(false);
+              setRoute({ name: "jobs" });
+            }}
+          />
+        ) : null}
         {route.name === "messages" ? (
           <MessagesScreen jobId={route.jobId} onBack={() => setRoute({ name: "job", jobId: route.jobId })} onQueued={() => void refreshPending()} />
         ) : null}
       </View>
-      <Pressable
-        onPress={() => {
-          void setToken(null);
-          void queue.clear();
-          setSignedIn(false);
-          setRoute({ name: "jobs" });
-        }}
-      >
-        <Text style={styles.signOut}>Sign out</Text>
-      </Pressable>
+      <View style={styles.footer}>
+        <Pressable onPress={() => setRoute({ name: "account" })}>
+          <Text style={styles.signOut}>Account</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            void setToken(null);
+            void queue.clear();
+            setSignedIn(false);
+            setRoute({ name: "jobs" });
+          }}
+        >
+          <Text style={styles.signOut}>Sign out</Text>
+        </Pressable>
+      </View>
     </SafeAreaView>
   );
 }
@@ -140,5 +158,6 @@ const styles = StyleSheet.create({
   body: { flex: 1 },
   banner: { backgroundColor: "#f3d7b0", paddingHorizontal: 16, paddingVertical: 10 },
   bannerText: { color: colors.ink, fontWeight: "700" },
+  footer: { flexDirection: "row", justifyContent: "center", gap: 28 },
   signOut: { textAlign: "center", color: colors.muted, paddingBottom: 12, fontWeight: "600" },
 });
