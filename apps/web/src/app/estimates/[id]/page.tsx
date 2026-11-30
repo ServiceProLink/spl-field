@@ -492,7 +492,8 @@ export default function EstimateDetailPage() {
             <div className="mt-3 flex items-center justify-between">
               <p className="text-sm font-medium">Line items</p>
               <div className="flex items-center gap-2">
-                <Button type="button" size="sm" variant="outline" onClick={() => setMeasuring(true)} data-testid="open-satellite-measure">Measure from satellite</Button>
+                {/* Keyless Esri imagery is demo-only; live hides this until an ArcGIS token is set up (release checklist 10a). */}
+                {process.env.NEXT_PUBLIC_DEMO_MODE === "1" ? <Button type="button" size="sm" variant="outline" onClick={() => setMeasuring(true)} data-testid="open-satellite-measure">Measure from satellite</Button> : null}
                 <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
               </div>
             </div>
