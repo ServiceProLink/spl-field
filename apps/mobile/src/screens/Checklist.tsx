@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { photoCategoryForStep } from "@serviceprolink/shared";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
 import { queue, runOrQueue } from "../offline";
 import { colors } from "../theme";
@@ -75,8 +75,13 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
     setBusy(true);
     setError("");
     try {
+      // Android uses the system photo picker for the library (no storage/media permission, per Google Play's photo policy).
       const permission =
-        source === "camera" ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+        source === "camera"
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : Platform.OS === "android"
+            ? { granted: true }
+            : await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
         setError(source === "camera" ? "Camera permission is off. Choose a photo from the library instead." : "Photo library permission is off.");
         return;

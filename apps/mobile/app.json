@@ -20,13 +20,22 @@
     "android": {
       "package": "io.serviceprolink.crew",
       "versionCode": 1,
-      "permissions": ["CAMERA", "READ_MEDIA_IMAGES"],
+      "permissions": [
+        "CAMERA"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#1c1915",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
-      }
+      },
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -36,7 +45,8 @@
         "expo-image-picker",
         {
           "photosPermission": "ServiceProLink Crew uses your photo library so you can attach existing job-site photos.",
-          "cameraPermission": "ServiceProLink Crew uses the camera to photograph the floor before, during, and after a coating job."
+          "cameraPermission": "ServiceProLink Crew uses the camera to photograph the floor before, during, and after a coating job.",
+          "microphonePermission": false
         }
       ]
     ]
