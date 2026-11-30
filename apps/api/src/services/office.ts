@@ -1,3 +1,4 @@
+import { matchesCustomerSearch } from "./search";
 import { canDispatch, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
 import { decodePngDataUrl } from "./png";
@@ -600,12 +601,24 @@ function loadEstimate(db: DB, companyId: string, estimateId: string): EstimateRo
   return row;
 }
 
-export function listEstimates(db: DB, user: SessionUser) {
+export function listEstimates(db: DB, user: SessionUser, options: { q?: string } = {}) {
   // Crew only see estimates assigned to them; the office sees all.
   const rows = canDispatch(user.role)
     ? many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? ORDER BY created_at DESC`, user.companyId)
     : many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? AND assignee_user_id = ? ORDER BY created_at DESC`, user.companyId, user.id);
-  return rows.map((row) => presentEstimate(db, row));
+  const q = options.q?.trim() ?? "";
+  if (!q) return rows.map((row) => presentEstimate(db, row));
+  // Search by the estimate's customer (name, address, phone, email) or the estimate number, before the heavier present step.
+  const customers = new Map(
+    many<{ id: string; first_name: string; last_name: string; phone: string | null; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
+      db,
+      `SELECT id, first_name, last_name, phone, email, address1, city, state, postal_code FROM customers WHERE company_id = ?`,
+      user.companyId,
+    ).map((c) => [c.id, { firstName: c.first_name, lastName: c.last_name, phone: c.phone, email: c.email, address1: c.address1, city: c.city, state: c.state, postalCode: c.postal_code }]),
+  );
+  return rows
+    .filter((row) => matchesCustomerSearch(customers.get(row.customer_id) ?? {}, q, [row.number]))
+    .map((row) => presentEstimate(db, row));
 }
 
 export function getEstimate(db: DB, user: SessionUser, estimateId: string) {

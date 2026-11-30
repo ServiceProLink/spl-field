@@ -1,3 +1,4 @@
+import { matchesCustomerSearch, normalizeSearch } from "./services/search";
 import { SEAT_PRICING, billingProvider, createBillingCheckout, createBillingPortal, handleBillingWebhook } from "./services/stripeBilling";
 import {
   approveShifts,
@@ -815,7 +816,7 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/customers", (c) => {
     const user = c.get("user");
-    const q = (c.req.query("q") || "").trim().toLowerCase();
+    const q = normalizeSearch(c.req.query("q"));
     const params: (string | number)[] = [user.companyId];
     let crewSql = "";
     if (!canDispatch(user.role)) {
@@ -848,12 +849,9 @@ export function createApp(deps: AppDeps) {
         jobCount: Number(row.job_count ?? 0),
         completeCount: Number(row.complete_count ?? 0),
       }))
-      .filter((customer) => {
-        if (!q) return true;
-        const hay = `${customer.firstName} ${customer.lastName} ${customer.phone ?? ""} ${customer.address1 ?? ""} ${customer.city ?? ""}`.toLowerCase();
-        return hay.includes(q);
-      });
-    return c.json({ customers });
+      // Name, address (street/city/state/zip), email or phone (formatting ignored); every word must match.
+      .filter((customer) => matchesCustomerSearch(customer, q));
+    return c.json({ customers, query: q || null });
   });
 
   authed.get("/customers/:id", (c) => {
@@ -1438,7 +1436,10 @@ export function createApp(deps: AppDeps) {
 
   authed.patch("/events/:id", async (c) => c.json({ event: updateEvent(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
 
-  authed.get("/estimates", (c) => c.json({ estimates: listEstimates(deps.db, c.get("user")) }));
+  authed.get("/estimates", (c) => {
+    const q = normalizeSearch(c.req.query("q"));
+    return c.json({ estimates: listEstimates(deps.db, c.get("user"), { q }), query: q || null });
+  });
 
   authed.post("/estimates", async (c) => c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201));
 
