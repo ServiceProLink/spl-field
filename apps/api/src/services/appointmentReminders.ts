@@ -320,6 +320,8 @@ export async function runAppointmentReminders(deps: AppDeps, companyId: string):
       const targetDay = addDaysKey(day, -REMINDER_META[key].daysBefore);
       // A missed window is only logged on its own day (e.g. booked after the evening cutoff), never for old history.
       if (decision === "missed" && dateKeyInZone(now, timeZone) !== targetDay) continue;
+      // Morning-of after the job has started (or after 8 PM): nothing to say, so nothing is logged.
+      if (decision === "missed" && REMINDER_META[key].daysBefore === 0) continue;
       const customer = loadCustomer(deps.db, appt.customerId);
       const vars = messageVars(deps.db, appt, customer, "");
       for (const row of channels) {
@@ -328,7 +330,7 @@ export async function runAppointmentReminders(deps: AppDeps, companyId: string):
         if (!reminderId) continue;
         const body = render(row.body, vars);
         if (decision === "missed") {
-          finish(deps.db, reminderId, { status: "skipped", body, error: key === "job_day_of" ? "The job had already started, or the morning window passed." : "Booked after the evening text cutoff (8 PM), so no reminder went out." });
+          finish(deps.db, reminderId, { status: "skipped", body, error: "Booked after the evening text cutoff (8 PM), so no reminder went out." });
           totals.skipped += 1;
           continue;
         }
