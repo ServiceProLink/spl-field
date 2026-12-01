@@ -1,3 +1,4 @@
+import { companyAccess } from "./platform";
 import { addDaysKey, canDispatch, dateKeyInZone, formatDateInZone, formatTimeInZone, isWithinSendWindow, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { isDemoMode } from "../demo";
@@ -359,7 +360,10 @@ export async function runAppointmentReminders(deps: AppDeps, companyId: string):
 /** All active companies (the demo uses this on its own minute timer; live runs it inside runScheduledMessaging). */
 export async function runAllAppointmentReminders(deps: AppDeps): Promise<ReminderSweep> {
   const total: ReminderSweep = { sent: 0, skipped: 0, checked: 0 };
+  const now = deps.now();
   for (const company of many<{ id: string }>(deps.db, `SELECT id FROM companies WHERE status = 'active' ORDER BY id`)) {
+    // Same rule as the live sweep: a read-only (expired / unpaid) or closed company sends nothing.
+    if (companyAccess(deps.db, company.id, now).mode !== "full") continue;
     try {
       const result = await runAppointmentReminders(deps, company.id);
       total.sent += result.sent;

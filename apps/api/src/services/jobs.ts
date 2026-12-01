@@ -36,9 +36,11 @@ export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
   const params: (string | number | null)[] = [user.companyId];
   let crewSql = "";
   if (mine) {
-    if (!user.crewIds.length) return [];
-    crewSql = ` AND j.crew_id IN (${user.crewIds.map(() => "?").join(",")})`;
-    params.push(...user.crewIds);
+    // My crew's jobs OR jobs assigned to me personally (a crew lead/member can be put on a job with no crew).
+    crewSql = user.crewIds.length
+      ? ` AND (j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR j.assignee_user_id = ?)`
+      : ` AND j.assignee_user_id = ?`;
+    params.push(...user.crewIds, user.id);
   }
   const rows = db
     .prepare(

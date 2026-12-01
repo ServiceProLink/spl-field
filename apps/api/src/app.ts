@@ -1,3 +1,4 @@
+import { addCrewMember, createCrew, deleteCrew, listCrews, removeCrewMember, updateCrew } from "./services/crews";
 import { matchesCustomerSearch, normalizeSearch } from "./services/search";
 import { SEAT_PRICING, billingProvider, createBillingCheckout, createBillingPortal, handleBillingWebhook } from "./services/stripeBilling";
 import {
@@ -206,6 +207,26 @@ import {
 } from "./services/office";
 import type { SignatureStroke } from "@serviceprolink/shared";
 import { applyMeasurements, jobMeasurements, listMeasurements, saveMeasurements } from "./services/measure";
+
+/**
+ * Opt-in paging for big lists: `?limit=N&offset=M` (limit 1..1000). Without `limit` the full list comes back
+ * exactly as before, so older screens and the crew app keep working.
+ */
+export function pageParams(limitRaw: string | undefined, offsetRaw: string | undefined): { limit: number; offset: number } | null {
+  if (limitRaw === undefined || limitRaw === "") return null;
+  const limit = Math.trunc(Number(limitRaw));
+  const offset = Math.trunc(Number(offsetRaw ?? 0));
+  if (!Number.isFinite(limit) || limit < 1 || limit > 1000) throw new ApiError(400, "BAD_LIMIT", "limit must be between 1 and 1000.");
+  if (!Number.isFinite(offset) || offset < 0) throw new ApiError(400, "BAD_OFFSET", "offset must be 0 or more.");
+  return { limit, offset };
+}
+
+export function pageOf<T>(items: T[], page: { limit: number; offset: number } | null): { items: T[]; page: { total: number; limit: number; offset: number; nextOffset: number | null } | null } {
+  if (!page) return { items, page: null };
+  const slice = items.slice(page.offset, page.offset + page.limit);
+  const next = page.offset + slice.length;
+  return { items: slice, page: { total: items.length, limit: page.limit, offset: page.offset, nextOffset: next < items.length ? next : null } };
+}
 
 export function createApp(deps: AppDeps) {
   const app = new Hono();
@@ -669,7 +690,8 @@ export function createApp(deps: AppDeps) {
       unscheduled: c.req.query("unscheduled") === "1",
       mine: c.req.query("mine") === "1",
     });
-    return c.json({ jobs });
+    const paged = pageOf(jobs, pageParams(c.req.query("limit"), c.req.query("offset")));
+    return c.json(paged.page ? { jobs: paged.items, page: paged.page } : { jobs });
   });
 
   authed.post("/jobs", async (c) => {
@@ -837,32 +859,12 @@ export function createApp(deps: AppDeps) {
     return c.json({ message: result }, status as 201);
   });
 
-  authed.get("/crews", (c) => {
-    const user = c.get("user");
-    const crews = many<Record<string, unknown>>(
-      deps.db,
-      `SELECT c.id, c.name, c.office_id, c.lead_user_id, u.name AS lead_name, o.name AS office_name
-       FROM crews c LEFT JOIN users u ON u.id = c.lead_user_id LEFT JOIN offices o ON o.id = c.office_id
-       WHERE c.company_id = ? ORDER BY c.name`,
-      user.companyId,
-    );
-    const members = many<{ crew_id: string; user_id: string; name: string; role: string }>(
-      deps.db,
-      `SELECT cm.crew_id, cm.user_id, u.name, u.role FROM crew_members cm JOIN users u ON u.id = cm.user_id WHERE u.company_id = ?`,
-      user.companyId,
-    );
-    return c.json({
-      crews: crews.map((crew) => ({
-        id: String(crew.id),
-        name: String(crew.name),
-        officeId: crew.office_id ? String(crew.office_id) : null,
-        officeName: crew.office_name ? String(crew.office_name) : null,
-        leadUserId: crew.lead_user_id ? String(crew.lead_user_id) : null,
-        leadName: crew.lead_name ? String(crew.lead_name) : null,
-        members: members.filter((member) => member.crew_id === crew.id).map((member) => ({ id: member.user_id, name: member.name, role: member.role })),
-      })),
-    });
-  });
+  authed.get("/crews", (c) => c.json({ crews: listCrews(deps.db, c.get("user")) }));
+  authed.post("/crews", async (c) => c.json({ crew: createCrew(deps.db, c.get("user"), await readJson(c)) }, 201));
+  authed.patch("/crews/:id", async (c) => c.json({ crew: updateCrew(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+  authed.delete("/crews/:id", (c) => c.json(deleteCrew(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/crews/:id/members", async (c) => c.json({ crew: addCrewMember(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+  authed.delete("/crews/:id/members/:userId", (c) => c.json({ crew: removeCrewMember(deps.db, c.get("user"), c.req.param("id"), c.req.param("userId")) }));
 
   authed.get("/customers", (c) => {
     const user = c.get("user");
@@ -870,9 +872,8 @@ export function createApp(deps: AppDeps) {
     const params: (string | number)[] = [user.companyId];
     let crewSql = "";
     if (!canDispatch(user.role)) {
-      if (!user.crewIds.length) return c.json({ customers: [] });
-      crewSql = ` AND c.id IN (SELECT customer_id FROM jobs WHERE company_id = ? AND crew_id IN (${user.crewIds.map(() => "?").join(",")}))`;
-      params.push(user.companyId, ...user.crewIds);
+      crewSql = ` AND c.id IN (SELECT customer_id FROM jobs WHERE company_id = ? AND (${user.crewIds.length ? `crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ` : ""}assignee_user_id = ?))`;
+      params.push(user.companyId, ...user.crewIds, user.id);
     }
     const rows = many<Record<string, unknown>>(
       deps.db,
@@ -1358,11 +1359,17 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/pipeline", (c) => {
     const user = c.get("user");
+    const page = pageParams(c.req.query("limit"), c.req.query("offset"));
+    const leads = pageOf(listLeads(deps.db, user), page);
+    const estimates = pageOf(listEstimates(deps.db, user), page);
+    const jobs = pageOf(listJobs(deps.db, user, {}), page);
     return c.json({
       stages: { leads: LEAD_STAGES, estimates: ESTIMATE_STAGES, jobs: JOB_STAGES },
-      leads: listLeads(deps.db, user),
-      estimates: listEstimates(deps.db, user),
-      jobs: listJobs(deps.db, user, {}),
+      leads: leads.items,
+      estimates: estimates.items,
+      jobs: jobs.items,
+      // Only with ?limit=: totals per section so the board can say "showing N of M".
+      ...(page ? { page: { leads: leads.page, estimates: estimates.page, jobs: jobs.page } } : {}),
     });
   });
 
@@ -1494,7 +1501,8 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/estimates", (c) => {
     const q = normalizeSearch(c.req.query("q"));
-    return c.json({ estimates: listEstimates(deps.db, c.get("user"), { q }), query: q || null });
+    const paged = pageOf(listEstimates(deps.db, c.get("user"), { q }), pageParams(c.req.query("limit"), c.req.query("offset")));
+    return c.json(paged.page ? { estimates: paged.items, query: q || null, page: paged.page } : { estimates: paged.items, query: q || null });
   });
 
   authed.post("/estimates", async (c) => c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201));

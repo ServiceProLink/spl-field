@@ -153,3 +153,36 @@ export function coversDate(startIso: string | null, endIso: string | null, dateK
   const endKey = endIso ? dateKeyInZone(new Date(endIso), timeZone) : startKey;
   return dateKey >= startKey && dateKey <= endKey;
 }
+
+/** US time zones a company can pick (signup, Settings > Company, the company:create CLI). */
+export const US_TIME_ZONES: { id: string; label: string; short: string }[] = [
+  { id: "America/New_York", label: "Eastern (ET)", short: "ET" },
+  { id: "America/Chicago", label: "Central (CT)", short: "CT" },
+  { id: "America/Denver", label: "Mountain (MT)", short: "MT" },
+  { id: "America/Phoenix", label: "Arizona (MST, no daylight saving)", short: "MST" },
+  { id: "America/Los_Angeles", label: "Pacific (PT)", short: "PT" },
+  { id: "America/Anchorage", label: "Alaska (AKT)", short: "AKT" },
+  { id: "Pacific/Honolulu", label: "Hawaii (HT)", short: "HT" },
+];
+
+/** True when `timeZone` is a zone this runtime understands (IANA name). */
+export function isValidTimeZone(timeZone: string | null | undefined): boolean {
+  if (!timeZone || typeof timeZone !== "string") return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Short label for a zone: "CT", "ET", ... for the US list, else the runtime's short name (e.g. "GMT+1"). */
+export function zoneShortLabel(timeZone: string, at: Date = new Date()): string {
+  const known = US_TIME_ZONES.find((zone) => zone.id === timeZone);
+  if (known) return known.short;
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(at).find((part) => part.type === "timeZoneName")?.value ?? timeZone;
+  } catch {
+    return timeZone;
+  }
+}

@@ -313,6 +313,8 @@ function insertRow(db: DB, item: Snapshot, ignoreExisting = false) {
   const columns = Object.keys(item.row);
   const known = new Set(many<{ name: string }>(db, `PRAGMA table_info(${item.table})`).map((column) => column.name));
   const usable = columns.filter((column) => known.has(column));
+  // A job restored after its crew was deleted comes back with no crew instead of failing.
+  if (item.table === "jobs" && item.row.crew_id && !one(db, `SELECT id FROM crews WHERE id = ?`, item.row.crew_id as string)) item.row.crew_id = null;
   run(db, `INSERT ${ignoreExisting ? "OR IGNORE " : ""}INTO ${item.table} (${usable.join(", ")}) VALUES (${usable.map(() => "?").join(", ")})`, ...usable.map((column) => item.row[column]));
 }
 

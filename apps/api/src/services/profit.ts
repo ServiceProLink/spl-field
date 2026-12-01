@@ -396,9 +396,10 @@ export function listExpenses(deps: AppDeps, user: SessionUser, filters: { from?:
     ? many<{ id: string; number: string; title: string }>(deps.db, `SELECT id, number, title FROM jobs WHERE company_id = ? ORDER BY number DESC LIMIT 200`, user.companyId)
     : many<{ id: string; number: string; title: string }>(
         deps.db,
-        `SELECT id, number, title FROM jobs WHERE company_id = ? AND crew_id IN (${user.crewIds.map(() => "?").join(",") || "''"}) ORDER BY number DESC LIMIT 200`,
+        `SELECT id, number, title FROM jobs WHERE company_id = ? AND (crew_id IN (${user.crewIds.map(() => "?").join(",") || "''"}) OR assignee_user_id = ?) ORDER BY number DESC LIMIT 200`,
         user.companyId,
         ...user.crewIds,
+        user.id,
       );
   return {
     expenses,

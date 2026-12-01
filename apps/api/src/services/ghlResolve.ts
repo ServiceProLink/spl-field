@@ -5,6 +5,9 @@ import { loadConnection, logSync } from "./stageSync";
 import { connectionFieldIds, stageIdReady, type AppDeps } from "./types";
 import { ghlFor } from "./ghlConnect";
 
+/** Only Fortress may fall back to its own known pipeline id; any other company with a blank id matches by pipeline name. */
+const FORTRESS_COMPANY_ID = "co_fortress";
+
 export type GhlResolveResult = {
   inProgressStageId: string;
   stageResolved: boolean;
@@ -50,7 +53,7 @@ export async function resolveCompanyGhl(deps: AppDeps, companyId: string): Promi
   if (!stageIdReady(stageId)) {
     try {
       const pipelines = await ghlFor(deps, companyId).getPipelines({ locationId: connection.location_id });
-      const found = findInProgressStage(pipelines, connection.pipeline_id || FORTRESS_GHL.pipelineId);
+      const found = findInProgressStage(pipelines, connection.pipeline_id || (companyId === FORTRESS_COMPANY_ID ? FORTRESS_GHL.pipelineId : ""));
       if (found) {
         stageId = found;
         stageResolved = true;

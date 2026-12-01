@@ -1,5 +1,5 @@
 import { matchesCustomerSearch } from "./search";
-import { canDispatch, type Role } from "@serviceprolink/shared";
+import { canDispatch, isValidTimeZone, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
 import { decodePngDataUrl } from "./png";
 import { id, many, one, run, tx, type DB } from "../db";
@@ -227,6 +227,15 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
   }
   if (input.estimateCareNote !== undefined) {
     run(db, `UPDATE companies SET estimate_care_note = ? WHERE id = ?`, String(input.estimateCareNote ?? "").trim().slice(0, 1000) || null, user.companyId);
+  }
+  if (input.timezone !== undefined && String(input.timezone ?? "").trim() !== current.timezone) {
+    const zone = String(input.timezone ?? "").trim();
+    if (!isValidTimeZone(zone)) throw new ApiError(400, "BAD_TIMEZONE", "Pick a valid time zone.");
+    // The GoHighLevel connection keeps its own copy (quiet hours, reminder times); keep it in step with the company.
+    tx(db, () => {
+      run(db, `UPDATE companies SET timezone = ? WHERE id = ?`, zone, user.companyId);
+      run(db, `UPDATE ghl_connections SET timezone = ? WHERE company_id = ?`, zone, user.companyId);
+    });
   }
   if (input.ghlDirectSend !== undefined) {
     run(db, `UPDATE companies SET ghl_direct_send = ? WHERE id = ?`, input.ghlDirectSend ? 1 : 0, user.companyId);
