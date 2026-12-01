@@ -10,9 +10,13 @@
     "typecheck": "tsc --noEmit",
     "ghl:lookup": "NODE_OPTIONS='--experimental-sqlite' tsx src/resolveGhl.ts",
     "hcp:import": "NODE_OPTIONS='--experimental-sqlite' tsx src/hcpImportCli.ts",
-    "company:create": "NODE_OPTIONS='--experimental-sqlite' tsx src/companyCreateCli.ts"
+    "company:create": "NODE_OPTIONS='--experimental-sqlite' tsx src/companyCreateCli.ts",
+    "backup:run": "NODE_OPTIONS='--experimental-sqlite' tsx src/backupCli.ts run",
+    "backup:restore": "NODE_OPTIONS='--experimental-sqlite' tsx src/backupCli.ts restore",
+    "backup:list": "NODE_OPTIONS='--experimental-sqlite' tsx src/backupCli.ts list"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1183.0",
     "@hono/node-server": "^1.19.0",
     "@serviceprolink/shared": "*",
     "hono": "^4.9.6",

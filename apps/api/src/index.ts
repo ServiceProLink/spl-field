@@ -15,6 +15,7 @@ import { ensureSubscription, syncPlatformAdmins } from "./services/platform";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
 import { runAllAppointmentReminders } from "./services/appointmentReminders";
+import { backupDue, backupKey, lastBackupAt, runOffsiteBackup, s3BlobStore, s3ConfigFromEnv } from "./services/offsiteBackup";
 import { assertBillingConfigSafe } from "./services/stripeBilling";
 import type { AppDeps } from "./services/types";
 
@@ -119,6 +120,34 @@ const demoReminderTimer = isDemoMode() && deps.ghl.mode === "mock" ? setInterval
   });
 }, 60_000) : null;
 demoReminderTimer?.unref?.();
+
+// Nightly off-host backup (database + photos, encrypted) to a private Tigris (S3) bucket. Off without both secrets.
+const backupStore = s3ConfigFromEnv();
+const backupEncryption = backupKey();
+if (!isDemoMode() && backupStore && backupEncryption) {
+  const backupDir = path.join(path.dirname(databasePath), "backups");
+  let backupRunning = false;
+  let lastTry = 0;
+  const backupTick = async () => {
+    const now = new Date();
+    if (backupRunning || !backupDue(now, lastBackupAt(backupDir)) || now.getTime() - lastTry < 55 * 60_000) return;
+    backupRunning = true;
+    lastTry = now.getTime();
+    try {
+      const result = await runOffsiteBackup({ db, uploadDir, localDir: backupDir, store: await s3BlobStore(backupStore), key: backupEncryption, now });
+      console.log(`Off-host backup ok: ${result.database} (${result.databaseBytes} bytes), photos sent ${result.uploadsSent}/${result.uploadsTotal}, pruned ${result.pruned.length}`);
+    } catch (error) {
+      console.error("Off-host backup failed (retries in an hour)", error instanceof Error ? error.message : error);
+    } finally {
+      backupRunning = false;
+    }
+  };
+  const backupTimer = setInterval(() => void backupTick(), 5 * 60_000);
+  backupTimer.unref?.();
+  console.log("Off-host backups: on (nightly, after 08:00 UTC)");
+} else if (!isDemoMode()) {
+  console.log("Off-host backups: off (bucket keys / BACKUP_ENCRYPTION_KEY not set)");
+}
 
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, (info) => {
   console.log(`ServiceProLink API on http://127.0.0.1:${info.port}`);
