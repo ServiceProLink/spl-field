@@ -149,7 +149,12 @@ export function replaceDiscountTypes(db: DB, companyId: string, input: unknown):
   const parsed = input.map((item, index) => {
     if (!item || typeof item !== "object") throw new ApiError(400, "BAD_DISCOUNT", `Discount type ${index + 1} is not valid.`);
     const row = item as Record<string, unknown>;
-    const keepId = typeof row.id === "string" && /^[a-z0-9_]{4,40}$/i.test(row.id);
+    // Keep the client's id only when no other company owns it (a foreign id would hit the primary key after
+    // this company's rows were already deleted, wiping its list and returning a 500).
+    const keepId =
+      typeof row.id === "string" &&
+      /^[a-z0-9_]{4,40}$/i.test(row.id) &&
+      !one(db, `SELECT 1 FROM company_discount_types WHERE id = ? AND company_id != ?`, row.id, companyId);
     return { id: keepId ? String(row.id) : id("cdt"), ...parseDiscountTypeInput(row, index) };
   });
   const seen = new Set<string>();

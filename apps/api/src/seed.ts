@@ -413,10 +413,15 @@ function insertSample(
 }
 
 export function nextNumber(db: DB, companyId: string): string {
-  run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'job'`, companyId);
-  const row = db.prepare(`SELECT value FROM counters WHERE company_id = ? AND name = 'job'`).get(companyId) as { value: number };
   const prefix = (db.prepare(`SELECT job_prefix FROM companies WHERE id = ?`).get(companyId) as { job_prefix: string | null } | undefined)?.job_prefix || "JOB";
-  return `${prefix}-${row.value}`;
+  run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'job', 1000) ON CONFLICT(company_id, name) DO NOTHING`, companyId);
+  // Skip numbers already taken (seeded/demo rows or a prefix change), instead of failing the insert with a 500.
+  for (;;) {
+    run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'job'`, companyId);
+    const row = db.prepare(`SELECT value FROM counters WHERE company_id = ? AND name = 'job'`).get(companyId) as { value: number };
+    const number = `${prefix}-${row.value}`;
+    if (!db.prepare(`SELECT 1 FROM jobs WHERE company_id = ? AND number = ?`).get(companyId, number)) return number;
+  }
 }
 
 export function copyDefaultChecklist(db: DB, jobId: string, areaType?: string | null): void {

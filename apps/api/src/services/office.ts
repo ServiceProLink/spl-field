@@ -670,9 +670,13 @@ export function getEstimate(db: DB, user: SessionUser, estimateId: string) {
 
 function nextEstimateNumber(db: DB, companyId: string): string {
   run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'estimate', 1000) ON CONFLICT(company_id, name) DO NOTHING`, companyId);
-  run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'estimate'`, companyId);
-  const row = one<{ value: number }>(db, `SELECT value FROM counters WHERE company_id = ? AND name = 'estimate'`, companyId);
-  return `EST-${row?.value ?? 1001}`;
+  // Skip numbers already taken (seeded/demo rows), instead of failing the insert with a 500.
+  for (;;) {
+    run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'estimate'`, companyId);
+    const row = one<{ value: number }>(db, `SELECT value FROM counters WHERE company_id = ? AND name = 'estimate'`, companyId);
+    const number = `EST-${row?.value ?? 1001}`;
+    if (!one(db, `SELECT 1 FROM estimates WHERE company_id = ? AND number = ?`, companyId, number)) return number;
+  }
 }
 
 export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
