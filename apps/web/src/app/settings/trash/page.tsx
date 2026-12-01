@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { SettingsNav } from "@/components/settings-nav";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
+import { companyTz, useCompanyTimeZone, zoneLabel } from "@/lib/company-tz";
 
 type Item = { id: string; kind: string; recordId: string; label: string; counts: Record<string, number>; deletedBy: string | null; deletedAt: string };
 
@@ -23,6 +24,7 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 export default function TrashPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [items, setItems] = useState<Item[] | null>(null);
   const [role, setRole] = useState("");
   const [message, setMessage] = useState("");
@@ -85,7 +87,7 @@ export default function TrashPage() {
                   <tr key={item.id} className="border-t border-line align-top">
                     <td className="p-2"><span className="font-medium">{item.label}</span>{extra ? <span className="block text-[11px] text-muted">with {extra}</span> : null}</td>
                     <td className="p-2">{KIND_LABEL[item.kind] ?? item.kind}</td>
-                    <td className="p-2">{new Date(item.deletedAt).toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} CT{item.deletedBy ? <span className="block text-[11px] text-muted">by {item.deletedBy}</span> : null}</td>
+                    <td className="p-2">{new Date(item.deletedAt).toLocaleString("en-US", { timeZone: companyTz(), month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} {zoneLabel(companyTz())}{item.deletedBy ? <span className="block text-[11px] text-muted">by {item.deletedBy}</span> : null}</td>
                     <td className="p-2 text-right">
                       <div className="flex flex-wrap justify-end gap-2">
                         <Button type="button" size="sm" onClick={() => void restore(item)}>Restore</Button>

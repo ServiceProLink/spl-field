@@ -14,8 +14,8 @@ import { DeleteButton } from "@/components/confirm-delete";
 import { AddressFields } from "@/components/address-fields";
 import { AddressMap } from "@/components/address-map";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
+import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
-const TZ = "America/Chicago";
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
 
 type JobLine = { id?: string; kind: string; name: string; description?: string | null; color?: string | null; unit?: string | null; qty: number; unitPrice: number; itemId?: string | null; total?: number };
@@ -31,7 +31,7 @@ type Detail = Job & {
 function toLocalInput(iso: string | null | undefined) {
   if (!iso) return "";
   const date = new Date(iso);
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: companyTz(), year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
 }
@@ -45,6 +45,7 @@ function stepIndex(status: JobStatus, scheduled: boolean): number {
 }
 
 export default function JobPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const [job, setJob] = useState<Detail | null>(null);
@@ -128,7 +129,7 @@ export default function JobPage() {
             const local = (key: string) => {
               const value = String(form.get(key) ?? "");
               const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
-              return match ? zonedTimeToUtc({ year: +match[1], month: +match[2], day: +match[3], hour: +match[4], minute: +match[5], second: 0 }, TZ).toISOString() : null;
+              return match ? zonedTimeToUtc({ year: +match[1], month: +match[2], day: +match[3], hour: +match[4], minute: +match[5], second: 0 }, companyTz()).toISOString() : null;
             };
             void patchJob({
               title: String(form.get("title") ?? ""),
@@ -220,7 +221,7 @@ export default function JobPage() {
                 }}
               >
                 {label}
-                {label === "Schedule" && job.scheduledStart ? <span className="mt-1 block font-normal">{formatTimeInZone(new Date(job.scheduledStart), TZ)}</span> : null}
+                {label === "Schedule" && job.scheduledStart ? <span className="mt-1 block font-normal">{formatTimeInZone(new Date(job.scheduledStart), companyTz())}</span> : null}
                 {label === "Invoice" || label === "Pay" ? <span className="mt-1 block font-normal">Not sent</span> : null}
               </button>
             ))}

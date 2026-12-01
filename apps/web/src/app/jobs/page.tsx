@@ -4,19 +4,37 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { JOB_STATUS_LABEL, formatDateInZone, formatTimeInZone, type JobStatus } from "@serviceprolink/shared";
 import { Button } from "@/components/ui/button";
-import { api, type Job } from "@/lib/api";
+import { api, type Job, type ListPage } from "@/lib/api";
 import { colorForName, initials } from "@/lib/palette";
+import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
+const PAGE_SIZE = 200;
 const TABS = ["all", "scheduled", "unscheduled", "in_progress", "complete"] as const;
 
 export default function JobsPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [jobs, setJobs] = useState<Job[]>([]);
   const [tab, setTab] = useState<(typeof TABS)[number]>("all");
   const [q, setQ] = useState("");
 
+  const [page, setPage] = useState<ListPage | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+
   useEffect(() => {
-    api<{ jobs: Job[] }>("/jobs").then((data) => setJobs(data.jobs)).catch(() => setJobs([]));
+    api<{ jobs: Job[]; page?: ListPage }>(`/jobs?limit=${PAGE_SIZE}`).then((data) => { setJobs(data.jobs); setPage(data.page ?? null); }).catch(() => setJobs([]));
   }, []);
+
+  async function loadMore() {
+    if (!page?.nextOffset) return;
+    setLoadingMore(true);
+    try {
+      const data = await api<{ jobs: Job[]; page?: ListPage }>(`/jobs?limit=${PAGE_SIZE}&offset=${page.nextOffset}`);
+      setJobs((previous) => [...previous, ...data.jobs.filter((job) => !previous.some((item) => item.id === job.id))]);
+      setPage(data.page ?? null);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   const visible = jobs.filter((job) => {
     if (tab === "scheduled" && !job.scheduledStart) return false;
@@ -30,7 +48,7 @@ export default function JobsPage() {
   return (
     <div>
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-medium">Jobs <span className="text-sm text-muted">{jobs.length} records</span></h1>
+        <h1 className="text-2xl font-medium">Jobs <span className="text-sm text-muted">{page ? page.total : jobs.length} records</span></h1>
         <Link href="/jobs/new"><Button>Create job</Button></Link>
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -62,13 +80,19 @@ export default function JobsPage() {
                 <td className="px-3 py-2">{job.title}</td>
                 <td className="px-3 py-2"><span className="rounded-full bg-tint px-2 py-0.5 text-[10px]">{JOB_STATUS_LABEL[job.status as JobStatus]}</span></td>
                 <td className="px-3 py-2">{[job.address1, job.city, job.state].filter(Boolean).join(", ")}</td>
-                <td className="px-3 py-2">{job.scheduledStart ? `${formatDateInZone(new Date(job.scheduledStart), "America/Chicago")} ${formatTimeInZone(new Date(job.scheduledStart), "America/Chicago")}` : "Not scheduled"}</td>
+                <td className="px-3 py-2">{job.scheduledStart ? `${formatDateInZone(new Date(job.scheduledStart), companyTz())} ${formatTimeInZone(new Date(job.scheduledStart), companyTz())}` : "Not scheduled"}</td>
                 <td className="px-3 py-2"><span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[10px] text-white" style={{ background: colorForName(job.crew?.name || "Unassigned") }}>{initials(job.crew?.name || "NA")}</span></td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {page?.nextOffset ? (
+        <div className="mt-3 flex items-center gap-3 text-[12px] text-muted" data-testid="jobs-load-more">
+          <span>Showing {jobs.length} of {page.total}. Search and tabs cover the loaded jobs.</span>
+          <Button variant="outline" size="sm" type="button" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : `Load ${Math.min(PAGE_SIZE, page.total - jobs.length)} more`}</Button>
+        </div>
+      ) : null}
     </div>
   );
 }

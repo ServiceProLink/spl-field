@@ -21,6 +21,7 @@ export function SettingsNav() {
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/reminders">Appointment reminders</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/notifications">Notifications</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/roles">Team and permissions</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/crews">Crews</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/automations">Pipeline automations</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/integrations">Integrations</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/lead-sources">Lead sources</Link>

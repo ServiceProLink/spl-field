@@ -16,6 +16,7 @@ import { MarkWonButton, MoveBackDialog } from "@/components/mark-won";
 import { SatelliteMeasure } from "@/components/satellite-measure";
 import { ColorTypeahead } from "@/components/color-typeahead";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
+import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -99,6 +100,7 @@ function sentOrLater(status: string): boolean {
 }
 
 export default function EstimateDetailPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const [estimate, setEstimate] = useState<Estimate | null>(null);
@@ -336,7 +338,7 @@ export default function EstimateDetailPage() {
       <p className="text-[11px] text-muted"><Link href="/estimates">Estimates</Link> / {estimate.number}</p>
       {estimate.bookingHold === "pending" ? (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-dashed border-[#c98a00] bg-[#fffbea] px-3 py-2 text-[12px] text-[#5c4300]">
-          <span><b>Pending confirmation.</b> The AI rep is holding {estimate.scheduledStart ? new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago", timeZoneName: "short" }).format(new Date(estimate.scheduledStart)) : "a time"} for this estimate. It isn&apos;t booked, and the lead isn&apos;t Won, until the office confirms. <Link href="/ai-rep">Reschedule from the AI rep inbox</Link>.</span>
+          <span><b>Pending confirmation.</b> The AI rep is holding {estimate.scheduledStart ? new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: companyTz(), timeZoneName: "short" }).format(new Date(estimate.scheduledStart)) : "a time"} for this estimate. It isn&apos;t booked, and the lead isn&apos;t Won, until the office confirms. <Link href="/ai-rep">Reschedule from the AI rep inbox</Link>.</span>
           <span className="flex gap-1.5">
             <Button type="button" size="sm" onClick={() => void resolveHold("confirm")}>Confirm</Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => void resolveHold("decline")}>Decline</Button>

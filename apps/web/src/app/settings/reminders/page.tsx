@@ -5,14 +5,14 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SettingsNav } from "@/components/settings-nav";
 import { ApiError, api } from "@/lib/api";
+import { companyTz, useCompanyTimeZone, zoneLabel } from "@/lib/company-tz";
 
 type Setting = { key: string; label: string; kind: string; daysBefore: number; sendLocalTime: string; text: { enabled: boolean; body: string }; email: { enabled: boolean; subject: string; body: string } };
 type Upcoming = { kind: string; refId: string; number: string; customer: string; appointmentStart: string; reminderKey: string; label: string; sendAt: string; channels: string[]; status: string };
 type Recent = { id: string; kind: string; refId: string; number: string; label: string; channel: string; status: string; body: string | null; to: string | null; error: string | null; createdAt: string; senderName: string | null };
 type Overview = { timeZone: string; quietHours: { start: number; end: number }; settings: Setting[]; upcoming: Upcoming[]; recent: Recent[]; ghlMode: string; demo: boolean };
 
-const TZ = "America/Chicago";
-const when = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+const when = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone: companyTz(), weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 const clock = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
@@ -20,6 +20,7 @@ const clock = (hhmm: string) => {
 const STATUS: Record<string, string> = { sent: "Texted", queued: "Queued", recorded: "Recorded in Outbox", blocked: "Not sent", skipped: "Skipped", failed: "Failed", draft: "Draft", sending: "Sending" };
 
 export default function RemindersPage() {
+  const tz = useCompanyTimeZone(); // the company's own zone (Central during the first paint, then the real one)
   const [data, setData] = useState<Overview | null>(null);
   const [times, setTimes] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
@@ -52,7 +53,7 @@ export default function RemindersPage() {
       for (const channel of ["text", "email"]) {
         await api(`/settings/notifications/${key}/${channel}`, { method: "PATCH", body: JSON.stringify({ config: { sendLocalTime: times[key] } }) });
       }
-      setMessage(`Send time saved: ${clock(times[key])} Central.`);
+      setMessage(`Send time saved: ${clock(times[key])} ${zoneLabel(tz)}.`);
       load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That time didn't save.");
@@ -79,7 +80,7 @@ export default function RemindersPage() {
       <div className="min-w-0">
         <h1 className="text-2xl font-medium">Appointment reminders</h1>
         <p className="text-xs text-muted">
-          Automatic texts to the customer. Nobody has to press anything. Each reminder goes once per appointment. Texts only go out between {data ? clock(`${data.quietHours.start}:00`) : "7:00 AM"} and {data ? clock(`${data.quietHours.end}:00`) : "8:00 PM"} Central, never with prices. The &quot;On my way&quot; text is a button on the estimate and the job.
+          Automatic texts to the customer. Nobody has to press anything. Each reminder goes once per appointment. Texts only go out between {data ? clock(`${data.quietHours.start}:00`) : "7:00 AM"} and {data ? clock(`${data.quietHours.end}:00`) : "8:00 PM"} {zoneLabel(tz)}, never with prices. The &quot;On my way&quot; text is a button on the estimate and the job.
         </p>
         {data?.demo ? <p className="mt-2 rounded border border-line bg-tint px-3 py-2 text-[12px]" data-testid="reminders-demo-note">Demo: reminders run every minute against a GoHighLevel test double, so no real text leaves the app. To try one now, set a send time a minute or two ago and press Check now.</p> : null}
         {error ? <p className="mt-2 text-[12px] text-attention" role="alert">{error}</p> : null}
@@ -91,7 +92,7 @@ export default function RemindersPage() {
             <div key={item.key} className="grid gap-2 border-b border-line px-3 py-3 text-[12px] last:border-0 md:grid-cols-[200px_1fr]">
               <div>
                 <p className="font-medium">{item.label}</p>
-                <p className="text-[11px] text-muted">{item.daysBefore ? "The evening before" : "The morning of"} · {clock(item.sendLocalTime)} CT</p>
+                <p className="text-[11px] text-muted">{item.daysBefore ? "The evening before" : "The morning of"} · {clock(item.sendLocalTime)} {zoneLabel(tz)}</p>
                 <div className="mt-2 flex items-center gap-2">
                   <input aria-label={`${item.label} send time`} type="time" className="h-8 rounded border border-line px-2" value={times[item.key] ?? item.sendLocalTime} onChange={(event) => setTimes({ ...times, [item.key]: event.target.value })} />
                   <Button type="button" size="sm" variant="outline" disabled={!times[item.key] || times[item.key] === item.sendLocalTime} onClick={() => void saveTime(item.key)}>Save time</Button>

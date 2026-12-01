@@ -10,7 +10,7 @@ type Template = { key: string; name: string; body: string; automated: number; se
 
 const NOTES: Record<string, string> = {
   day_before: "No longer sent automatically. Day-before and morning-of reminders (estimates and jobs) are in Settings > Appointment reminders.",
-  job_scheduled: "Automated when Job Scheduled creates the job. Held until 7 AM Central if it lands at night.",
+  job_scheduled: "Automated when Job Scheduled creates the job. Held until 7 AM (company time) if it lands at night.",
   on_my_way: "Crew app On my way text (with an ETA). The web On my way button uses the wording in Settings > Notifications.",
   job_complete: "Automated when the crew completes the job. Review requests stay on the existing GoHighLevel workflow.",
 };

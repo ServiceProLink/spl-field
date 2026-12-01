@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { setCompanyTimeZone } from "@/lib/company-tz";
 import { JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
 import { API_URL, DEMO_MODE, api, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
 import { initials } from "@/lib/palette";
@@ -56,6 +57,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     api<Session>("/auth/me")
       .then((me) => {
         setSession({ ...me, token: getToken() || "" });
+        if (me.company?.timezone) setCompanyTimeZone(me.company.timezone);
         if (me.user.mustChangePassword && path !== "/account/password") router.replace("/account/password");
       })
       .catch(() => router.replace("/login"));

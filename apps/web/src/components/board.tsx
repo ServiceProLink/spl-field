@@ -16,17 +16,18 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { ApiError, api, type Crew, type Job } from "@/lib/api";
+import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
-const TZ = "America/Chicago";
 
 function chicagoStamp(dateKey: string, hour: number, minute = 0) {
   const [year, month, day] = dateKey.split("-").map(Number);
-  const start = zonedTimeToUtc({ year, month, day, hour, minute, second: 0 }, TZ);
-  const end = zonedTimeToUtc({ year, month, day, hour: hour + 4, minute, second: 0 }, TZ);
+  const start = zonedTimeToUtc({ year, month, day, hour, minute, second: 0 }, companyTz());
+  const end = zonedTimeToUtc({ year, month, day, hour: hour + 4, minute, second: 0 }, companyTz());
   return { scheduledStart: start.toISOString(), scheduledEnd: end.toISOString() };
 }
 
 export function Board() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [date, setDate] = useState("");
   const [mode, setMode] = useState<"day" | "week">("day");
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -44,7 +45,7 @@ export function Board() {
       const [crewRes, jobRes] = await Promise.all([api<{ crews: Crew[] }>("/crews"), api<{ jobs: Job[] }>("/jobs")]);
       setCrews(crewRes.crews);
       setAllJobs(jobRes.jobs);
-      setJobs(jobRes.jobs.filter((job) => coversDate(job.scheduledStart, job.scheduledEnd, date, TZ)));
+      setJobs(jobRes.jobs.filter((job) => coversDate(job.scheduledStart, job.scheduledEnd, date, companyTz())));
       setUnscheduled(jobRes.jobs.filter((job) => !job.scheduledStart));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "The board didn't load.");
@@ -54,7 +55,7 @@ export function Board() {
   }
 
   useEffect(() => {
-    setDate(dateKeyInZone(new Date(), TZ));
+    setDate(dateKeyInZone(new Date(), companyTz()));
   }, []);
 
   useEffect(() => {
@@ -82,7 +83,7 @@ export function Board() {
   async function dropOnDay(jobId: string, day: string) {
     const job = allJobs.find((item) => item.id === jobId);
     if (!job) return;
-    const previous = job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), TZ) : "8:00 AM";
+    const previous = job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), companyTz()) : "8:00 AM";
     const match = /^(\d+):(\d+)\s*(AM|PM)$/i.exec(previous);
     let hour = 8;
     if (match) {
@@ -105,7 +106,7 @@ export function Board() {
           <Button variant="outline" size="sm" type="button" onClick={() => setDate(addDaysKey(date, mode === "week" ? -7 : -1))}>
             Previous
           </Button>
-          <Button variant="outline" size="sm" type="button" onClick={() => setDate(dateKeyInZone(new Date(), TZ))}>
+          <Button variant="outline" size="sm" type="button" onClick={() => setDate(dateKeyInZone(new Date(), companyTz()))}>
             Today
           </Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setDate(addDaysKey(date, mode === "week" ? 7 : 1))}>
@@ -191,7 +192,7 @@ export function Board() {
               <h2 className="display text-2xl">{formatDayKey(day)}</h2>
               <div className="mt-3 space-y-2">
                 {allJobs
-                  .filter((job) => coversDate(job.scheduledStart, job.scheduledEnd, day, TZ))
+                  .filter((job) => coversDate(job.scheduledStart, job.scheduledEnd, day, companyTz()))
                   .map((job) => (
                     <JobCard key={job.id} job={job} crews={crews} onAssign={(crewId) => void dropOnCrew(job.id, crewId)} />
                   ))}
@@ -208,7 +209,7 @@ export function Board() {
 }
 
 function JobCard({ job, crews, onAssign }: { job: Job; crews: Crew[]; onAssign: (crewId: string) => void }) {
-  const when = job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), TZ) : "Unscheduled";
+  const when = job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), companyTz()) : "Unscheduled";
   return (
     <article
       draggable

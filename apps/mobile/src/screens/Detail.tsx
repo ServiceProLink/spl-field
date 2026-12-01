@@ -2,12 +2,11 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { formatTimeInZone, JOB_STATUS_LABEL, type JobStatus, type SignatureStroke } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { api, ApiError } from "../api";
+import { api, ApiError, companyTimeZone } from "../api";
 import { SignaturePad } from "../components/SignaturePad";
 import { runOrQueue } from "../offline";
 import { colors } from "../theme";
 
-const TZ = "America/Chicago";
 
 type DetailJob = {
   id: string;
@@ -49,8 +48,10 @@ export function JobDetailScreen({
   const [signer, setSigner] = useState("");
   const [strokes, setStrokes] = useState<SignatureStroke[]>([]);
   const [notice, setNotice] = useState("");
+  const [zone, setZone] = useState("America/Chicago");
 
   async function load() {
+    void companyTimeZone().then(setZone);
     try {
       const data = await api<{ job: DetailJob }>(`/jobs/${jobId}`);
       setJob(data.job);
@@ -93,7 +94,7 @@ export function JobDetailScreen({
       <Pressable onPress={onBack}>
         <Text style={styles.back}>Today</Text>
       </Pressable>
-      <Text style={styles.kicker}>{job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), TZ) : "Unscheduled"} · {JOB_STATUS_LABEL[job.status]}</Text>
+      <Text style={styles.kicker}>{job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), zone) : "Unscheduled"} · {JOB_STATUS_LABEL[job.status]}</Text>
       <Text style={styles.title}>
         {job.customer.firstName} {job.customer.lastName}
       </Text>

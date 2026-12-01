@@ -6,6 +6,7 @@ import { FeedbackDialog } from "@/components/feedback-dialog";
 import { SettingsNav } from "@/components/settings-nav";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
+import { companyTz, useCompanyTimeZone, zoneLabel } from "@/lib/company-tz";
 
 type Item = { id: string; company: string; from: string; role: string; page: string | null; message: string; status: "new" | "reviewed" | "done"; createdAt: string };
 type Inbox = { items: Item[]; canSeeAll: boolean; scope: "company" | "all" };
@@ -19,6 +20,7 @@ const FILTERS = [
 const TONE: Record<string, string> = { new: "bg-[#fff3e0] text-[#8a4b00]", reviewed: "bg-tint text-accent", done: "bg-[#e8f5e9] text-[#1b5e20]" };
 
 export default function FeedbackInboxPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [status, setStatus] = useState("");
   const [all, setAll] = useState(false);
@@ -77,7 +79,7 @@ export default function FeedbackInboxPage() {
                   </div>
                   <p className="mt-1 whitespace-pre-wrap">{item.message}</p>
                   <p className="mt-1 text-[11px] text-muted">
-                    {new Date(item.createdAt).toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} CT
+                    {new Date(item.createdAt).toLocaleString("en-US", { timeZone: companyTz(), month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} {zoneLabel(companyTz())}
                     {item.page ? <> · from <Link className="text-accent" href={item.page}>{item.page}</Link></> : null}
                   </p>
                   <div className="mt-2 flex gap-2">

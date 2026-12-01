@@ -247,6 +247,22 @@ export const HELP_ARTICLES: HelpArticle[] = [
   },
   // ---------- Team ----------
   {
+    id: "crews",
+    title: "Crews: create, rename, delete, add people, pick a lead",
+    area: "Team",
+    href: "/settings/crews",
+    audience: "office",
+    keywords: ["crew", "crews", "create crew", "new crew", "rename crew", "delete crew", "add to crew", "remove from crew", "crew lead", "lead", "field team", "team"],
+    steps: [
+      "Go to Settings > \"Crews\".",
+      "Type a crew name (and pick a lead if you like), then click \"Create crew\".",
+      "On the crew card, use \"Add someone…\" to add people, \"Make lead\" to pick the lead, and \"Remove\" to take someone off.",
+      "Change the name in the box at the top of the card and click \"Save name\".",
+      "\"Delete crew\" works once the crew has no open jobs. Move its jobs to another crew or person first.",
+    ],
+    notes: ["In the crew app, each person sees the jobs for their crew plus any job assigned to them personally.", "Only your own company's people can be added. Owners and office staff can change crews."],
+  },
+  {
     id: "users-roles",
     title: "Users, roles and permissions",
     area: "Team",
@@ -317,8 +333,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     href: "/settings",
     alsoCovers: ["/settings/lead-sources", "/settings/notifications", "/settings/reminders", "/settings/integrations", "/settings/outbox", "/settings/automations", "/settings/gohighlevel", "/sync", "/templates", "/checklists", "/onboarding", "/account", "/account/password"],
     audience: "owner",
-    keywords: ["settings", "company info", "logo", "terms", "phone number", "business hours", "lead sources", "notifications", "appointment reminders", "outbox", "gohighlevel", "integrations", "automations", "checklist"],
-    steps: ["Open \"Settings\". \"Company\" holds your business name, phone, address, license #, invoice message and terms. Click \"Save\".", "Other settings pages: \"Lead sources\" (\"Add source\", \"Rename\", \"Archive\"), \"Notifications\", \"Payments\", \"AI rep\", \"Accounting\", \"Integrations\", \"Outbox preview\", \"Pipeline automations\" and \"GoHighLevel connection\"."],
+    keywords: ["settings", "company info", "logo", "terms", "phone number", "time zone", "timezone", "business hours", "lead sources", "notifications", "appointment reminders", "outbox", "gohighlevel", "integrations", "automations", "checklist"],
+    steps: ["Open \"Settings\". \"Company\" holds your business name, phone, address, time zone, license #, invoice message and terms. Click \"Save\".", "The time zone sets schedule times, reminder send times and every time shown in the app.", "Other settings pages: \"Lead sources\" (\"Add source\", \"Rename\", \"Archive\"), \"Notifications\", \"Payments\", \"AI rep\", \"Accounting\", \"Integrations\", \"Outbox preview\", \"Pipeline automations\" and \"GoHighLevel connection\"."],
     notes: ["Every company keeps its own settings."],
   },
   {

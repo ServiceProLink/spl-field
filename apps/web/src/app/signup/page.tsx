@@ -3,11 +3,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { US_TIME_ZONES } from "@serviceprolink/shared";
 import { API_URL, DEMO_MODE, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL } from "@/lib/api";
 
 type Plan = { key: string; name: string; monthlyCents: number | null; placeholder: string; features: string[] };
 
-const ZONES = ["America/Chicago", "America/New_York", "America/Denver", "America/Phoenix", "America/Los_Angeles"];
 
 export default function SignupPage() {
   const [plans, setPlans] = useState<Plan[]>([]);
@@ -16,6 +16,12 @@ export default function SignupPage() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [open, setOpen] = useState<boolean | null>(null);
+  // Start on the browser's own zone when it's one of the US zones; the owner can change it here or later in Settings.
+  useEffect(() => {
+    const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time default from the browser after hydration
+    if (US_TIME_ZONES.some((zone) => zone.id === local)) setForm((previous) => ({ ...previous, timezone: local }));
+  }, []);
   useEffect(() => {
     fetch(`${API_URL}/public/plans`)
       .then((response) => response.json())
@@ -76,7 +82,7 @@ export default function SignupPage() {
               <div><Label htmlFor="phone">Business phone</Label><Input id="phone" value={form.phone} onChange={set("phone")} placeholder="(850) 555-0100" /></div>
               <div>
                 <Label htmlFor="timezone">Time zone</Label>
-                <select id="timezone" className="h-10 w-full rounded-md border border-line bg-panel px-2 text-sm" value={form.timezone} onChange={set("timezone")}>{ZONES.map((zone) => <option key={zone}>{zone}</option>)}</select>
+                <select id="timezone" className="h-10 w-full rounded-md border border-line bg-panel px-2 text-sm" value={form.timezone} onChange={set("timezone")}>{US_TIME_ZONES.map((zone) => <option key={zone.id} value={zone.id}>{zone.label}</option>)}</select>
               </div>
             </div>
             <div className="grid gap-3 sm:grid-cols-[1fr_80px_110px]">

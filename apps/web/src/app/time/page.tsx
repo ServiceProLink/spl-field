@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ApiError, api, type Session } from "@/lib/api";
 import { STATUS_CLASS, STATUS_LABEL, mapLink, type ClockStatus, type EditRequest, type Shift, type Timesheet } from "@/lib/timeTypes";
 import { clockTime, dayLabel, fromZonedInput, hoursLabel, toZonedInput } from "@/lib/zoned";
+import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
 type Coords = { lat: number; lng: number; accuracy: number } | null;
 
@@ -22,6 +23,7 @@ function getLocation(): Promise<Coords> {
 type Draft = { shiftId: string | null; kind: "change" | "add"; clockIn: string; clockOut: string; breakMinutes: string; jobId: string; reason: string };
 
 export default function TimeClockPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [status, setStatus] = useState<ClockStatus | null>(null);
   const [sheet, setSheet] = useState<Timesheet | null>(null);
   const [requests, setRequests] = useState<EditRequest[]>([]);
@@ -100,7 +102,7 @@ export default function TimeClockPage() {
     }
   }
 
-  const tz = status?.timezone ?? "America/Chicago";
+  const tz = status?.timezone ?? companyTz();
   const current = status?.current ?? null;
   // Live timer: recompute open hours from the clock-in time.
   void tick;

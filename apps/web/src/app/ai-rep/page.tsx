@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { fromZonedInput, toZonedInput } from "@/lib/zoned";
 import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-planner";
+import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
 type Summary = {
   id: string;
@@ -55,10 +56,10 @@ const TONE: Record<string, string> = {
   closed: "bg-search text-muted",
 };
 const DELIVERY: Record<string, string> = { pending_approval: "Draft · needs approval", discarded: "Discarded", blocked: "Blocked (outbound off)", draft: "Draft" };
-const TZ = "America/Chicago";
-const time = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" }).format(new Date(iso));
+const time = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: companyTz() }).format(new Date(iso));
 
 export default function AiRepPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [overview, setOverview] = useState<Overview | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -135,10 +136,10 @@ export default function AiRepPage() {
         {isMoving ? (
           <>
             <input aria-label="New time" type="datetime-local" className="h-7 rounded border border-line px-1 text-[11px]" value={moving.at} onChange={(event) => setMoving({ estimateId: hold.estimateId, at: event.target.value })} />
-            <Button type="button" size="sm" variant="outline" disabled={busy || !moving.at} onClick={() => void holdAct(hold.estimateId, "reschedule", { start: fromZonedInput(moving.at, TZ) })}>Book new time</Button>
+            <Button type="button" size="sm" variant="outline" disabled={busy || !moving.at} onClick={() => void holdAct(hold.estimateId, "reschedule", { start: fromZonedInput(moving.at, companyTz()) })}>Book new time</Button>
           </>
         ) : (
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setMoving({ estimateId: hold.estimateId, at: toZonedInput(hold.start, TZ) })}>Reschedule</Button>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setMoving({ estimateId: hold.estimateId, at: toZonedInput(hold.start, companyTz()) })}>Reschedule</Button>
         )}
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { if (window.confirm("Decline this time? The slot is freed and the office follows up with the lead.")) void holdAct(hold.estimateId, "decline"); }}>Decline</Button>
       </div>

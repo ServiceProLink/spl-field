@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
 /**
  * Route-based estimator scheduling (Phase 2 demo). Ranked times with the reason each was picked,
@@ -29,6 +30,7 @@ export function RouteWhy({ route }: { route: RouteNote }) {
 }
 
 export function RoutePlanner({ estimateId, held, route, onDone, hideOnError }: { estimateId: string; held: boolean; route?: RouteNote; onDone?: (message: string) => void; hideOnError?: boolean }) {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [data, setData] = useState<Suggest | null>(null);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState<Ranked | null>(null);
@@ -112,7 +114,7 @@ export function RoutePlanner({ estimateId, held, route, onDone, hideOnError }: {
 }
 
 function dateKey(iso: string): string {
-  return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "America/Chicago" }).format(new Date(iso));
+  return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: companyTz() }).format(new Date(iso));
 }
 
 function prettyDay(key: string): string {
@@ -127,7 +129,7 @@ function routeOrder(day: Day, plannedStart: string | null): RouteItem[] {
     .filter((stop) => stop.lat !== null && stop.lng !== null)
     .map((stop) => ({ key: stop.id, lat: stop.lat as number, lng: stop.lng as number, label: `${stop.number} · ${stop.place ?? ""}${stop.held ? " (hold)" : ""}`, time: stop.time, planned: false, sort: stop.start }));
   const at = plannedStart ?? day.planned?.start ?? null;
-  if (day.planned) items.push({ key: "planned", lat: day.planned.lat, lng: day.planned.lng, label: `${day.planned.number} · ${day.planned.place} (this estimate)`, time: at ? new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" }).format(new Date(at)) : null, planned: true, sort: at ?? "9999" });
+  if (day.planned) items.push({ key: "planned", lat: day.planned.lat, lng: day.planned.lng, label: `${day.planned.number} · ${day.planned.place} (this estimate)`, time: at ? new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: companyTz() }).format(new Date(at)) : null, planned: true, sort: at ?? "9999" });
   return items.sort((a, b) => a.sort.localeCompare(b.sort));
 }
 

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { companyTz, useCompanyTimeZone, zoneLabel } from "@/lib/company-tz";
 
 type Kind = "customers" | "jobs" | "estimates" | "invoices";
 type Field = { key: string; label: string; header: string; hint?: string; required?: boolean };
@@ -46,9 +47,10 @@ type Source = "hcp_csv" | "hcp_api" | "generic";
 
 const KIND_LABEL: Record<Kind, string> = { customers: "Customers", jobs: "Jobs", estimates: "Estimates / quotes", invoices: "Invoices" };
 const money = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + " CT";
+const when = (iso: string) => new Date(iso).toLocaleString("en-US", { timeZone: companyTz(), month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ` ${zoneLabel(companyTz())}`;
 
 export function DataImport({ compact = false, onImported }: { compact?: boolean; onImported?: () => void }) {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [overview, setOverview] = useState<Overview | null>(null);
   const [companyId, setCompanyId] = useState<string>("");
   const [source, setSource] = useState<Source>("hcp_csv");

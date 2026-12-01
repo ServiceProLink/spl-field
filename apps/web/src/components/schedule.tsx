@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { colorForName, initials, money, prettyDate } from "@/lib/palette";
 import { DispatchTimeline, timelineDays, type TimelineColorBy } from "@/components/dispatch-timeline";
+import { companyTz, useCompanyTimeZone, zoneName } from "@/lib/company-tz";
 
-const TZ = "America/Chicago";
 type View = "timeline" | "schedule" | "dispatch" | "day" | "workweek" | "week" | "month" | "list" | "threeday" | "scheduleweek";
 const VIEWS: { id: View; label: string }[] = [
   { id: "timeline", label: "Dispatch timeline (hourly)" },
@@ -88,12 +88,12 @@ function hourRange(hours: Hours | null, onlyBusiness: boolean) {
 
 function at(dateKey: string, hour: number, minute = 0) {
   const [year, month, day] = dateKey.split("-").map(Number);
-  return zonedTimeToUtc({ year, month, day, hour, minute, second: 0 }, TZ).toISOString();
+  return zonedTimeToUtc({ year, month, day, hour, minute, second: 0 }, companyTz()).toISOString();
 }
 
 function hourOf(iso: string | null) {
   if (!iso) return null;
-  const text = formatTimeInZone(new Date(iso), TZ);
+  const text = formatTimeInZone(new Date(iso), companyTz());
   const match = text.match(/(\d+):(\d+)\s*(AM|PM)/i);
   if (!match) return null;
   let hour = Number(match[1]) % 12;
@@ -102,6 +102,7 @@ function hourOf(iso: string | null) {
 }
 
 export function ScheduleBoard() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const router = useRouter();
   const [date, setDate] = useState("");
   const [view, setView] = useState<View>("schedule");
@@ -155,7 +156,7 @@ export function ScheduleBoard() {
   }
 
   useEffect(() => {
-    setDate(dateKeyInZone(new Date(), TZ));
+    setDate(dateKeyInZone(new Date(), companyTz()));
     const params = new URLSearchParams(window.location.search);
     const fromUrl = params.get("view") as View | null;
     const saved = fromUrl && VIEWS.some((item) => item.id === fromUrl) ? fromUrl : (window.localStorage.getItem("spl.scheduleView") as View | null);
@@ -195,7 +196,7 @@ export function ScheduleBoard() {
 
   function onDay(block: Block, day: string) {
     if (!block.start) return false;
-    return dateKeyInZone(new Date(block.start), TZ) === day;
+    return dateKeyInZone(new Date(block.start), companyTz()) === day;
   }
 
   async function move(block: Block, day: string, personId: string | null, hour: number, duration = 1) {
@@ -238,7 +239,7 @@ export function ScheduleBoard() {
           <Button variant="outline" size="sm" type="button" onClick={() => setBulk(true)}>Bulk actions{selected.length ? ` ${selected.length}` : ""}</Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setOptimize(true)}>Optimize by drive time</Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setTray((value) => !value)}>Unscheduled {unscheduled.length}</Button>
-          <Button variant="outline" size="sm" type="button" onClick={() => setDate(dateKeyInZone(new Date(), TZ))}>Today</Button>
+          <Button variant="outline" size="sm" type="button" onClick={() => setDate(dateKeyInZone(new Date(), companyTz()))}>Today</Button>
           <IconButton label="Previous" onClick={() => setDate(addDaysKey(date, view === "timeline" ? -span : view === "month" ? -28 : view === "week" || view === "workweek" || view === "scheduleweek" ? -7 : view === "threeday" ? -3 : -1))}><Chevron dir="left" /></IconButton>
           <IconButton label="Next" onClick={() => setDate(addDaysKey(date, view === "timeline" ? span : view === "month" ? 28 : view === "week" || view === "workweek" || view === "scheduleweek" ? 7 : view === "threeday" ? 3 : 1))}><Chevron dir="right" /></IconButton>
           <button className="text-sm font-semibold" type="button" onClick={() => setPicker((value) => !value)}>{view === "timeline" ? timelineTitle(timelineDays(date, span)) : rangeTitle(view, date, week)}</button>
@@ -318,7 +319,7 @@ export function ScheduleBoard() {
               people={visiblePeople}
               blocks={blocks}
               days={timelineDays(date, span)}
-              tz={TZ}
+              tz={companyTz()}
               hours={hours}
               colorBy={timelineColor}
               canEdit={canPlan}
@@ -327,8 +328,8 @@ export function ScheduleBoard() {
                 const result = await api<{ ok: boolean; conflicts?: { name: string; start: string; end: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: block.kind, id: block.id, assigneeUserId: personId, startsAt, endsAt }) });
                 await load();
                 const who = personId ? people.find((person) => person.id === personId)?.name ?? "them" : "Unassigned";
-                const when = `${prettyDate(dateKeyInZone(new Date(startsAt), TZ))} ${formatTimeInZone(new Date(startsAt), TZ)}`;
-                const clash = result.conflicts?.length ? ` Heads up: this overlaps ${result.conflicts.map((item) => `${item.name} (${formatTimeInZone(new Date(item.start), TZ)})`).join(", ")}.` : "";
+                const when = `${prettyDate(dateKeyInZone(new Date(startsAt), companyTz()))} ${formatTimeInZone(new Date(startsAt), companyTz())}`;
+                const clash = result.conflicts?.length ? ` Heads up: this overlaps ${result.conflicts.map((item) => `${item.name} (${formatTimeInZone(new Date(item.start), companyTz())})`).join(", ")}.` : "";
                 return `Moved ${block.name} to ${who}, ${when}. The customer was not texted.${clash}`;
               }}
             />
@@ -364,7 +365,7 @@ export function ScheduleBoard() {
       {returnOpen && slot ? <ReturnVisit slot={slot} onClose={() => setReturnOpen(false)} onBooked={async () => { setReturnOpen(false); setSlot(null); await load(); }} /> : null}
       {gear ? <Gear settings={settings} onClose={() => setGear(false)} onSave={async (next) => { await api("/calendar/settings", { method: "PATCH", body: JSON.stringify(next) }); setGear(false); await load(); }} /> : null}
       {bulk ? <BulkPanel people={people} count={selected.length} onClose={() => setBulk(false)} onApply={async (personId, day, hour) => { for (const key of selected) { const [kind, id] = key.split(":"); const block = blocks.find((item) => item.kind === kind && item.id === id); if (block) await move(block, day, personId, hour); } setSelected([]); setBulk(false); }} /> : null}
-      {optimize ? <OptimizePreview date={date} blocks={blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), TZ) === date)} onClose={() => setOptimize(false)} onApply={async (ordered) => { for (const [index, block] of ordered.entries()) await move(block, date, block.assigneeUserId, 8 + index); setOptimize(false); }} /> : null}
+      {optimize ? <OptimizePreview date={date} blocks={blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === date)} onClose={() => setOptimize(false)} onApply={async (ordered) => { for (const [index, block] of ordered.entries()) await move(block, date, block.assigneeUserId, 8 + index); setOptimize(false); }} /> : null}
     </div>
   );
 }
@@ -580,7 +581,7 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
               const tint = color(block, person.id === "unassigned" ? undefined : person);
               const place = placed.get(`${person.id}:${block.id}`) ?? { lane: 0, lanes: 1 };
               const width = 100 / place.lanes;
-              const windowText = block.start ? `${formatTimeInZone(new Date(block.start), TZ)} – ${block.end ? formatTimeInZone(new Date(block.end), TZ) : ""}` : "";
+              const windowText = block.start ? `${formatTimeInZone(new Date(block.start), companyTz())} – ${block.end ? formatTimeInZone(new Date(block.end), companyTz()) : ""}` : "";
               return (
                 <Link
                   key={block.id}
@@ -632,7 +633,7 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
 }
 
 function onColumn(block: Block, person: Person, day: string) {
-  if (!block.start || dateKeyInZone(new Date(block.start), TZ) !== day) return false;
+  if (!block.start || dateKeyInZone(new Date(block.start), companyTz()) !== day) return false;
   if (person.id === "unassigned") return !block.assigneeUserId;
   return block.assigneeUserId === person.id;
 }
@@ -654,7 +655,7 @@ function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person
               {hours.map((hour) => (
                 <td key={hour} className={`relative h-10 border-l border-t border-line ${hour < 7 || hour >= 17 ? "bg-paper" : ""}`}>
                   {nowHour === hour ? <span className="absolute inset-x-0 top-1/2 h-px bg-red-500" /> : null}
-                  {blocks.filter((block) => block.assigneeUserId === person.id && block.start && dateKeyInZone(new Date(block.start), TZ) === date && hourOf(block.start) === hour).map((block, index, list) => (
+                  {blocks.filter((block) => block.assigneeUserId === person.id && block.start && dateKeyInZone(new Date(block.start), companyTz()) === date && hourOf(block.start) === hour).map((block, index, list) => (
                     <Link key={block.id} href={block.href} title={block.name} className="absolute top-1 z-10 truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF", left: `calc(${(index * 100) / list.length}% + 2px)`, width: `calc(${100 / list.length}% - 4px)`, height: 28 }}>{block.name}</Link>
                   ))}
                 </td>
@@ -668,13 +669,13 @@ function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person
 }
 
 function DayList({ date, blocks }: { date: string; blocks: Block[] }) {
-  const items = blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), TZ) === date).sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
+  const items = blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === date).sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
   return (
     <div className="rounded-lg border border-line bg-white">
       {items.map((block) => (
         <Link key={block.id} href={block.href} className="flex items-center justify-between border-b border-line px-3 py-2 text-[12px]">
           <span>{block.name}</span>
-          <span className="text-muted">{block.start ? formatTimeInZone(new Date(block.start), TZ) : ""} · {block.kind}</span>
+          <span className="text-muted">{block.start ? formatTimeInZone(new Date(block.start), companyTz()) : ""} · {block.kind}</span>
         </Link>
       ))}
       {items.length === 0 ? <p className="p-3 text-xs text-muted">Nothing on this day.</p> : null}
@@ -688,10 +689,10 @@ function WeekGrid({ days, blocks }: { days: string[]; blocks: Block[] }) {
       {days.map((day) => (
         <div key={day} className="min-h-40 rounded-lg border border-line bg-white p-2">
           <p className="text-[10px] text-muted">{prettyDate(day).replace(/, \d{4}$/, "")}</p>
-          {blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), TZ) === day).map((block) => (
+          {blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
             <Link key={block.id} href={block.href} title={block.name} className="mt-1 block truncate rounded bg-tint px-1 py-0.5 text-[10px]">{block.name}</Link>
           ))}
-          {blocks.every((block) => !block.start || dateKeyInZone(new Date(block.start), TZ) !== day) ? <p className="mt-3 text-[10px] text-muted">Nothing scheduled</p> : null}
+          {blocks.every((block) => !block.start || dateKeyInZone(new Date(block.start), companyTz()) !== day) ? <p className="mt-3 text-[10px] text-muted">Nothing scheduled</p> : null}
         </div>
       ))}
     </div>
@@ -711,7 +712,7 @@ function MonthGrid({ date, blocks }: { date: string; blocks: Block[] }) {
       {days.map((day) => (
         <div key={day} className={`min-h-20 rounded border border-line bg-white p-1 ${day.slice(5, 7) === date.slice(5, 7) ? "" : "opacity-50"}`}>
           <p className="text-[10px] text-muted">{Number(day.slice(8))}</p>
-          {blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), TZ) === day).slice(0, 3).map((block) => (
+          {blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).slice(0, 3).map((block) => (
             <Link key={block.id} href={block.href} className="block truncate text-[10px] text-accent">{block.name}</Link>
           ))}
         </div>
@@ -754,7 +755,7 @@ function Gear({ settings, onClose, onSave }: { settings: Settings; onClose: () =
         }}
       >
         <h2 className="text-lg font-medium">Calendar settings</h2>
-        <p className="mt-1 text-[11px] text-muted">Time zone (GMT-06:00) Central Time - Chicago. Start and end hours come from company business hours.</p>
+        <p className="mt-1 text-[11px] text-muted">Time zone: {zoneName(companyTz())}. Start and end hours come from company business hours.</p>
         <label className="mt-3 flex items-center gap-2 text-[12px]"><input type="checkbox" checked={businessHoursOnly} onChange={(event) => setBusinessHoursOnly(event.target.checked)} /> Only display business hours</label>
         <label className="mt-2 flex items-center gap-2 text-[12px]"><input type="checkbox" checked={showHolidays} onChange={(event) => setShowHolidays(event.target.checked)} /> Display US holidays</label>
         <label className="mt-2 flex items-center gap-2 text-[12px]"><input type="checkbox" checked={showCapacity} onChange={(event) => setShowCapacity(event.target.checked)} /> Display capacity information</label>
@@ -776,7 +777,7 @@ function Gear({ settings, onClose, onSave }: { settings: Settings; onClose: () =
 }
 
 function dayBlocks(blocks: Block[], day: string) {
-  return blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), TZ) === day).sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
+  return blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
 }
 
 function WorkWeek({ date, blocks, people }: { date: string; blocks: Block[]; people: Person[] }) {
@@ -788,7 +789,7 @@ function WorkWeek({ date, blocks, people }: { date: string; blocks: Block[]; peo
         <section key={day} className="min-h-48 rounded-lg border border-line bg-white p-2">
           <p className="text-[11px] font-semibold">{prettyDate(day).replace(/, \d{4}$/, "")}</p>
           {dayBlocks(blocks, day).map((block) => (
-            <Link key={block.id} href={block.href} className="mt-1 block truncate rounded px-1 py-1 text-[10px] text-white" style={{ background: people.find((person) => person.id === block.assigneeUserId)?.color || "#0057FF" }}>{formatTimeInZone(new Date(block.start!), TZ)} {block.name}</Link>
+            <Link key={block.id} href={block.href} className="mt-1 block truncate rounded px-1 py-1 text-[10px] text-white" style={{ background: people.find((person) => person.id === block.assigneeUserId)?.color || "#0057FF" }}>{formatTimeInZone(new Date(block.start!), companyTz())} {block.name}</Link>
           ))}
           {dayBlocks(blocks, day).length === 0 ? <p className="mt-3 text-[10px] text-muted">Nothing scheduled</p> : null}
         </section>
@@ -805,7 +806,7 @@ function Agenda({ days, blocks, people }: { days: string[]; blocks: Block[]; peo
           <h2 className="border-b border-line px-3 py-2 text-[12px] font-semibold">{prettyDate(day)}</h2>
           {dayBlocks(blocks, day).map((block) => (
             <Link key={block.id} href={block.href} className="grid grid-cols-6 gap-2 border-b border-line px-3 py-2 text-[12px] last:border-0">
-              <span>{block.start ? formatTimeInZone(new Date(block.start), TZ) : ""}</span>
+              <span>{block.start ? formatTimeInZone(new Date(block.start), companyTz()) : ""}</span>
               <span className="truncate">{block.name}</span>
               <span className="truncate text-muted">{[block.address, block.city].filter(Boolean).join(", ") || "No address"}</span>
               <span className="truncate">{people.find((person) => person.id === block.assigneeUserId)?.name || "Unassigned"}</span>
@@ -831,7 +832,7 @@ function ScheduleWeek({ days, blocks, people }: { days: string[]; blocks: Block[
               <td className="p-2">{person.name}</td>
               {days.map((day) => (
                 <td key={day} className="p-1 align-top">
-                  {blocks.filter((block) => block.assigneeUserId === person.id && block.start && dateKeyInZone(new Date(block.start), TZ) === day).map((block) => (
+                  {blocks.filter((block) => block.assigneeUserId === person.id && block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
                     <Link key={block.id} href={block.href} className="mb-1 block truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF" }}>{block.name}</Link>
                   ))}
                 </td>
@@ -855,7 +856,7 @@ function ThreeDay({ date, blocks, people }: { date: string; blocks: Block[]; peo
             {people.map((person) => (
               <div key={person.id} className="min-h-16 rounded border border-line bg-white p-1">
                 <p className="truncate text-[10px] text-muted">{person.name}</p>
-                {blocks.filter((block) => block.assigneeUserId === person.id && block.start && dateKeyInZone(new Date(block.start), TZ) === day).map((block) => (
+                {blocks.filter((block) => block.assigneeUserId === person.id && block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
                   <Link key={block.id} href={block.href} className="mt-1 block truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF" }}>{block.name}</Link>
                 ))}
               </div>
@@ -909,7 +910,7 @@ function MapView({ date, blocks, people }: { date: string; blocks: Block[]; peop
             iconAnchor: [11, 11],
           }),
         });
-        const when = pin.block.start ? formatTimeInZone(new Date(pin.block.start), TZ) : "";
+        const when = pin.block.start ? formatTimeInZone(new Date(pin.block.start), companyTz()) : "";
         marker.bindPopup(`<strong>${pin.block.name}</strong><br>${when}<br>${[pin.block.address, pin.block.city].filter(Boolean).join(", ")}<br><a href="${pin.block.href}">Open record</a>`);
         marker.addTo(view);
         const key = pin.block.assigneeUserId || "none";

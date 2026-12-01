@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { SettingsNav } from "@/components/settings-nav";
 import { Button } from "@/components/ui/button";
 import { DEMO_MODE, api, type Access } from "@/lib/api";
+import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
 type Plan = { key: string; name: string; monthlyCents: number | null; features: string[] };
 type Quote = { seats: number; includedSeats: number; extraSeats: number; baseCents: number; extraCents: number; totalCents: number; label: string };
@@ -25,6 +26,7 @@ const STATUS: Record<string, string> = { trialing: "Free trial", active: "Active
 const money = (cents: number) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 
 export default function BillingPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [data, setData] = useState<Billing | null>(null);
   const [message, setMessage] = useState("");
   useEffect(() => {
@@ -71,7 +73,7 @@ export default function BillingPage() {
               <table className="mt-3 w-full text-[13px]" data-testid="seat-math">
                 <tbody>
                   {partner ? (
-                    <tr><td className="py-1">Free access from ServiceProLink ({data.seats} active users, no limit){sub?.freeUntil ? ` until ${new Date(sub.freeUntil).toLocaleDateString("en-US", { timeZone: "America/Chicago" })}, then a 14-day trial of the paid plan` : ""}</td><td className="py-1 text-right font-semibold" data-testid="billing-total">No charge</td></tr>
+                    <tr><td className="py-1">Free access from ServiceProLink ({data.seats} active users, no limit){sub?.freeUntil ? ` until ${new Date(sub.freeUntil).toLocaleDateString("en-US", { timeZone: companyTz() })}, then a 14-day trial of the paid plan` : ""}</td><td className="py-1 text-right font-semibold" data-testid="billing-total">No charge</td></tr>
                   ) : (
                     <>
                       <tr className="border-b border-line"><td className="py-1">Base plan, includes the first {data.pricing.includedSeats} users</td><td className="py-1 text-right">{money(data.quote.baseCents)}</td></tr>

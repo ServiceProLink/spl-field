@@ -8,23 +8,24 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { prettyDate } from "@/lib/palette";
 import { formatTimeInZone, zonedTimeToUtc } from "@serviceprolink/shared";
+import { companyTz, useCompanyTimeZone, zoneLabel } from "@/lib/company-tz";
 
 type EventRow = { id: string; name: string; note: string | null; location: string | null; startsAt: string; endsAt: string; assigneeUserId: string | null };
 
-const TZ = "America/Chicago";
 
 function toLocalInput(iso: string) {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: companyTz(), year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "00";
   return `${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}`;
 }
 
 function fromLocalInput(value: string) {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
-  return match ? zonedTimeToUtc({ year: +match[1], month: +match[2], day: +match[3], hour: +match[4], minute: +match[5], second: 0 }, TZ).toISOString() : "";
+  return match ? zonedTimeToUtc({ year: +match[1], month: +match[2], day: +match[3], hour: +match[4], minute: +match[5], second: 0 }, companyTz()).toISOString() : "";
 }
 
 export default function EventPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const [event, setEvent] = useState<EventRow | null>(null);
@@ -98,9 +99,9 @@ export default function EventPage() {
         <>
           <section className="mt-4 rounded-lg border border-line bg-white p-4">
             <h2 className="text-sm font-medium">Schedule</h2>
-            <p className="mt-2 text-[12px]">From {prettyDate(event.startsAt)} {formatTimeInZone(new Date(event.startsAt), TZ)}</p>
-            <p className="text-[12px]">To {prettyDate(event.endsAt)} {formatTimeInZone(new Date(event.endsAt), TZ)}</p>
-            <p className="text-[12px] text-muted">Timezone America/Chicago</p>
+            <p className="mt-2 text-[12px]">From {prettyDate(event.startsAt)} {formatTimeInZone(new Date(event.startsAt), companyTz())}</p>
+            <p className="text-[12px]">To {prettyDate(event.endsAt)} {formatTimeInZone(new Date(event.endsAt), companyTz())}</p>
+            <p className="text-[12px] text-muted">Time zone: {companyTz()} ({zoneLabel(companyTz())})</p>
             <p className="mt-2 text-[12px]">Team {person?.name ?? "Unassigned"}</p>
           </section>
           <section className="mt-3 rounded-lg border border-line bg-white p-4">

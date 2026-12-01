@@ -2,10 +2,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { dateKeyInZone, formatTimeInZone, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
-import { api, ApiError } from "../api";
+import { api, ApiError, companyTimeZone } from "../api";
 import { colors } from "../theme";
 
-const TZ = "America/Chicago";
 const CACHE = "spl.cache.jobs";
 
 export type CrewJob = {
@@ -26,10 +25,13 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [scope, setScope] = useState<"today" | "open">("today");
+  const [zone, setZone] = useState("America/Chicago");
 
   async function load() {
     setLoading(true);
-    const today = dateKeyInZone(new Date(), TZ);
+    const tz = await companyTimeZone();
+    setZone(tz);
+    const today = dateKeyInZone(new Date(), tz);
     const path = scope === "today" ? `/jobs?mine=1&date=${today}` : "/jobs?mine=1";
     try {
       const data = await api<{ jobs: CrewJob[] }>(path);
@@ -71,7 +73,7 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
         ListEmptyComponent={loading ? undefined : <Text style={styles.empty}>Nothing assigned to your crew for this view. Jobs show up here once the office assigns them.</Text>}
         renderItem={({ item }) => (
           <Pressable style={styles.card} onPress={() => onOpen(item.id)}>
-            <Text style={styles.time}>{item.scheduledStart ? formatTimeInZone(new Date(item.scheduledStart), TZ) : "Unscheduled"}</Text>
+            <Text style={styles.time}>{item.scheduledStart ? formatTimeInZone(new Date(item.scheduledStart), zone) : "Unscheduled"}</Text>
             <Text style={styles.name}>
               {item.customer.firstName} {item.customer.lastName}
             </Text>

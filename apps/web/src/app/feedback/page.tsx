@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { API_URL, DEMO_MODE, api, type Session } from "@/lib/api";
+import { companyTz, useCompanyTimeZone, zoneLabel } from "@/lib/company-tz";
 
 /** DEMO ONLY: testers' "Send feedback" notes, newest first, with CSV export. Owner-only and needs the feedback key. */
 type Item = { id: string; createdAt: string; message: string; screen: string | null; name: string | null; contact: string | null; signedInAs: string | null };
 const KEY = "spl.demoFeedbackKey";
 
 export default function DemoFeedbackListPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [role, setRole] = useState<string | null>(null);
   const [key, setKey] = useState("");
   const [typed, setTyped] = useState("");
@@ -87,7 +89,7 @@ export default function DemoFeedbackListPage() {
           {items.map((item) => (
             <li key={item.id} className="rounded-lg border border-line bg-white p-3 text-[12px]">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
-                <span>{new Date(item.createdAt).toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} CT{item.screen ? ` · ${item.screen}` : ""}</span>
+                <span>{new Date(item.createdAt).toLocaleString("en-US", { timeZone: companyTz(), month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} {zoneLabel(companyTz())}{item.screen ? ` · ${item.screen}` : ""}</span>
                 <span>{[item.name, item.contact].filter(Boolean).join(" · ") || "No name left"}</span>
               </div>
               <p className="mt-1 whitespace-pre-wrap break-words text-[13px]">{item.message}</p>

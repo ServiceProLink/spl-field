@@ -2,24 +2,41 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, type ListPage } from "@/lib/api";
 import { money, prettyDate } from "@/lib/palette";
 import { displayPhone } from "@serviceprolink/shared";
 import { ListSearchBox, useListSearch } from "@/components/list-search";
+
+const PAGE_SIZE = 200;
 
 type Estimate = { id: string; number: string; status: string; customer: { firstName: string; lastName: string; phone?: string | null; address1?: string | null; city?: string | null; state?: string | null; postalCode?: string | null } | null; total: number; options: unknown[]; createdAt: string };
 
 export default function EstimatesPage() {
   const [rows, setRows] = useState<Estimate[]>([]);
   const [tab, setTab] = useState("all");
+  const [page, setPage] = useState<ListPage | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const search = useListSearch();
   useEffect(() => {
     let live = true;
     // Server-side search on the estimate's customer (name, address, phone, email) or estimate number; tabs still apply.
     const query = search.query ? `?q=${encodeURIComponent(search.query)}` : "";
-    api<{ estimates: Estimate[] }>(`/estimates${query}`).then((data) => { if (live) setRows(data.estimates); }).catch(() => { if (live) setRows([]); });
+    const sep = query ? "&" : "?";
+    api<{ estimates: Estimate[]; page?: ListPage }>(`/estimates${query}${sep}limit=${PAGE_SIZE}`).then((data) => { if (live) { setRows(data.estimates); setPage(data.page ?? null); } }).catch(() => { if (live) { setRows([]); setPage(null); } });
     return () => { live = false; };
   }, [search.query]);
+  async function loadMore() {
+    if (!page?.nextOffset) return;
+    setLoadingMore(true);
+    try {
+      const query = search.query ? `?q=${encodeURIComponent(search.query)}&` : "?";
+      const data = await api<{ estimates: Estimate[]; page?: ListPage }>(`/estimates${query}limit=${PAGE_SIZE}&offset=${page.nextOffset}`);
+      setRows((previous) => [...previous, ...data.estimates.filter((row) => !previous.some((item) => item.id === row.id))]);
+      setPage(data.page ?? null);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
   const shown = rows.filter((row) => {
     if (tab === "open") return !["customer_approved", "declined"].includes(row.status);
     if (tab === "won") return row.status === "customer_approved";
@@ -69,6 +86,12 @@ export default function EstimatesPage() {
           </tbody>
         </table>
       </div>
+      {page?.nextOffset ? (
+        <div className="mt-3 flex items-center gap-3 text-[12px] text-muted" data-testid="estimates-load-more">
+          <span>Showing {rows.length} of {page.total}. Tabs cover the loaded estimates.</span>
+          <button type="button" className="rounded-full border border-line bg-white px-3 py-1 text-[11px] font-semibold text-accent" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : `Load ${Math.min(PAGE_SIZE, page.total - rows.length)} more`}</button>
+        </div>
+      ) : null}
     </div>
   );
 }

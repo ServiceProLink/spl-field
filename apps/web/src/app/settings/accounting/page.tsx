@@ -5,6 +5,7 @@ import { SettingsNav } from "@/components/settings-nav";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
+import { companyTz, useCompanyTimeZone, zoneLabel } from "@/lib/company-tz";
 
 type Connector = {
   provider: "quickbooks" | "wave";
@@ -21,9 +22,10 @@ type Connector = {
   note: string;
 };
 
-const when = (iso: string | null) => (iso ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Chicago" }).format(new Date(iso)) + " CT" : "never");
+const when = (iso: string | null) => (iso ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: companyTz() }).format(new Date(iso)) + ` ${zoneLabel(companyTz())}` : "never");
 
 export default function AccountingSettingsPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");

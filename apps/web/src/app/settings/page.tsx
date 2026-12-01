@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { US_TIME_ZONES } from "@serviceprolink/shared";
+import { setCompanyTimeZone } from "@/lib/company-tz";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { api } from "@/lib/api";
@@ -18,6 +20,7 @@ type DiscountType = {
 
 type Company = {
   name: string;
+  timezone?: string;
   phone: string | null;
   email: string | null;
   website: string | null;
@@ -85,6 +88,7 @@ export default function CompanySettingsPage() {
             .then(async () => {
               const data = await api<{ company: Company }>("/settings/company");
               setCompany(data.company);
+              if (data.company.timezone) setCompanyTimeZone(data.company.timezone);
               setDiscountTypes(data.company.discountTypes ?? types);
               setMessage("Saved for this company only.");
             })
@@ -122,6 +126,14 @@ export default function CompanySettingsPage() {
           <Field name="city" label="City" value={company.city} />
           <Field name="state" label="State" value={company.state} />
           <Field name="postalCode" label="Postal code" value={company.postalCode} />
+          <div>
+            <label htmlFor="timezone" className="text-[11px] font-medium">Time zone</label>
+            <select id="timezone" name="timezone" data-testid="company-timezone" className="mt-1 h-9 w-full rounded-md border border-line bg-white px-2 text-xs" defaultValue={company.timezone ?? "America/Chicago"}>
+              {US_TIME_ZONES.map((zone) => <option key={zone.id} value={zone.id}>{zone.label}</option>)}
+              {company.timezone && !US_TIME_ZONES.some((zone) => zone.id === company.timezone) ? <option value={company.timezone}>{company.timezone}</option> : null}
+            </select>
+            <p className="mt-1 text-[10px] text-muted">Schedule times, reminder send times and every time on screen use this zone.</p>
+          </div>
         </div>
         <label className="mt-3 block text-[11px] font-medium">Description<textarea name="description" className="mt-1 w-full rounded-md border border-line p-2 text-xs" defaultValue={company.description ?? ""} /></label>
         <label className="mt-3 block text-[11px] font-medium">Message on invoice, receipt, and estimate<textarea name="footerMessage" className="mt-1 w-full rounded-md border border-line p-2 text-xs" value={company.footerMessage ?? ""} onChange={(event) => setCompany({ ...company, footerMessage: event.target.value })} /></label>

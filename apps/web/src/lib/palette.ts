@@ -1,3 +1,5 @@
+import { companyTz } from "./company-tz";
+
 export const EMPLOYEE_COLORS = ["#0297A7", "#253239", "#E65100", "#388E3C", "#0D47A1", "#6A1B9A", "#E91E63", "#F9A825", "#00695C", "#5D4037"];
 
 export function colorForName(name: string): string {
@@ -27,5 +29,5 @@ export function prettyDate(value: string | null | undefined): string {
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/Chicago" }).format(date);
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: companyTz() }).format(date);
 }

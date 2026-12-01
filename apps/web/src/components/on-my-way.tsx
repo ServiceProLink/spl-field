@@ -4,16 +4,16 @@ import { useEffect, useState } from "react";
 import { displayPhone } from "@serviceprolink/shared";
 import { Button } from "@/components/ui/button";
 import { ApiError, DEMO_MODE, api } from "@/lib/api";
+import { companyTz, useCompanyTimeZone, zoneLabel } from "@/lib/company-tz";
 
 type Kind = "estimate" | "job";
 export type OnMyWayInfo = { body: string; to: string | null; customerName: string; blocked: string | null; lastSentAt: string | null; lastSentBy: string | null };
 
-const TZ = "America/Chicago";
 
 export function sentLabel(info: { lastSentAt: string | null; lastSentBy: string | null } | null): string {
   if (!info?.lastSentAt) return "";
-  const when = new Intl.DateTimeFormat("en-US", { timeZone: TZ, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(info.lastSentAt));
-  return `On my way sent ${when} CT${info.lastSentBy ? ` by ${info.lastSentBy}` : ""}`;
+  const when = new Intl.DateTimeFormat("en-US", { timeZone: companyTz(), month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(info.lastSentAt));
+  return `On my way sent ${when} ${zoneLabel(companyTz())}${info.lastSentBy ? ` by ${info.lastSentBy}` : ""}`;
 }
 
 /** Loads the On my way preview/status for an estimate or job. */
@@ -35,6 +35,7 @@ export function useOnMyWay(kind: Kind, id: string | undefined) {
  * and sends only after "Send text". The job version can also mark en route without texting.
  */
 export function OnMyWayDialog({ kind, id, onClose, onMarkOnly }: { kind: Kind; id: string; onClose: (sent: boolean) => void; onMarkOnly?: () => Promise<void> }) {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const { info, error: loadError } = useOnMyWay(kind, id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

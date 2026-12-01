@@ -91,6 +91,9 @@ export type Crew = {
   members: { id: string; name: string; role: string }[];
 };
 
+/** Present when a list was asked for with ?limit= (see the API pageOf helper). */
+export type ListPage = { total: number; limit: number; offset: number; nextOffset: number | null };
+
 export type Access = { mode: "full" | "read_only" | "closed"; reason: string | null; code: string | null };
 export type Membership = { companyId: string; companyName: string; role: string; current?: boolean };
 

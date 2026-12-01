@@ -10,6 +10,8 @@ export async function getToken(): Promise<string | null> {
 }
 
 export async function setToken(token: string | null): Promise<void> {
+  // New sign-in or sign-out: the next company zone comes from that session.
+  forgetCompanyTimeZone();
   if (token) await AsyncStorage.setItem(TOKEN_KEY, token);
   else await AsyncStorage.removeItem(TOKEN_KEY);
 }
@@ -43,4 +45,39 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(data.error?.message || data.message?.error || "Request failed.", response.status);
   }
   return data as T;
+}
+
+/**
+ * The company's own time zone (Settings > Company on the office web app). Job times and "today" use it, not the
+ * phone's zone. Kept in memory and on the phone so the job list works offline; Central until first known.
+ */
+const ZONE_KEY = "spl.companyTz";
+let companyZone: string | null = null;
+
+export async function companyTimeZone(): Promise<string> {
+  if (companyZone) return companyZone;
+  try {
+    const me = await api<{ company?: { timezone?: string } }>("/auth/me");
+    if (me.company?.timezone) {
+      companyZone = me.company.timezone;
+      await AsyncStorage.setItem(ZONE_KEY, companyZone);
+      return companyZone;
+    }
+  } catch {
+    /* offline: fall back to the last zone seen */
+  }
+  companyZone = (await AsyncStorage.getItem(ZONE_KEY)) || "America/Chicago";
+  return companyZone;
+}
+
+export function rememberCompanyTimeZone(zone: string | null | undefined): void {
+  if (!zone) return;
+  companyZone = zone;
+  void AsyncStorage.setItem(ZONE_KEY, zone);
+}
+
+/** Call on sign-out so the next sign-in (maybe another company) loads its own zone. */
+export function forgetCompanyTimeZone(): void {
+  companyZone = null;
+  void AsyncStorage.removeItem(ZONE_KEY);
 }

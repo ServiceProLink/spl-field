@@ -1,7 +1,7 @@
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
-import { api, getToken, setToken } from "./src/api";
+import { api, getToken, rememberCompanyTimeZone, setToken } from "./src/api";
 import { flushQueue, queue } from "./src/offline";
 import { AccountScreen } from "./src/screens/Account";
 import { ChecklistScreen } from "./src/screens/Checklist";
@@ -38,7 +38,8 @@ export default function App() {
         return;
       }
       try {
-        const me = await api<{ user: { mustChangePassword?: boolean } }>("/auth/me");
+        const me = await api<{ user: { mustChangePassword?: boolean }; company?: { timezone?: string } }>("/auth/me");
+        rememberCompanyTimeZone(me.company?.timezone);
         setMustChangePassword(Boolean(me.user.mustChangePassword));
         setSignedIn(true);
       } catch {

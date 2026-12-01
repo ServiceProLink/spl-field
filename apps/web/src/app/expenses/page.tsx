@@ -5,11 +5,12 @@ import { Button } from "@/components/ui/button";
 import { API_URL, api, getToken } from "@/lib/api";
 import { DeleteButton } from "@/components/confirm-delete";
 import { money, prettyDate } from "@/lib/palette";
+import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
 type Expense = { id: string; jobId: string | null; jobNumber: string | null; spentOn: string; vendor: string; category: string; amount: number; description: string | null; paymentMethod: string | null; hasReceipt: boolean; createdBy: string | null; syncedTo: string[] };
 type Data = { expenses: Expense[]; total: number; categories: string[]; canSeeAll: boolean; jobs: { id: string; number: string; title: string }[] };
 
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: companyTz() }).format(new Date());
 
 function readFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -21,6 +22,7 @@ function readFile(file: File): Promise<string> {
 }
 
 export default function ExpensesPage() {
+  useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [data, setData] = useState<Data | null>(null);
   const [category, setCategory] = useState("");
   const [message, setMessage] = useState("");
