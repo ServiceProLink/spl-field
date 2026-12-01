@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { displayPhone } from "@serviceprolink/shared";
 import { Button } from "@/components/ui/button";
 import { ApiError, DEMO_MODE, api } from "@/lib/api";
 
@@ -60,7 +61,7 @@ export function OnMyWayDialog({ kind, id, onClose, onMarkOnly }: { kind: Kind; i
 
   const who = kind === "estimate" ? "estimate visit" : "job";
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" aria-labelledby="omw-title" data-testid="on-my-way-dialog">
+    <div className="fixed inset-0 z-[2000] grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" aria-labelledby="omw-title" data-testid="on-my-way-dialog">
       <div className="w-full max-w-md rounded-lg bg-white p-4 shadow-xl">
         {done ? (
           <>
@@ -74,7 +75,7 @@ export function OnMyWayDialog({ kind, id, onClose, onMarkOnly }: { kind: Kind; i
             <h2 id="omw-title" className="text-lg font-medium">Send &quot;On my way&quot; for this {who}?</h2>
             {info ? (
               <>
-                <p className="mt-1 text-[12px] text-muted">To {info.customerName || "the customer"}{info.to ? ` · ${info.to}` : ""}</p>
+                <p className="mt-1 text-[12px] text-muted">To {info.customerName || "the customer"}{info.to ? ` · ${displayPhone(info.to)}` : ""}</p>
                 <pre className="mt-3 whitespace-pre-wrap rounded border border-line bg-paper p-3 font-sans text-[12px]" data-testid="omw-preview">{info.body}</pre>
                 {info.lastSentAt ? <p className="mt-2 text-[11px] text-[#8a5a00]">{sentLabel(info)}. Sending again texts the customer again.</p> : null}
                 {info.blocked ? <p className="mt-2 rounded border border-attention/40 bg-[#fdecec] p-2 text-[12px] text-attention" role="alert">{info.blocked}</p> : null}
