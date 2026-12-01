@@ -14,7 +14,7 @@ export default function PlatformTermsPage() {
         <li><b>Acceptable use.</b> No unlawful messages, spam or attempts to reach another company&apos;s data.</li>
         <li><b>No warranty.</b> The service is provided as is. Our liability is limited to the fees you paid in the last 3 months.</li>
       </ol>
-      <p className="mt-8 text-xs text-muted">Draft for review. Last updated November 2026. <a href="/privacy">Privacy policy</a></p>
+      <p className="mt-8 text-xs text-muted">Last updated November 2026. <a href="/privacy">Privacy policy</a></p>
     </article>
   );
 }

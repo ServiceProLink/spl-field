@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { API_URL, DEMO_MODE } from "@/lib/api";
+import { API_URL, DEMO_MODE, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL } from "@/lib/api";
 
 type Plan = { key: string; name: string; monthlyCents: number | null; placeholder: string; features: string[] };
 
@@ -15,14 +15,16 @@ export default function SignupPage() {
   const [form, setForm] = useState({ companyName: "", ownerName: "", email: "", password: "", phone: "", city: "", state: "", postalCode: "", timezone: "America/Chicago", plan: "standard", acceptTerms: false });
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [open, setOpen] = useState<boolean | null>(null);
   useEffect(() => {
     fetch(`${API_URL}/public/plans`)
       .then((response) => response.json())
-      .then((data: { plans: Plan[]; trialDays: number }) => {
+      .then((data: { plans: Plan[]; trialDays: number; signupOpen?: boolean }) => {
+        setOpen(data.signupOpen !== false);
         setPlans(data.plans);
         setTrialDays(data.trialDays);
       })
-      .catch(() => setPlans([]));
+      .catch(() => { setPlans([]); setOpen(DEMO_MODE); });
   }, []);
   const set = (key: keyof typeof form) => (event: { target: { value: string } }) => setForm({ ...form, [key]: event.target.value });
 
@@ -40,6 +42,21 @@ export default function SignupPage() {
       setError(err instanceof Error ? err.message : "Signup failed.");
       setPending(false);
     }
+  }
+
+  if (open === null) return <div className="min-h-screen bg-paper" />;
+  if (!open) {
+    return (
+      <div className="min-h-screen bg-paper px-4 py-10">
+        <div className="mx-auto max-w-xl rounded-lg border border-line bg-white p-6" data-testid="signup-closed">
+          <p className="display text-3xl text-accent">ServiceProLink</p>
+          <h1 className="display mt-2 text-3xl">Thanks for your interest</h1>
+          <p className="mt-3 text-sm">{SIGNUP_CLOSED_TEXT} <a className="font-semibold text-accent" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> and we&apos;ll set up your company.</p>
+          <p className="mt-3 text-sm text-muted">Already have an account? <a className="font-semibold text-accent" href="/login">Sign in</a></p>
+          <p className="mt-6 text-[11px] text-muted"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
+        </div>
+      </div>
+    );
   }
 
   return (

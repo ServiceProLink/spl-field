@@ -163,3 +163,16 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) throw new ApiError(data.error?.message || "Request failed.", response.status);
   return data as T;
 }
+
+/** Whether public self-serve signup is open (API /public/plans). Live is invite-only; the demo is open. null while loading. */
+export const SIGNUP_CLOSED_TEXT = "ServiceProLink is invite-only right now. To get started, contact us at";
+export const SUPPORT_EMAIL = "support@serviceprolink.io";
+export async function fetchSignupOpen(): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_URL}/public/plans`);
+    const data = (await response.json()) as { signupOpen?: boolean };
+    return data.signupOpen !== false;
+  } catch {
+    return DEMO_MODE;
+  }
+}

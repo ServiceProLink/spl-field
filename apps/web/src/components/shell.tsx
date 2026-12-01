@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
-import { API_URL, DEMO_MODE, api, enterDemoCompany, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
+import { API_URL, DEMO_MODE, api, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
 import { initials } from "@/lib/palette";
 
 const NAV = [
@@ -248,6 +248,10 @@ function CompanySwitcher({ session }: { session: Session | null }) {
   const [pending, setPending] = useState<Membership | null>(null);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [signupOpen, setSignupOpen] = useState(false);
+  useEffect(() => {
+    if (open) void fetchSignupOpen().then(setSignupOpen);
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     if (DEMO_MODE) {
@@ -301,7 +305,7 @@ function CompanySwitcher({ session }: { session: Session | null }) {
             </div>
           ) : null}
           {error ? <p className="px-2 py-1 text-[11px] text-attention">{error}</p> : null}
-          <Link href="/signup" className="block border-t border-line px-2 py-1.5 text-[11px] text-accent">+ Start another company</Link>
+          {signupOpen ? <Link href="/signup" className="block border-t border-line px-2 py-1.5 text-[11px] text-accent">+ Start another company</Link> : null}
         </div>
       ) : null}
     </div>

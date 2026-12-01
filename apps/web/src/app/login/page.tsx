@@ -4,10 +4,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { API_URL, ApiError, DEMO_MODE, enterDemo, fetchWithTimeout } from "@/lib/api";
+import { API_URL, ApiError, DEMO_MODE, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL, enterDemo, fetchSignupOpen, fetchWithTimeout } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
+  const [signupOpen, setSignupOpen] = useState<boolean | null>(null);
+  useEffect(() => { void fetchSignupOpen().then(setSignupOpen); }, []);
   const [email, setEmail] = useState("");
   const [choices, setChoices] = useState<{ companyId: string; companyName: string; role: string }[] | null>(null);
   const [password, setPassword] = useState("");
@@ -123,8 +125,12 @@ export default function LoginPage() {
               {pending ? "Signing in…" : "Sign in"}
             </Button>
           </div>
-          <p className="mt-6 text-center text-xs text-muted">
-            New contractor? <a className="font-semibold text-accent" href="/signup">Start a free trial</a>
+          <p className="mt-6 text-center text-xs text-muted" data-testid="login-signup-line">
+            {signupOpen === false ? (
+              <>New contractor? {SIGNUP_CLOSED_TEXT} <a className="font-semibold text-accent" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.</>
+            ) : (
+              <>New contractor? <a className="font-semibold text-accent" href="/signup">Start a free trial</a></>
+            )}
           </p>
           <p className="mt-2 text-center text-[11px] text-muted">
             <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/delete-account">Delete an account</a>

@@ -59,6 +59,7 @@ import { readToken, signToken } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ask, askSuggestions } from "./services/ai/ask";
 import { createFeedback, listFeedback, updateFeedback } from "./services/feedback";
+import { checkFeedbackKey, createDemoFeedback, deleteDemoFeedback, demoFeedbackCsv, listDemoFeedback } from "./services/demoFeedback";
 import { aiProviderStatus } from "./services/ai/provider";
 import {
   aiFeaturesAvailable,
@@ -121,6 +122,7 @@ import {
   requestDeletion,
   requirePlatformAdmin,
   signup,
+  signupOpen,
   starterPriceBook,
   TRIAL_DAYS,
 } from "./services/platform";
@@ -207,7 +209,7 @@ import { applyMeasurements, jobMeasurements, listMeasurements, saveMeasurements 
 export function createApp(deps: AppDeps) {
   const app = new Hono();
   const corsOrigin = deps.corsOrigins && deps.corsOrigins.length > 0 ? deps.corsOrigins : "*";
-  app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature"], exposeHeaders: ["Content-Disposition"] }));
+  app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature", "X-Feedback-Key"], exposeHeaders: ["Content-Disposition"] }));
   app.onError((error, c) => {
     if (error instanceof ApiError) {
       return c.json({ error: { code: error.code, message: error.message, details: error.details ?? null } }, error.status as 400);
@@ -453,7 +455,7 @@ export function createApp(deps: AppDeps) {
   const clientIp = (c: { req: { header: (name: string) => string | undefined } }) => c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 
   // Platform pages (no company): plans, self-serve signup, staff invites, account deletion requests.
-  app.get("/public/plans", (c) => c.json({ plans: PLANS.filter((plan) => plan.key !== "partner"), pricing: SEAT_PRICING, trialDays: TRIAL_DAYS, provider: billingProvider() }));
+  app.get("/public/plans", (c) => c.json({ plans: PLANS.filter((plan) => plan.key !== "partner"), pricing: SEAT_PRICING, trialDays: TRIAL_DAYS, provider: billingProvider(), signupOpen: signupOpen() }));
 
   app.post("/public/signup", async (c) => {
     const created = signup(deps, await readJson(c), clientIp(c));
@@ -510,6 +512,30 @@ export function createApp(deps: AppDeps) {
     const token = signToken(user.id, deps.authSecret, deps.now());
     return c.json({ token, mustChangePassword: user.mustChangePassword, user: publicUser(user) });
   });
+
+  if (isDemoMode()) {
+    // Demo only: "Send feedback" from testers (saved in its own file, never texted/emailed). Reading needs DEMO_FEEDBACK_KEY.
+    app.post("/demo-feedback", async (c) => {
+      const header = c.req.header("authorization") ?? "";
+      const payload = header.startsWith("Bearer ") ? readToken(header.slice(7).trim(), deps.authSecret, deps.now()) : null;
+      const who = payload ? loadUser(deps.db, payload.sub) : null;
+      const company = who ? one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, who.companyId)?.name : null;
+      const signedInAs = who ? `${who.name} (${who.role}${company ? `, ${company}` : ""})` : null;
+      return c.json(createDemoFeedback(await readJson(c), clientIp(c), deps.now(), signedInAs, c.req.header("user-agent") ?? null), 201);
+    });
+    app.get("/demo-feedback", (c) => {
+      checkFeedbackKey(c.req.header("x-feedback-key"));
+      return c.json({ items: listDemoFeedback() });
+    });
+    app.get("/demo-feedback.csv", (c) => {
+      checkFeedbackKey(c.req.header("x-feedback-key"));
+      return c.body(demoFeedbackCsv(), 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="spl-demo-feedback-${deps.now().toISOString().slice(0, 10)}.csv"`, "cache-control": "no-store" });
+    });
+    app.delete("/demo-feedback/:id", (c) => {
+      checkFeedbackKey(c.req.header("x-feedback-key"));
+      return c.json(deleteDemoFeedback(c.req.param("id")));
+    });
+  }
 
   if (isDemoMode()) {
     // Demo only: the sample companies the switcher can enter (names only).
@@ -1234,6 +1260,12 @@ export function createApp(deps: AppDeps) {
   authed.post("/account/delete", async (c) => c.json(deleteMyAccount(deps, c.get("user"), await readJson(c))));
   authed.post("/company/close", async (c) => c.json(closeCompany(deps, c.get("user"), await readJson(c))));
 
+  // SPL admin: create a company + owner while public signup is invite-only (e.g. the App Review sample company).
+  authed.post("/platform/companies", async (c) => {
+    requirePlatformAdmin(deps.db, c.get("user"));
+    const created = signup(deps, await readJson(c), "admin", { admin: true });
+    return c.json({ companyId: created.companyId, ownerUserId: created.userId }, 201);
+  });
   authed.get("/platform/companies", (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
     return c.json({ companies: platformCompanies(deps.db, deps.now()), deletionRequests: listDeletionRequests(deps.db), audit: platformAuditLog(deps.db) });

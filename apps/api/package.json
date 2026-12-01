@@ -9,7 +9,8 @@
     "test": "NODE_ENV=test NODE_OPTIONS='--experimental-sqlite' node --import tsx --test test/**/*.test.ts",
     "typecheck": "tsc --noEmit",
     "ghl:lookup": "NODE_OPTIONS='--experimental-sqlite' tsx src/resolveGhl.ts",
-    "hcp:import": "NODE_OPTIONS='--experimental-sqlite' tsx src/hcpImportCli.ts"
+    "hcp:import": "NODE_OPTIONS='--experimental-sqlite' tsx src/hcpImportCli.ts",
+    "company:create": "NODE_OPTIONS='--experimental-sqlite' tsx src/companyCreateCli.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.0",

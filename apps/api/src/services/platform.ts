@@ -247,9 +247,23 @@ function validEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string): { companyId: string; userId: string } {
+/**
+ * Public self-serve signup is invite-only on live (Michael, Nov 30, 2026). Open on the demo (DEMO_MODE=1),
+ * when SIGNUP_OPEN=1, and in tests (unless SIGNUP_OPEN=0). New companies on live come from an SPL admin
+ * (POST /platform/companies) or the `company:create` script, which pass `{ admin: true }`.
+ */
+export function signupOpen(): boolean {
+  if (process.env.SIGNUP_OPEN === "1" || process.env.DEMO_MODE === "1") return true;
+  if (process.env.SIGNUP_OPEN === "0") return false;
+  return process.env.NODE_ENV === "test";
+}
+
+export const SIGNUP_CLOSED_MESSAGE = "ServiceProLink is invite-only right now. To get started, contact us at support@serviceprolink.io.";
+
+export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string, options?: { admin?: boolean }): { companyId: string; userId: string } {
   const now = deps.now();
-  rateLimit(`signup:${ip}`, process.env.NODE_ENV === "test" ? 1000 : 5, 60 * 60_000, now);
+  if (!options?.admin && !signupOpen()) throw new ApiError(403, "SIGNUP_CLOSED", SIGNUP_CLOSED_MESSAGE);
+  if (!options?.admin) rateLimit(`signup:${ip}`, process.env.NODE_ENV === "test" ? 1000 : 5, 60 * 60_000, now);
   if (process.env.DEMO_MODE === "1") {
     const made = one<{ n: number }>(deps.db, `SELECT count(*) AS n FROM companies WHERE created_via = 'signup'`)?.n ?? 0;
     if (made >= 25) throw new ApiError(429, "DEMO_FULL", "The demo has enough sample companies for today. It resets on restart.");
@@ -319,7 +333,7 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
       JSON.stringify(defaultPermissions("owner")),
     );
     ensureSubscription(deps.db, companyId, plan.key, "trialing", now, addDays(now, TRIAL_DAYS));
-    audit(deps.db, companyId, userId, "signup", { plan: plan.key }, now);
+    audit(deps.db, companyId, userId, options?.admin ? "admin_create_company" : "signup", { plan: plan.key }, now);
   });
   return { companyId, userId };
 }
