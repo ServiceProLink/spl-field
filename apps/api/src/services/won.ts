@@ -1,6 +1,7 @@
 import { canDispatch } from "@serviceprolink/shared";
 import { id, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
+import { revertLeadWon, syncLeadToWon, type WonLeadSync } from "./leads";
 import { copyEstimateToJob, getEstimate } from "./office";
 import { trashRecord } from "./trash";
 import type { AppDeps, SessionUser } from "./types";
@@ -9,7 +10,31 @@ import type { AppDeps, SessionUser } from "./types";
 // (button, card menu, or dragging into the Won Job column). It reuses the existing copy-to-job flow, so the
 // estimate is approved, a job is created, and both pipeline boards move. Nothing is texted or emailed.
 export const WON_STAGE = "Won Job";
-const UNDO_KEYS = ["status", "pipelineStage", "jobId"] as const;
+const UNDO_KEYS = ["status", "pipelineStage", "jobId", "leadId", "leadPreviousStatus"] as const;
+
+function leadFromEstimate(db: DB, user: SessionUser, estimateId: string, now: string): WonLeadSync {
+  const estimate = getEstimate(db, user, estimateId);
+  const customer = estimate.customer;
+  return syncLeadToWon(db, {
+    companyId: user.companyId,
+    customerId: customer?.id ?? null,
+    firstName: customer?.firstName ?? "Customer",
+    lastName: customer?.lastName ?? "",
+    phone: customer?.phone,
+    email: customer?.email,
+    address1: customer?.address1,
+    city: customer?.city,
+    state: customer?.state,
+    postalCode: customer?.postalCode,
+    source: estimate.leadSource,
+    value: estimate.total,
+    assigneeUserId: estimate.assignee?.id ?? null,
+    note: `Won from estimate ${estimate.number}.`,
+    now,
+  });
+}
+
+
 
 type Row = { id: string; number: string; status: string; pipeline_stage: string | null; job_id: string | null; won_undo_json: string | null };
 
@@ -32,6 +57,7 @@ export function markEstimateWon(deps: AppDeps, user: SessionUser, estimateId: st
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can mark an estimate as a won job.");
   const before = load(deps.db, user, estimateId);
   if (before.pipeline_stage === WON_STAGE && before.job_id && one(deps.db, `SELECT id FROM jobs WHERE id = ?`, before.job_id)) {
+    leadFromEstimate(deps.db, user, before.id, deps.now().toISOString());
     return { estimate: getEstimate(deps.db, user, before.id), jobId: before.job_id, jobNumber: jobNumber(deps.db, before.job_id), created: false, alreadyWon: true };
   }
   // The existing approve-and-convert flow: creates the job (or returns the one already linked) and approves the estimate.
@@ -40,7 +66,8 @@ export function markEstimateWon(deps: AppDeps, user: SessionUser, estimateId: st
   const now = deps.now().toISOString();
   // Office marked it won, so it's a pro approval unless the customer already approved online.
   const status = before.status === "customer_approved" ? "customer_approved" : "pro_approved";
-  const undo = before.won_undo_json ?? JSON.stringify({ status: before.status, pipelineStage: before.pipeline_stage, jobId: created ? copied.jobId : null });
+  const lead = copied.lead ?? leadFromEstimate(deps.db, user, before.id, now);
+  const undo = before.won_undo_json ?? JSON.stringify({ status: before.status, pipelineStage: before.pipeline_stage, jobId: created ? copied.jobId : null, leadId: lead.leadId, leadCreated: lead.created, leadPreviousStatus: lead.previousStatus });
   run(deps.db, `UPDATE estimates SET status = ?, pipeline_stage = ?, won_at = ?, won_by = ?, won_undo_json = ?, updated_at = ? WHERE id = ?`, status, WON_STAGE, now, user.id, undo, now, before.id);
   const number = jobNumber(deps.db, copied.jobId);
   activity(deps.db, user, before.id, "won", `Marked as a won job by ${user.name}${created ? `. Job ${number} created` : ""}. No message was sent.`, now);
@@ -77,6 +104,8 @@ export function undoEstimateWon(deps: AppDeps, user: SessionUser, estimateId: st
     now,
     row.id,
   );
+  const undoLead = undo as { leadId?: string | null; leadCreated?: boolean; leadPreviousStatus?: string | null };
+  if (undoLead.leadId) revertLeadWon(deps.db, user.companyId, undoLead.leadId, undoLead.leadPreviousStatus ?? null, Boolean(undoLead.leadCreated), now);
   activity(deps.db, user, row.id, "won_undone", `Moved back from won job by ${user.name}${removedJob ? `. Job ${removedJob} moved to Recently deleted` : ""}.`, now);
   return { estimate: getEstimate(deps.db, user, row.id), removedJob };
 }

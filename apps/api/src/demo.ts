@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { dateKeyInZone, zonedTimeToUtc } from "@serviceprolink/shared";
+import { ARMORCOAT_FLAKE_COLORS, dateKeyInZone, zonedTimeToUtc } from "@serviceprolink/shared";
 import { many, one, run, type DB } from "./db";
+import { backfillWonLeads } from "./services/leads";
 import { IDS } from "./seed";
 import { ARMIDEX_TDS, ARMORCOAT_MATERIALS, ARMORCOAT_SERVICE_COSTS, TDS } from "./armorcoatPriceBook";
 import { seedPriceBook, type SeedItem } from "./services/priceBook";
@@ -124,6 +125,8 @@ export function applyDemoData(db: DB, now = new Date()): void {
   seedWeek(db, now, stamp);
   seedDemoPayments(db, now, stamp);
   seedShowcaseEstimate(db, now, stamp);
+  seedBoehmerWonEstimate(db, now, stamp);
+  backfillWonLeads(db, IDS.company, stamp);
 }
 
 /** Exact return-to-use times Michael approved. Shown on the customer estimate as "After your install". */
@@ -203,7 +206,7 @@ function seedShowcaseEstimate(db: DB, now: Date, stamp: string): void {
 
 /** "Demo Floor Coatings" catalog. Sell prices are made-up samples. Material costs are the real ArmorCoat costs (see armorcoatPriceBook.ts). */
 export const DEMO_PRICE_BOOK: SeedItem[] = [
-  { kind: "service", category: "flake", name: ARMORCOAT_SERVICE_COSTS.flake.name, unit: "sq ft", unitPrice: ARMORCOAT_SERVICE_COSTS.flake.unitPrice, unitCost: ARMORCOAT_SERVICE_COSTS.flake.unitCost, sourceNote: ARMORCOAT_SERVICE_COSTS.flake.note, description: "Grind, crack fill, base coat, full flake broadcast, polyaspartic clear. Garage or patio.", options: ["Domino", "Gravel", "Nightfall", "Tidal Wave", "Saddle Tan"] },
+  { kind: "service", category: "flake", name: ARMORCOAT_SERVICE_COSTS.flake.name, unit: "sq ft", unitPrice: ARMORCOAT_SERVICE_COSTS.flake.unitPrice, unitCost: ARMORCOAT_SERVICE_COSTS.flake.unitCost, sourceNote: ARMORCOAT_SERVICE_COSTS.flake.note, description: "Grind, crack fill, base coat, full flake broadcast, polyaspartic clear. Garage or patio.", options: [...ARMORCOAT_FLAKE_COLORS] },
   { kind: "service", category: "metallic", name: "Metallic epoxy system", unit: "sq ft", unitPrice: 9.5, unitCost: 3.4, description: "Primer, metallic epoxy pour, clear topcoat.", options: ["Silver Storm", "Copper Penny", "Ocean Blue", "Charcoal"] },
   { kind: "service", category: "quartz", name: "Quartz broadcast system", unit: "sq ft", unitPrice: 8.25, unitCost: 3, description: "Double broadcast quartz for high-traffic floors.", options: ["Graphite", "Sandstone"] },
   { kind: "service", category: "polyaspartic_topcoat", name: "Extra polyaspartic topcoat", unit: "sq ft", unitPrice: 1.75, unitCost: 0.55, description: "Additional UV-stable clear coat." },
@@ -478,3 +481,65 @@ function copyChecklist(db: DB, jobId: string): void {
     );
   }
 }
+
+/** Recreate the won estimate Michael submitted on the demo (steve boehmer / EST-1228) after a re-seed. */
+function seedBoehmerWonEstimate(db: DB, now: Date, stamp: string): void {
+  run(
+    db,
+    `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, updated_at)
+     VALUES ('cus_demo_boehmer', ?, NULL, 'steve', 'boehmer', '666666666', NULL, '2009 Mako Street', 'Pensacola', 'FL', NULL, 0, ?)
+     ON CONFLICT(id) DO NOTHING`,
+    IDS.company,
+    stamp,
+  );
+  const expiration = new Date(now);
+  expiration.setUTCFullYear(expiration.getUTCFullYear() + 1);
+  const flake = ARMORCOAT_SERVICE_COSTS.flake;
+  run(
+    db,
+    `INSERT INTO estimates (
+      id, company_id, number, customer_id, status, assignee_user_id, expiration_date, customer_can_approve, layout, summary, lead_source,
+      tax_rate, discount_name, discount_amount, discount_percent, discount_cap, deposit_amount, pipeline_stage, job_id, won_at, won_by,
+      public_token, created_at, updated_at
+    ) VALUES (
+      'est_demo_boehmer', ?, 'EST-1228', 'cus_demo_boehmer', 'pro_approved', 'usr_keith', ?, 'one', 'simple', NULL, 'Phone call',
+      0, 'Military / First responder discount', 500, 10, 500, 11069.75, 'Won Job', 'job_demo_boehmer', ?, ?,
+      'pubdemoboehmer', ?, ?
+    ) ON CONFLICT(id) DO NOTHING`,
+    IDS.company,
+    expiration.toISOString().slice(0, 10),
+    stamp,
+    IDS.rick,
+    stamp,
+    stamp,
+  );
+  run(db, `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES ('opt_demo_boehmer', 'est_demo_boehmer', 1, 'Option #1', NULL) ON CONFLICT(id) DO NOTHING`);
+  run(
+    db,
+    `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost, unit, description, color)
+     VALUES ('line_demo_boehmer', 'opt_demo_boehmer', 1, 'service', ?, 3483, ?, ?, 'sq ft', 'Grind, crack fill, base coat, full flake broadcast, polyaspartic clear. Garage or patio.', NULL)
+     ON CONFLICT(id) DO NOTHING`,
+    flake.name,
+    flake.unitPrice,
+    flake.unitCost,
+  );
+  run(
+    db,
+    `INSERT INTO jobs (
+      id, company_id, number, customer_id, office_id, crew_id, assignee_user_id, title, status, work_type, monetary_value,
+      address1, city, state, postal_code, scheduled_start, scheduled_end, source, lead_source, sales_notes, created_at, updated_at
+    ) VALUES (
+      'job_demo_boehmer', ?, 'FT-1228', 'cus_demo_boehmer', ?, NULL, 'usr_keith', 'Estimate EST-1228', 'scheduled', 'install', 22139.5,
+      '2009 Mako Street', 'Pensacola', 'FL', NULL, NULL, NULL, 'estimate', 'Phone call', NULL, ?, ?
+    ) ON CONFLICT(id) DO NOTHING`,
+    IDS.company,
+    IDS.gulf,
+    stamp,
+    stamp,
+  );
+  const hasChecklist = one(db, `SELECT id FROM job_checklist_items WHERE job_id = 'job_demo_boehmer' LIMIT 1`);
+  if (!hasChecklist) copyChecklist(db, "job_demo_boehmer");
+  run(db, `UPDATE counters SET value = MAX(value, 1228) WHERE company_id = ? AND name = 'estimate'`, IDS.company);
+  run(db, `UPDATE counters SET value = MAX(value, 1228) WHERE company_id = ? AND name = 'job'`, IDS.company);
+}
+

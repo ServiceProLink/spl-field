@@ -11,6 +11,7 @@ import {
   zonedTimeToUtc,
 } from "./time.js";
 import { canMessageCustomers } from "./types.js";
+import { ARMORCOAT_FLAKE_COLORS, filterFlakeColors } from "./armorcoatFlakeColors.js";
 
 const CHICAGO = "America/Chicago";
 
@@ -119,4 +120,28 @@ test("offline queue flushes in order and stops on the first failure", async () =
   assert.equal(result.kept[0]?.lastError, "radio dead");
   assert.equal(result.kept[1]?.action.kind, "complete_job");
   assert.equal(result.kept[1]?.attempts, 0);
+});
+
+test("ArmorCoat flake colors are the 32 stock names from the ordering site", () => {
+  assert.equal(ARMORCOAT_FLAKE_COLORS.length, 32);
+  assert.ok((ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Nightfall"));
+  assert.ok((ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Domino"));
+  assert.ok((ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Madras Without White"));
+  assert.ok((ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Bluejay"));
+  assert.ok((ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Slatestone"));
+  assert.ok(!(ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Gravel"));
+  assert.ok(!(ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Saddle Tan"));
+  assert.ok(!(ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Custom Flake"));
+  assert.ok(!(ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Blue Jay"));
+  assert.ok(!(ARMORCOAT_FLAKE_COLORS as readonly string[]).includes("Slate Stone"));
+  assert.deepEqual([...ARMORCOAT_FLAKE_COLORS], [...ARMORCOAT_FLAKE_COLORS].sort((a, b) => a.localeCompare(b)));
+});
+
+test("filterFlakeColors ranks prefix matches first", () => {
+  assert.deepEqual(filterFlakeColors("mad"), ["Madras", "Madras Without White"]);
+  assert.ok(filterFlakeColors("stone").includes("Sandstone"));
+  assert.ok(filterFlakeColors("stone").includes("Slatestone"));
+  assert.equal(filterFlakeColors("stone")[0], "Stone");
+  assert.deepEqual(filterFlakeColors(""), [...ARMORCOAT_FLAKE_COLORS]);
+  assert.deepEqual(filterFlakeColors("zzz"), []);
 });

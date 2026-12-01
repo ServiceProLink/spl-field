@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ARMORCOAT_MATERIALS, CRACK_ASSUMPTION, FIX_KIT_LINEAR_FT, FLAKE_SYSTEM_COST_PER_SQFT, CRACK_COST_PER_LINEAR_FT, GRIND_SHINE_COST_PER_SQFT, VAPOR_BARRIER_COST_PER_SQFT } from "../src/armorcoatPriceBook";
+import { ARMORCOAT_FLAKE_COLORS } from "@serviceprolink/shared";
 import { DEMO_PRICE_BOOK } from "../src/demo";
 import { seedPriceBook } from "../src/services/priceBook";
 import { DAWN_EMAIL } from "../src/seed";
@@ -122,4 +123,15 @@ test("armorcoat: import and export round-trip the new columns, and bad coverage 
   assert.equal(fixB.coverageUnit, "linear ft");
   assert.equal(fixB.coverage, 1540);
   assert.equal(fixB.unitPrice, 500);
+});
+
+test("demo flake service offers every ArmorCoat stock color from the ordering site", () => {
+  const flake = DEMO_PRICE_BOOK.find((item) => item.kind === "service" && item.category === "flake");
+  assert.ok(flake);
+  assert.deepEqual(flake.options, [...ARMORCOAT_FLAKE_COLORS]);
+  assert.equal(flake.options?.length, 32);
+  assert.ok((flake.options as string[] | undefined)?.includes("Nightfall"));
+  assert.ok((flake.options as string[] | undefined)?.includes("Madras Without White"));
+  assert.ok(!(flake.options as string[] | undefined)?.includes("Gravel"));
+  assert.ok(!(flake.options as string[] | undefined)?.includes("Saddle Tan"));
 });

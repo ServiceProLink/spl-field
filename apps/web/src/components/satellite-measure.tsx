@@ -106,15 +106,35 @@ export function SatelliteMeasure({
       observer.observe(host.current);
       map.on("unload", () => observer.disconnect());
       setTimeout(() => map.invalidateSize(), 50);
-      if (drafts.length) {
-        map.fitBounds(L.latLngBounds(drafts.flatMap((d) => d.points.map((p) => [p.lat, p.lng]))), { padding: [40, 40], maxZoom: 20 });
-      } else if (spot.found) {
+      let skipPinZoom = 0;
+      if (spot.found) {
+        const pinHtml = `<span data-testid="house-pin" class="spl-house-pin" title="${(line || "Job address").replace(/"/g, "&quot;")}"><svg viewBox="0 0 28 40" width="28" height="40" aria-hidden="true"><path d="M14 0C7.4 0 2 5.4 2 12.2 2 21.5 14 40 14 40s12-18.5 12-27.8C26 5.4 20.6 0 14 0z" fill="#c41e3a"/><circle cx="14" cy="13" r="5.5" fill="#fff"/></svg></span>`;
+        L.marker([spot.lat, spot.lng], {
+          interactive: false,
+          keyboard: false,
+          zIndexOffset: 1200,
+          icon: L.divIcon({ className: "", html: pinHtml, iconSize: [28, 40], iconAnchor: [14, 40] }),
+        }).addTo(map);
+        // Zoom stays on the house pin so the correct building remains in view.
+        map.on("zoomend", () => {
+          if (skipPinZoom > 0) {
+            skipPinZoom -= 1;
+            return;
+          }
+          map.panTo([spot.lat, spot.lng], { animate: false });
+        });
+      }
+      if (spot.found) {
+        skipPinZoom += 1;
         map.setView([spot.lat, spot.lng], spot.precision === "address" ? 20 : 17);
-        if (spot.precision !== "address") setMapNote("We couldn't pin the exact house. Pan to the property before tracing.");
+        if (spot.precision !== "address") setMapNote("We couldn't pin the exact house. Pan to the property before tracing. The pin is our best match.");
+        else setMapNote("The pin marks the job address. Zoom stays on this house.");
       } else {
+        skipPinZoom += 1;
         map.setView([30.4213, -87.2169], 13);
         setMapNote(line ? "We couldn't find that address on the map. Pan and zoom to the property." : "This estimate has no address yet. Pan and zoom to the property.");
       }
+      // Saved traces stay on the map; the view still opens on the house pin when we have one.
       map.on("click", (event: any) => {
         if (!drawingRef.current) return;
         setDrawing([...(drawingRef.current ?? []), { lat: event.latlng.lat, lng: event.latlng.lng }]);
@@ -227,7 +247,7 @@ export function SatelliteMeasure({
   return (
     <div className="fixed inset-0 z-[1100] isolate flex flex-col bg-ink/60 p-2 sm:p-4" role="dialog" aria-modal="true" aria-label="Measure from satellite" data-testid="satellite-measure">
       <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-      <style>{`.spl-measure-label{background:rgba(17,17,17,.78);color:#fff;border:0;font-weight:700;font-size:12px;padding:2px 6px;border-radius:6px;box-shadow:none}.spl-measure-label:before{display:none}`}</style>
+      <style>{`.spl-measure-label{background:rgba(17,17,17,.78);color:#fff;border:0;font-weight:700;font-size:12px;padding:2px 6px;border-radius:6px;box-shadow:none}.spl-measure-label:before{display:none}.spl-house-pin{display:block;width:28px;height:40px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.45))}.spl-house-pin svg{display:block}`}</style>
       <div className="mx-auto flex h-full w-full max-w-6xl flex-col overflow-hidden rounded-lg bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
           <div className="min-w-0">

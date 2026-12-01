@@ -558,3 +558,190 @@ export async function pollGhlReadonly(deps: AppDeps, user: SessionUser): Promise
   // Read-only on purpose: this does not update opportunities, contacts, or stages in GoHighLevel.
   return { imported: 0, note: "Poll did not write to GoHighLevel. New contacts still arrive through the webhook." };
 }
+
+export type WonLeadSync = { leadId: string; created: boolean; previousStatus: string | null };
+
+type WonLeadInput = {
+  companyId: string;
+  customerId: string | null;
+  firstName: string;
+  lastName: string;
+  phone?: string | null;
+  email?: string | null;
+  address1?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postalCode?: string | null;
+  source?: string | null;
+  value?: number;
+  assigneeUserId?: string | null;
+  note?: string | null;
+  now: string;
+};
+
+type LeadRow = { id: string; status: string };
+
+function findLeadForCustomer(db: DB, input: WonLeadInput): LeadRow | undefined {
+  const prefer = `ORDER BY CASE status WHEN 'Won' THEN 0 ELSE 1 END, datetime(updated_at) DESC LIMIT 1`;
+  if (input.customerId) {
+    const row = one<LeadRow>(db, `SELECT id, status FROM leads WHERE company_id = ? AND customer_id = ? ${prefer}`, input.companyId, input.customerId);
+    if (row) return row;
+  }
+  const phone = input.phone?.trim() || null;
+  const normalized = normalizePhone(phone);
+  if (phone || normalized) {
+    const row = one<LeadRow>(
+      db,
+      `SELECT id, status FROM leads WHERE company_id = ? AND phone IS NOT NULL AND (phone = ? OR phone = ?) ${prefer}`,
+      input.companyId,
+      phone,
+      normalized,
+    );
+    if (row) return row;
+  }
+  const email = input.email?.trim().toLowerCase() || null;
+  if (email) {
+    const row = one<LeadRow>(db, `SELECT id, status FROM leads WHERE company_id = ? AND lower(email) = ? ${prefer}`, input.companyId, email);
+    if (row) return row;
+  }
+  const first = input.firstName.trim();
+  const last = input.lastName.trim();
+  const address = (input.address1 ?? "").trim();
+  if (first && last && address) {
+    return one<LeadRow>(
+      db,
+      `SELECT id, status FROM leads WHERE company_id = ? AND lower(first_name) = lower(?) AND lower(last_name) = lower(?) AND lower(coalesce(address1, '')) = lower(?) ${prefer}`,
+      input.companyId,
+      first,
+      last,
+      address,
+    ) ?? undefined;
+  }
+  return undefined;
+}
+
+/**
+ * When an estimate is marked won (or copied to a job), move or create the
+ * matching pipeline lead so it shows in the Won column on the default board.
+ * Does not text, email, or start the AI rep.
+ */
+export function syncLeadToWon(db: DB, input: WonLeadInput): WonLeadSync {
+  ensureLeadSetup(db, input.companyId);
+  const existing = findLeadForCustomer(db, input);
+  const value = Number.isFinite(input.value) ? Math.max(0, Number(input.value)) : 0;
+  if (existing) {
+    run(
+      db,
+      `UPDATE leads SET status = 'Won', archived = 0, last_activity_at = ?, updated_at = ?,
+        value = CASE WHEN ? > 0 THEN ? ELSE value END,
+        customer_id = COALESCE(customer_id, ?),
+        address1 = COALESCE(?, address1),
+        city = COALESCE(?, city),
+        state = COALESCE(?, state),
+        postal_code = COALESCE(?, postal_code),
+        notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes END
+       WHERE id = ?`,
+      input.now,
+      input.now,
+      value,
+      value,
+      input.customerId,
+      input.address1?.trim() || null,
+      input.city?.trim() || null,
+      input.state?.trim() || null,
+      input.postalCode?.trim() || null,
+      input.note ?? null,
+      existing.id,
+    );
+    return { leadId: existing.id, created: false, previousStatus: existing.status };
+  }
+  const leadId = id("lead");
+  const number = nextLeadNumber(db, input.companyId);
+  run(
+    db,
+    `INSERT INTO leads (
+      id, company_id, number, customer_id, first_name, last_name, phone, email, address1, city, state, postal_code,
+      source, notes, status, value, assignee_user_id, archived, external_id, created_at, updated_at, last_activity_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Won', ?, ?, 0, NULL, ?, ?, ?)`,
+    leadId,
+    input.companyId,
+    number,
+    input.customerId,
+    input.firstName.trim() || "Customer",
+    input.lastName.trim(),
+    input.phone?.trim() || null,
+    input.email?.trim().toLowerCase() || null,
+    input.address1?.trim() || null,
+    input.city?.trim() || null,
+    input.state?.trim() || null,
+    input.postalCode?.trim() || null,
+    input.source ?? "Office",
+    input.note ?? null,
+    value,
+    input.assigneeUserId ?? null,
+    input.now,
+    input.now,
+    input.now,
+  );
+  rememberSource(db, input.companyId, input.source ?? "Office");
+  return { leadId, created: true, previousStatus: null };
+}
+
+export function revertLeadWon(db: DB, companyId: string, leadId: string, previousStatus: string | null, created: boolean, now: string): void {
+  const lead = one(db, `SELECT id FROM leads WHERE id = ? AND company_id = ?`, leadId, companyId);
+  if (!lead) return;
+  if (created) {
+    run(db, `DELETE FROM staff_notifications WHERE lead_id = ?`, leadId);
+    run(db, `DELETE FROM leads WHERE id = ? AND company_id = ?`, leadId, companyId);
+    return;
+  }
+  run(db, `UPDATE leads SET status = ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, previousStatus || "New Lead", now, now, leadId);
+}
+
+/** For already-won estimates (including ones created before this sync existed). */
+export function backfillWonLeads(db: DB, companyId: string, now: string): number {
+  const rows = many<{
+    id: string;
+    number: string;
+    assignee_user_id: string | null;
+    lead_source: string | null;
+    customer_id: string;
+    first_name: string;
+    last_name: string;
+    phone: string | null;
+    email: string | null;
+    address1: string | null;
+    city: string | null;
+    state: string | null;
+    postal_code: string | null;
+    total: number;
+  }>(
+    db,
+    `SELECT e.id, e.number, e.assignee_user_id, e.lead_source, c.id AS customer_id,
+       c.first_name, c.last_name, c.phone, c.email, c.address1, c.city, c.state, c.postal_code,
+       (SELECT COALESCE(SUM(l.unit_price * l.qty), 0) FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = e.id) AS total
+     FROM estimates e JOIN customers c ON c.id = e.customer_id
+     WHERE e.company_id = ? AND (e.pipeline_stage = 'Won Job' OR e.job_id IS NOT NULL)`,
+    companyId,
+  );
+  for (const row of rows) {
+    syncLeadToWon(db, {
+      companyId,
+      customerId: row.customer_id,
+      firstName: row.first_name,
+      lastName: row.last_name,
+      phone: row.phone,
+      email: row.email,
+      address1: row.address1,
+      city: row.city,
+      state: row.state,
+      postalCode: row.postal_code,
+      source: row.lead_source,
+      value: Number(row.total) || 0,
+      assigneeUserId: row.assignee_user_id,
+      note: `Won from estimate ${row.number}.`,
+      now,
+    });
+  }
+  return rows.length;
+}

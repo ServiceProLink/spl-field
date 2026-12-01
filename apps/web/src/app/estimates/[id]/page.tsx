@@ -14,6 +14,7 @@ import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-plann
 import { DeleteButton } from "@/components/confirm-delete";
 import { MarkWonButton, MoveBackDialog } from "@/components/mark-won";
 import { SatelliteMeasure } from "@/components/satellite-measure";
+import { ColorTypeahead } from "@/components/color-typeahead";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -506,14 +507,12 @@ export default function EstimateDetailPage() {
                   </optgroup>
                 ))}
               </select>
-              {picked && picked.options.length > 0 ? (
-                <select aria-label="Color or flake option" className="h-8 rounded-full border border-line bg-white px-2" value={pickOption} onChange={(event) => { setPickOption(event.target.value); setPickColor(event.target.value); }}>
-                  <option value="">Color / flake (optional)</option>
-                  {picked.options.map((option) => <option key={option}>{option}</option>)}
-                </select>
-              ) : (
-                <input aria-label="Line color" className="h-8 w-32 rounded-full border border-line px-3" placeholder="Color (optional)" value={pickColor} onChange={(event) => setPickColor(event.target.value)} />
-              )}
+              <ColorTypeahead
+                ariaLabel="Color or flake option"
+                value={pickColor}
+                options={picked?.options ?? []}
+                onChange={(color) => { setPickColor(color); setPickOption(color); }}
+              />
               <label className="flex items-center gap-1">
                 <span className="font-semibold">Qty</span>
                 <input
@@ -552,7 +551,7 @@ export default function EstimateDetailPage() {
                   <tr key={`${line.name}-${index}`} className="border-t border-line">
                     <td className="py-1">{line.name}</td>
                     <td><input aria-label={`Description for ${line.name}`} className="h-8 w-40 rounded border border-line px-2" value={line.description ?? ""} onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} /></td>
-                    <td><input aria-label={`Color for ${line.name}`} className="h-8 w-24 rounded border border-line px-2" value={line.color ?? ""} onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value } : item))} /></td>
+                    <td><ColorTypeahead ariaLabel={`Color for ${line.name}`} className="min-w-[10rem]" value={line.color ?? ""} options={book.services.concat(book.materials).find((item) => item.id === line.itemId)?.options ?? []} onChange={(color) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color } : item))} /></td>
                     <td>
                       <DecimalInput
                         className="h-8 w-20 rounded border border-line bg-white px-2"

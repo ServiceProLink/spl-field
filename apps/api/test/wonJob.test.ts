@@ -101,3 +101,44 @@ test("a customer-approved estimate keeps its customer approval when the office m
   const undone = await json(await send(ctx, "POST", `/estimates/${estimate.id}/won/undo`, dawn.token));
   assert.equal(undone.estimate.status, "customer_approved");
 });
+
+
+test("mark as won job creates a lead in the pipeline Won column, and undo removes it", async () => {
+  const ctx = createContext();
+  const dawn = await login(ctx.app, DAWN_EMAIL);
+  const estimate = await newEstimate(ctx, dawn.token, "Button");
+  const won = await json(await send(ctx, "POST", `/estimates/${estimate.id}/won`, dawn.token));
+  const { board } = await pipelineCard(ctx, dawn.token, estimate.id);
+  const lead = board.leads.find((item: { firstName: string; lastName: string }) => item.firstName === "Button" && item.lastName === "Won");
+  assert.ok(lead, "a new lead should appear on the pipeline");
+  assert.equal(lead.status, "Won");
+  assert.equal(lead.archived, false);
+  assert.ok(lead.value > 0);
+  await json(await send(ctx, "POST", `/estimates/${estimate.id}/won/undo`, dawn.token));
+  const after = (await pipelineCard(ctx, dawn.token, estimate.id)).board;
+  assert.equal(after.leads.find((item: { id: string }) => item.id === lead.id), undefined, "the lead created by Mark as won is removed on undo");
+});
+
+test("mark as won job moves an existing lead for the same customer into Won, and undo moves it back", async () => {
+  const ctx = createContext();
+  const dawn = await login(ctx.app, DAWN_EMAIL);
+  const estimate = (await json(await send(ctx, "POST", "/estimates", dawn.token, { firstName: "Casey", lastName: "Leadmove", phone: "8505550199", address1: "9 Pine St", city: "Pensacola" }))).estimate;
+  await send(ctx, "PATCH", `/estimates/${estimate.id}`, dawn.token, { optionId: estimate.options[0].id, lines: [{ kind: "service", name: "Flake floor", qty: 400, unitPrice: 6, unitCost: 2 }] });
+  // Existing pipeline card in First Contact, same phone as the new estimate's customer.
+  ctx.db.prepare(
+    `INSERT INTO leads (id, company_id, number, customer_id, first_name, last_name, phone, status, value, archived, created_at, updated_at, last_activity_at)
+     VALUES ('lead_pre_won', 'co_fortress', 'LD-1999', ?, 'Casey', 'Leadmove', '+18505550199', 'First Contact', 0, 0, ?, ?, ?)`,
+  ).run(estimate.customer.id, ctx.now.value.toISOString(), ctx.now.value.toISOString(), ctx.now.value.toISOString());
+  const won = await json(await send(ctx, "POST", `/estimates/${estimate.id}/won`, dawn.token));
+  assert.equal(won.created, true);
+  const { board } = await pipelineCard(ctx, dawn.token, estimate.id);
+  const lead = board.leads.find((item: { id: string }) => item.id === "lead_pre_won");
+  assert.ok(lead);
+  assert.equal(lead.status, "Won");
+  assert.equal(lead.archived, false);
+  await json(await send(ctx, "POST", `/estimates/${estimate.id}/won/undo`, dawn.token));
+  const after = (await pipelineCard(ctx, dawn.token, estimate.id)).board;
+  const restored = after.leads.find((item: { id: string }) => item.id === "lead_pre_won");
+  assert.ok(restored);
+  assert.equal(restored.status, "First Contact");
+});

@@ -8,7 +8,7 @@ import { assertPipelineStage } from "./pipelineStages";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import type { AppDeps, SessionUser } from "./types";
 import { canSeeCosts, priceBookLookup, priceBookUnitByName } from "./priceBook";
-import { rememberSource, resolveSourceName } from "./leads";
+import { rememberSource, resolveSourceName, syncLeadToWon } from "./leads";
 import { classifyService } from "./serviceTypes";
 import { internalEstimatePayments, publicDeposit, publicPaymentOptions, publicWebUrl } from "./payments";
 import {
@@ -1003,10 +1003,38 @@ export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId:
   return { estimate: getEstimate(deps.db, user, row.id), messages: results, outbound: outboundOpen() ? "open" : "blocked" };
 }
 
+
+function syncWonLeadFromEstimate(db: DB, user: SessionUser, estimateId: string, now: string) {
+  const estimate = getEstimate(db, user, estimateId);
+  const customer = estimate.customer;
+  const lead = syncLeadToWon(db, {
+    companyId: user.companyId,
+    customerId: customer?.id ?? null,
+    firstName: customer?.firstName ?? "Customer",
+    lastName: customer?.lastName ?? "",
+    phone: customer?.phone,
+    email: customer?.email,
+    address1: customer?.address1,
+    city: customer?.city,
+    state: customer?.state,
+    postalCode: customer?.postalCode,
+    source: estimate.leadSource,
+    value: estimate.total,
+    assigneeUserId: estimate.assignee?.id ?? null,
+    note: `Won from estimate ${estimate.number}.`,
+    now,
+  });
+  return { estimate, lead };
+}
+
 export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: string) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can copy an estimate to a job.");
   const row = loadEstimate(deps.db, user.companyId, estimateId);
-  if (row.job_id) return { estimate: getEstimate(deps.db, user, row.id), jobId: row.job_id };
+  if (row.job_id) {
+    const now = deps.now().toISOString();
+    const synced = syncWonLeadFromEstimate(deps.db, user, row.id, now);
+    return { estimate: synced.estimate, jobId: row.job_id, lead: synced.lead };
+  }
   const estimate = presentEstimate(deps.db, row);
   const now = deps.now().toISOString();
   const jobId = id("job");
@@ -1077,7 +1105,9 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
       now,
     );
   });
-  return { estimate: getEstimate(deps.db, user, row.id), jobId };
+  const stamped = deps.now().toISOString();
+  const synced = syncWonLeadFromEstimate(deps.db, user, row.id, stamped);
+  return { estimate: synced.estimate, jobId, lead: synced.lead };
 }
 
 export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {

@@ -1,4 +1,4 @@
-import { canDispatch } from "@serviceprolink/shared";
+import { ARMORCOAT_FLAKE_COLORS, canDispatch } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
 import { permissionsFor } from "./office";
@@ -71,9 +71,9 @@ export type SeedItem = {
 
 /** Starter rows for a company with an empty price book (same prices the old fixed list used). */
 export const DEFAULT_PRICE_BOOK: SeedItem[] = [
-  { kind: "service", category: "flake", name: "Garage floor coating", unit: "sq ft", unitPrice: 6.5, unitCost: 2.1 },
-  { kind: "service", category: "flake", name: "Patio coating", unit: "sq ft", unitPrice: 7, unitCost: 2.4 },
-  { kind: "service", category: "flake", name: "Pool deck coating", unit: "sq ft", unitPrice: 8, unitCost: 2.8 },
+  { kind: "service", category: "flake", name: "Garage floor coating", unit: "sq ft", unitPrice: 6.5, unitCost: 2.1, options: [...ARMORCOAT_FLAKE_COLORS] },
+  { kind: "service", category: "flake", name: "Patio coating", unit: "sq ft", unitPrice: 7, unitCost: 2.4, options: [...ARMORCOAT_FLAKE_COLORS] },
+  { kind: "service", category: "flake", name: "Pool deck coating", unit: "sq ft", unitPrice: 8, unitCost: 2.8, options: [...ARMORCOAT_FLAKE_COLORS] },
   { kind: "service", category: "crack_repair", name: "Crack and spall repair", unit: "each", unitPrice: 150, unitCost: 40 },
   { kind: "material", category: "flake", name: "Flake broadcast", unit: "sq ft", unitPrice: 1.25, unitCost: 0.4 },
   { kind: "material", category: "polyaspartic_topcoat", name: "Topcoat", unit: "sq ft", unitPrice: 1.75, unitCost: 0.55 },
