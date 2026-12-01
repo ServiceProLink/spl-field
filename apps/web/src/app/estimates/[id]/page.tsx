@@ -645,7 +645,7 @@ export default function EstimateDetailPage() {
                       </datalist>
                     </label>
                     <label className="block text-[10px] font-medium">Kind
-                      <select data-testid="discount-kind" className="mt-0.5 h-8 rounded border border-line bg-white px-2 text-[12px]" value={discountDraft.kind} onChange={(event) => setDiscountDraft({ ...discountDraft, kind: event.target.value as "percent" | "amount", cap: event.target.value === "amount" ? "" : discountDraft.cap })}>
+                      <select data-testid="discount-kind" className="mt-0.5 block h-8 w-full rounded border border-line bg-white px-2 text-[12px]" value={discountDraft.kind} onChange={(event) => setDiscountDraft({ ...discountDraft, kind: event.target.value as "percent" | "amount", cap: event.target.value === "amount" ? "" : discountDraft.cap })}>
                         <option value="percent">Percent (%)</option>
                         <option value="amount">Dollars ($)</option>
                       </select>

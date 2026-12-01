@@ -147,7 +147,7 @@ export default function CompanySettingsPage() {
                     <label className="block text-[11px] font-medium">Type
                       <select
                         data-testid="discount-type-kind"
-                        className="mt-1 h-10 rounded-md border border-line bg-panel px-2 text-sm"
+                        className="mt-1 block h-10 w-full rounded-md border border-line bg-panel px-2 text-sm"
                         value={type.kind}
                         onChange={(event) => updateType(index, { kind: event.target.value as "percent" | "amount", cap: event.target.value === "amount" ? "" : type.cap })}
                       >
