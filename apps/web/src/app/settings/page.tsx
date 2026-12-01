@@ -140,7 +140,7 @@ export default function CompanySettingsPage() {
             <ul className="mt-2 space-y-2">
               {discountTypes.map((type, index) => (
                 <li key={type.id ?? `new-${index}`} className="rounded-md border border-line bg-paper p-2" data-testid="discount-type-row">
-                  <div className="grid gap-2 sm:grid-cols-[1fr_auto_5rem_6rem_auto_auto] sm:items-end">
+                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1.3fr)_10rem_5.5rem_6.5rem_auto_auto] sm:items-end">
                     <label className="block text-[11px] font-medium">Name
                       <Input data-testid="discount-type-name" value={type.name} onChange={(event) => updateType(index, { name: event.target.value })} placeholder="Military / First responder" />
                     </label>

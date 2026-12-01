@@ -626,7 +626,7 @@ export default function EstimateDetailPage() {
                 <div className="mt-2 rounded border border-line bg-paper p-2 text-left" data-testid="estimate-discount-editor">
                   <p className="text-[11px] font-medium">Discount</p>
                   <p className="mt-0.5 text-[10px] text-muted">Pick a saved type or type any name, then a percent or a dollar amount. An optional cap applies to percents. The customer sees the name on the estimate.</p>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto_5rem_6rem]">
+                  <div className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_5.5rem_6.5rem]">
                     <label className="block text-[10px] font-medium">Type
                       <input
                         data-testid="discount-label"
