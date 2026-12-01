@@ -36,3 +36,9 @@ primary_region = "iad"
   CORS_ORIGINS = "https://spl-field-demo-web.fly.dev"
   PUBLIC_WEB_URL = "https://spl-field-demo-web.fly.dev"
   FORTRESS_FROM_NUMBER = "+18505550100"
+  # Demo "Send feedback" notes live on a small volume so they survive the re-seed above. Reading needs the DEMO_FEEDBACK_KEY secret.
+  DEMO_FEEDBACK_DB = "/feedback-data/demo-feedback.sqlite"
+
+[mounts]
+  source = "demo_feedback"
+  destination = "/feedback-data"
