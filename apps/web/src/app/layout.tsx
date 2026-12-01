@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
+import { DemoFeedbackButton } from "@/components/demo-feedback";
 import { Shell } from "@/components/shell";
 import "./globals.css";
 
@@ -19,6 +20,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${sans.variable} h-full`}>
       <body className="min-h-full antialiased">
         <Shell>{children}</Shell>
+        <DemoFeedbackButton />
       </body>
     </html>
   );

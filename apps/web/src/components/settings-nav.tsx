@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { DEMO_MODE, api } from "@/lib/api";
 
 export function SettingsNav() {
   const [inbox, setInbox] = useState(false);
@@ -29,6 +29,7 @@ export function SettingsNav() {
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/import">Import your data</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/trash">Recently deleted</Link>
       {inbox ? <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/feedback">Feedback inbox</Link> : null}
+      {inbox && DEMO_MODE ? <Link className="block rounded px-2 py-1 hover:bg-tint" href="/feedback">Demo feedback (testers)</Link> : null}
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/onboarding">Setup checklist</Link>
     </nav>
   );
