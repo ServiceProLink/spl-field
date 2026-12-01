@@ -154,7 +154,7 @@ export function toolPriceBook(ctx: KContext, args: Record<string, unknown>) {
 }
 
 export function toolBusiness(ctx: KContext) {
-  const company = presentCompany(loadCompany(ctx.deps.db, ctx.scope.user.companyId));
+  const company = presentCompany(ctx.deps.db, loadCompany(ctx.deps.db, ctx.scope.user.companyId));
   const sources = many<{ name: string }>(ctx.deps.db, `SELECT name FROM lead_sources WHERE company_id = ? AND archived = 0 ORDER BY position`, ctx.scope.user.companyId).map((row) => row.name);
   const ai = loadAiSettings(ctx.deps.db, ctx.scope.user.companyId);
   return {

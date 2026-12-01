@@ -35,6 +35,7 @@ type Estimate = {
   discountAmount: number;
   discountPercent?: number | null;
   discountCap?: number | null;
+  discountKind?: "percent" | "amount" | null;
   discountFlatAmount?: number;
   depositAmount: number;
   depositPercent?: number | null;
@@ -63,6 +64,15 @@ type Estimate = {
   payments?: { deposit: { amount: number; paid: number; balance: number; status: string }; history: Payment[] };
 };
 type Book = { services: BookItem[]; materials: BookItem[]; canSeeCosts?: boolean };
+type DiscountType = { id: string; name: string; kind: "percent" | "amount"; value: number; cap: number | null; enabled: boolean };
+type DiscountDraft = { label: string; kind: "percent" | "amount"; value: string; cap: string };
+
+function formatType(type: Pick<DiscountType, "name" | "kind" | "value" | "cap">): string {
+  const cap = type.kind === "percent" && type.cap ? `, max ${money(type.cap)}` : "";
+  const value = type.kind === "percent" ? `${type.value}%${cap}` : money(type.value);
+  return `${type.name} (${value})`;
+}
+
 
 function unitForLine(line: Line, book: Book): string {
   if (line.unit) return line.unit;
@@ -167,7 +177,8 @@ export default function EstimateDetailPage() {
     }
   }
 
-  const [companyDiscount, setCompanyDiscount] = useState<{ enabled: boolean; label: string; percent: number | null; cap: number | null } | null>(null);
+  const [discountTypes, setDiscountTypes] = useState<DiscountType[]>([]);
+  const [discountDraft, setDiscountDraft] = useState<DiscountDraft>({ label: "", kind: "percent", value: "", cap: "" });
   function load() {
     api<{ estimate: Estimate }>(`/estimates/${params.id}`).then((data) => {
       setEstimate(data.estimate);
@@ -184,9 +195,20 @@ export default function EstimateDetailPage() {
   useEffect(() => {
     load();
     api<Book>("/price-book").then(setBook).catch(() => undefined);
-    api<{ company: { estimateDiscount?: { enabled: boolean; label: string; percent: number | null; cap: number | null } } }>("/settings/company").then((data) => setCompanyDiscount(data.company.estimateDiscount ?? null)).catch(() => setCompanyDiscount(null));
+    api<{ company: { discountTypes?: DiscountType[] } }>("/settings/company").then((data) => setDiscountTypes(data.company.discountTypes ?? [])).catch(() => setDiscountTypes([]));
     api<{ user: { role: string } }>("/auth/me").then((me) => setOffice(me.user.role === "owner" || me.user.role === "dispatcher")).catch(() => setOffice(false));
   }, [params.id]);
+
+  useEffect(() => {
+    if (!estimate) return;
+    const kind = estimate.discountKind === "amount" || (estimate.discountPercent == null && Number(estimate.discountFlatAmount) > 0) ? "amount" : "percent";
+    setDiscountDraft({
+      label: estimate.discountName || "",
+      kind,
+      value: kind === "percent" ? (estimate.discountPercent != null ? String(estimate.discountPercent) : "") : (Number(estimate.discountFlatAmount) ? String(estimate.discountFlatAmount) : ""),
+      cap: estimate.discountCap != null ? String(estimate.discountCap) : "",
+    });
+  }, [estimate?.id, estimate?.discountName, estimate?.discountPercent, estimate?.discountCap, estimate?.discountFlatAmount, estimate?.discountKind]);
 
   if (!estimate) return <p className="text-xs text-muted">{missing ? <>This estimate isn&apos;t available. It may have been deleted. <Link className="text-accent" href="/estimates">Back to estimates</Link></> : "Loading the estimate…"}</p>;
   const picked = [...book.services, ...book.materials].find((item) => item.id === pickId) ?? null;
@@ -600,12 +622,55 @@ export default function EstimateDetailPage() {
             <div className="mt-4 space-y-1 text-right text-[12px]">
               <p>Subtotal {money(liveSubtotal)}</p>
               <p data-testid="estimate-discount-line">{liveDiscount > 0 ? <>{estimate.discountName || "Discount"}{percentOff ? ` (${percentOff}%${estimate.discountCap ? `, max ${money(estimate.discountCap)}` : ""})` : ""} -{money(liveDiscount)}</> : "No discount"}</p>
-              {companyDiscount?.enabled && companyDiscount.percent ? (
-                <p>
-                  <button type="button" data-testid="toggle-company-discount" className="rounded-full bg-tint px-2 py-0.5 text-[11px] text-accent" onClick={() => patchEstimate({ applyCompanyDiscount: !discountApplied }, discountApplied ? "Discount removed." : "Discount applied to this estimate.")}>
-                    {discountApplied ? `Remove ${companyDiscount.label}` : `Apply ${companyDiscount.label} (${companyDiscount.percent}%${companyDiscount.cap ? `, max ${money(companyDiscount.cap)}` : ""})`}
-                  </button>
-                </p>
+              {office && !approved ? (
+                <div className="mt-2 rounded border border-line bg-paper p-2 text-left" data-testid="estimate-discount-editor">
+                  <p className="text-[11px] font-medium">Discount</p>
+                  <p className="mt-0.5 text-[10px] text-muted">Pick a saved type or type any name, then a percent or a dollar amount. An optional cap applies to percents. The customer sees the name on the estimate.</p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto_5rem_6rem]">
+                    <label className="block text-[10px] font-medium">Type
+                      <input
+                        data-testid="discount-label"
+                        list="estimate-discount-types"
+                        className="mt-0.5 h-8 w-full rounded border border-line bg-white px-2 text-[12px]"
+                        value={discountDraft.label}
+                        onChange={(event) => {
+                          const label = event.target.value;
+                          const match = discountTypes.find((type) => type.enabled && type.name === label);
+                          setDiscountDraft(match ? { label: match.name, kind: match.kind, value: String(match.value ?? ""), cap: match.cap != null ? String(match.cap) : "" } : { ...discountDraft, label });
+                        }}
+                        placeholder="Military / First responder"
+                      />
+                      <datalist id="estimate-discount-types">
+                        {discountTypes.filter((type) => type.enabled).map((type) => <option key={type.id} value={type.name} />)}
+                      </datalist>
+                    </label>
+                    <label className="block text-[10px] font-medium">Kind
+                      <select data-testid="discount-kind" className="mt-0.5 h-8 rounded border border-line bg-white px-2 text-[12px]" value={discountDraft.kind} onChange={(event) => setDiscountDraft({ ...discountDraft, kind: event.target.value as "percent" | "amount", cap: event.target.value === "amount" ? "" : discountDraft.cap })}>
+                        <option value="percent">Percent (%)</option>
+                        <option value="amount">Dollars ($)</option>
+                      </select>
+                    </label>
+                    <label className="block text-[10px] font-medium">{discountDraft.kind === "percent" ? "Value (%)" : "Amount ($)"}
+                      <input data-testid="discount-value" className="mt-0.5 h-8 w-full rounded border border-line bg-white px-2 text-[12px]" inputMode="decimal" value={discountDraft.value} onChange={(event) => setDiscountDraft({ ...discountDraft, value: event.target.value })} />
+                    </label>
+                    {discountDraft.kind === "percent" ? (
+                      <label className="block text-[10px] font-medium">Cap ($)
+                        <input data-testid="discount-cap" className="mt-0.5 h-8 w-full rounded border border-line bg-white px-2 text-[12px]" inputMode="decimal" placeholder="No max" value={discountDraft.cap} onChange={(event) => setDiscountDraft({ ...discountDraft, cap: event.target.value })} />
+                      </label>
+                    ) : <div />}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1">
+                    <Button type="button" size="sm" data-testid="save-discount" onClick={() => patchEstimate({ discount: { label: discountDraft.label || "Discount", kind: discountDraft.kind, value: discountDraft.value, cap: discountDraft.kind === "percent" && discountDraft.cap !== "" ? discountDraft.cap : null } }, "Discount saved on this estimate.")}>Save discount</Button>
+                    {discountApplied || liveDiscount > 0 || estimate.discountName ? (
+                      <Button type="button" size="sm" variant="outline" data-testid="remove-discount" onClick={() => patchEstimate({ discount: null }, "Discount removed.")}>Remove</Button>
+                    ) : null}
+                    {discountTypes.filter((type) => type.enabled).map((type) => (
+                      <button key={type.id} type="button" data-testid={type === discountTypes.find((item) => item.enabled) ? "toggle-company-discount" : "apply-discount-type"} className="rounded-full bg-tint px-2 py-0.5 text-[11px] text-accent" onClick={() => patchEstimate({ applyDiscountTypeId: type.id }, `${type.name} applied to this estimate.`)}>
+                        Apply {formatType(type)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ) : null}
               <p>Tax rate {estimate.taxRate}% {money(liveTax)}</p>
               <p className="font-semibold">Total {money(liveTotal)}</p>

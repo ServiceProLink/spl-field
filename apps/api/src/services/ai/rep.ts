@@ -338,7 +338,7 @@ function routedSlots(db: DB, companyId: string, settings: AiSettings, now: Date,
 }
 
 function isOpenNow(db: DB, companyId: string, now: Date): boolean {
-  const company = presentCompany(loadCompany(db, companyId));
+  const company = presentCompany(db, loadCompany(db, companyId));
   const parts = zonedParts(now, company.timezone || "America/Chicago");
   const weekday = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"][new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay()] as keyof typeof company.businessHours;
   const day = company.businessHours[weekday];

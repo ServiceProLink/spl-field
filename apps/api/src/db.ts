@@ -134,6 +134,30 @@ export function migrate(db: DB): void {
     updated_at TEXT NOT NULL
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS measured_areas_estimate ON measured_areas (company_id, estimate_id, position)`);
+  // Company discount types (Settings > Company). Replaces the single military-discount columns, which are still
+  // filled in so older readers keep working. Existing single-discount Settings are copied into the list once.
+  db.exec(`CREATE TABLE IF NOT EXISTS company_discount_types (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'percent',
+    value REAL NOT NULL DEFAULT 0,
+    cap REAL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    position INTEGER NOT NULL DEFAULT 1
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS company_discount_types_company ON company_discount_types (company_id, position)`);
+  db.exec(`INSERT INTO company_discount_types (id, company_id, name, kind, value, cap, enabled, position)
+    SELECT 'cdt_' || lower(hex(randomblob(8))), c.id,
+           CASE WHEN c.estimate_discount_label IS NOT NULL AND trim(c.estimate_discount_label) != '' THEN c.estimate_discount_label ELSE 'Military / First responder discount' END,
+           'percent',
+           COALESCE(c.estimate_discount_percent, 0),
+           c.estimate_discount_cap,
+           CASE WHEN c.estimate_discount_enabled = 1 THEN 1 ELSE 0 END,
+           1
+      FROM companies c
+     WHERE (c.estimate_discount_enabled = 1 OR c.estimate_discount_label IS NOT NULL OR c.estimate_discount_percent IS NOT NULL OR c.estimate_discount_cap IS NOT NULL)
+       AND NOT EXISTS (SELECT 1 FROM company_discount_types t WHERE t.company_id = c.id)`);
 }
 
 /** Child tables that only pointed at a parent row. Each now carries company_id, filled by a trigger. */

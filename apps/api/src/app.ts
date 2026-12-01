@@ -1280,7 +1280,7 @@ export function createApp(deps: AppDeps) {
     return c.json(handleDeletionRequest(deps, c.get("user"), c.req.param("id"), String(body.status ?? "")));
   });
 
-  authed.get("/settings/company", (c) => c.json({ company: presentCompany(loadCompany(deps.db, c.get("user").companyId)) }));
+  authed.get("/settings/company", (c) => c.json({ company: presentCompany(deps.db, loadCompany(deps.db, c.get("user").companyId)) }));
 
   authed.get("/settings/terms", (c) => c.json({ versions: listTermsVersions(deps.db, c.get("user").companyId) }));
 

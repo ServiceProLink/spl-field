@@ -543,7 +543,7 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
   assertOffice(user, "send invoices");
   const row = loadInvoice(deps.db, user.companyId, invoiceId);
   const invoice = presentInvoice(deps.db, row);
-  const company = presentCompany(loadCompany(deps.db, user.companyId));
+  const company = presentCompany(deps.db, loadCompany(deps.db, user.companyId));
   const customer = customerBrief(deps.db, row.customer_id);
   const url = payLink(deps, row.public_token);
   const vars = {
@@ -729,7 +729,7 @@ export function recordDepositPayment(deps: AppDeps, user: SessionUser, estimateI
 // ---------------------------------------------------------------- public (customer) side
 
 function brandFor(db: DB, companyId: string) {
-  const company = presentCompany(loadCompany(db, companyId));
+  const company = presentCompany(db, loadCompany(db, companyId));
   return {
     name: company.name,
     logoDataUrl: company.logoDataUrl,

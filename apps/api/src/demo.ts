@@ -7,6 +7,7 @@ import { ARMIDEX_TDS, ARMORCOAT_MATERIALS, ARMORCOAT_SERVICE_COSTS, TDS } from "
 import { seedPriceBook, type SeedItem } from "./services/priceBook";
 import { ensureTermsHistory, saveTermsVersion } from "./services/compliance";
 import { FORTRESS_TERMS } from "./fortressTerms";
+import { seedFortressDiscountTypes } from "./services/discountTypes";
 
 /**
  * Public demo mode. Off unless DEMO_MODE=1. When on, the API seeds only made-up
@@ -132,7 +133,7 @@ export function applyDemoData(db: DB, now = new Date()): void {
 /** Exact return-to-use times Michael approved. Shown on the customer estimate as "After your install". */
 export const DEMO_CARE_NOTE = "Light foot traffic: 12 hours\nLightweight items: 24 hours\nFull use: 48–72 hours";
 /** Fortress rules Michael set (Nov 28, 2026): 50% deposit; 10% military and first responders discount, up to $500. */
-export const FORTRESS_ESTIMATE_DEFAULTS = { depositPercent: 50, discountLabel: "Military / First responder discount", discountPercent: 10, discountCap: 500 } as const;
+export const FORTRESS_ESTIMATE_DEFAULTS = { depositPercent: 50, discountLabel: "Military / First responder discount", discountTypeName: "Military / First responder", discountPercent: 10, discountCap: 500 } as const;
 /** Michael (Nov 28, 2026 ~9:32 PM CT): card, ACH, cash or check; customer pays Stripe's published fee on card (2.9% + 30¢) and ACH (0.8%, max $5). */
 export const FORTRESS_PAYMENT_DEFAULTS = { acceptCash: 1, acceptCheck: 1, passProcessingFees: 1, cardFeePercent: 2.9, cardFeeFixed: 0.3, achFeePercent: 0.8, achFeeCap: 5 } as const;
 
@@ -148,8 +149,9 @@ function seedShowcaseEstimate(db: DB, now: Date, stamp: string): void {
     db,
     `UPDATE companies SET estimate_deposit_percent = COALESCE(estimate_deposit_percent, ?), estimate_discount_enabled = 1, estimate_discount_label = COALESCE(estimate_discount_label, ?),
        estimate_discount_percent = COALESCE(estimate_discount_percent, ?), estimate_discount_cap = COALESCE(estimate_discount_cap, ?) WHERE id = ?`,
-    d.depositPercent, d.discountLabel, d.discountPercent, d.discountCap, IDS.company,
+    d.depositPercent, d.discountTypeName, d.discountPercent, d.discountCap, IDS.company,
   );
+  seedFortressDiscountTypes(db, IDS.company, { name: d.discountTypeName, percent: d.discountPercent, cap: d.discountCap });
   const pay = FORTRESS_PAYMENT_DEFAULTS;
   run(
     db,

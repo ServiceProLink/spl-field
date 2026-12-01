@@ -984,3 +984,16 @@ CREATE TABLE IF NOT EXISTS feedback (
   updated_by TEXT
 );
 CREATE INDEX IF NOT EXISTS feedback_company ON feedback(company_id, created_at);
+
+-- Company discount types (Settings > Company). One company can offer military, senior, seasonal, referral, etc.
+CREATE TABLE IF NOT EXISTS company_discount_types (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'percent',
+  value REAL NOT NULL DEFAULT 0,
+  cap REAL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  position INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS company_discount_types_company ON company_discount_types (company_id, position);

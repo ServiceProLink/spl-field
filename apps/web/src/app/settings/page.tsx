@@ -7,6 +7,15 @@ import { Input, Label } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { SettingsNav } from "@/components/settings-nav";
 
+type DiscountType = {
+  id?: string;
+  name: string;
+  kind: "percent" | "amount";
+  value: number | string;
+  cap: number | string | null;
+  enabled: boolean;
+};
+
 type Company = {
   name: string;
   phone: string | null;
@@ -24,23 +33,34 @@ type Company = {
   estimateCareNote: string | null;
   estimateDepositPercent: number | null;
   estimateDiscount: { enabled: boolean; label: string; percent: number | null; cap: number | null };
+  discountTypes: DiscountType[];
   terms: string | null;
   logoDataUrl: string | null;
   slug: string;
   termsUrl: string;
 };
 
+const blankType = (): DiscountType => ({ name: "", kind: "percent", value: "", cap: "", enabled: true });
+
 export default function CompanySettingsPage() {
   const [company, setCompany] = useState<Company | null>(null);
+  const [discountTypes, setDiscountTypes] = useState<DiscountType[]>([]);
   const [versions, setVersions] = useState<{ version: number; savedAt: string; savedBy: string | null; body: string }[]>([]);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    api<{ company: Company }>("/settings/company").then((data) => setCompany(data.company)).catch(() => setCompany(null));
+    api<{ company: Company }>("/settings/company").then((data) => {
+      setCompany(data.company);
+      setDiscountTypes(data.company.discountTypes ?? []);
+    }).catch(() => setCompany(null));
     api<{ versions: { version: number; savedAt: string; savedBy: string | null; body: string }[] }>("/settings/terms").then((data) => setVersions(data.versions)).catch(() => setVersions([]));
   }, []);
 
   if (!company) return <p className="text-xs text-muted">Loading company settings…</p>;
+
+  function updateType(index: number, patch: Partial<DiscountType>) {
+    setDiscountTypes((current) => current.map((type, i) => (i === index ? { ...type, ...patch } : type)));
+  }
 
   return (
     <div className="grid gap-4 lg:grid-cols-[200px_1fr]">
@@ -50,10 +70,24 @@ export default function CompanySettingsPage() {
         onSubmit={(event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
-          const { discountEnabled, discountLabel, discountPercent, discountCap, ...body } = Object.fromEntries(form.entries());
-          const estimateDiscount = { enabled: discountEnabled === "on", label: discountLabel ?? "", percent: discountPercent ?? "", cap: discountCap ?? "" };
-          void api("/settings/company", { method: "PATCH", body: JSON.stringify({ ...body, estimateDiscount, logoDataUrl: company.logoDataUrl, terms: company.terms, footerMessage: company.footerMessage }) })
-            .then(() => setMessage("Saved for this company only."))
+          const body = Object.fromEntries(form.entries());
+          const types = discountTypes
+            .filter((type) => type.name.trim())
+            .map((type) => ({
+              id: type.id,
+              name: type.name.trim(),
+              kind: type.kind,
+              value: type.value === "" ? 0 : type.value,
+              cap: type.kind === "percent" && type.cap !== "" ? type.cap : null,
+              enabled: type.enabled,
+            }));
+          void api("/settings/company", { method: "PATCH", body: JSON.stringify({ ...body, discountTypes: types, logoDataUrl: company.logoDataUrl, terms: company.terms, footerMessage: company.footerMessage }) })
+            .then(async () => {
+              const data = await api<{ company: Company }>("/settings/company");
+              setCompany(data.company);
+              setDiscountTypes(data.company.discountTypes ?? types);
+              setMessage("Saved for this company only.");
+            })
             .catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't save."));
         }}
       >
@@ -92,23 +126,53 @@ export default function CompanySettingsPage() {
         <label className="mt-3 block text-[11px] font-medium">Description<textarea name="description" className="mt-1 w-full rounded-md border border-line p-2 text-xs" defaultValue={company.description ?? ""} /></label>
         <label className="mt-3 block text-[11px] font-medium">Message on invoice, receipt, and estimate<textarea name="footerMessage" className="mt-1 w-full rounded-md border border-line p-2 text-xs" value={company.footerMessage ?? ""} onChange={(event) => setCompany({ ...company, footerMessage: event.target.value })} /></label>
         <fieldset className="mt-4 rounded-lg border border-line p-3" data-testid="estimate-money-settings">
-          <legend className="px-1 text-sm font-medium">Estimate deposit and discount</legend>
-          <p className="text-[11px] text-muted">New estimates use these. An estimate keeps the numbers it was created or discounted with, so changing them here doesn&apos;t change estimates customers already have.</p>
+          <legend className="px-1 text-sm font-medium">Estimate deposit and discounts</legend>
+          <p className="text-[11px] text-muted">New estimates use the deposit. Discount types are a starting point the office can apply or change on each estimate. Changing them here doesn&apos;t change estimates customers already have.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
             <label className="block text-[11px] font-medium">Deposit due at approval (%)
               <Input name="estimateDepositPercent" inputMode="decimal" placeholder="Blank = no deposit" defaultValue={company.estimateDepositPercent ?? ""} />
               <span className="mt-1 block font-normal text-muted">Percent of the option total the customer picks, after any discount.</span>
             </label>
           </div>
-          <label className="mt-4 flex items-center gap-2 text-[12px] font-medium">
-            <input type="checkbox" name="discountEnabled" defaultChecked={company.estimateDiscount?.enabled} /> Offer a military and first responders discount
-          </label>
-          <div className="mt-2 grid gap-3 sm:grid-cols-3">
-            <label className="block text-[11px] font-medium">Label on the estimate<Input name="discountLabel" defaultValue={company.estimateDiscount?.label ?? "Military / First responder discount"} /></label>
-            <label className="block text-[11px] font-medium">Discount (%)<Input name="discountPercent" inputMode="decimal" defaultValue={company.estimateDiscount?.percent ?? ""} /></label>
-            <label className="block text-[11px] font-medium">Maximum discount ($)<Input name="discountCap" inputMode="decimal" placeholder="Blank = no maximum" defaultValue={company.estimateDiscount?.cap ?? ""} /></label>
+          <div className="mt-4" data-testid="settings-discount-types">
+            <p className="text-[12px] font-medium">Discount types</p>
+            <p className="mt-1 text-[11px] text-muted">Each type has a name (shown to the customer), a percent or a dollar amount, and an optional cap on percent discounts. Turn a type off to hide it on new estimates without deleting it.</p>
+            <ul className="mt-2 space-y-2">
+              {discountTypes.map((type, index) => (
+                <li key={type.id ?? `new-${index}`} className="rounded-md border border-line bg-paper p-2" data-testid="discount-type-row">
+                  <div className="grid gap-2 sm:grid-cols-[1fr_auto_5rem_6rem_auto_auto] sm:items-end">
+                    <label className="block text-[11px] font-medium">Name
+                      <Input data-testid="discount-type-name" value={type.name} onChange={(event) => updateType(index, { name: event.target.value })} placeholder="Military / First responder" />
+                    </label>
+                    <label className="block text-[11px] font-medium">Type
+                      <select
+                        data-testid="discount-type-kind"
+                        className="mt-1 h-10 rounded-md border border-line bg-panel px-2 text-sm"
+                        value={type.kind}
+                        onChange={(event) => updateType(index, { kind: event.target.value as "percent" | "amount", cap: event.target.value === "amount" ? "" : type.cap })}
+                      >
+                        <option value="percent">Percent (%)</option>
+                        <option value="amount">Dollars ($)</option>
+                      </select>
+                    </label>
+                    <label className="block text-[11px] font-medium">{type.kind === "percent" ? "Value (%)" : "Amount ($)"}
+                      <Input data-testid="discount-type-value" inputMode="decimal" value={type.value ?? ""} onChange={(event) => updateType(index, { value: event.target.value })} />
+                    </label>
+                    {type.kind === "percent" ? (
+                      <label className="block text-[11px] font-medium">Cap ($)
+                        <Input data-testid="discount-type-cap" inputMode="decimal" placeholder="No max" value={type.cap ?? ""} onChange={(event) => updateType(index, { cap: event.target.value })} />
+                      </label>
+                    ) : <div />}
+                    <label className="flex h-10 items-center gap-2 text-[11px] font-medium">
+                      <input data-testid="discount-type-enabled" type="checkbox" checked={type.enabled} onChange={(event) => updateType(index, { enabled: event.target.checked })} /> On
+                    </label>
+                    <Button type="button" size="sm" variant="outline" data-testid="remove-discount-type" onClick={() => setDiscountTypes((current) => current.filter((_, i) => i !== index))}>Remove</Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <Button type="button" size="sm" variant="outline" className="mt-2" data-testid="add-discount-type" onClick={() => setDiscountTypes((current) => [...current, blankType()])}>Add discount type</Button>
           </div>
-          <p className="mt-1 text-[11px] text-muted">Taken off each option&apos;s subtotal, up to the maximum. Turn it on for an eligible customer on the estimate screen.</p>
         </fieldset>
         <label className="mt-3 block text-[11px] font-medium">More payment terms on the customer estimate<textarea name="estimatePaymentTerms" className="mt-1 w-full rounded-md border border-line p-2 text-xs" placeholder="Example: when the remaining balance is due and which payment methods you accept. The deposit line is added for you. Leave blank to show only the deposit." defaultValue={company.estimatePaymentTerms ?? ""} /></label>
         <label className="mt-3 block text-[11px] font-medium">&quot;After your install&quot; note on the customer estimate (cure times)<textarea name="estimateCareNote" className="mt-1 w-full rounded-md border border-line p-2 text-xs" placeholder="Light foot traffic: 12 hours&#10;Lightweight items: 24 hours&#10;Full use: 48–72 hours" defaultValue={company.estimateCareNote ?? ""} /></label>
@@ -135,4 +199,3 @@ function Field({ name, label, value }: { name: string; label: string; value: str
     </div>
   );
 }
-
