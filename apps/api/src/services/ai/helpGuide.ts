@@ -317,7 +317,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     href: "/settings",
     alsoCovers: ["/settings/lead-sources", "/settings/notifications", "/settings/reminders", "/settings/integrations", "/settings/outbox", "/settings/automations", "/settings/gohighlevel", "/sync", "/templates", "/checklists", "/onboarding", "/account", "/account/password"],
     audience: "owner",
-    keywords: ["settings", "company info", "logo", "terms", "phone number", "business hours", "lead sources", "notifications", "outbox", "gohighlevel", "integrations", "automations", "checklist"],
+    keywords: ["settings", "company info", "logo", "terms", "phone number", "business hours", "lead sources", "notifications", "appointment reminders", "outbox", "gohighlevel", "integrations", "automations", "checklist"],
     steps: ["Open \"Settings\". \"Company\" holds your business name, phone, address, license #, invoice message and terms. Click \"Save\".", "Other settings pages: \"Lead sources\" (\"Add source\", \"Rename\", \"Archive\"), \"Notifications\", \"Payments\", \"AI rep\", \"Accounting\", \"Integrations\", \"Outbox preview\", \"Pipeline automations\" and \"GoHighLevel connection\"."],
     notes: ["Every company keeps its own settings."],
   },

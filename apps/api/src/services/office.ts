@@ -1549,6 +1549,7 @@ export function updateCalendarSettings(db: DB, user: SessionUser, input: Record<
 
 export function createEvent(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can add events.");
+  if (input.assigneeUserId && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, String(input.assigneeUserId), user.companyId)) throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
   const name = String(input.name ?? "").trim();
   if (!name) throw new ApiError(400, "NAME_REQUIRED", "Event name is required.");
   const starts = String(input.startsAt ?? "");

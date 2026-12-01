@@ -293,7 +293,7 @@ export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines:
         typeof item.unit === "string" && item.unit.trim() ? item.unit.trim().slice(0, 40) : null,
         Number(item.qty) || 0,
         Number(item.unitPrice) || 0,
-        typeof item.itemId === "string" && item.itemId ? item.itemId : null,
+        typeof item.itemId === "string" && item.itemId && one(db, `SELECT id FROM price_book_items WHERE id = ? AND company_id = ?`, item.itemId, job?.company_id ?? user.companyId) ? item.itemId : null,
       );
     });
   });
@@ -303,6 +303,8 @@ export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines:
 export async function createManualJob(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   requireDispatch(user);
   checkJobRefs(deps.db, user.companyId, input);
+  const assigneeId = typeof input.assigneeUserId === "string" ? input.assigneeUserId.trim() : "";
+  if (assigneeId && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assigneeId, user.companyId)) throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
   const existingId = typeof input.customerId === "string" ? input.customerId.trim() : "";
   const existing = existingId
     ? one<{ id: string; first_name: string; last_name: string; phone: string | null; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(

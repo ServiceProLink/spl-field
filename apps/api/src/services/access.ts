@@ -62,6 +62,8 @@ export function assertJobAccess(db: DB, user: SessionUser, jobId: string): JobRo
   const job = getJob(db, jobId);
   if (!job || job.company_id !== user.companyId) throw new ApiError(404, "NOT_FOUND", "Job not found.");
   if (canDispatch(user.role)) return job;
+  // The person the job is assigned to (same company, checked above) can open it even when it has no crew.
+  if ((job as { assignee_user_id?: string | null }).assignee_user_id === user.id) return job;
   if (!job.crew_id || !user.crewIds.includes(job.crew_id)) {
     throw new ApiError(404, "NOT_FOUND", "Job not found.");
   }

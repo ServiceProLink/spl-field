@@ -5,7 +5,7 @@
  * (or types a custom label) on an estimate. The chosen label, kind and value are stored on the estimate, so a later
  * Settings change never rewrites an estimate a customer already has. One discount line per estimate.
  */
-import { id, many, one, run, type DB } from "../db";
+import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
 
 export const DEFAULT_DISCOUNT_LABEL = "Military / First responder discount";
@@ -159,23 +159,27 @@ export function replaceDiscountTypes(db: DB, companyId: string, input: unknown):
   });
   const seen = new Set<string>();
   for (const type of parsed) {
-    if (seen.has(type.id)) type.id = id("cdt");
+    // An id is only kept when it is already one of this company's types (never another company's id).
+    const owned = one<{ company_id: string }>(db, `SELECT company_id FROM company_discount_types WHERE id = ?`, type.id);
+    if (seen.has(type.id) || (owned && owned.company_id !== companyId)) type.id = id("cdt");
     seen.add(type.id);
   }
-  run(db, `DELETE FROM company_discount_types WHERE company_id = ?`, companyId);
-  parsed.forEach((type, index) => {
-    run(
-      db,
-      `INSERT INTO company_discount_types (id, company_id, name, kind, value, cap, enabled, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      type.id,
-      companyId,
-      type.name,
-      type.kind,
-      type.value,
-      type.cap,
-      type.enabled ? 1 : 0,
-      index + 1,
-    );
+  tx(db, () => {
+    run(db, `DELETE FROM company_discount_types WHERE company_id = ?`, companyId);
+    parsed.forEach((type, index) => {
+      run(
+        db,
+        `INSERT INTO company_discount_types (id, company_id, name, kind, value, cap, enabled, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        type.id,
+        companyId,
+        type.name,
+        type.kind,
+        type.value,
+        type.cap,
+        type.enabled ? 1 : 0,
+        index + 1,
+      );
+    });
   });
   const types = listDiscountTypes(db, companyId);
   syncLegacyColumns(db, companyId, types);
