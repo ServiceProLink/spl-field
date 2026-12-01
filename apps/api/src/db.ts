@@ -95,6 +95,31 @@ export function migrate(db: DB): void {
     item_id TEXT
   )`);
   ensureColumn(db, "outbox_messages", "invoice_id", "TEXT");
+  // Appointment reminders (day before estimate / job, morning of job) and the "On my way" button.
+  ensureColumn(db, "outbox_messages", "job_id", "TEXT");
+  ensureColumn(db, "estimates", "on_my_way_at", "TEXT");
+  ensureColumn(db, "estimates", "on_my_way_by", "TEXT");
+  ensureColumn(db, "jobs", "on_my_way_at", "TEXT");
+  ensureColumn(db, "jobs", "on_my_way_by", "TEXT");
+  db.exec(`CREATE TABLE IF NOT EXISTS appointment_reminders (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    reminder_key TEXT NOT NULL,
+    appointment_day TEXT,
+    appointment_start TEXT,
+    channel TEXT NOT NULL,
+    status TEXT NOT NULL,
+    body TEXT,
+    to_address TEXT,
+    error TEXT,
+    sender_user_id TEXT,
+    message_id TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS appointment_reminders_once ON appointment_reminders(company_id, kind, ref_id, reminder_key, appointment_day, channel) WHERE appointment_day IS NOT NULL`);
+  db.exec(`CREATE INDEX IF NOT EXISTS appointment_reminders_recent ON appointment_reminders(company_id, created_at)`);
   // GB-9 time clock, lead sources and reporting.
   ensureColumn(db, "users", "hourly_rate", "REAL");
   // GB-7 decisions: reply approval mode, app-sent review requests, AI booking holds.

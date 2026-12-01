@@ -15,6 +15,7 @@ import { DeleteButton } from "@/components/confirm-delete";
 import { MarkWonButton, MoveBackDialog } from "@/components/mark-won";
 import { SatelliteMeasure } from "@/components/satellite-measure";
 import { ColorTypeahead } from "@/components/color-typeahead";
+import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -105,6 +106,8 @@ export default function EstimateDetailPage() {
   const [lines, setLines] = useState<Line[]>([]);
   const [book, setBook] = useState<Book>({ services: [], materials: [] });
   const [message, setMessage] = useState("");
+  const [omwOpen, setOmwOpen] = useState(false);
+  const omwStatus = useOnMyWay("estimate", params.id);
   const [linesSaving, setLinesSaving] = useState(false);
   // True while line edits are on screen but not saved, so a reload after another change doesn't wipe them.
   const linesDirty = useRef(false);
@@ -244,7 +247,7 @@ export default function EstimateDetailPage() {
         : "This estimate has been copied to a job.";
   const steps = [
     { label: "Schedule", done: scheduled || sent, current: false, hint: sent ? "The office can skip a site visit and send the estimate from here." : "Optional for an in-person visit. Skip this if you are sending from the office." },
-    { label: "OMW", done: omw, current: false, hint: "Optional on-my-way step for a scheduled visit. Nothing is texted while outbound is off." },
+    { label: "OMW", done: omw || Boolean(omwStatus.info?.lastSentAt), current: false, hint: "On my way: texts the customer that the estimator is headed there (you confirm first)." },
     { label: "Finish", done: estimate.status === "finished", current: false, hint: "Optional finish step for a scheduled visit. Then send the estimate." },
     { label: "Send", done: sent, current: current === "Send", hint: "Review the customer view, then send by text or email." },
     { label: "Approval", done: approved, current: current === "Approval", hint: approved ? "The customer approved." : "Opens the customer approval page after you send." },
@@ -293,8 +296,7 @@ export default function EstimateDetailPage() {
     if (label === "OMW") {
       if (sent) { setMessage("This estimate was already sent."); return; }
       if (!scheduled && estimate!.status !== "finished") { setMessage("Schedule the visit first, or skip ahead to Review & send."); return; }
-      await api(`/estimates/${estimate!.id}`, { method: "PATCH", body: JSON.stringify({ status: "on_my_way" }) });
-      load();
+      setOmwOpen(true);
       return;
     }
     if (label === "Finish") {
@@ -455,6 +457,13 @@ export default function EstimateDetailPage() {
               ))}
             </div>
             <p className="mt-3 rounded bg-tint px-3 py-2 text-[12px] font-medium text-ink">{nextHint}</p>
+            {scheduled && !sent ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
+                <Button type="button" size="sm" onClick={() => setOmwOpen(true)} data-testid="estimate-omw">On my way</Button>
+                <span className="text-muted" data-testid="estimate-omw-status">{sentLabel(omwStatus.info) || "Texts the customer that you're headed there. You confirm first."}</span>
+              </div>
+            ) : omwStatus.info?.lastSentAt ? <p className="mt-2 text-[11px] text-muted" data-testid="estimate-omw-status">{sentLabel(omwStatus.info)}</p> : null}
+            {omwOpen ? <OnMyWayDialog kind="estimate" id={estimate.id} onClose={(didSend) => { setOmwOpen(false); if (didSend) { omwStatus.reload(); load(); } }} /> : null}
             {scheduleOpen ? (
               <form className="mt-3 grid gap-2 rounded border border-line bg-paper p-3 text-[12px] sm:grid-cols-4" onSubmit={(event) => { event.preventDefault(); void saveVisit(); }}>
                 <p className="sm:col-span-4 font-medium">Schedule the visit. Nothing is texted.</p>

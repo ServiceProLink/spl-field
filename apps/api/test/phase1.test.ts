@@ -4,6 +4,7 @@ import { FORTRESS_GHL, JOB_COMPLETE_TEXT, renderTemplate } from "@serviceprolink
 import { one, run } from "../src/db";
 import { DAWN_EMAIL, IDS } from "../src/seed";
 import { runScheduledMessaging } from "../src/services/reminders";
+import { ensureNotifications } from "../src/seedOffice";
 import { auth, createAssignedJob, createContext, fillChecklist, login, messageRows, postWebhook, scheduledPayload } from "./helpers";
 
 const APPROVED =
@@ -102,7 +103,7 @@ test("an unconfigured In Progress stage does not invent one", async () => {
   assert.equal(JSON.stringify(ctx.ghl.calls).includes("createStage"), false);
 });
 
-test("automated texts wait until 7 AM Chicago and day-before reminders go at 9", async () => {
+test("automated texts wait until 7 AM Chicago and day-before job reminders go at 5 PM", async () => {
   const ctx = createContext();
   ctx.now.value = new Date("2026-10-23T03:30:00.000Z");
   const created = await postWebhook(ctx.app, scheduledPayload({
@@ -119,19 +120,24 @@ test("automated texts wait until 7 AM Chicago and day-before reminders go at 9",
   assert.match(ctx.ghl.messages[0]?.message ?? "", /Night/);
   assert.equal(ctx.ghl.messages[0]?.fromNumber, FORTRESS_GHL.smsFromNumber);
 
+  ensureNotifications(ctx.db, IDS.company);
   const { jobId } = await createAssignedJob(ctx);
-  run(ctx.db, `DELETE FROM messages WHERE job_id = ? AND template_key = 'day_before'`, jobId);
   ctx.ghl.messages.length = 0;
-  ctx.now.value = new Date("2026-11-03T14:59:00.000Z");
+  // Day-before job reminder now goes at 5 PM Central (Nov 3, 2026 is CST, UTC-6).
+  ctx.now.value = new Date("2026-11-03T22:59:00.000Z");
   const early = await runScheduledMessaging({ db: ctx.db, ghl: ctx.ghl, now: () => ctx.now.value, uploadDir: ctx.uploadDir, authSecret: "test-secret", publicApiUrl: "http://api.test" });
   assert.equal(early.remindersSent, 0);
-  ctx.now.value = new Date("2026-11-03T15:00:00.000Z");
+  ctx.now.value = new Date("2026-11-03T23:00:00.000Z");
   const due = await runScheduledMessaging({ db: ctx.db, ghl: ctx.ghl, now: () => ctx.now.value, uploadDir: ctx.uploadDir, authSecret: "test-secret", publicApiUrl: "http://api.test" });
   assert.equal(due.remindersSent, 1);
-  assert.match(ctx.ghl.messages.at(-1)?.message ?? "", /Adam Keenum/);
+  assert.equal(
+    ctx.ghl.messages.at(-1)?.message,
+    "Hi Sam, reminder from Fortress Floor Coatings: your job is tomorrow, Wednesday, Nov 4, between 8:00 AM and 12:00 PM, at 18 Palmetto Drive, Gulf Breeze, FL 32563. Questions? Call (850) 860-1181.\n\nReply STOP to opt out",
+  );
   const again = await runScheduledMessaging({ db: ctx.db, ghl: ctx.ghl, now: () => ctx.now.value, uploadDir: ctx.uploadDir, authSecret: "test-secret", publicApiUrl: "http://api.test" });
   assert.equal(again.remindersSent, 0);
-  assert.equal(messageRows(ctx.db, jobId).filter((row) => row.template_key === "day_before" && row.status === "sent").length, 1);
+  assert.equal(messageRows(ctx.db, jobId).filter((row) => row.template_key === "job_reminder" && row.status === "sent").length, 1);
+  assert.equal(messageRows(ctx.db, jobId).filter((row) => row.template_key === "day_before").length, 0, "the old 9 AM day_before text no longer goes out");
 });
 
 test("crew members can text and opted-out customers cannot", async () => {

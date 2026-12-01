@@ -235,14 +235,31 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
   return presentCompany(db, loadCompany(db, user.companyId));
 }
 
+/** Appointment reminder and "On my way" wording (Dawn Menke, Dec 1, 2026). Short, plain, no prices. */
+export const ESTIMATE_REMINDER_TEXT = "Hi {Customer First Name}, reminder from {Company Name}: your estimate is tomorrow, {Appointment Date}, {Arrival Window}, at {Service Address}. Questions? Call {Company Phone}.";
+export const JOB_REMINDER_TEXT = "Hi {Customer First Name}, reminder from {Company Name}: your job is tomorrow, {Appointment Date}, {Arrival Window}, at {Service Address}. Questions? Call {Company Phone}.";
+export const JOB_DAY_OF_TEXT = "Hi {Customer First Name}, reminder from {Company Name}: your job is today, {Appointment Date}, {Arrival Window}, at {Service Address}. Questions? Call {Company Phone}.";
+export const ESTIMATE_OMW_TEXT = "Hi {Customer First Name}, {Technician First Name} from {Company Name} is on the way for your estimate at {Service Address}. Questions? Call {Company Phone}.";
+export const JOB_OMW_TEXT = "Hi {Customer First Name}, {Technician First Name} from {Company Name} is on the way for your job at {Service Address}. Questions? Call {Company Phone}.";
+/** Older one-line defaults. Companies that never edited them get the new wording on startup. */
+export const LEGACY_OMW_TEXT = "{Technician First Name} from {Company Name} is en route now.";
+export const LEGACY_JOB_REMINDER_TEXT = "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}.";
+/** Email reminder rows start off: the app records emails in the Outbox but has no email delivery service yet. */
+export const NOTIFICATIONS_DEFAULT_OFF = new Set(["invoice_reminder", "job_reminder:email", "job_day_of:email", "estimate_reminder:email"]);
+
 export const NOTIFICATION_DEFAULTS: { key: string; channel: "text" | "email"; name: string; group: string; locked: boolean; subject: string | null; body: string; config?: Record<string, unknown> }[] = [
   { key: "job_scheduled", channel: "text", name: "Scheduled", group: "Jobs", locked: false, subject: null, body: "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}." },
-  { key: "job_omw", channel: "text", name: "On my way", group: "Jobs", locked: false, subject: null, body: "{Technician First Name} from {Company Name} is en route now." },
+  { key: "job_omw", channel: "text", name: "On my way", group: "Jobs", locked: false, subject: null, body: JOB_OMW_TEXT },
   { key: "job_finished", channel: "text", name: "Finished", group: "Jobs", locked: false, subject: null, body: "Work with {Company Name} has finished." },
-  { key: "job_reminder", channel: "text", name: "Reminder", group: "Jobs", locked: false, subject: null, body: "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}.", config: { daysBefore: 1, sendLocalTime: "09:00" } },
+  { key: "job_reminder", channel: "text", name: "Reminder, day before", group: "Jobs", locked: false, subject: null, body: JOB_REMINDER_TEXT, config: { daysBefore: 1, sendLocalTime: "17:00" } },
+  { key: "job_reminder", channel: "email", name: "Reminder, day before", group: "Jobs", locked: false, subject: "Reminder: your job with {Company Name} is tomorrow", body: JOB_REMINDER_TEXT, config: { daysBefore: 1, sendLocalTime: "17:00" } },
+  { key: "job_day_of", channel: "text", name: "Reminder, morning of", group: "Jobs", locked: false, subject: null, body: JOB_DAY_OF_TEXT, config: { daysBefore: 0, sendLocalTime: "07:00" } },
+  { key: "job_day_of", channel: "email", name: "Reminder, morning of", group: "Jobs", locked: false, subject: "Your job with {Company Name} is today", body: JOB_DAY_OF_TEXT, config: { daysBefore: 0, sendLocalTime: "07:00" } },
   { key: "job_cancelled", channel: "text", name: "Cancelled", group: "Jobs", locked: true, subject: null, body: "Your job with {Company Name} at {Service Address} has been cancelled." },
   { key: "estimate_scheduled", channel: "text", name: "Scheduled", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}." },
-  { key: "estimate_omw", channel: "text", name: "On my way", group: "Estimates", locked: false, subject: null, body: "{Technician First Name} from {Company Name} is en route now." },
+  { key: "estimate_omw", channel: "text", name: "On my way", group: "Estimates", locked: false, subject: null, body: ESTIMATE_OMW_TEXT },
+  { key: "estimate_reminder", channel: "text", name: "Reminder, day before", group: "Estimates", locked: false, subject: null, body: ESTIMATE_REMINDER_TEXT, config: { daysBefore: 1, sendLocalTime: "17:00" } },
+  { key: "estimate_reminder", channel: "email", name: "Reminder, day before", group: "Estimates", locked: false, subject: "Reminder: your estimate with {Company Name} is tomorrow", body: ESTIMATE_REMINDER_TEXT, config: { daysBefore: 1, sendLocalTime: "17:00" } },
   { key: "estimate_finished", channel: "text", name: "Finished", group: "Estimates", locked: false, subject: null, body: "Work with {Company Name} has finished." },
   { key: "estimate_sent", channel: "email", name: "Sent", group: "Estimates", locked: true, subject: "Estimate {Estimate Number} from {Company Name}", body: ESTIMATE_EMAIL_DEFAULT },
   { key: "estimate_sent", channel: "text", name: "Sent", group: "Estimates", locked: true, subject: null, body: ESTIMATE_TEXT_DEFAULT },
@@ -291,7 +308,15 @@ export function updateNotification(db: DB, user: SessionUser, key: string, chann
   if (row.locked && input.enabled === false) throw new ApiError(400, "LOCKED", "This notification stays on.");
   const body = row.locked && input.body === undefined ? row.body : input.body === undefined ? row.body : String(input.body);
   const subject = input.subject === undefined ? row.subject : String(input.subject ?? "");
-  const config = input.config === undefined ? row.config_json : JSON.stringify(input.config);
+  let config = row.config_json;
+  if (input.config !== undefined) {
+    if (!input.config || typeof input.config !== "object" || Array.isArray(input.config)) throw new ApiError(400, "BAD_CONFIG", "Settings must be an object.");
+    const next = { ...(row.config_json ? (JSON.parse(row.config_json) as Record<string, unknown>) : {}), ...(input.config as Record<string, unknown>) };
+    if (next.sendLocalTime !== undefined && (typeof next.sendLocalTime !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(next.sendLocalTime))) {
+      throw new ApiError(400, "BAD_TIME", "Pick a send time like 17:00.");
+    }
+    config = JSON.stringify(next);
+  }
   run(
     db,
     `UPDATE notification_settings SET enabled = ?, subject = ?, body = ?, config_json = ? WHERE company_id = ? AND key = ? AND channel = ?`,

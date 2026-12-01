@@ -4,7 +4,7 @@ import { FORTRESS_LOGO } from "./fortressLogo";
 import { seedDemoBoard } from "./seedDemoBoard";
 import { hashPassword } from "./password";
 import { IDS, resolveSeedPassword } from "./seed";
-import { NOTIFICATION_DEFAULTS, defaultHours, defaultPermissions } from "./services/office";
+import { ESTIMATE_OMW_TEXT, JOB_OMW_TEXT, JOB_REMINDER_TEXT, LEGACY_JOB_REMINDER_TEXT, LEGACY_OMW_TEXT, NOTIFICATIONS_DEFAULT_OFF, NOTIFICATION_DEFAULTS, defaultHours, defaultPermissions } from "./services/office";
 
 const STARTER_TERMS =
   "1. Scope. The crew will install the coating described on the approved option.\n2. Return to use. 12 hours for light foot traffic, 24 hours for lightweight items, 48-72 hours for full use.\n3. Samples. Color chips are a guide.";
@@ -318,7 +318,7 @@ export function seedOfficeLayer(db: DB, now = new Date()): void {
 
 export function ensureNotifications(db: DB, companyId: string): void {
   for (const item of NOTIFICATION_DEFAULTS) {
-    const enabled = item.key === "invoice_reminder" ? 0 : 1;
+    const enabled = NOTIFICATIONS_DEFAULT_OFF.has(item.key) || NOTIFICATIONS_DEFAULT_OFF.has(`${item.key}:${item.channel}`) ? 0 : 1;
     run(
       db,
       `INSERT INTO notification_settings (company_id, key, channel, enabled, locked, subject, body, config_json)
@@ -334,6 +334,17 @@ export function ensureNotifications(db: DB, companyId: string): void {
       JSON.stringify(item.config ?? {}),
     );
   }
+  // Unedited older defaults move to the new appointment wording and the 5 PM day-before time.
+  run(db, `UPDATE notification_settings SET body = ? WHERE company_id = ? AND key = 'job_omw' AND channel = 'text' AND body = ?`, JOB_OMW_TEXT, companyId, LEGACY_OMW_TEXT);
+  run(db, `UPDATE notification_settings SET body = ? WHERE company_id = ? AND key = 'estimate_omw' AND channel = 'text' AND body = ?`, ESTIMATE_OMW_TEXT, companyId, LEGACY_OMW_TEXT);
+  run(
+    db,
+    `UPDATE notification_settings SET body = ?, config_json = ? WHERE company_id = ? AND key = 'job_reminder' AND channel = 'text' AND body = ?`,
+    JOB_REMINDER_TEXT,
+    JSON.stringify({ daysBefore: 1, sendLocalTime: "17:00" }),
+    companyId,
+    LEGACY_JOB_REMINDER_TEXT,
+  );
 }
 
 export function ensureCalendar(db: DB, companyId: string, areas?: string[]): void {

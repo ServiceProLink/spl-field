@@ -9,9 +9,9 @@ import { ApiError, api } from "@/lib/api";
 type Template = { key: string; name: string; body: string; automated: number; send_local_time: string | null };
 
 const NOTES: Record<string, string> = {
-  day_before: "Automated at 9:00 AM Central the day before the job, and only inside 7 AM–8 PM.",
+  day_before: "No longer sent automatically. Day-before and morning-of reminders (estimates and jobs) are in Settings > Appointment reminders.",
   job_scheduled: "Automated when Job Scheduled creates the job. Held until 7 AM Central if it lands at night.",
-  on_my_way: "Crew sends this from the job. It is not on the automatic clock.",
+  on_my_way: "Crew app On my way text (with an ETA). The web On my way button uses the wording in Settings > Notifications.",
   job_complete: "Automated when the crew completes the job. Review requests stay on the existing GoHighLevel workflow.",
 };
 

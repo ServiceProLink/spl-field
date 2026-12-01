@@ -62,7 +62,7 @@ export default function NotificationsPage() {
             }}
           >
             <h2 className="text-sm font-medium">Edit {editing.name}</h2>
-            <p className="text-[11px] text-muted">Variables: {"{Company Name}"} {"{Customer First Name}"} {"{Estimate Number}"} {"{Technician First Name}"} {"{Job Date}"} {"{Job Time}"}</p>
+            <p className="text-[11px] text-muted">Variables: {"{Company Name}"} {"{Company Phone}"} {"{Customer First Name}"} {"{Estimate Number}"} {"{Technician First Name}"} {"{Appointment Date}"} {"{Arrival Window}"} {"{Service Address}"} {"{Job Date}"} {"{Job Time}"}. Reminder send times are in Appointment reminders.</p>
             {editing.subject !== null ? <input name="subject" className="mt-2 h-8 w-full rounded-full border border-line px-3 text-xs" defaultValue={editing.subject ?? ""} /> : null}
             <textarea name="body" className="mt-2 min-h-24 w-full rounded-md border border-line p-2 text-xs" defaultValue={editing.body} />
             <Button className="mt-2" type="submit">Save</Button>

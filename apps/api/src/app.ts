@@ -50,6 +50,7 @@ import { listTemplates, sendJobMessage } from "./services/messages";
 import { hashPassword, verifyPassword } from "./password";
 import { renderSharePage, sharePhoto } from "./publicPage";
 import { runScheduledMessaging } from "./services/reminders";
+import { onMyWayStatus, reminderOverview, runAppointmentReminders, sendOnMyWay, stampJobOnMyWay } from "./services/appointmentReminders";
 import { loadConnection, logSync } from "./services/stageSync";
 import { syncJobToGhl } from "./services/stageSync";
 import { WON_STAGE, markEstimateWon, undoEstimateWon } from "./services/won";
@@ -702,6 +703,28 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/jobs/:id/en-route", async (c) => c.json({ job: await markEnRoute(deps, c.get("user"), c.req.param("id")) }));
 
+  // "On my way" button (estimate visit and job): preview, then send after the user confirms.
+  authed.get("/jobs/:id/on-my-way", (c) => c.json({ onMyWay: onMyWayStatus(deps, c.get("user"), "job", c.req.param("id")) }));
+  authed.post("/jobs/:id/on-my-way", async (c) => {
+    const result = await sendOnMyWay(deps, c.get("user"), "job", c.req.param("id"), await readJson(c));
+    const ok = result.message.status === "sent" || result.message.status === "queued";
+    return c.json(ok ? result : { ...result, error: { code: "NOT_SENT", message: result.message.error ?? "The text didn't go out." } }, (ok ? 201 : result.message.status === "failed" ? 502 : 409) as 201);
+  });
+  authed.get("/estimates/:id/on-my-way", (c) => c.json({ onMyWay: onMyWayStatus(deps, c.get("user"), "estimate", c.req.param("id")) }));
+  authed.post("/estimates/:id/on-my-way", async (c) => {
+    const result = await sendOnMyWay(deps, c.get("user"), "estimate", c.req.param("id"), await readJson(c));
+    const ok = result.message.status === "sent" || result.message.status === "queued";
+    return c.json(ok ? result : { ...result, error: { code: "NOT_SENT", message: result.message.error ?? "The text didn't go out." } }, (ok ? 201 : result.message.status === "failed" ? 502 : 409) as 201);
+  });
+  // Appointment reminders: settings, planned and recent (office), and a "run now" for this company only.
+  authed.get("/settings/reminders", (c) => c.json(reminderOverview(deps, c.get("user"))));
+  authed.post("/settings/reminders/run", async (c) => {
+    const user = c.get("user");
+    if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can run reminders.");
+    const result = await runAppointmentReminders(deps, user.companyId);
+    return c.json({ result, ...reminderOverview(deps, user) });
+  });
+
   authed.put("/jobs/:id/lines", async (c) => {
     const body = await readJson(c);
     const lines = replaceJobLines(deps.db, c.get("user"), c.req.param("id"), body.lines);
@@ -807,6 +830,7 @@ export function createApp(deps: AppDeps) {
       automated: false,
     });
     if (body.templateKey === "on_my_way" && (result.status === "sent" || result.status === "queued")) {
+      stampJobOnMyWay(deps.db, user, detail.id, deps.now().toISOString());
       await markEnRoute(deps, user, detail.id);
     }
     const status = result.status === "sent" ? 201 : result.status === "blocked" || result.status === "skipped" ? 409 : 502;

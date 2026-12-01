@@ -13,6 +13,7 @@ import { MemberSelect, ServiceTypeSelect, SourceSelect } from "@/components/pick
 import { DeleteButton } from "@/components/confirm-delete";
 import { AddressFields } from "@/components/address-fields";
 import { AddressMap } from "@/components/address-map";
+import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 
 const TZ = "America/Chicago";
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
@@ -55,6 +56,8 @@ export default function JobPage() {
   const [note, setNote] = useState("");
   const [office, setOffice] = useState(false);
   const [saved, setSaved] = useState("");
+  const [omwOpen, setOmwOpen] = useState(false);
+  const omwStatus = useOnMyWay("job", params.id);
   const [address, setAddress] = useState({ address1: "", city: "", state: "", postalCode: "" });
   const [lines, setLines] = useState<JobLine[]>([]);
   const [book, setBook] = useState<BookItem[]>([]);
@@ -211,7 +214,7 @@ export default function JobPage() {
                 className={`min-h-16 rounded-full text-[11px] font-semibold ${index <= active ? "bg-accent text-white" : "border border-accent text-accent"}`}
                 type="button"
                 onClick={() => {
-                  if (label === "OMW") void act(`/jobs/${job.id}/en-route`);
+                  if (label === "OMW") setOmwOpen(true);
                   if (label === "Start") void act(`/jobs/${job.id}/start`);
                   if (label === "Finish") void act(`/jobs/${job.id}/complete`);
                 }}
@@ -222,7 +225,19 @@ export default function JobPage() {
               </button>
             ))}
           </section>
-          <p className="text-[11px] text-muted">Invoice and Pay stay in the office system. This screen does not text or email the customer.</p>
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-white p-3 text-[12px]">
+            <Button type="button" size="sm" disabled={job.status === "complete"} onClick={() => setOmwOpen(true)} data-testid="job-omw">On my way</Button>
+            <span className="text-muted" data-testid="job-omw-status">{sentLabel(omwStatus.info) || "Texts the customer that the crew is headed there. You confirm first."}</span>
+          </div>
+          {omwOpen ? (
+            <OnMyWayDialog
+              kind="job"
+              id={job.id}
+              onMarkOnly={async () => { await act(`/jobs/${job.id}/en-route`); }}
+              onClose={(changed) => { setOmwOpen(false); if (changed) { omwStatus.reload(); void load(); } }}
+            />
+          ) : null}
+          <p className="text-[11px] text-muted">Invoice and Pay stay in the office system. Only the On my way button texts the customer, after you confirm.</p>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Schedule and crew</h2>
             <div className="mt-2 flex flex-wrap gap-2">

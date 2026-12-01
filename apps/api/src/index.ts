@@ -2,10 +2,10 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app";
-import { migrate, one, openDatabase, run } from "./db";
+import { many, migrate, one, openDatabase, run } from "./db";
 import { createGhlClient, ghlMode } from "./ghl/factory";
 import { IDS, fortressFromNumber, seedFortress } from "./seed";
-import { seedOfficeLayer } from "./seedOffice";
+import { ensureNotifications, seedOfficeLayer } from "./seedOffice";
 import { applyDemoData, isDemoMode, lockDownDemoEnv } from "./demo";
 import { seedDemoAi, seedDemoProfit } from "./demoAiProfit";
 import { seedDemoTimeReports } from "./demoTimeReports";
@@ -14,6 +14,7 @@ import { adoptEnvGhlConnection } from "./services/ghlConnect";
 import { ensureSubscription, syncPlatformAdmins } from "./services/platform";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
+import { runAllAppointmentReminders } from "./services/appointmentReminders";
 import { assertBillingConfigSafe } from "./services/stripeBilling";
 import type { AppDeps } from "./services/types";
 
@@ -45,6 +46,8 @@ const db = openDatabase(databasePath);
 migrate(db);
 if (!one(db, `SELECT id FROM companies LIMIT 1`)) seedFortress(db);
 seedOfficeLayer(db);
+// New notification rows (appointment reminders) reach every company, not only ones created after this release.
+for (const company of many<{ id: string }>(db, `SELECT id FROM companies`)) ensureNotifications(db, company.id);
 applyDemoData(db);
 seedDemoCompanies(db);
 // Fortress is SPL's own pilot company: internal Partner plan, never billed.
@@ -109,9 +112,16 @@ const timer = isDemoMode() ? null : setInterval(() => {
   });
 }, 60_000);
 timer?.unref?.();
+// Demo: only the appointment reminders run on a timer (GoHighLevel is forced to mock, so nothing is texted).
+const demoReminderTimer = isDemoMode() && deps.ghl.mode === "mock" ? setInterval(() => {
+  runAllAppointmentReminders(deps).catch((error) => {
+    console.error("Demo appointment reminders failed", error instanceof Error ? error.message : error);
+  });
+}, 60_000) : null;
+demoReminderTimer?.unref?.();
 
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, (info) => {
   console.log(`ServiceProLink API on http://127.0.0.1:${info.port}`);
   console.log(`GHL mode: ${deps.ghl.mode} (mock does not text or change GoHighLevel)`);
-  if (isDemoMode()) console.log("DEMO_MODE=1: sample data only, /auth/demo enabled, scheduled messaging off.");
+  if (isDemoMode()) console.log("DEMO_MODE=1: sample data only, /auth/demo enabled, scheduled messaging off (appointment reminders run against mock GoHighLevel only).");
 });
