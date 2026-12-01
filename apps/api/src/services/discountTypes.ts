@@ -159,11 +159,10 @@ export function replaceDiscountTypes(db: DB, companyId: string, input: unknown):
   });
   const seen = new Set<string>();
   for (const type of parsed) {
-    // An id is only kept when it is already one of this company's types (never another company's id).
-    const owned = one<{ company_id: string }>(db, `SELECT company_id FROM company_discount_types WHERE id = ?`, type.id);
-    if (seen.has(type.id) || (owned && owned.company_id !== companyId)) type.id = id("cdt");
+    if (seen.has(type.id)) type.id = id("cdt");
     seen.add(type.id);
   }
+  // Delete + re-insert in one transaction, so a failed insert never leaves the company with no discount types.
   tx(db, () => {
     run(db, `DELETE FROM company_discount_types WHERE company_id = ?`, companyId);
     parsed.forEach((type, index) => {
