@@ -32,7 +32,7 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustCh
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.brand}>ServiceProLink</Text>
+      <Text style={styles.brand}>SPL Field</Text>
       <Text style={styles.lead}>Today's coating jobs, on the crew phone.</Text>
       <Text style={styles.label}>Email</Text>
       <TextInput style={styles.input} autoCapitalize="none" keyboardType="email-address" value={email} onChangeText={setEmail} />

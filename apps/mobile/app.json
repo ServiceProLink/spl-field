@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "ServiceProLink",
-    "slug": "serviceprolink",
-    "version": "0.1.0",
+    "name": "SPL Field",
+    "slug": "spl-field",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -12,8 +12,8 @@
       "bundleIdentifier": "io.serviceprolink.crew",
       "buildNumber": "1",
       "infoPlist": {
-        "NSCameraUsageDescription": "ServiceProLink uses the camera to photograph the floor before, during, and after a coating job.",
-        "NSPhotoLibraryUsageDescription": "ServiceProLink uses your photo library so you can attach existing job-site photos.",
+        "NSCameraUsageDescription": "SPL Field uses the camera to photograph the floor before, during, and after a coating job.",
+        "NSPhotoLibraryUsageDescription": "SPL Field uses your photo library so you can attach existing job-site photos.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -21,7 +21,7 @@
       "package": "io.serviceprolink.crew",
       "versionCode": 1,
       "permissions": [
-        "CAMERA"
+        "android.permission.CAMERA"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#0B1F3A",
@@ -44,8 +44,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "ServiceProLink uses your photo library so you can attach existing job-site photos.",
-          "cameraPermission": "ServiceProLink uses the camera to photograph the floor before, during, and after a coating job.",
+          "photosPermission": "SPL Field uses your photo library so you can attach existing job-site photos.",
+          "cameraPermission": "SPL Field uses the camera to photograph the floor before, during, and after a coating job.",
           "microphonePermission": false
         }
       ]
@@ -54,6 +54,12 @@
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
       "backgroundColor": "#0B1F3A"
+    },
+    "owner": "service-pro-link-llc",
+    "extra": {
+      "eas": {
+        "projectId": "3d817471-1561-444f-ae45-a7c40116dca7"
+      }
     }
   }
 }

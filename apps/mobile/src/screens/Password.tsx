@@ -27,7 +27,7 @@ export function PasswordScreen({ onChanged }: { onChanged: () => void }) {
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.brand}>ServiceProLink</Text>
+      <Text style={styles.brand}>SPL Field</Text>
       <Text style={styles.lead}>Set a password before opening today's jobs. Use at least 8 characters, and don't keep the local demo password.</Text>
       <Text style={styles.label}>Current password</Text>
       <TextInput style={styles.input} secureTextEntry value={currentPassword} onChangeText={setCurrentPassword} />

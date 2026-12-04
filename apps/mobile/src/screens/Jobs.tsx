@@ -55,7 +55,7 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.brand}>ServiceProLink</Text>
+      <Text style={styles.brand}>SPL Field</Text>
       <Text style={styles.title}>{scope === "today" ? "Today" : "Open jobs"}</Text>
       <View style={styles.row}>
         <Pressable onPress={() => setScope("today")} style={[styles.chip, scope === "today" && styles.chipOn]}>
