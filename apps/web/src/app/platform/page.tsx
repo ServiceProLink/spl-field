@@ -115,7 +115,7 @@ export default function PlatformPage() {
           {!creating ? <Button size="sm" type="button" onClick={() => setCreating(true)}>Add company</Button> : null}
         </div>
         {creating ? (
-          <form className="mt-2 grid gap-2 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void createCompany(); }}>
+          <form className="mt-3 grid max-w-3xl gap-2 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void createCompany(); }}>
             <label className="block text-[10px] text-muted">Company name
               <input required className="mt-0.5 h-8 w-full rounded border border-line px-2 text-[12px]" value={create.companyName} onChange={(event) => setCreate({ ...create, companyName: event.target.value })} />
             </label>
@@ -155,7 +155,7 @@ export default function PlatformPage() {
         )}
       </section>
       <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">
-        <table className="w-full text-[12px]" data-testid="platform-companies">
+        <table className="w-full min-w-[1280px] text-[12px]" data-testid="platform-companies">
           <thead className="bg-paper text-left text-[10px] uppercase text-muted">
             <tr><th className="p-2">Company</th><th className="p-2">Plan</th><th className="p-2">Status</th><th className="p-2">Users</th><th className="p-2">Monthly</th><th className="p-2">Free access</th><th className="p-2">AI usage (SPL covers)</th><th className="p-2">Jobs</th><th className="p-2">Estimates</th><th className="p-2">GHL</th><th className="p-2">Created</th><th className="p-2">Actions</th></tr>
           </thead>
