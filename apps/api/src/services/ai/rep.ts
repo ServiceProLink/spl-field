@@ -6,6 +6,7 @@ import { ApiError } from "../errors";
 import { createEstimate, loadCompany, presentCompany } from "../office";
 import type { AppDeps, SessionUser } from "../types";
 import { aiProviderStatus, getAiProvider } from "./provider";
+import { recordAiUsage, withAiUsageLogging } from "./usage";
 import { conflictMessage, conflictsFor, explainTime, loadRouting, locate, normalizeRouting, parseRouteNote, rankSlots, routeNoteJson, type Nearby, type RoutingSettings } from "../routing";
 
 /**
@@ -545,7 +546,10 @@ async function say(deps: AppDeps, conversation: ConversationRow, settings: AiSet
   const provider = getAiProvider();
   const history = many<{ author: string; body: string }>(deps.db, `SELECT author, body FROM ai_messages WHERE conversation_id = ? ORDER BY created_at, rowid`, conversation.id);
   const company = loadCompany(deps.db, conversation.company_id);
-  const text = await provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history });
+  const text = await withAiUsageLogging(
+    (usage) => recordAiUsage(deps.db, conversation.company_id, "ai_rep", usage, deps.now()),
+    () => provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history }),
+  );
   if (settings.replyMode === "approve") {
     // Office approves each reply: keep it as a draft in the conversation. Nothing reaches the outbox yet.
     const body = conversation.channel === "text" && first ? withStopFooter(text) : text;

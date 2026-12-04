@@ -12,6 +12,8 @@
  *                      AI_PROVIDER=openai_compatible, AI_API_KEY, AI_MODEL, optional AI_BASE_URL.
  */
 
+import { emitAiUsage } from "./usage";
+
 export type ToolSpec = {
   name: string;
   description: string;
@@ -74,7 +76,16 @@ class OpenAiCompatibleProvider implements AiProvider {
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) throw new Error(`LLM request failed (${response.status}).`);
-    const data = (await response.json()) as { choices?: { message?: ChatMessage & { tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[] };
+    const data = (await response.json()) as {
+      model?: string;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      choices?: { message?: ChatMessage & { tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[];
+    };
+    const promptTokens = Number(data.usage?.prompt_tokens) || 0;
+    const completionTokens = Number(data.usage?.completion_tokens) || 0;
+    if (promptTokens + completionTokens > 0) {
+      emitAiUsage({ promptTokens, completionTokens, model: this.model || data.model || "", provider: this.name });
+    }
     const message = data.choices?.[0]?.message;
     if (!message) throw new Error("LLM returned no message.");
     return message as Extract<ChatMessage, { role: "assistant" }>;

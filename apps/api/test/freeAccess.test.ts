@@ -79,7 +79,7 @@ test("free access: no trial lockout, no grace lock, no seat charge; audit shows 
   assert.equal((await ctx.app.request("/platform/companies", { headers: auth(relogin.token) })).status, 404);
 });
 
-test("revoking free access starts a fresh 14-day trial of the paid plan", async () => {
+test("revoking free access makes the company read-only immediately", async () => {
   const ctx = createContext();
   const owner = await signup(ctx, "Revoked Floors", "owner@revoked.example");
   const rick = await admin(ctx);
@@ -89,19 +89,18 @@ test("revoking free access starts a fresh 14-day trial of the paid plan", async 
   const revoked = await post(ctx, rick.token, `/platform/companies/${owner.companyId}/revoke-free`);
   assert.equal(revoked.status, 200);
   const row = sub(ctx, owner.companyId);
-  assert.deepEqual([row.plan, row.status, row.free_note], ["standard", "trialing", null]);
-  assert.equal(new Date(row.trial_ends_at!).getTime(), ctx.now.value.getTime() + 14 * DAY);
+  assert.deepEqual([row.plan, row.status, row.free_note, row.trial_ends_at], ["standard", "canceled", null, null]);
   const token = (await loginPw(ctx, "owner@revoked.example", "correct horse battery")).token;
-  assert.equal((await access(ctx, token)).mode, "full");
+  const after = await access(ctx, token);
+  assert.equal(after.mode, "read_only");
+  assert.equal(after.code, "CANCELED");
+  assert.equal((await post(ctx, token, "/lead-sources", { name: "Blocked" })).status, 402);
   assert.equal((await post(ctx, rick.token, `/platform/companies/${owner.companyId}/revoke-free`)).status, 409, "already revoked");
-  ctx.now.value = new Date(ctx.now.value.getTime() + 15 * DAY);
-  const token2 = (await loginPw(ctx, "owner@revoked.example", "correct horse battery")).token;
-  assert.equal((await access(ctx, token2)).code, "TRIAL_ENDED");
   const actions = many<{ action: string }>(ctx.db, `SELECT action FROM platform_audit WHERE company_id = ? ORDER BY rowid`, owner.companyId).map((item) => item.action);
   assert.deepEqual(actions.filter((item) => item.includes("free")), ["platform_grant-free", "platform_revoke-free"]);
 });
 
-test("free access with an end date expires into a 14-day trial; bad dates and closed companies are refused", async () => {
+test("free access with an end date becomes read-only immediately; bad dates and closed companies are refused", async () => {
   const ctx = createContext();
   const owner = await signup(ctx, "Until Floors", "owner@until.example");
   const rick = await admin(ctx);
@@ -114,17 +113,59 @@ test("free access with an end date expires into a 14-day trial; bad dates and cl
   assert.equal((await post(ctx, rick.token, `/platform/companies/${owner.companyId}/grant-free`, { until, note: "3-day pass" })).status, 200);
   assert.equal(sub(ctx, owner.companyId).free_until, until);
   ctx.now.value = new Date(ctx.now.value.getTime() + 4 * DAY);
-  rick.token = (await admin(ctx)).token;
-  // Even before any sweep, access already counts the trial from the end date.
+  // Even before any sweep, access is already read-only once the end date has passed.
   const token = (await loginPw(ctx, "owner@until.example", "correct horse battery")).token;
-  assert.equal((await access(ctx, token)).mode, "full");
+  const ended = await access(ctx, token);
+  assert.equal(ended.mode, "read_only");
+  assert.equal(ended.code, "FREE_ACCESS_ENDED");
+  rick.token = (await admin(ctx)).token;
   const list = await json<{ companies: { id: string; plan: string; subscriptionStatus: string; freeAccess: unknown }[]; audit: { action: string }[] }>(await ctx.app.request("/platform/companies", { headers: auth(rick.token) }));
   const row = list.companies.find((item) => item.id === owner.companyId)!;
-  assert.deepEqual([row.plan, row.subscriptionStatus, row.freeAccess], ["standard", "trialing", null]);
-  assert.equal(sub(ctx, owner.companyId).trial_ends_at, new Date(new Date(until).getTime() + 14 * DAY).toISOString());
+  assert.deepEqual([row.plan, row.subscriptionStatus, row.freeAccess], ["standard", "canceled", null]);
+  assert.equal(sub(ctx, owner.companyId).trial_ends_at, null);
   assert.ok(list.audit.some((item) => item.action === "free_access_expired"));
   // Closed company: can't be granted.
   run(ctx.db, `UPDATE companies SET status = 'closed' WHERE id = ?`, owner.companyId);
   assert.equal((await post(ctx, rick.token, `/platform/companies/${owner.companyId}/grant-free`, {})).status, 409);
   assert.equal((await post(ctx, rick.token, `/platform/companies/co_nope/grant-free`, {})).status, 404);
+});
+
+test("SPL admin can create a company that starts already free, with no end date and $0 seats", async () => {
+  const ctx = createContext();
+  const rick = await admin(ctx);
+  const created = await json<{ companyId: string; ownerUserId: string; freeAccess: boolean; companies: { id: string; plan: string; monthlyCents: number; freeAccess: { until: string | null; note: string } | null; aiUsage: { requests: number } | null }[] }>(
+    await post(ctx, rick.token, "/platform/companies", {
+      companyName: "Comped Coatings",
+      ownerName: "Casey Comped",
+      email: "casey@comped.example",
+      password: "correct horse battery",
+      timezone: "America/Chicago",
+      acceptTerms: true,
+      freeAccess: true,
+      note: "House account",
+    }),
+  );
+  assert.equal(created.freeAccess, true);
+  const row = created.companies.find((item) => item.id === created.companyId)!;
+  assert.equal(row.plan, "partner");
+  assert.equal(row.monthlyCents, 0);
+  assert.equal(row.freeAccess?.until, null);
+  assert.equal(row.freeAccess?.note, "House account");
+  assert.equal(row.aiUsage?.requests, 0);
+  assert.deepEqual([sub(ctx, created.companyId).plan, sub(ctx, created.companyId).status, sub(ctx, created.companyId).free_until], ["partner", "active", null]);
+  const token = (await loginPw(ctx, "casey@comped.example", "correct horse battery")).token;
+  assert.equal((await access(ctx, token)).mode, "full");
+  // Creating without freeAccess stays a standard trial; public signup still cannot pick Partner.
+  const trial = await json<{ companyId: string; freeAccess: boolean }>(
+    await post(ctx, rick.token, "/platform/companies", {
+      companyName: "Trial Coatings",
+      ownerName: "Terry Trial",
+      email: "terry@trial.example",
+      password: "correct horse battery",
+      acceptTerms: true,
+      timezone: "America/Chicago",
+    }),
+  );
+  assert.equal(trial.freeAccess, false);
+  assert.deepEqual([sub(ctx, trial.companyId).plan, sub(ctx, trial.companyId).status], ["standard", "trialing"]);
 });

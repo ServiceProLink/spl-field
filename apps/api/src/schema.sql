@@ -997,3 +997,17 @@ CREATE TABLE IF NOT EXISTS company_discount_types (
   position INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS company_discount_types_company ON company_discount_types (company_id, position);
+
+-- Real LLM usage only (tokens from the provider). Used so SPL can see cost it covers for free (Partner) companies.
+CREATE TABLE IF NOT EXISTS ai_usage_events (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  source TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_micros INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ai_usage_events_company ON ai_usage_events(company_id, created_at);

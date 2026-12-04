@@ -6,6 +6,7 @@ import { ensureCalendar, ensureNotifications } from "../seedOffice";
 import { ApiError } from "./errors";
 import { defaultHours, defaultPermissions } from "./office";
 import { DEFAULT_PRICE_BOOK, seedPriceBook } from "./priceBook";
+import { summarizeAiUsage } from "./ai/usage";
 import { SEAT_PRICING, activeSeats, billingConfigSummary, billingProvider, seatQuote } from "./stripeBilling";
 import type { AppDeps, SessionUser } from "./types";
 
@@ -85,10 +86,9 @@ export function companyAccess(db: DB, companyId: string, now: Date): CompanyAcce
   const sub = one<SubRow>(db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
   if (!sub) return { mode: "full", reason: null, code: null };
   if (sub.plan === "partner") {
-    // Free access never locks a company, unless an end date passed: then it's a 14-day trial from that date.
+    // Free access never locks a company unless an optional end date has passed: then it is read-only immediately (no trial).
     if (!sub.free_until || new Date(sub.free_until) > now) return { mode: "full", reason: null, code: null };
-    if (new Date(sub.free_until).getTime() + TRIAL_DAYS * 86_400_000 > now.getTime()) return { mode: "full", reason: null, code: null };
-    return { mode: "read_only", reason: "Your free access ended and the trial that followed is over. Start the plan to keep adding and changing records.", code: "TRIAL_ENDED" };
+    return { mode: "read_only", reason: "Your free access ended. Start the plan to keep adding and changing records.", code: "FREE_ACCESS_ENDED" };
   }
   if (sub.status === "trialing" && sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) {
     return { mode: "read_only", reason: "Your free trial ended. Pick a plan to keep adding and changing records.", code: "TRIAL_ENDED" };
@@ -99,7 +99,9 @@ export function companyAccess(db: DB, companyId: string, now: Date): CompanyAcce
       return { mode: "read_only", reason: "Your ServiceProLink payment is past due. Update billing to unlock changes.", code: "PAST_DUE" };
     }
   }
-  if (sub.status === "canceled") return { mode: "read_only", reason: "Your plan is canceled. Pick a plan to make changes again.", code: "CANCELED" };
+  if (sub.status === "canceled") {
+    return { mode: "read_only", reason: "Your plan or free access has ended. Start the plan to keep adding and changing records.", code: "CANCELED" };
+  }
   return { mode: "full", reason: null, code: null };
 }
 
@@ -636,6 +638,7 @@ export function platformCompanies(db: DB, now: Date) {
     estimates: row.estimates,
     ghlConnected: Boolean(row.location_id),
     freeAccess: normalizePlanKey(row.plan) === "partner" ? { until: row.free_until, note: row.free_note, grantedAt: row.free_granted_at, grantedBy: row.free_granted_by_name } : null,
+    aiUsage: normalizePlanKey(row.plan) === "partner" ? summarizeAiUsage(db, row.id, now) : null,
     ...(() => {
       const seats = activeSeats(db, row.id);
       const quote = seatQuote(seats, normalizePlanKey(row.plan) === "partner");
@@ -684,8 +687,8 @@ function centralDate(iso: string): string {
 
 /**
  * SPL admin grants a company free access (the Partner plan Fortress is on).
- * Optional note and end date. No trial lockout, no grace-period lock, no seat charge.
- * With an end date, the company moves back to the paid plan on that date with a 14-day trial.
+ * Optional note and end date (omit the date and it never expires). No trial lockout, no grace-period lock,
+ * no seat charge, no user cap. When an end date passes or access is revoked, the company is read-only immediately.
  */
 export function grantFreeAccess(deps: AppDeps, admin: SessionUser, companyId: string, input: Record<string, unknown>) {
   const now = deps.now();
@@ -724,28 +727,27 @@ export function grantFreeAccess(deps: AppDeps, admin: SessionUser, companyId: st
   return { note, until, previousPlan: before ? normalizePlanKey(before.plan) : null, previousStatus: before?.status ?? null };
 }
 
-/** Back to the paid plan with a fresh 14-day trial, so the owner has time to start billing without a lockout. */
-export function revokeFreeAccess(deps: AppDeps, companyId: string, now: Date, trialFrom: Date = now) {
+/** Ends free access immediately: the company is read-only until the owner starts the paid plan on the website. */
+export function revokeFreeAccess(deps: AppDeps, companyId: string, now: Date) {
   const sub = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
   if (!sub || sub.plan !== "partner") throw new ApiError(409, "NOT_FREE", "That company doesn't have free access.");
-  const trialEnds = addDays(trialFrom, TRIAL_DAYS);
   run(
     deps.db,
-    `UPDATE subscriptions SET plan = 'standard', status = 'trialing', trial_ends_at = ?, current_period_end = NULL, canceled_at = NULL,
+    `UPDATE subscriptions SET plan = 'standard', status = 'canceled', trial_ends_at = NULL, current_period_end = NULL, canceled_at = ?,
        free_until = NULL, free_note = NULL, free_granted_by = NULL, free_granted_at = NULL, updated_at = ? WHERE company_id = ?`,
-    trialEnds,
+    now.toISOString(),
     now.toISOString(),
     companyId,
   );
-  billingEvent(deps.db, companyId, "free_access_ended", `Free access ended. ${TRIAL_DAYS}-day trial of the paid plan until ${centralDate(trialEnds)}.`, null, now);
-  return { trialEndsAt: trialEnds, hadNote: sub.free_note ?? null, hadUntil: sub.free_until ?? null };
+  billingEvent(deps.db, companyId, "free_access_ended", "Free access ended. The company is read-only until the paid plan is started.", null, now);
+  return { hadNote: sub.free_note ?? null, hadUntil: sub.free_until ?? null };
 }
 
-/** Free access whose end date passed becomes a trial that started on the end date. Runs on the sweep and on admin/billing reads. */
+/** Free access whose end date passed becomes read-only immediately. Runs on the sweep and on admin/billing reads. */
 export function expireFreeAccess(db: DB, now: Date): string[] {
   const due = many<{ company_id: string; free_until: string }>(db, `SELECT company_id, free_until FROM subscriptions WHERE plan = 'partner' AND free_until IS NOT NULL AND free_until <= ?`, now.toISOString());
   for (const row of due) {
-    revokeFreeAccess({ db, now: () => now } as AppDeps, row.company_id, now, new Date(row.free_until));
+    revokeFreeAccess({ db, now: () => now } as AppDeps, row.company_id, now);
     audit(db, row.company_id, null, "free_access_expired", { until: row.free_until }, now);
   }
   return due.map((row) => row.company_id);

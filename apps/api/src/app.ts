@@ -105,6 +105,7 @@ import {
   closeCompany,
   companyAccess,
   deleteMyAccount,
+  grantFreeAccess,
   handleDeletionRequest,
   inviteStaff,
   isPlatformAdmin,
@@ -1288,8 +1289,19 @@ export function createApp(deps: AppDeps) {
   // SPL admin: create a company + owner while public signup is invite-only (e.g. the App Review sample company).
   authed.post("/platform/companies", async (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
-    const created = signup(deps, await readJson(c), "admin", { admin: true });
-    return c.json({ companyId: created.companyId, ownerUserId: created.userId }, 201);
+    const body = await readJson(c);
+    const created = signup(deps, body, "admin", { admin: true });
+    const wantFree = body.freeAccess === true || body.giveFreeAccess === true || String(body.plan ?? "") === "partner";
+    if (wantFree) {
+      grantFreeAccess(deps, c.get("user"), created.companyId, { note: body.note ?? body.freeNote, until: body.until ?? body.freeUntil });
+    }
+    return c.json({
+      companyId: created.companyId,
+      ownerUserId: created.userId,
+      freeAccess: wantFree,
+      companies: platformCompanies(deps.db, deps.now()),
+      audit: platformAuditLog(deps.db),
+    }, 201);
   });
   authed.get("/platform/companies", (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));

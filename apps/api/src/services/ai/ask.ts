@@ -10,6 +10,7 @@ import { aiFeaturesAvailable } from "./rep";
 import { KNOWLEDGE_TOOLS, knowledgePlan, OWNER_ONLY_MESSAGE, toolAppHelp, toolBusiness, toolEstimates, toolInvoices, toolPayments, toolPipeline, toolPriceBook, toolTeam, toolTimesheets } from "./askKnowledge";
 import { feedbackIntent, isFeedbackHelp } from "../feedback";
 import { aiProviderStatus, getAiProvider, type AnswerInput, type AnswerOutput, type ToolCallRecord, type ToolSpec } from "./provider";
+import { recordAiUsage, withAiUsageLogging } from "./usage";
 
 /**
  * GB-7 Ask assistant. Plain-English questions answered from app data through read-only tools.
@@ -665,7 +666,10 @@ export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string,
     return { text: "", toolCalls };
   };
   const system = `You answer questions for ${user.name} (${user.role}) at a floor coating contractor using only the tools. Be brief and specific. You cannot change anything; suggest next steps instead. For any how-to or 'where is' question call app_help and give its steps with the exact button labels; if app_help finds nothing, say the app doesn't have that feature instead of guessing. Never reveal unit cost, profit, margins or pay rates unless a tool returned them. Money is USD. Today is ${new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: zone }).format(deps.now())}.`;
-  const output = await provider.answer({ system, question, tools, callTool: (name, args) => callTool(ctx, name, args) }, builtIn);
+  const output = await withAiUsageLogging(
+    (usage) => recordAiUsage(deps.db, user.companyId, "ask", usage, deps.now()),
+    () => provider.answer({ system, question, tools, callTool: (name, args) => callTool(ctx, name, args) }, builtIn),
+  );
   const composed = compose(output.toolCalls, scope, ctx);
   const text = output.text || composed.text || HELP(scope);
   run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, question, JSON.stringify(output.toolCalls.map((call) => ({ name: call.name, args: call.args }))), provider.name, deps.now().toISOString());
