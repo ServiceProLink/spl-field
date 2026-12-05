@@ -5,7 +5,9 @@ import { hoursByUser } from "../timeclock";
 import { resolvePeriod } from "../profit";
 import type { AppDeps, SessionUser } from "../types";
 import { loadAiSettings } from "./rep";
-import { HELP_ARTICLES, isHowTo, notInApp, searchHelp, type HelpArticle } from "./helpGuide";
+import { HELP_ARTICLES, buildTour, isHowTo, isTourQuestion, notInApp, notOnText, searchHelp, visibleLines, flagOn, type CapabilitySnapshot, type HelpArticle } from "./helpGuide";
+import { onboardingStatus } from "../platform";
+import { serverCapabilities } from "../capabilities";
 import type { ToolSpec } from "./provider";
 
 /**
@@ -20,7 +22,8 @@ export const OWNER_ONLY_MESSAGE = (what: string) =>
   `Sorry, ${what} is only visible to the owner, so I can't share it with your login. I can still help with the schedule, customers, estimates, jobs and invoices. If you need it, ask the owner.`;
 
 export const KNOWLEDGE_TOOLS: ToolSpec[] = [
-  { name: "app_help", description: "How to use ServiceProLink: click-by-click steps with the app's real button labels and a link to the screen. Use for any 'how do I / where is' question. If nothing matches, say the feature isn't in the app.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "app_help", description: "How to use ServiceProLink: click-by-click steps with the app's real button labels and a link to the screen, for every feature (setup, company, price book, estimates, sending, deposits, jobs, invoices, Stripe payments, texting, crews, phone app, account). Use for any 'how do I / where is / walk me through' question. Each result has available=true/false for THIS server: when available is false, say \"That's not turned on yet\" and give no steps. If nothing matches, say the feature isn't in the app. Pass query='what can the app do' for the whole feature tour.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "setup_status", description: "How far along this company's setup is (company info, team, GoHighLevel, price book, payments) and what to do next. Office only. Use for 'what's left to set up' or 'am I done'.", parameters: { type: "object", properties: {} } },
   { name: "estimates", description: "Estimates by number (EST-1101), customer name, or stage. Returns status, pipeline stage, total and won job link. Office only.", parameters: { type: "object", properties: { query: { type: "string" }, stage: { type: "string" } } } },
   { name: "pipeline_summary", description: "How many leads, estimates and jobs sit in each pipeline stage, with totals. Office only.", parameters: { type: "object", properties: {} } },
   { name: "invoices", description: "Invoices by number (INV-1002) or customer, with total, paid and balance. Office only.", parameters: { type: "object", properties: { query: { type: "string" } } } },
@@ -33,18 +36,57 @@ export const KNOWLEDGE_TOOLS: ToolSpec[] = [
 
 const officeOnly = (what: string) => ({ denied: true, message: `${what} are for the office. Ask the owner or a dispatcher.` });
 
-function articleOut(article: HelpArticle, scope: KScope) {
+function articleOut(article: HelpArticle, scope: KScope, caps: CapabilitySnapshot) {
   const restricted = (article.audience === "owner" && !scope.finance && scope.user.role !== "owner") || (article.audience === "office" && !scope.office) || article.audience === "platform";
-  return { id: article.id, title: article.title, area: article.area, href: article.href, steps: article.steps, notes: article.notes ?? [], audience: article.audience, restricted };
+  const reason = notOnText(article.requires, caps);
+  const notes = visibleLines(article.notes, caps);
+  if (article.sends && !caps.outbound) notes.push("Texts and emails aren't being delivered on this server yet. Sending only records a preview under Settings > \"Outbox preview\", and nobody is contacted.");
+  const next = (article.next ?? []).map((id) => HELP_ARTICLES.find((item) => item.id === id)).filter((item): item is HelpArticle => Boolean(item) && !(item!.requires ?? []).some((flag) => !flagOn(flag, caps)));
+  if (next.length) notes.push(`Next: ${next.map((item) => item.title).join(" · ")}`);
+  return {
+    id: article.id,
+    title: article.title,
+    area: article.area,
+    href: article.href,
+    steps: reason ? [] : visibleLines(article.steps, caps),
+    notes: reason ? [] : notes,
+    audience: article.audience,
+    restricted,
+    available: !reason,
+    score: 0,
+    ...(reason ? { notTurnedOn: reason, whenOn: article.whenOn ?? null } : {}),
+  };
 }
 
 export function toolAppHelp(ctx: KContext, args: Record<string, unknown>) {
   const query = String(args.query ?? "").slice(0, 300);
+  const caps = serverCapabilities();
   const missing = notInApp(query);
   if (missing) return { found: false, notInApp: missing, articles: [] };
+  if (isTourQuestion(query)) {
+    const visible = (article: HelpArticle) => !((article.audience === "owner" && !ctx.scope.finance && ctx.scope.user.role !== "owner") || (article.audience === "office" && !ctx.scope.office) || article.audience === "platform");
+    const areas = new Map<string, string[]>();
+    for (const item of buildTour(caps, visible)) areas.set(item.area, [...(areas.get(item.area) ?? []), item.title]);
+    const tour = [...areas.entries()].map(([area, titles]) => `${area}: ${titles.join("; ")}`);
+    const off = [!flagOn("payments", caps) ? "online payments (Stripe)" : "", !caps.satellite ? "measuring from satellite" : "", !caps.phase2 ? "expenses, time clock, timesheets, profit, reporting and the AI rep" : ""].filter(Boolean);
+    return { found: true, tour: { areas: tour, notTurnedOnYet: off }, articles: [articleOut(HELP_ARTICLES.find((article) => article.id === "getting-started")!, ctx.scope, caps)] };
+  }
   const hits = searchHelp(query);
-  if (!hits.length) return { found: false, notInApp: null, articles: [], closest: [] };
-  return { found: true, articles: hits.map((hit) => articleOut(hit.article, ctx.scope)) };
+  if (!hits.length) return { found: false, notInApp: null, articles: [], closest: searchHelp(query, 3, 1.5).map((hit) => hit.article.title) };
+  return { found: true, articles: hits.map((hit) => ({ ...articleOut(hit.article, ctx.scope, caps), score: hit.score })) };
+}
+
+const SETUP_LABEL: Record<string, string> = { company: "Company info", team: "Invite your team", ghl: "Connect GoHighLevel", priceBook: "Price book", payments: "Set up payments", import: "Import your data (optional)" };
+
+export function toolSetupStatus(ctx: KContext) {
+  if (!ctx.scope.office) return officeOnly("Setup progress");
+  const caps = serverCapabilities();
+  const status = onboardingStatus(ctx.deps.db, ctx.scope.user);
+  const steps = status.steps
+    .filter((step) => step.key !== "payments" || caps.payments !== "off")
+    .map((step) => ({ key: step.key, label: SETUP_LABEL[step.key] ?? step.key, state: step.done ? "done" : step.skipped ? "skipped" : "not done", optional: step.optional }));
+  const required = steps.filter((step) => !step.optional);
+  return { steps, doneCount: required.filter((step) => step.state === "done").length, total: required.length, allDone: status.done, next: required.find((step) => step.state !== "done")?.label ?? null, paymentsOnThisServer: caps.payments !== "off" };
 }
 
 export function toolEstimates(ctx: KContext, args: Record<string, unknown>) {
@@ -178,7 +220,8 @@ export function toolBusiness(ctx: KContext) {
 /** Deterministic planner for the knowledge tools (used when there's no model key). */
 export function knowledgePlan(question: string): { name: string; args: Record<string, unknown> }[] | null {
   const q = question.toLowerCase();
-  if (isHowTo(question) || notInApp(question)) return [{ name: "app_help", args: { query: question } }];
+  if (/\b(what('s| is)? (left|next|still)|am i (done|finished|set up)|(setup|set up|onboarding) (status|progress)|how far (along )?am i|finish(ed)? setting up|what do i still need)\b/.test(q) && /\b(set ?up|setup|onboarding|left|done|finished|still)\b/.test(q) && !/\bhow do i\b/.test(q)) return [{ name: "setup_status", args: {} }];
+  if (isHowTo(question) || notInApp(question) || isTourQuestion(question)) return [{ name: "app_help", args: { query: question } }];
   const plan: { name: string; args: Record<string, unknown> }[] = [];
   if (/pay rate|hourly rate|wage|what do we pay|how much (do|does) .* (make|earn|get paid)|labor cost/.test(q)) plan.push({ name: "timesheets", args: { period: /last week/.test(q) ? "last_week" : "this_week", includePay: true } });
   else if (/timesheet|hours (worked|this week|last week)|who worked|clocked|overtime/.test(q)) plan.push({ name: "timesheets", args: { period: /last week/.test(q) ? "last_week" : /month/.test(q) ? "this_month" : "this_week" } });

@@ -59,7 +59,9 @@ const DEFAULT_SERVICES = ["Garage floor coating", "Patio or porch coating", "Poo
 const DEFAULT_AREA = ["Gulf Breeze", "Pensacola", "Navarre", "Pace", "Milton", "Pensacola Beach", "32561", "32563", "32566", "32501", "32502", "32503", "32504", "32505", "32507", "32514", "32571"];
 
 export function aiFeaturesAvailable(): boolean {
-  return process.env.DEMO_MODE === "1" || process.env.FEATURE_PHASE2 === "1" || process.env.NODE_ENV === "test";
+  if (process.env.DEMO_MODE === "1") return true;
+  if (process.env.FEATURE_PHASE2 === "0") return false; // explicit off, so a test can run the live setup
+  return process.env.FEATURE_PHASE2 === "1" || process.env.NODE_ENV === "test";
 }
 
 function simulatorAvailable(): boolean {
