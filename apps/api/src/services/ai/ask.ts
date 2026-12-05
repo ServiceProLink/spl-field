@@ -456,7 +456,7 @@ function compose(calls: ToolCallRecord[], scope: Scope, ctx: { zone: string }): 
           parts.push(`That's not turned on yet. ${top.notTurnedOn}${top.whenOn ? ` Once it is: ${top.whenOn}` : ""} I'll only walk you through buttons you can actually see, so there are no steps for it right now.`);
           break;
         }
-        const related = rest.filter((article) => !article.restricted && article.available).slice(0, 2);
+        const related = rest.filter((article) => !article.restricted && article.available && article.score >= Math.max(8, top.score * 0.6)).slice(0, 2);
         parts.push(`Here's how (${top.title}):`);
         blocks.push({ type: "steps", title: top.title, steps: top.steps, notes: [...(top.notes ?? []), ...(related.length ? [`Related: ${related.map((article) => article.title).join(" · ")}`] : [])], href: top.href });
         if (["send-feedback", "ask", "feedback-inbox"].includes(top.id)) actions.push({ id: "open-feedback", label: "Send feedback", kind: "feedback" });

@@ -75,7 +75,7 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
     area: "Settings",
     href: "/settings",
     audience: "owner",
-    keywords: ["deposit percent", "default deposit", "deposit due at approval", "discount types", "military discount", "first responder discount", "add discount type", "payment terms", "after your install", "cure times", "estimate defaults", "set my deposit", "set up deposit", "set up discounts"],
+    keywords: ["deposit percent", "default deposit", "usual deposit", "standard deposit", "deposit due at approval", "discount types", "discount type", "military discount", "first responder discount", "add discount type", "payment terms", "after your install", "cure times", "estimate defaults", "defaults", "set my deposit", "set deposit", "set up deposit", "set up discounts", "every estimate", "all estimates", "new estimates"],
     steps: [
       "Open \"Settings\" and find \"Estimate deposit and discounts\".",
       "Type the percent in \"Deposit due at approval (%)\". Leave it blank for no deposit. New estimates use it.",
@@ -151,7 +151,7 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
     href: "/estimates",
     alsoCovers: ["/estimates/[id]"],
     audience: "office",
-    keywords: ["discount", "apply discount", "military discount", "first responder", "deposit", "deposit amount", "change deposit", "no deposit", "record deposit", "deposit received", "cash deposit", "check deposit"],
+    keywords: ["discount", "apply discount", "this estimate", "first responder", "deposit", "deposit amount", "change deposit", "no deposit", "record deposit", "deposit received", "cash deposit", "check deposit"],
     steps: [
       "Open the estimate and find \"Discount\". Pick a saved type (or type any name), choose \"Percent (%)\" or \"Dollars ($)\", add an optional cap, and click \"Save discount\". \"Remove\" takes it off.",
       "Find \"Deposit amount\", type the dollar amount (it starts from your usual percent) and click \"Save deposit\".",

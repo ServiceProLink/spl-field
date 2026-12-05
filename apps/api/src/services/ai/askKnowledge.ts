@@ -53,6 +53,7 @@ function articleOut(article: HelpArticle, scope: KScope, caps: CapabilitySnapsho
     audience: article.audience,
     restricted,
     available: !reason,
+    score: 0,
     ...(reason ? { notTurnedOn: reason, whenOn: article.whenOn ?? null } : {}),
   };
 }
@@ -72,7 +73,7 @@ export function toolAppHelp(ctx: KContext, args: Record<string, unknown>) {
   }
   const hits = searchHelp(query);
   if (!hits.length) return { found: false, notInApp: null, articles: [], closest: searchHelp(query, 3, 1.5).map((hit) => hit.article.title) };
-  return { found: true, articles: hits.map((hit) => articleOut(hit.article, ctx.scope, caps)) };
+  return { found: true, articles: hits.map((hit) => ({ ...articleOut(hit.article, ctx.scope, caps), score: hit.score })) };
 }
 
 const SETUP_LABEL: Record<string, string> = { company: "Company info", team: "Invite your team", ghl: "Connect GoHighLevel", priceBook: "Price book", payments: "Set up payments", import: "Import your data (optional)" };

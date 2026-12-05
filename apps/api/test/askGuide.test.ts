@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { ALL_ON, HELP_ARTICLES, lineText, visibleLines, type CapabilitySnapshot } from "../src/services/ai/helpGuide";
+import { ALL_ON, HELP_ARTICLES, lineText, notInApp, searchHelp, visibleLines, type CapabilitySnapshot } from "../src/services/ai/helpGuide";
 import { detectSecret } from "../src/services/ai/askSafety";
 import { auth, createContext, login } from "./helpers";
 
@@ -201,4 +201,27 @@ test("crew see only crew-safe how-to; owner-only articles are refused politely",
   const stripe = await post("How do I set up Stripe?");
   assert.match(stripe.answer, /only available to the owner/);
   assert.equal(stripe.blocks.length, 0);
+});
+
+test("search sends new-client questions to the right walkthrough", () => {
+  const top = (question: string) => searchHelp(question)[0]?.article.id;
+  const expected: [string, string][] = [
+    ["How do I set up Stripe?", "payments-stripe"],
+    ["How do I connect my existing Stripe account?", "payments-stripe"],
+    ["How do I get started?", "getting-started"],
+    ["How do I add my crew?", "users-roles"],
+    ["How do I send an estimate?", "estimate-send"],
+    ["How do I send the final bill?", "job-balance-link"],
+    ["Can I measure from satellite?", "satellite-measure"],
+    ["How do I set my usual deposit and military discount?", "estimate-defaults"],
+    ["How do I change the deposit on this estimate?", "estimate-discount-deposit"],
+    ["What is the Other special flake option?", "estimate-project-type"],
+    ["How do I register for A2P texting?", "ghl-texting"],
+    ["How do I add the card processing fee?", "payments-methods-fees"],
+    ["How do I change the appointment reminder times?", "reminders"],
+    ["How do I delete my account?", "account-delete"],
+    ["How do I add items to the price book?", "price-book-add"],
+  ];
+  for (const [question, id] of expected) assert.equal(top(question), id, question);
+  assert.match(notInApp("How do I refund a customer?") ?? "", /Stripe Dashboard/);
 });

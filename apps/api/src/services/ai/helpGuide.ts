@@ -450,6 +450,7 @@ export const NOT_IN_APP: { keywords: string[]; answer: string }[] = [
   { keywords: ["payroll", "pay checks", "paycheck", "direct deposit", "run payroll"], answer: "ServiceProLink doesn't run payroll. Timesheets give approved hours you can export, but paychecks happen in your payroll tool." },
   { keywords: ["gps tracking", "track trucks", "fleet tracking", "live location"], answer: "There's no live GPS or fleet tracking. The time clock can stamp a location at clock in and out." },
   { keywords: ["email marketing", "newsletter", "text blast", "marketing campaign", "mass text"], answer: "ServiceProLink doesn't send marketing campaigns or mass texts." },
+  { keywords: ["refund", "chargeback", "dispute a payment", "issue a refund", "refund a customer"], answer: "ServiceProLink doesn't issue refunds or handle disputes. Card and bank payments go straight to your own Stripe account, so refunds and disputes are done in the Stripe Dashboard." },
   { keywords: ["financing", "consumer financing", "loan"], answer: "Customer financing isn't built into ServiceProLink." },
   { keywords: ["deactivate user", "remove employee", "fire", "disable user"], answer: "There's no deactivate button on the Team screen yet. Ask SPL support to turn off a login." },
 ];
@@ -505,6 +506,8 @@ export function isTourQuestion(question: string): boolean {
 }
 
 /** The feature tour is built from the guide itself, so it can't drift: one line per area, only what exists on this server. */
+const AREA_ORDER = ["Getting started", "Home", "Customers", "Leads", "Pipeline", "Estimates", "Estimates & pipeline", "Schedule", "Jobs", "Invoices", "Payments", "Price book", "Team", "Crew app", "Time clock", "Timesheets", "Expenses", "Profit (owner)", "Reporting", "AI rep", "Reviews", "Settings", "Accounting", "Import", "Billing", "Account", "Ask"];
+
 export function buildTour(caps: CapabilitySnapshot, canSee: (article: HelpArticle) => boolean): { area: string; title: string; id: string }[] {
   const seen = new Set<string>();
   const out: { area: string; title: string; id: string }[] = [];
@@ -515,7 +518,8 @@ export function buildTour(caps: CapabilitySnapshot, canSee: (article: HelpArticl
     seen.add(article.area + "|" + article.id);
     out.push({ area: article.area, title: article.title, id: article.id });
   }
-  return out;
+  const rank = (area: string) => (AREA_ORDER.indexOf(area) === -1 ? 99 : AREA_ORDER.indexOf(area));
+  return out.sort((a, b) => rank(a.area) - rank(b.area));
 }
 
 export function notOnText(flags: Flag[] | undefined, caps: CapabilitySnapshot): string | null {
