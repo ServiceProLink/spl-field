@@ -2,7 +2,7 @@ import type { SignatureStroke } from "@serviceprolink/shared";
 import { useMemo, useRef, useState } from "react";
 import { PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Polyline } from "react-native-svg";
-import { colors } from "../theme";
+import { colors, fonts } from "../theme";
 
 export function SignaturePad({ onChange }: { onChange: (strokes: SignatureStroke[]) => void }) {
   const strokesRef = useRef<SignatureStroke[]>([]);
@@ -90,6 +90,7 @@ const styles = StyleSheet.create({
     right: 0,
     textAlign: "center",
     color: colors.muted,
+    fontFamily: fonts.body,
   },
-  clear: { color: colors.accent, fontWeight: "700", marginTop: 6 },
+  clear: { color: colors.accentText, fontFamily: fonts.bold, marginTop: 6 },
 });

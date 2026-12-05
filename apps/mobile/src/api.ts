@@ -16,6 +16,18 @@ export async function setToken(token: string | null): Promise<void> {
   else await AsyncStorage.removeItem(TOKEN_KEY);
 }
 
+/**
+ * Sign-out / account deletion: remove everything this app saved on the phone
+ * (token, company time zone, cached job list and job details, offline queue),
+ * so the next person who signs in on a shared phone starts clean.
+ */
+export async function clearDeviceData(): Promise<void> {
+  forgetCompanyTimeZone();
+  const keys = await AsyncStorage.getAllKeys();
+  const ours = keys.filter((key) => key.startsWith("spl.") || key.startsWith("serviceprolink."));
+  if (ours.length) await AsyncStorage.multiRemove(ours);
+}
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
 import { queue, runOrQueue } from "../offline";
-import { colors } from "../theme";
+import { colors, fonts } from "../theme";
 
 type Step = {
   id: string;
@@ -190,7 +190,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
   return (
     <ScrollView contentContainerStyle={styles.pad}>
       <Pressable onPress={onBack}>
-        <Text style={styles.back}>Job</Text>
+        <Text style={styles.back}>‹ Job</Text>
       </Pressable>
       <Text style={styles.title}>Checklist</Text>
       <Text style={styles.meta}>
@@ -249,18 +249,18 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
 
 const styles = StyleSheet.create({
   pad: { padding: 16, paddingBottom: 48 },
-  back: { color: colors.accent, fontWeight: "700", marginBottom: 8 },
-  title: { fontSize: 32, fontWeight: "700", color: colors.ink },
-  meta: { color: colors.muted, marginTop: 4 },
+  back: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 16, marginBottom: 8, paddingVertical: 4 },
+  title: { fontSize: 32, fontFamily: fonts.display, color: colors.ink },
+  meta: { color: colors.muted, marginTop: 4, fontFamily: fonts.body },
   card: { marginTop: 12, backgroundColor: colors.panel, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: colors.line },
-  stepLabel: { fontSize: 18, fontWeight: "700", color: colors.ink },
-  instructions: { marginTop: 8, color: colors.ink },
-  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, borderRadius: 8, padding: 12, marginTop: 8 },
+  stepLabel: { fontSize: 18, fontFamily: fonts.bold, color: colors.ink },
+  instructions: { marginTop: 8, color: colors.ink, fontFamily: fonts.body },
+  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, borderRadius: 10, padding: 12, marginTop: 8, fontFamily: fonts.body },
   row: { flexDirection: "row", gap: 8 },
   primary: { backgroundColor: colors.accent, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 10 },
-  primaryText: { color: "white", fontWeight: "700" },
-  secondary: { borderWidth: 1, borderColor: colors.line, borderRadius: 10, padding: 12, alignItems: "center", marginTop: 10, flex: 1, backgroundColor: colors.paper },
-  secondaryText: { fontWeight: "700", color: colors.ink },
-  error: { color: colors.attention, marginTop: 8 },
-  notice: { color: colors.complete, marginTop: 8 },
+  primaryText: { color: colors.onAccent, fontFamily: fonts.bold },
+  secondary: { borderWidth: 1.5, borderColor: colors.line, borderRadius: 10, padding: 12, alignItems: "center", marginTop: 10, flex: 1, backgroundColor: colors.paper },
+  secondaryText: { fontFamily: fonts.bold, color: colors.ink },
+  error: { color: colors.attention, marginTop: 8, fontFamily: fonts.body },
+  notice: { color: colors.complete, marginTop: 8, fontFamily: fonts.body },
 });

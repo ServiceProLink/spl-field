@@ -48,7 +48,8 @@
           "cameraPermission": "SPL Field uses the camera to photograph the floor before, during, and after a coating job.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-font"
     ],
     "splash": {
       "image": "./assets/splash-icon.png",

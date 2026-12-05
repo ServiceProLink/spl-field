@@ -1,9 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { dateKeyInZone, formatTimeInZone, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
-import { colors } from "../theme";
+import { colors, fonts, MAX_CONTENT_WIDTH } from "../theme";
 
 const CACHE = "spl.cache.jobs";
 
@@ -53,56 +53,89 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope]);
 
+  const { width } = useWindowDimensions();
+  const columns = width >= 700 ? 2 : 1;
+  const dateLine = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: zone }).format(new Date());
+
   return (
     <View style={styles.wrap}>
-      <Text style={styles.brand}>SPL Field</Text>
-      <Text style={styles.title}>{scope === "today" ? "Today" : "Open jobs"}</Text>
-      <View style={styles.row}>
-        <Pressable onPress={() => setScope("today")} style={[styles.chip, scope === "today" && styles.chipOn]}>
-          <Text style={scope === "today" ? styles.chipOnText : styles.chipText}>Today</Text>
-        </Pressable>
-        <Pressable onPress={() => setScope("open")} style={[styles.chip, scope === "open" && styles.chipOn]}>
-          <Text style={scope === "open" ? styles.chipOnText : styles.chipText}>All open</Text>
-        </Pressable>
+      <View style={styles.hero}>
+        <View style={styles.inner}>
+          <Text style={styles.brand}>SPL Field</Text>
+          <Text style={styles.title}>{scope === "today" ? "Today" : "Open jobs"}</Text>
+          <Text style={styles.date}>{dateLine}</Text>
+          <View style={styles.row}>
+            <Pressable accessibilityRole="button" accessibilityState={{ selected: scope === "today" }} onPress={() => setScope("today")} style={[styles.chip, scope === "today" && styles.chipOn]}>
+              <Text style={scope === "today" ? styles.chipOnText : styles.chipText}>Today</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityState={{ selected: scope === "open" }} onPress={() => setScope("open")} style={[styles.chip, scope === "open" && styles.chipOn]}>
+              <Text style={scope === "open" ? styles.chipOnText : styles.chipText}>All open</Text>
+            </Pressable>
+          </View>
+        </View>
       </View>
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      <FlatList
-        data={jobs}
-        keyExtractor={(job) => job.id}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
-        ListEmptyComponent={loading ? undefined : <Text style={styles.empty}>Nothing assigned to your crew for this view. Jobs show up here once the office assigns them.</Text>}
-        renderItem={({ item }) => (
-          <Pressable style={styles.card} onPress={() => onOpen(item.id)}>
-            <Text style={styles.time}>{item.scheduledStart ? formatTimeInZone(new Date(item.scheduledStart), zone) : "Unscheduled"}</Text>
-            <Text style={styles.name}>
-              {item.customer.firstName} {item.customer.lastName}
-            </Text>
-            <Text style={styles.meta}>
-              {item.city || "No city"} · {item.areaType?.replaceAll("_", " ") || "Floor"} · {JOB_STATUS_LABEL[item.status]}
-            </Text>
-            <Text style={styles.meta}>
-              Checklist {item.checklist.complete}/{item.checklist.total}
-            </Text>
-          </Pressable>
-        )}
-      />
+      <View style={[styles.inner, styles.listArea]}>
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        <FlatList
+          key={`cols-${columns}`}
+          data={jobs}
+          numColumns={columns}
+          columnWrapperStyle={columns > 1 ? styles.columns : undefined}
+          keyExtractor={(job) => job.id}
+          contentContainerStyle={styles.list}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
+          ListEmptyComponent={loading ? undefined : <Text style={styles.empty}>Nothing assigned to your crew for this view. Jobs show up here once the office assigns them. Pull down to refresh.</Text>}
+          renderItem={({ item }) => {
+            const active = item.status === "in_progress" || item.status === "en_route";
+            return (
+              <Pressable style={[styles.card, columns > 1 && styles.cardHalf, active && styles.cardActive]} onPress={() => onOpen(item.id)} accessibilityRole="button">
+                <View style={styles.cardTop}>
+                  <Text style={styles.time}>{item.scheduledStart ? formatTimeInZone(new Date(item.scheduledStart), zone) : "Unscheduled"}</Text>
+                  <Text style={[styles.pill, active ? styles.pillActive : item.status === "complete" ? styles.pillDone : null]}>{JOB_STATUS_LABEL[item.status]}</Text>
+                </View>
+                <Text style={styles.name}>
+                  {item.customer.firstName} {item.customer.lastName}
+                </Text>
+                <Text style={styles.meta}>
+                  {item.city || "No city"} · {item.areaType?.replaceAll("_", " ") || "Floor"}
+                </Text>
+                <Text style={styles.meta}>
+                  Checklist {item.checklist.complete}/{item.checklist.total}
+                </Text>
+              </Pressable>
+            );
+          }}
+        />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, padding: 16 },
-  brand: { fontSize: 14, fontWeight: "700", color: colors.accent, textTransform: "uppercase" },
-  title: { fontSize: 36, fontWeight: "700", color: colors.ink },
-  row: { flexDirection: "row", gap: 8, marginVertical: 12 },
-  chip: { borderRadius: 99, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 12, paddingVertical: 6 },
-  chipOn: { backgroundColor: colors.ink, borderColor: colors.ink },
-  chipText: { color: colors.ink, fontWeight: "700" },
-  chipOnText: { color: "white", fontWeight: "700" },
-  card: { backgroundColor: colors.panel, borderRadius: 12, padding: 14, marginBottom: 10, borderWidth: 1, borderColor: colors.line },
-  time: { color: colors.accent, fontWeight: "700" },
-  name: { fontSize: 20, fontWeight: "700", color: colors.ink, marginTop: 2 },
-  meta: { color: colors.muted, marginTop: 2 },
-  empty: { color: colors.muted, marginTop: 12 },
-  error: { color: colors.attention, marginBottom: 8 },
+  wrap: { flex: 1 },
+  inner: { width: "100%", maxWidth: MAX_CONTENT_WIDTH, alignSelf: "center", paddingHorizontal: 16 },
+  hero: { backgroundColor: colors.navy, paddingTop: 6, paddingBottom: 16 },
+  brand: { fontSize: 13, fontFamily: fonts.bold, color: colors.accent, textTransform: "uppercase", letterSpacing: 1.5 },
+  title: { fontSize: 40, fontFamily: fonts.display, color: colors.white, marginTop: 2 },
+  date: { fontSize: 14, fontFamily: fonts.semibold, color: colors.navyMuted },
+  row: { flexDirection: "row", gap: 8, marginTop: 12 },
+  chip: { borderRadius: 99, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.3)", paddingHorizontal: 16, paddingVertical: 8 },
+  chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  chipText: { color: colors.white, fontFamily: fonts.bold, fontSize: 15 },
+  chipOnText: { color: colors.onAccent, fontFamily: fonts.bold, fontSize: 15 },
+  listArea: { flex: 1 },
+  list: { paddingTop: 12, paddingBottom: 24 },
+  columns: { gap: 10 },
+  card: { backgroundColor: colors.panel, borderRadius: 14, padding: 16, marginBottom: 10, borderWidth: 1, borderColor: colors.line },
+  cardHalf: { flex: 1, maxWidth: "50%" },
+  cardActive: { borderLeftWidth: 5, borderLeftColor: colors.accent },
+  cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
+  time: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 15 },
+  pill: { overflow: "hidden", borderRadius: 99, paddingHorizontal: 9, paddingVertical: 3, fontSize: 11, fontFamily: fonts.bold, textTransform: "uppercase", letterSpacing: 0.5, color: colors.ink, backgroundColor: "#e8eef6" },
+  pillActive: { backgroundColor: colors.tint, color: colors.accentText },
+  pillDone: { backgroundColor: "#e3f4ec", color: colors.complete },
+  name: { fontSize: 22, fontFamily: fonts.displayBold, color: colors.ink, marginTop: 4 },
+  meta: { color: colors.muted, marginTop: 3, fontSize: 15, fontFamily: fonts.medium },
+  empty: { color: colors.muted, marginTop: 12, fontSize: 15, fontFamily: fonts.body },
+  error: { color: colors.attention, marginTop: 10, fontFamily: fonts.semibold },
 });

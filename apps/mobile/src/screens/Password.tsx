@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
-import { colors } from "../theme";
+import { colors, fonts } from "../theme";
 
 export function PasswordScreen({ onChanged }: { onChanged: () => void }) {
   const [currentPassword, setCurrentPassword] = useState("");
@@ -42,12 +42,12 @@ export function PasswordScreen({ onChanged }: { onChanged: () => void }) {
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, padding: 24, justifyContent: "center" },
-  brand: { fontSize: 40, fontWeight: "700", color: colors.ink },
-  lead: { marginTop: 8, fontSize: 16, color: colors.muted, marginBottom: 24 },
-  label: { fontSize: 12, fontWeight: "700", color: colors.muted, marginBottom: 4, textTransform: "uppercase" },
-  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 8, padding: 12, marginBottom: 12, fontSize: 16 },
-  button: { backgroundColor: colors.accent, borderRadius: 8, padding: 14, alignItems: "center", marginTop: 8 },
-  buttonText: { color: "white", fontWeight: "700", fontSize: 16 },
-  error: { color: colors.attention, marginBottom: 8 },
+  wrap: { flex: 1, padding: 24, justifyContent: "center", width: "100%", maxWidth: 480, alignSelf: "center" },
+  brand: { fontSize: 40, fontFamily: fonts.display, color: colors.ink },
+  lead: { marginTop: 8, fontSize: 16, color: colors.muted, marginBottom: 24, fontFamily: fonts.body },
+  label: { fontSize: 12, fontFamily: fonts.bold, color: colors.muted, marginBottom: 4, textTransform: "uppercase" },
+  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, marginBottom: 12, fontSize: 16, fontFamily: fonts.body, color: colors.ink },
+  button: { backgroundColor: colors.accent, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 8 },
+  buttonText: { color: colors.onAccent, fontFamily: fonts.bold, fontSize: 16 },
+  error: { color: colors.attention, marginBottom: 8, fontFamily: fonts.body },
 });

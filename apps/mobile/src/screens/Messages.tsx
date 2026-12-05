@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
 import { runOrQueue } from "../offline";
-import { colors } from "../theme";
+import { colors, fonts } from "../theme";
 
 type ThreadMessage = {
   id: string;
@@ -92,7 +92,7 @@ export function MessagesScreen({ jobId, onBack, onQueued }: { jobId: string; onB
   return (
     <ScrollView contentContainerStyle={styles.pad}>
       <Pressable onPress={onBack}>
-        <Text style={styles.back}>Job</Text>
+        <Text style={styles.back}>‹ Job</Text>
       </Pressable>
       <Text style={styles.title}>Text {customer || "customer"}</Text>
       <Text style={styles.meta}>Texts go out from your company's business number, not your cell. Review requests stay in GoHighLevel.</Text>
@@ -132,22 +132,22 @@ export function MessagesScreen({ jobId, onBack, onQueued }: { jobId: string; onB
 
 const styles = StyleSheet.create({
   pad: { padding: 16, paddingBottom: 48 },
-  back: { color: colors.accent, fontWeight: "700", marginBottom: 8 },
-  title: { fontSize: 32, fontWeight: "700", color: colors.ink },
-  meta: { color: colors.muted, marginTop: 4 },
-  label: { marginTop: 16, fontSize: 12, fontWeight: "700", color: colors.muted, textTransform: "uppercase" },
+  back: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 16, marginBottom: 8, paddingVertical: 4 },
+  title: { fontSize: 32, fontFamily: fonts.display, color: colors.ink },
+  meta: { color: colors.muted, marginTop: 4, fontFamily: fonts.body },
+  label: { marginTop: 16, fontSize: 12, fontFamily: fonts.bold, color: colors.muted, textTransform: "uppercase" },
   thread: { marginTop: 12, gap: 8 },
   bubble: { borderRadius: 12, padding: 12, borderWidth: 1, borderColor: colors.line },
   outbound: { backgroundColor: colors.panel },
-  inbound: { backgroundColor: "#efe6d6" },
-  body: { color: colors.ink, fontSize: 16 },
-  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 8, padding: 12, marginTop: 8 },
+  inbound: { backgroundColor: colors.tint },
+  body: { color: colors.ink, fontSize: 16, fontFamily: fonts.body },
+  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, marginTop: 8, fontFamily: fonts.body },
   tall: { minHeight: 80, textAlignVertical: "top" },
   primary: { backgroundColor: colors.accent, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 10 },
-  primaryText: { color: "white", fontWeight: "700" },
-  secondary: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 10 },
-  secondaryText: { fontWeight: "700", color: colors.ink },
-  error: { color: colors.attention, marginTop: 8 },
-  notice: { color: colors.complete, marginTop: 8 },
-  hint: { color: colors.muted, fontSize: 12, marginTop: 6 },
+  primaryText: { color: colors.onAccent, fontFamily: fonts.bold },
+  secondary: { borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 10 },
+  secondaryText: { fontFamily: fonts.bold, color: colors.ink },
+  error: { color: colors.attention, marginTop: 8, fontFamily: fonts.body },
+  notice: { color: colors.complete, marginTop: 8, fontFamily: fonts.body },
+  hint: { color: colors.muted, fontSize: 12, marginTop: 6, fontFamily: fonts.body },
 });
