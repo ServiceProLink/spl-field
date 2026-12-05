@@ -112,6 +112,15 @@ function defaultAreaFor(db: DB, companyId: string): string[] {
   return [company?.city, company?.postal_code].filter((value): value is string => Boolean(value && value.trim()));
 }
 
+/**
+ * "Ask for a review" starts ON only where messages can actually go out (or on the demo / in tests). On a real server
+ * with GHL_ALLOW_OUTBOUND unset it starts OFF, so nothing piles up in the outbox before texting is live. When the owner
+ * turns it on later, review_since is reset to that moment, so older jobs are never picked up.
+ */
+export function reviewRequestsDefaultOn(): boolean {
+  return process.env.DEMO_MODE === "1" || process.env.NODE_ENV === "test" || process.env.GHL_ALLOW_OUTBOUND === "1";
+}
+
 export function ensureAiSettings(db: DB, companyId: string, now = new Date()): SettingsRow {
   const existing = one<SettingsRow>(db, `SELECT * FROM ai_rep_settings WHERE company_id = ?`, companyId);
   if (existing) return existing;
@@ -119,13 +128,14 @@ export function ensureAiSettings(db: DB, companyId: string, now = new Date()): S
   run(
     db,
     `INSERT INTO ai_rep_settings (company_id, enabled, tone, agent_name, hours_mode, service_area_json, services_json, booking_json, channels_json, min_sqft, estimator_user_id, review_after_complete, reply_mode, review_since, updated_at)
-     VALUES (?, 0, 'friendly', 'Avery', 'always', ?, ?, ?, ?, 0, ?, 1, 'approve', ?, ?)`,
+     VALUES (?, 0, 'friendly', 'Avery', 'always', ?, ?, ?, ?, 0, ?, ?, 'approve', ?, ?)`,
     companyId,
     JSON.stringify(defaultAreaFor(db, companyId)),
     JSON.stringify(DEFAULT_SERVICES),
     JSON.stringify(DEFAULT_BOOKING),
     JSON.stringify(Object.fromEntries(AI_CHANNELS.map((channel) => [channel, true]))),
     owner?.id ?? null,
+    reviewRequestsDefaultOn() ? 1 : 0,
     now.toISOString(),
     now.toISOString(),
   );

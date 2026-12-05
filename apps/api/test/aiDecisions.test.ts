@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { run } from "../src/db";
 import { DAWN_EMAIL } from "../src/seed";
-import { loadAiSettings, queueReviewRequests } from "../src/services/ai/rep";
+import { ensureAiSettings, loadAiSettings, queueReviewRequests } from "../src/services/ai/rep";
 import { auth, createAssignedJob, createContext, login } from "./helpers";
 
 const OWNER = "rickmauro1@hotmail.com";
@@ -39,6 +39,31 @@ test("defaults: new businesses get 'Office approves each reply' and review reque
   const settings = loadAiSettings(ctx.db, "co_fortress");
   assert.equal(settings.replyMode, "approve");
   assert.equal(settings.reviewAfterComplete, true);
+});
+
+test("live server with outbound off: new companies start with review requests OFF; on once outbound is allowed", () => {
+  const ctx = createContext();
+  const saved = { node: process.env.NODE_ENV, demo: process.env.DEMO_MODE, out: process.env.GHL_ALLOW_OUTBOUND };
+  try {
+    process.env.NODE_ENV = "production";
+    delete process.env.DEMO_MODE;
+    delete process.env.GHL_ALLOW_OUTBOUND;
+    ctx.db.prepare(`DELETE FROM ai_rep_settings WHERE company_id = 'co_fortress'`).run();
+    ensureAiSettings(ctx.db, "co_fortress");
+    let settings = loadAiSettings(ctx.db, "co_fortress");
+    assert.equal(settings.reviewAfterComplete, false);
+    assert.equal(settings.enabled, false);
+    assert.equal(settings.replyMode, "approve");
+    process.env.GHL_ALLOW_OUTBOUND = "1";
+    ctx.db.prepare(`DELETE FROM ai_rep_settings WHERE company_id = 'co_fortress'`).run();
+    ensureAiSettings(ctx.db, "co_fortress");
+    settings = loadAiSettings(ctx.db, "co_fortress");
+    assert.equal(settings.reviewAfterComplete, true);
+  } finally {
+    process.env.NODE_ENV = saved.node;
+    if (saved.demo === undefined) delete process.env.DEMO_MODE; else process.env.DEMO_MODE = saved.demo;
+    if (saved.out === undefined) delete process.env.GHL_ALLOW_OUTBOUND; else process.env.GHL_ALLOW_OUTBOUND = saved.out;
+  }
 });
 
 test("approve mode: AI replies wait as drafts; approve, edit or discard; only approved ones reach the outbox (blocked)", async () => {

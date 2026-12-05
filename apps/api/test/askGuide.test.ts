@@ -28,7 +28,7 @@ test("every menu item and settings page is named in the guide, so a new screen c
   const nav = read("components/settings-nav.tsx");
   const menu = [
     ...[...shell.matchAll(/\{ href: "[^"]+", label: "([^"]+)"/g)].map((match) => match[1]),
-    ...[...nav.matchAll(/href="[^"]+">([A-Z][^<{]+)/g)].map((match) => match[1].trim()),
+    ...[...nav.matchAll(/href="[^"]+"(?: path=\{path\})?>([A-Z][^<{]+)/g)].map((match) => match[1].trim()),
   ];
   assert.ok(menu.length > 25, "found the menu labels");
   const named = quoted(everyLine());
