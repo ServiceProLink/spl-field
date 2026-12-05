@@ -10,7 +10,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "io.serviceprolink.crew",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "infoPlist": {
         "NSCameraUsageDescription": "SPL Field uses the camera to photograph the floor before, during, and after a coating job.",
         "NSPhotoLibraryUsageDescription": "SPL Field uses your photo library so you can attach existing job-site photos.",
