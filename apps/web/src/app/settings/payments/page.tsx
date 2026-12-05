@@ -13,6 +13,8 @@ type Settings = {
   accountIdHint: string | null;
   connectKind: "new" | "existing" | null;
   existingConnectAvailable: boolean;
+  connectIntent: "existing" | "new" | "unsure" | "later" | null;
+  stripeEmail: string | null;
   dashboard: string;
   acceptCard: boolean;
   acceptAch: boolean;
@@ -134,6 +136,9 @@ export default function PaymentSettingsPage() {
                 {settings.accountIdHint ? <span className="ml-2 text-muted">{settings.accountIdHint}{settings.demo ? " (demo)" : ""}</span> : null}
               </p>
               <p className="mt-1 text-[11px] text-muted">Each contractor connects its own Stripe account (Stripe Connect, direct charges). Customers see this company&apos;s name and logo, payouts land in its bank, and it handles its own refunds and disputes in the Stripe Dashboard.</p>
+              {!settings.connected && (settings.connectIntent === "existing" || settings.connectIntent === "new") ? (
+                <p className="mt-1 text-[11px]" data-testid="settings-intent-note">On your onboarding form you chose {settings.connectIntent === "existing" ? "to connect an account you already have" : "to create a new Stripe account"}{settings.stripeEmail ? ` (${settings.stripeEmail})` : ""}.</p>
+              ) : null}
               {settings.connected && settings.connectKind ? (
                 <p className="mt-1 text-[11px]" data-testid="connect-kind">{settings.connectKind === "existing" ? "Linked from the company's existing Stripe account." : "Created through ServiceProLink for this company."}</p>
               ) : null}
@@ -141,9 +146,9 @@ export default function PaymentSettingsPage() {
                 {settings.mode === "off" ? <p className="text-[11px] text-attention">Online payments are not set up on this server yet.</p> : (
                   <>
                     {!settings.connected && settings.existingConnectAvailable ? (
-                      <Button type="button" data-testid="connect-existing" onClick={() => void connectExisting()}>Connect your existing Stripe account</Button>
+                      <Button type="button" variant={settings.connectIntent === "new" ? "outline" : "default"} data-testid="connect-existing" onClick={() => void connectExisting()}>Connect your existing Stripe account</Button>
                     ) : null}
-                    <Button type="button" variant={!settings.connected && settings.existingConnectAvailable ? "ghost" : "default"} data-testid="connect-new" onClick={() => void connect()}>{settings.connected ? (settings.demo ? "Reconnect (demo)" : settings.connectKind === "existing" ? "Re-check connection" : "Continue Stripe onboarding") : settings.demo ? "Create a new Stripe account (demo)" : "Create a new Stripe account"}</Button>
+                    <Button type="button" variant={!settings.connected && settings.existingConnectAvailable && settings.connectIntent !== "new" ? "ghost" : "default"} data-testid="connect-new" onClick={() => void connect()}>{settings.connected ? (settings.demo ? "Reconnect (demo)" : settings.connectKind === "existing" ? "Re-check connection" : "Continue Stripe onboarding") : settings.demo ? "Create a new Stripe account (demo)" : "Create a new Stripe account"}</Button>
                   </>
                 )}
                 {settings.connected ? <Button type="button" variant="ghost" onClick={() => void patch({ disconnect: true })}>Disconnect</Button> : null}

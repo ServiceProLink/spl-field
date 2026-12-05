@@ -62,7 +62,7 @@ function planOrThrow(key: unknown, allowPartner = false) {
   return plan;
 }
 
-function addDays(date: Date, days: number): string {
+export function addDays(date: Date, days: number): string {
   return new Date(date.getTime() + days * 86_400_000).toISOString();
 }
 
@@ -117,7 +117,7 @@ function slugify(name: string): string {
   return name.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "company";
 }
 
-function uniqueSlug(db: DB, name: string): string {
+export function uniqueSlug(db: DB, name: string): string {
   const base = slugify(name);
   let slug = base;
   for (let n = 2; one(db, `SELECT id FROM companies WHERE slug = ?`, slug); n += 1) slug = `${base}-${n}`;
@@ -226,7 +226,7 @@ export function ensureSubscription(db: DB, companyId: string, plan: PlanKey, sta
   );
 }
 
-function audit(db: DB, companyId: string | null, actorId: string | null, action: string, detail: unknown, now: Date): void {
+export function audit(db: DB, companyId: string | null, actorId: string | null, action: string, detail: unknown, now: Date): void {
   run(db, `INSERT INTO platform_audit (id, company_id, actor_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)`, id("pa"), companyId, actorId, action, JSON.stringify(detail ?? {}), now.toISOString());
 }
 
@@ -241,11 +241,11 @@ function rateLimit(key: string, max: number, windowMs: number, now: Date): void 
   signupHits.set(key, list);
 }
 
-function cleanText(value: unknown, max = 120): string {
+export function cleanText(value: unknown, max = 120): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
-function validEmail(email: string): boolean {
+export function validEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
@@ -375,8 +375,17 @@ export function onboardingStatus(db: DB, user: SessionUser) {
       { key: "import", done: imported, skipped: Boolean(importMark) && !imported, optional: true },
     ],
     done: Boolean(marks.done) || STEPS.every((key) => settled[key]),
-    selfServe: company?.created_via === "signup",
+    selfServe: company?.created_via === "signup" || company?.created_via === "intake",
+    /** Set when this company was created from the onboarding form: what came in, so the screens can say so. */
+    intake: intakeSummary(db, user.companyId),
   };
+}
+
+function intakeSummary(db: DB, companyId: string) {
+  const intake = one<{ created_at: string; ein_last4: string | null }>(db, `SELECT created_at, ein_last4 FROM onboarding_intakes WHERE company_id = ?`, companyId);
+  if (!intake) return null;
+  const a2p = one<{ status: string; status_note: string | null }>(db, `SELECT status, status_note FROM a2p_registrations WHERE company_id = ?`, companyId);
+  return { submittedAt: intake.created_at, einLast4: intake.ein_last4, textingRegistration: a2p?.status ?? "collected", textingNote: a2p?.status_note ?? null };
 }
 
 export function markOnboarding(db: DB, user: SessionUser, step: string) {
@@ -397,7 +406,7 @@ export function starterPriceBook(db: DB, user: SessionUser) {
 
 /* --------------------------------------------------------------- invites */
 
-const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export function inviteStaff(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   if (user.role !== "owner" && user.role !== "dispatcher") throw new ApiError(403, "FORBIDDEN", "Only the office can invite staff.");

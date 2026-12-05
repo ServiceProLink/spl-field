@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { PlatformIntake } from "@/components/platform-intake";
 import { api, type Access } from "@/lib/api";
 
 type AiUsage = {
@@ -154,6 +155,7 @@ export default function PlatformPage() {
           <p className="mt-1 text-[11px] text-muted">Creates an owner login. Check “Give free access” to start the company as a Partner account, with no trial and no Stripe charge.</p>
         )}
       </section>
+      <PlatformIntake />
       <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">
         <table className="w-full min-w-[1280px] text-[12px]" data-testid="platform-companies">
           <thead className="bg-paper text-left text-[10px] uppercase text-muted">

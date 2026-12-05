@@ -88,6 +88,10 @@ type AccountRow = {
   application_fee_percent: number;
   /** "new" = Connect onboarding created the account; "existing" = the contractor linked an account they already had (OAuth). */
   connect_kind?: string | null;
+  /** From the onboarding form: "existing" | "new" | "unsure" | "later". Only used to point the contractor at the right button first. */
+  connect_intent?: string | null;
+  /** Email the contractor said they use (or will use) for Stripe. Used to prefill Stripe's own screens. */
+  stripe_email?: string | null;
   updated_at: string;
 };
 
@@ -124,6 +128,9 @@ export function presentPaymentSettings(db: DB, user: SessionUser) {
     provider: row?.provider ?? null,
     accountIdHint: accountId ? `${accountId.slice(0, 8)}…${accountId.slice(-4)}` : null,
     connectKind: accountId ? (row?.connect_kind === "existing" ? "existing" : "new") : null,
+    /** What the contractor picked on the onboarding form (null if they never filled it in). The setup screen puts that option first. */
+    connectIntent: row?.connect_intent === "existing" || row?.connect_intent === "new" || row?.connect_intent === "unsure" || row?.connect_intent === "later" ? row.connect_intent : null,
+    stripeEmail: row?.stripe_email ?? null,
     /** The "Connect your existing Stripe account" button: always in the demo, on a real install only when the Connect OAuth client id is set. */
     existingConnectAvailable: mode === "demo" || (mode === "stripe" && Boolean(connectClientId())),
     dashboard: row?.dashboard ?? "full",
@@ -174,7 +181,7 @@ export async function connectPayments(deps: AppDeps, user: SessionUser) {
   let row = accountRow(deps.db, user.companyId);
   if (!row?.account_id) {
     const account = await stripeJson<{ id: string }>("POST", "/v2/core/accounts", {
-      contact_email: company.support_email || user.email,
+      contact_email: row?.stripe_email || company.support_email || user.email,
       display_name: company.name,
       dashboard: "full",
       identity: { country: "us", business_details: { registered_name: company.legal_name || company.name } },
@@ -270,7 +277,8 @@ export async function startConnectExisting(deps: AppDeps, user: SessionUser) {
   if (!clientId) throw new ApiError(409, "CONNECT_OAUTH_OFF", "Linking an existing Stripe account isn't set up on this server yet.");
   const company = loadCompany(deps.db, user.companyId);
   const params = new URLSearchParams({ response_type: "code", client_id: clientId, scope: "read_write", state, redirect_uri: redirect });
-  if (company.support_email || user.email) params.set("stripe_user[email]", company.support_email || user.email);
+  const prefillEmail = accountRow(deps.db, user.companyId)?.stripe_email || company.support_email || user.email;
+  if (prefillEmail) params.set("stripe_user[email]", prefillEmail);
   if (company.name) params.set("stripe_user[business_name]", company.name);
   params.set("stripe_user[country]", "US");
   return { authorizeUrl: `https://connect.stripe.com/oauth/authorize?${params.toString()}`, demo: false, note: null };

@@ -21,6 +21,7 @@ import {
 import { reports } from "./services/reports";
 import { SERVICE_TYPES } from "./services/serviceTypes";
 import { readFileSync } from "node:fs";
+import { INTAKE_MAX_BODY_BYTES, createIntakeLink, getIntakeDetail, inviteLanding, listIntakeAlerts, listIntakeLinks, openIntakeForm, readIntakeFile, refreshIntakeSession, reissueInvite, revealEin, revokeIntakeLink, submitIntake } from "./services/intake";
 import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, normalizePhone, type Role } from "@serviceprolink/shared";
 import { listTrash, previewDelete, purgeTrash, restoreTrash, trashRecord, type TrashKind } from "./services/trash";
 import { Hono } from "hono";
@@ -503,7 +504,58 @@ export function createApp(deps: AppDeps) {
     const accepted = acceptInvite(deps, c.req.param("token"), String(body.password ?? ""));
     const user = loadUser(deps.db, accepted.userId);
     if (!user) throw new ApiError(404, "INVITE_INVALID", "This invite is no longer valid.");
-    return c.json({ token: signToken(user.id, deps.authSecret, deps.now()), user: publicUser(user) });
+    return c.json({ token: signToken(user.id, deps.authSecret, deps.now()), user: publicUser(user), landing: inviteLanding(deps.db, user.id) });
+  });
+
+  // ---- Customer onboarding form (private link, made by SPL staff). The page is served from here so the form, the signed
+  // session key and the submit endpoint share one origin. Nothing on this page is indexable or cacheable.
+  const intakeHeaders = {
+    "Cache-Control": "no-store",
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+  };
+  const intakeFile = (name: string) => readFileSync(new URL(`./intake/${name}`, import.meta.url));
+  const intakeNotice = (title: string, message: string, status: 404 | 410 | 429) =>
+    new Response(`<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font-family:system-ui,sans-serif;max-width:520px;margin:12vh auto;padding:0 20px;color:#121821"><h1 style="font-size:22px">${title}</h1><p style="line-height:1.55">${message}</p><p style="color:#5a6575;font-size:14px">ServiceProLink &middot; (844) 484-3800 &middot; support@serviceprolink.io</p></body>`, { status, headers: { "content-type": "text/html; charset=utf-8", ...intakeHeaders } });
+
+  app.get("/intake/:token", (c) => {
+    try {
+      const opened = openIntakeForm(deps, c.req.param("token"), clientIp(c));
+      const boot = JSON.stringify({ ...opened, token: c.req.param("token") }).replace(/</g, "\\u003c");
+      const html = intakeFile("form.html").toString("utf8").replace("__SPL_BOOT__", () => boot);
+      return c.html(html, 200, intakeHeaders);
+    } catch (error) {
+      if (error instanceof ApiError) return intakeNotice(error.status === 410 ? "Already received" : error.status === 429 ? "Slow down a moment" : "This link isn't working", error.message, error.status as 404);
+      throw error;
+    }
+  });
+
+  const INTAKE_ASSETS: Record<string, string> = { "form.js": "application/javascript; charset=utf-8", "logo-horizontal.png": "image/png", "logo.png": "image/png" };
+  app.get("/intake-assets/:file", (c) => {
+    const type = INTAKE_ASSETS[c.req.param("file")];
+    if (!type) return c.text("Not found", 404);
+    return c.body(new Uint8Array(intakeFile(c.req.param("file") === "form.js" ? "form.js" : `assets/${c.req.param("file")}`)), 200, { "Content-Type": type, "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" });
+  });
+
+  app.post("/public/intake/:token/session", (c) => c.json(refreshIntakeSession(deps, c.req.param("token"), clientIp(c)), 200, { "Cache-Control": "no-store" }));
+
+  app.post("/public/intake/:token/submit", async (c) => {
+    const declared = Number(c.req.header("content-length") ?? 0);
+    if (declared > INTAKE_MAX_BODY_BYTES) throw new ApiError(413, "TOO_BIG", "That's too much to send at once. Try fewer or smaller photos.");
+    const raw = await c.req.text();
+    if (raw.length > INTAKE_MAX_BODY_BYTES) throw new ApiError(413, "TOO_BIG", "That's too much to send at once. Try fewer or smaller photos.");
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch {
+      throw new ApiError(400, "BAD_JSON", "We couldn't read that form. Reload the page and try again.");
+    }
+    const result = submitIntake(deps, c.req.param("token"), c.req.header("x-intake-session") ?? "", body, clientIp(c));
+    return c.json(result, 201, { "Cache-Control": "no-store" });
   });
 
   app.post("/public/deletion-requests", async (c) => c.json(requestDeletion(deps, await readJson(c), clientIp(c)), 201));
@@ -569,7 +621,7 @@ export function createApp(deps: AppDeps) {
     // Demo only: the sample companies the switcher can enter (names only).
     app.get("/auth/demo/companies", (c) =>
       c.json({
-        companies: many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM companies WHERE status != 'closed' AND COALESCE(created_via, '') != 'signup' ORDER BY CASE id WHEN 'co_fortress' THEN 0 ELSE 1 END, created_at`).map((row) => ({ companyId: row.id, companyName: row.name })),
+        companies: many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM companies WHERE status != 'closed' AND COALESCE(created_via, '') NOT IN ('signup', 'intake') ORDER BY CASE id WHEN 'co_fortress' THEN 0 ELSE 1 END, created_at`).map((row) => ({ companyId: row.id, companyName: row.name })),
       }),
     );
     app.post("/auth/demo", (c) => {
@@ -579,7 +631,7 @@ export function createApp(deps: AppDeps) {
       // Companies a visitor signed up in the demo are private to that visitor (normal password sign-in).
       const companyId = c.req.query("company");
       const companyOwner = companyId
-        ? one<{ id: string }>(deps.db, `SELECT u.id FROM users u JOIN companies co ON co.id = u.company_id WHERE u.company_id = ? AND u.role = 'owner' AND u.active = 1 AND co.status != 'closed' AND COALESCE(co.created_via, '') != 'signup' ORDER BY u.created_at LIMIT 1`, companyId)?.id
+        ? one<{ id: string }>(deps.db, `SELECT u.id FROM users u JOIN companies co ON co.id = u.company_id WHERE u.company_id = ? AND u.role = 'owner' AND u.active = 1 AND co.status != 'closed' AND COALESCE(co.created_via, '') NOT IN ('signup', 'intake') ORDER BY u.created_at LIMIT 1`, companyId)?.id
         : null;
       if (companyId && !companyOwner) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "That sample company isn't available." } }, 404);
       const user = loadUser(deps.db, companyOwner ?? (as === "dispatcher" ? "usr_dawn" : as === "crew" ? "usr_justin" : DEMO_USER_ID));
@@ -1312,6 +1364,17 @@ export function createApp(deps: AppDeps) {
   authed.get("/platform/companies", (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
     return c.json({ companies: platformCompanies(deps.db, deps.now()), deletionRequests: listDeletionRequests(deps.db), audit: platformAuditLog(deps.db) });
+  });
+  // SPL admin: customer onboarding links and what came back through them. Platform admins only.
+  authed.post("/platform/intake-links", async (c) => c.json(createIntakeLink(deps, c.get("user"), await readJson(c)), 201));
+  authed.get("/platform/intake-links", (c) => c.json({ links: listIntakeLinks(deps, c.get("user")), alerts: listIntakeAlerts(deps, c.get("user")) }));
+  authed.post("/platform/intake-links/:id/revoke", (c) => c.json(revokeIntakeLink(deps, c.get("user"), c.req.param("id"))));
+  authed.get("/platform/intakes/:id", (c) => c.json(getIntakeDetail(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/platform/intakes/:id/reveal-ein", async (c) => c.json(revealEin(deps, c.get("user"), c.req.param("id"), (await readJson(c)).reason), 200, { "Cache-Control": "no-store" }));
+  authed.post("/platform/intakes/:id/users/:userId/invite", (c) => c.json(reissueInvite(deps, c.get("user"), c.req.param("id"), c.req.param("userId")), 200, { "Cache-Control": "no-store" }));
+  authed.get("/platform/intakes/:id/files/:fileId", (c) => {
+    const file = readIntakeFile(deps, c.get("user"), c.req.param("id"), c.req.param("fileId"));
+    return c.body(new Uint8Array(file.data), 200, { "Content-Type": file.contentType, "Content-Disposition": `attachment; filename="${file.filename.replace(/"/g, "")}"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
   });
   authed.post("/platform/companies/:id/:action", async (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));

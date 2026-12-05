@@ -1011,3 +1011,107 @@ CREATE TABLE IF NOT EXISTS ai_usage_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ai_usage_events_company ON ai_usage_events(company_id, created_at);
+
+-- Customer onboarding intake (the private form a new contractor fills in after signup).
+-- A link is a random token; only its sha256 is stored (token_enc keeps it recoverable for the SPL admin until it is used).
+CREATE TABLE IF NOT EXISTS intake_links (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_enc TEXT,
+  label TEXT NOT NULL,
+  prefill_json TEXT NOT NULL DEFAULT '{}',
+  free_access INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT,
+  opened_count INTEGER NOT NULL DEFAULT 0,
+  last_opened_at TEXT,
+  submitted_at TEXT,
+  company_id TEXT
+);
+
+-- One row per submitted form. payload_json never holds the EIN, files or anything secret; the EIN is encrypted in ein_enc.
+CREATE TABLE IF NOT EXISTS onboarding_intakes (
+  id TEXT PRIMARY KEY,
+  link_id TEXT NOT NULL,
+  company_id TEXT NOT NULL,
+  form_version TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  ein_enc TEXT,
+  ein_last4 TEXT,
+  submitter_ip_hash TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS intake_files (
+  id TEXT PRIMARY KEY,
+  intake_id TEXT NOT NULL,
+  company_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  data BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+-- Texting (A2P 10DLC) registration answers, kept so SPL can submit the brand and campaign. Status is worked by SPL staff.
+CREATE TABLE IF NOT EXISTS a2p_registrations (
+  company_id TEXT PRIMARY KEY REFERENCES companies(id),
+  intake_id TEXT,
+  status TEXT NOT NULL DEFAULT 'collected',
+  status_note TEXT,
+  legal_name TEXT NOT NULL,
+  dba TEXT,
+  business_structure TEXT,
+  years_in_business INTEGER,
+  legal_address1 TEXT,
+  legal_address2 TEXT,
+  legal_city TEXT,
+  legal_state TEXT,
+  legal_postal_code TEXT,
+  rep_first_name TEXT,
+  rep_last_name TEXT,
+  rep_title TEXT,
+  rep_email TEXT,
+  rep_mobile TEXT,
+  website TEXT,
+  facebook_url TEXT,
+  use_cases_json TEXT NOT NULL DEFAULT '{}',
+  marketing_texts INTEGER NOT NULL DEFAULT 0,
+  opt_in_method TEXT,
+  sample_message_1 TEXT,
+  sample_message_2 TEXT,
+  consent_json TEXT NOT NULL DEFAULT '{}',
+  consent_at TEXT,
+  updated_at TEXT NOT NULL
+);
+
+-- Everything that happens to a link or a submission. Rows hold ids and short notes, never the EIN or form contents.
+CREATE TABLE IF NOT EXISTS intake_audit (
+  id TEXT PRIMARY KEY,
+  link_id TEXT,
+  intake_id TEXT,
+  company_id TEXT,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT,
+  ip_hash TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS intake_audit_link ON intake_audit(link_id, created_at);
+
+-- "Heads up, a new customer filled in onboarding" notes for SPL staff. Always stored as blocked: nothing is sent from here.
+CREATE TABLE IF NOT EXISTS intake_alerts (
+  id TEXT PRIMARY KEY,
+  intake_id TEXT,
+  company_id TEXT,
+  recipient_name TEXT NOT NULL,
+  to_address TEXT,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT,
+  created_at TEXT NOT NULL
+);

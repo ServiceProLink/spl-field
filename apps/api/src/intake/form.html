@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>ServiceProLink onboarding</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --navy:#0d1b2a;--navy2:#13263b;--char:#1c2430;--acc:#ff7a1a;--acc2:#ffa31a;
+  --ink:#121821;--mut:#5a6575;--line:#e3e6eb;--bg:#f4f5f7;--sand:#faf7f2;
+  --ok:#17a34a;--err:#c0352b;--card:#fff;--info:#eef5fb;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,sans-serif;line-height:1.55;-webkit-font-smoothing:antialiased}
+img{max-width:100%;height:auto}
+a{color:#0b4f8a}
+h1,h2,h3{font-family:"Barlow Condensed",Inter,sans-serif;text-transform:uppercase;letter-spacing:.01em;line-height:1.1;margin:0 0 .4em}
+.site-header{background:var(--navy);color:#fff;padding:16px 0 18px;border-bottom:3px solid var(--acc)}
+.site-header .w,.w{max-width:880px;margin:0 auto;padding:0 20px}
+.logo{height:44px;display:block}
+.site-header p{margin:8px 0 0;color:#c9d3df;font-size:14px}
+.banner{background:#fff4e5;border-bottom:1px solid #f3d7a8;color:#6a3e00;font-size:14px;padding:10px 20px;text-align:center}
+.intro{padding:28px 0 8px}
+.intro h1{font-size:40px;margin-bottom:8px}
+.intro h1 span{color:var(--acc)}
+.intro .lede{font-size:17px;color:var(--mut);margin:0 0 18px}
+.steps-overview{display:grid;gap:10px;margin:0;padding:0;list-style:none;counter-reset:st}
+.steps-overview li{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px 12px 52px;position:relative}
+.steps-overview li:before{counter-increment:st;content:counter(st);position:absolute;left:12px;top:12px;width:28px;height:28px;border-radius:8px;background:var(--navy);color:var(--acc);font-weight:800;display:grid;place-items:center;font-size:13px}
+.progress{display:flex;gap:6px;margin:18px 0 8px;flex-wrap:wrap}
+.progress button{flex:1;min-width:110px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:8px 10px;font:600 12px Inter,sans-serif;color:var(--mut);cursor:pointer}
+.progress button[aria-current="step"]{background:var(--navy);color:#fff;border-color:var(--navy)}
+.progress button.done{border-color:var(--ok);color:var(--ok)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;margin:16px 0 24px;box-shadow:0 8px 24px rgba(13,27,42,.04)}
+.card h2{font-size:28px}
+.card .sub{color:var(--mut);margin:0 0 18px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px}
+.grid .full{grid-column:1/-1}
+label,legend{font-size:13px;font-weight:650;display:block;margin:0 0 6px}
+.req{color:var(--acc);font-weight:800}
+input[type=text],input[type=email],input[type=tel],input[type=url],input[type=number],input[type=time],input[type=color],select,textarea{width:100%;border:1px solid var(--line);border-radius:8px;padding:11px 12px;font:15px Inter,sans-serif;background:#fff;color:var(--ink)}
+textarea{min-height:96px;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);border-color:var(--acc)}
+.help{display:block;color:var(--mut);font-size:13px;margin:6px 0 0;font-weight:400}
+.err{color:var(--err);font-size:13px;margin:6px 0 0;display:none}
+.invalid .err{display:block}
+.invalid input,.invalid select,.invalid textarea{border-color:var(--err)}
+.callout{background:var(--sand);border:1px solid #eadfce;border-left:4px solid var(--acc);border-radius:10px;padding:16px 18px;margin:0 0 18px}
+.callout.warn{background:#fff6f5;border-color:#f0c9c6;border-left-color:var(--err)}
+.callout h3{font-size:22px;margin-bottom:8px}
+.callout p{margin:0 0 10px}
+.callout p:last-child{margin-bottom:0}
+.timeline{list-style:none;margin:12px 0 0;padding:0}
+.timeline > li{position:relative;padding:0 0 16px 22px;border-left:2px solid #f0d2b0;margin-left:7px}
+.timeline > li:last-child{border-left-color:transparent;padding-bottom:0}
+.timeline > li:before{content:"";position:absolute;left:-7px;top:4px;width:12px;height:12px;border-radius:50%;background:var(--acc)}
+.timeline p,.timeline ul{margin:4px 0 0;color:var(--ink);font-weight:400;text-transform:none;letter-spacing:0;font-family:Inter,sans-serif;font-size:14px}
+.plan{background:#fff;border:1px dashed var(--acc);border-radius:8px;padding:10px 12px;margin-top:12px;font-size:14px}
+details.sources{margin-top:12px;font-size:13px;color:var(--mut)}
+details.sources ul{padding-left:18px}
+details.sources li{margin:6px 0;overflow-wrap:anywhere}
+.checks{display:grid;gap:8px}
+.check{display:flex;gap:10px;align-items:flex-start;background:var(--bg);border-radius:8px;padding:10px 12px}
+.check input{margin-top:3px}
+.hours{display:grid;gap:8px}
+.hours .row{display:grid;grid-template-columns:110px 1fr 1fr auto;gap:8px;align-items:center}
+.hours .row span{font-weight:650;font-size:14px}
+.crew-row{display:grid;grid-template-columns:1.2fr 1.3fr .8fr auto;gap:8px;align-items:end;margin-bottom:8px}
+.file-preview{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.file-preview .chip{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12px}
+.file-preview img{width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.color-row{display:grid;grid-template-columns:56px 1fr;gap:8px;align-items:center}
+input[type=color]{padding:2px;height:44px}
+.actions{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:8px 0 40px}
+.btn{appearance:none;border:2px solid var(--navy);background:#fff;color:var(--navy);font:800 15px Inter,sans-serif;padding:12px 20px;border-radius:8px;cursor:pointer}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff;box-shadow:0 8px 18px rgba(255,122,26,.28)}
+.btn.primary:hover{background:#e8680c}
+.btn:disabled{opacity:.5;cursor:not-allowed;box-shadow:none}
+.row3{display:grid;grid-template-columns:1.6fr .8fr .8fr auto;gap:8px;align-items:end;margin-bottom:8px}
+.row3.item{grid-template-columns:1.6fr .9fr .8fr auto}
+.check input[type=radio]{margin-top:4px}
+.review{display:grid;gap:8px}
+.review section{background:var(--bg);border-radius:10px;padding:12px 14px}
+.review h3{font-size:18px}
+.review dl{display:grid;grid-template-columns:200px 1fr;gap:4px 12px;margin:0;font-size:14px}
+.review dt{color:var(--mut)}
+.review dd{margin:0}
+.consent{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:14px}
+.done-panel{text-align:left}
+footer{background:#08121d;color:#8d99a8;padding:28px 0;font-size:13px}
+footer .w{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+footer strong{color:#fff}
+.panel{display:none}
+.panel.active{display:block}
+@media(max-width:720px){
+  .intro h1{font-size:32px}
+  .grid,.hours .row,.crew-row,.row3,.row3.item,.review dl{grid-template-columns:1fr}
+  .progress button{flex:1 1 calc(50% - 6px)}
+  .logo{height:36px}
+}
+@media print{
+  .site-header,.banner,.progress,.actions,.btn,footer,.no-print{display:none!important}
+  .panel{display:block!important}
+  body{background:#fff}
+  .card{box-shadow:none;break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<header class="site-header">
+  <div class="w">
+    <img class="logo" src="/intake-assets/logo-horizontal.png" width="280" height="80" alt="ServiceProLink">
+    <p>New customer onboarding</p>
+  </div>
+</header>
+<div class="banner no-print" id="previewBanner">This is your private onboarding link, made just for you. Please don't forward it. It stops working once you send the form.</div>
+<main class="w">
+  <section class="intro">
+    <h1>Let's get your <span>account</span> set up</h1>
+    <p class="lede">This is your setup form for the SPL Field Management App. It takes about 15 to 20 minutes. Have your EIN handy (it's on the IRS letter that assigned it). When you send it, your company is created in the app with these answers already filled in, so you don't type any of this twice.</p>
+    <p class="plan" style="margin:0 0 18px"><strong>What it costs:</strong> $80 a month covers up to 5 people with a login, then $20 a month for each extra person. Nothing is charged by this form.</p>
+    <h2 style="font-size:22px;margin:8px 0">How onboarding works</h2>
+    <ol class="steps-overview"><li>You tell us about your business, who needs a login, how you price jobs and how you want to get paid.</li><li>When you send the form, your company shows up in the SPL Field Management App with your answers already filled in. We set up your CRM and calendar alongside it.</li><li>We submit your texting registration. Every customer needs one.</li><li>You sign in, connect Stripe so customers can pay you online, and once the carriers approve texting, you're live. Customer texting stays off until then.</li></ol>
+  </section>
+
+  <nav class="progress no-print" aria-label="Form steps">
+    <button type="button" data-goto="0" aria-current="step">1. Business</button>
+    <button type="button" data-goto="1">2. Texting</button>
+    <button type="button" data-goto="2">3. Branding</button>
+    <button type="button" data-goto="3">4. Services &amp; crew</button>
+    <button type="button" data-goto="4">5. Prices</button>
+    <button type="button" data-goto="5">6. Payments</button>
+    <button type="button" data-goto="6">7. Accounts</button>
+    <button type="button" data-goto="7">8. Review</button>
+  </nav>
+
+  <form id="onboard" novalidate>
+    <section class="panel active card" data-step="0">
+      <h2>Business basics</h2>
+      <p class="sub">Use your legal details exactly the way the IRS has them. The phone carriers check for an exact match, and so does the legal name on your estimates.</p>
+      <div class="grid">
+        <div class="full field">
+          <label for="legal_business_name">Legal business name <span class="req">*</span></label>
+          <input id="legal_business_name" name="legal_business_name" type="text" autocomplete="organization" required>
+          <span class="help">Type this the way the IRS letter that assigned your EIN shows it, including LLC, Inc, and any punctuation. A DBA or a slightly different name gets the registration rejected.</span>
+          <div class="err">Enter the legal name exactly as it appears on the letter.</div>
+        </div>
+        <div class="field">
+          <label for="dba">DBA / trade name</label>
+          <input id="dba" name="dba" type="text">
+          <span class="help">Only if you do business under a different name. Do not put the DBA in the legal name field.</span>
+        </div>
+        <div class="field">
+          <label for="ein">EIN <span class="req">*</span></label>
+          <input id="ein" name="ein" type="text" inputmode="numeric" placeholder="XX-XXXXXXX" maxlength="10" required>
+          <span class="help">Nine digits, like 12-3456789. It's on the IRS letter that assigned your EIN. We use it only to register your business for texting, and we store it encrypted.</span>
+          <div class="err">Enter a 9-digit EIN in the format XX-XXXXXXX.</div>
+        </div>
+        <div class="field">
+          <label for="business_structure">Business structure <span class="req">*</span></label>
+          <select id="business_structure" name="business_structure" required>
+            <option value="">Select</option>
+            <option>LLC</option>
+            <option>S-Corporation</option>
+            <option>C-Corporation</option>
+            <option>Sole proprietorship</option>
+            <option>Partnership</option>
+            <option>Nonprofit</option>
+            <option>Other</option>
+          </select>
+          <div class="err">Select your business structure.</div>
+        </div>
+        <div class="field">
+          <label for="years_in_business">Years in business <span class="req">*</span></label>
+          <input id="years_in_business" name="years_in_business" type="number" min="0" max="150" step="1" required>
+          <div class="err">Enter years in business.</div>
+        </div>
+        <div class="full field">
+          <label for="legal_address_line1">Legal address <span class="req">*</span></label>
+          <input id="legal_address_line1" name="legal_address_line1" type="text" autocomplete="address-line1" placeholder="Street address" required>
+        </div>
+        <div class="full field">
+          <label for="legal_address_line2">Address line 2</label>
+          <input id="legal_address_line2" name="legal_address_line2" type="text" autocomplete="address-line2" placeholder="Suite, unit, etc.">
+        </div>
+        <div class="field">
+          <label for="legal_city">City <span class="req">*</span></label>
+          <input id="legal_city" name="legal_city" type="text" autocomplete="address-level2" required>
+        </div>
+        <div class="field">
+          <label for="legal_state">State <span class="req">*</span></label>
+          <select id="legal_state" name="legal_state" required><option value="">Select</option>
+<option value="AL">Alabama</option>
+<option value="AK">Alaska</option>
+<option value="AZ">Arizona</option>
+<option value="AR">Arkansas</option>
+<option value="CA">California</option>
+<option value="CO">Colorado</option>
+<option value="CT">Connecticut</option>
+<option value="DE">Delaware</option>
+<option value="DC">District of Columbia</option>
+<option value="FL">Florida</option>
+<option value="GA">Georgia</option>
+<option value="HI">Hawaii</option>
+<option value="ID">Idaho</option>
+<option value="IL">Illinois</option>
+<option value="IN">Indiana</option>
+<option value="IA">Iowa</option>
+<option value="KS">Kansas</option>
+<option value="KY">Kentucky</option>
+<option value="LA">Louisiana</option>
+<option value="ME">Maine</option>
+<option value="MD">Maryland</option>
+<option value="MA">Massachusetts</option>
+<option value="MI">Michigan</option>
+<option value="MN">Minnesota</option>
+<option value="MS">Mississippi</option>
+<option value="MO">Missouri</option>
+<option value="MT">Montana</option>
+<option value="NE">Nebraska</option>
+<option value="NV">Nevada</option>
+<option value="NH">New Hampshire</option>
+<option value="NJ">New Jersey</option>
+<option value="NM">New Mexico</option>
+<option value="NY">New York</option>
+<option value="NC">North Carolina</option>
+<option value="ND">North Dakota</option>
+<option value="OH">Ohio</option>
+<option value="OK">Oklahoma</option>
+<option value="OR">Oregon</option>
+<option value="PA">Pennsylvania</option>
+<option value="PR">Puerto Rico</option>
+<option value="RI">Rhode Island</option>
+<option value="SC">South Carolina</option>
+<option value="SD">South Dakota</option>
+<option value="TN">Tennessee</option>
+<option value="TX">Texas</option>
+<option value="UT">Utah</option>
+<option value="VT">Vermont</option>
+<option value="VA">Virginia</option>
+<option value="VI">U.S. Virgin Islands</option>
+<option value="WA">Washington</option>
+<option value="WV">West Virginia</option>
+<option value="WI">Wisconsin</option>
+<option value="WY">Wyoming</option></select>
+        </div>
+        <div class="field">
+          <label for="legal_postal_code">ZIP <span class="req">*</span></label>
+          <input id="legal_postal_code" name="legal_postal_code" type="text" inputmode="numeric" autocomplete="postal-code" required>
+        </div>
+        <div class="full">
+          <span class="help">Use the legal address the IRS has for your EIN, not a shop, job-site, or P.O. box address unless that's what the IRS has.</span>
+          <div class="err" id="addrErr" style="display:none">Enter the legal street, city, state, and ZIP.</div>
+        </div>
+        <div class="field">
+          <label for="business_email">Business email <span class="req">*</span></label>
+          <input id="business_email" name="business_email" type="email" autocomplete="email" required>
+          <div class="err">Enter a valid business email.</div>
+        </div>
+        <div class="field">
+          <label for="business_phone">Business phone <span class="req">*</span></label>
+          <input id="business_phone" name="business_phone" type="tel" autocomplete="tel" required>
+          <div class="err">Enter a 10-digit U.S. phone number.</div>
+        </div>
+        <div class="field">
+          <label for="license_number">Contractor license number</label>
+          <input id="license_number" name="license_number" type="text" maxlength="60">
+          <span class="help">Optional. If you have one, it prints on your estimates.</span>
+        </div>
+        <div class="field">
+          <label for="website">Website (https)</label>
+          <input id="website" name="website" type="url" placeholder="https://">
+        </div>
+        <div class="field">
+          <label for="facebook_page_url">Public Facebook page</label>
+          <input id="facebook_page_url" name="facebook_page_url" type="url" placeholder="https://www.facebook.com/...">
+        </div>
+        <div class="full">
+          <span class="help">Carriers need a public page for your business. A website that starts with https, or an established public Facebook page, works.</span>
+          <div class="err" id="webErr" style="display:none">Enter a website that starts with https://, or a public Facebook page URL.</div>
+        </div>
+        <div class="full">
+          <label class="check" for="shop_different"><input id="shop_different" name="shop_different" type="checkbox" value="yes"> My shop or mailing address is different from the legal address</label>
+        </div>
+        <div class="full" id="shopFields" hidden>
+          <div class="grid">
+            <div class="full field"><label for="shop_address_line1">Shop / mailing street</label><input id="shop_address_line1" name="shop_address_line1" type="text"></div>
+            <div class="field"><label for="shop_city">City</label><input id="shop_city" name="shop_city" type="text"></div>
+            <div class="field"><label for="shop_state">State</label><select id="shop_state" name="shop_state"><option value="">Select</option>
+<option value="AL">Alabama</option>
+<option value="AK">Alaska</option>
+<option value="AZ">Arizona</option>
+<option value="AR">Arkansas</option>
+<option value="CA">California</option>
+<option value="CO">Colorado</option>
+<option value="CT">Connecticut</option>
+<option value="DE">Delaware</option>
+<option value="DC">District of Columbia</option>
+<option value="FL">Florida</option>
+<option value="GA">Georgia</option>
+<option value="HI">Hawaii</option>
+<option value="ID">Idaho</option>
+<option value="IL">Illinois</option>
+<option value="IN">Indiana</option>
+<option value="IA">Iowa</option>
+<option value="KS">Kansas</option>
+<option value="KY">Kentucky</option>
+<option value="LA">Louisiana</option>
+<option value="ME">Maine</option>
+<option value="MD">Maryland</option>
+<option value="MA">Massachusetts</option>
+<option value="MI">Michigan</option>
+<option value="MN">Minnesota</option>
+<option value="MS">Mississippi</option>
+<option value="MO">Missouri</option>
+<option value="MT">Montana</option>
+<option value="NE">Nebraska</option>
+<option value="NV">Nevada</option>
+<option value="NH">New Hampshire</option>
+<option value="NJ">New Jersey</option>
+<option value="NM">New Mexico</option>
+<option value="NY">New York</option>
+<option value="NC">North Carolina</option>
+<option value="ND">North Dakota</option>
+<option value="OH">Ohio</option>
+<option value="OK">Oklahoma</option>
+<option value="OR">Oregon</option>
+<option value="PA">Pennsylvania</option>
+<option value="PR">Puerto Rico</option>
+<option value="RI">Rhode Island</option>
+<option value="SC">South Carolina</option>
+<option value="SD">South Dakota</option>
+<option value="TN">Tennessee</option>
+<option value="TX">Texas</option>
+<option value="UT">Utah</option>
+<option value="VT">Vermont</option>
+<option value="VA">Virginia</option>
+<option value="VI">U.S. Virgin Islands</option>
+<option value="WA">Washington</option>
+<option value="WV">West Virginia</option>
+<option value="WI">Wisconsin</option>
+<option value="WY">Wyoming</option></select></div>
+            <div class="field"><label for="shop_postal_code">ZIP</label><input id="shop_postal_code" name="shop_postal_code" type="text"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel card" data-step="1">
+      <h2>Texting registration</h2>
+      <p class="sub">Required for every ServiceProLink customer. This is how you get a texting number registered to your own business.</p>
+
+      <aside class="callout" aria-labelledby="whyHead">
+        <h3 id="whyHead">Why we ask for your EIN and legal business details</h3>
+        <p>Phone carriers require every business that texts customers to register. This is required for every ServiceProLink customer — not just some. Your texts go out under your own business, on a number registered to your EIN. We can't share a ServiceProLink number across customers.</p>
+<p>The legal business name, EIN, and legal address you enter need to match what the IRS has on file for your EIN, character for character: LLC or Inc, punctuation, the suite number. You'll find them on the IRS letter that gave you your EIN (a CP-575, or a 147C if you lost that one). You don't have to upload the letter. Just type what it says. If anything is off, the carriers reject the registration and the review starts over with the corrected details.</p>
+<p>We use this only to register your business for texting. Your EIN is stored encrypted, and only a few people at ServiceProLink can open the full number. Every time one of us does, it's logged. We never sell it, and the only outside parties who see it are the carrier registry services (Twilio and The Campaign Registry).</p>
+      </aside>
+
+      <aside class="callout" aria-labelledby="timeHead">
+        <h3 id="timeHead">How long approval takes</h3>
+        <p>These are typical times from Twilio and HighLevel, the services that submit the registration to the phone carriers. We can't rush the carriers, and approval isn't guaranteed.</p>
+        <ol class="timeline"><li><div><strong>1. You complete this form.</strong><p>We use it to submit your Brand (who you are) and your Campaign (what you'll text).</p></div></li><li><div><strong>2. Verify it's you — reply within 24 hours if you get a text.</strong><p>Watch the mobile phone and email you list for the authorized representative.</p><ul><li>If you register as a sole proprietor (no EIN), the carriers usually text that mobile number. Reply YES within 24 hours. If you miss it, the request expires and we have to send a new one.</li><li>If your business has an EIN, you may get a one-time code by email, or be asked to complete an identity check, instead of a YES text.</li></ul></div></li><li><div><strong>3. Brand review (who you are).</strong><p>Often finishes in a few minutes, and sometimes takes up to 24 hours. If the details need a manual check — including when something doesn't match — that review can take up to 7 days. HighLevel also notes that standard (EIN) brands may take several business days.</p></div></li><li><div><strong>4. Campaign review (what you'll text).</strong><p>Typically several days. Twilio says this takes up to 5 business days for standard use cases, and to follow up if it's still in progress after 10 days. HighLevel says campaign verification can take up to a week.</p></div></li><li><div><strong>5. Carriers finish updating.</strong><p>After both are approved, it can still take up to 3 business days, and sometimes longer, for all carriers to fully recognize the new registration. A few early texts may fail during that window.</p></div></li></ol>
+        <p class="plan"><strong>Planning range:</strong> If everything matches the first time, many businesses are approved within several days. If a step needs a manual review, or we have to correct and resubmit details, plan on up to about two weeks before texts are reliably delivering.</p>
+      </aside>
+
+      <aside class="callout warn" aria-labelledby="mismatchHead">
+        <h3 id="mismatchHead">If your details don't match, review starts over</h3>
+        <p>The legal name, EIN, and legal address have to match what the IRS has on file for your EIN. If they don't, the brand registration is rejected. We resubmit the corrected information, and the brand and campaign review clocks start again.</p>
+<p>Don't use a DBA, a shop address, or the name from a W-2 or W-9 if it's different from the IRS letter. If your EIN is brand new, it can take 30 to 90 days to show up in the databases the carriers check.</p>
+        <details class="sources">
+          <summary>Where these times come from</summary>
+          <ul><li>Brand timing: typically a few minutes, sometimes up to 24 hours; discrepancy / secondary vetting up to 7 days. <a href="https://help.twilio.com/articles/1260800720410-Overview-of-US-A2P-10DLC-Messaging-System-and-Carrier-Benefits" target="_blank" rel="noopener">https://help.twilio.com/articles/1260800720410-Overview-of-US-A2P-10DLC-Messaging-System-and-Carrier-Benefits</a></li><li>Same brand timing as Twilio; after approval, carrier updates can take up to 3 business days or longer. <a href="https://help.gohighlevel.com/support/solutions/articles/155000007411-getting-started-with-a2p-10dlc" target="_blank" rel="noopener">https://help.gohighlevel.com/support/solutions/articles/155000007411-getting-started-with-a2p-10dlc</a></li><li>Standard (EIN) brands may take several business days; sole proprietor often faster. Mismatched legal name or EIN is a common rejection reason. EIN businesses may get email OTP or identity check. <a href="https://help.gohighlevel.com/support/solutions/articles/155000008140-registering-your-a2p-brand" target="_blank" rel="noopener">https://help.gohighlevel.com/support/solutions/articles/155000008140-registering-your-a2p-brand</a></li><li>Sole proprietor OTP must be answered within 24 hours. Campaign typically approved within several days; reviews take up to 5 business days. <a href="https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/quickstart" target="_blank" rel="noopener">https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/quickstart</a></li><li>OTP is valid 24 hours; owner must reply YES. Documented for sole proprietor brands. <a href="https://www.twilio.com/docs/api/errors/30752" target="_blank" rel="noopener">https://www.twilio.com/docs/api/errors/30752</a></li><li>Campaign reviews take up to 5 business days for standard use cases; follow up if still in progress after 10 days. <a href="https://help.twilio.com/articles/11587910480155-A2P-10DLC-Campaign-Vetting-FAQ" target="_blank" rel="noopener">https://help.twilio.com/articles/11587910480155-A2P-10DLC-Campaign-Vetting-FAQ</a></li><li>Campaign verification can take up to 1 week; if not approved after a week, raise a support ticket. <a href="https://help.gohighlevel.com/support/solutions/articles/155000000079-best-practices-for-sms-deliverability-and-avoiding-sms-restrictions" target="_blank" rel="noopener">https://help.gohighlevel.com/support/solutions/articles/155000000079-best-practices-for-sms-deliverability-and-avoiding-sms-restrictions</a></li><li>Legal name and EIN must match the IRS record for the EIN exactly. Newly issued EINs can take 30-90 days to propagate. <a href="https://help.twilio.com/articles/4405758341659" target="_blank" rel="noopener">https://help.twilio.com/articles/4405758341659</a></li><li>Use the exact legal name the IRS has on file, not a W-2 or W-9. Newly issued EINs can take 30-90 days. <a href="https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/collect-business-info" target="_blank" rel="noopener">https://www.twilio.com/docs/messaging/compliance/a2p-10dlc/collect-business-info</a></li><li>Tax ID / legal name mismatch fails the brand. Correct and resubmit; review starts over. <a href="https://www.twilio.com/docs/api/errors/30795" target="_blank" rel="noopener">https://www.twilio.com/docs/api/errors/30795</a></li></ul>
+          <p>The 'up to about two weeks' planning range is ServiceProLink's plain-language summary of the slower official path (manual brand review up to 7 days, campaign review up to 5 business days or about a week, then carrier updates up to 3 or more business days). It is not a quoted SLA from Twilio or HighLevel.</p>
+        </details>
+      </aside>
+
+      <div class="grid">
+        <div class="field">
+          <label for="a2p_first_name">Authorized representative first name <span class="req">*</span></label>
+          <input id="a2p_first_name" name="a2p_first_name" type="text" autocomplete="given-name" required>
+          <div class="err">Enter a first name.</div>
+        </div>
+        <div class="field">
+          <label for="a2p_last_name">Last name <span class="req">*</span></label>
+          <input id="a2p_last_name" name="a2p_last_name" type="text" autocomplete="family-name" required>
+          <div class="err">Enter a last name.</div>
+        </div>
+        <div class="full"><span class="help">This person must be authorized to act for the business.</span></div>
+        <div class="field">
+          <label for="a2p_title">Title <span class="req">*</span></label>
+          <input id="a2p_title" name="a2p_title" type="text" placeholder="Owner, President, Managing member" required>
+          <div class="err">Enter a title.</div>
+        </div>
+        <div class="field">
+          <label for="a2p_email">Email <span class="req">*</span></label>
+          <input id="a2p_email" name="a2p_email" type="email" autocomplete="email" required>
+          <span class="help">Watch this inbox. Some businesses (especially those with an EIN) are asked to enter a one-time code sent by email, or to complete an identity check.</span>
+          <div class="err">Enter a valid email.</div>
+        </div>
+        <div class="full field">
+          <label for="a2p_mobile">Mobile number for verification <span class="req">*</span></label>
+          <input id="a2p_mobile" name="a2p_mobile" type="tel" autocomplete="tel" required>
+          <span class="help">Use a mobile phone that can receive a text. If you are a sole proprietor, the carriers usually text this number and you must reply YES within 24 hours. Don't use a work VoIP or a number you bought from a texting provider.</span>
+          <div class="err">Enter a 10-digit mobile number that can receive a text.</div>
+        </div>
+        <fieldset class="full">
+          <legend>What will you text customers? <span class="req">*</span></legend>
+          <div class="checks">
+            <label class="check"><input type="checkbox" name="use_estimates" value="yes"> Estimates</label>
+            <label class="check"><input type="checkbox" name="use_invoices" value="yes"> Invoices</label>
+            <label class="check"><input type="checkbox" name="use_reminders" value="yes"> Appointment reminders</label>
+            <label class="check"><input type="checkbox" name="use_on_my_way" value="yes"> On-my-way messages</label>
+          </div>
+          <span class="help">Check every type of text you plan to send. The carriers review this against your sample messages.</span>
+          <div class="err" id="useErr" style="display:none">Select at least one use case, or say whether you will send marketing texts.</div>
+        </fieldset>
+        <fieldset class="full">
+          <legend>Will you send marketing or promotional texts? <span class="req">*</span></legend>
+          <label class="check"><input type="radio" name="marketing_texts" value="no" required> No</label>
+          <label class="check"><input type="radio" name="marketing_texts" value="yes"> Yes</label>
+          <span class="help">If you say yes, your sample messages should include your business name and a way to opt out, such as &quot;Reply STOP to unsubscribe.&quot;</span>
+          <div class="err" id="mktErr" style="display:none">Choose yes or no.</div>
+        </fieldset>
+        <div class="full field">
+          <label for="opt_in_method">How do customers opt in to texts? <span class="req">*</span></label>
+          <textarea id="opt_in_method" name="opt_in_method" required placeholder="Example: Customers check a box on our website booking form and on the written estimate, agreeing to receive texts about their job."></textarea>
+          <span class="help">Tell us how people agree to get texts — for example a website form, a checkbox at booking, or a written agreement. The carriers need a method they can verify. You can't obtain consent by texting someone who hasn't opted in yet.</span>
+          <div class="err">Describe how customers agree to get texts.</div>
+        </div>
+        <div class="full field">
+          <label for="sample_message_1">Sample message 1 <span class="req">*</span></label>
+          <textarea id="sample_message_1" name="sample_message_1" required placeholder="Hi [Name], this is [Business]. Your estimate is ready. Reply STOP to unsubscribe."></textarea>
+          <div class="err">Enter a sample message.</div>
+        </div>
+        <div class="full field">
+          <label for="sample_message_2">Sample message 2 <span class="req">*</span></label>
+          <textarea id="sample_message_2" name="sample_message_2" required placeholder="Hi [Name], this is [Business]. We're on the way and should arrive between [time] and [time]. Reply STOP to unsubscribe."></textarea>
+          <span class="help">Write two examples of texts you will actually send. Include your business name. If you will send marketing texts, include an opt-out line such as &quot;Reply STOP to unsubscribe.&quot;</span>
+          <div class="err">Enter a second sample message.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel card" data-step="2">
+      <h2>Branding</h2>
+      <p class="sub">Optional, but this is how we make your funnel, website, and estimates look like your company. You can skip a field and send it later.</p>
+      <div class="grid">
+        <div class="full field">
+          <label for="logo">Logo</label>
+          <input id="logo" name="logo" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp">
+          <span class="help">PNG or JPG, under 1.5 MB. A transparent background is ideal. It goes on your estimates and invoices.</span>
+          <div class="file-preview" id="logoPreview"></div>
+        </div>
+        <div class="field">
+          <label for="color_primary">Primary brand color</label>
+          <div class="color-row"><input id="color_primary_picker" type="color" value="#0d1b2a" aria-label="Pick primary color"><input id="color_primary" name="color_primary" type="text" value="#0d1b2a" maxlength="7"></div>
+        </div>
+        <div class="field">
+          <label for="color_secondary">Secondary brand color</label>
+          <div class="color-row"><input id="color_secondary_picker" type="color" value="#ff7a1a" aria-label="Pick secondary color"><input id="color_secondary" name="color_secondary" type="text" value="#ff7a1a" maxlength="7"></div>
+        </div>
+        <div class="full field">
+          <label for="tagline">Tagline</label>
+          <input id="tagline" name="tagline" type="text" maxlength="120">
+        </div>
+        <div class="full field">
+          <label for="work_photos">Photos of past work</label>
+          <input id="work_photos" name="work_photos" type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" multiple>
+          <span class="help">Up to 6 photos, 4 MB each. We use these on your website and funnel. Send more later by email if you have them.</span>
+          <div class="file-preview" id="photosPreview"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel card" data-step="3">
+      <h2>Services, area, and crew</h2>
+      <div class="grid">
+        <fieldset class="full">
+          <legend>Services you offer <span class="req">*</span></legend>
+          <div class="checks">
+            <label class="check"><input type="checkbox" name="services" value="Concrete coating / garage floors"> Concrete coating / garage floors</label>
+            <label class="check"><input type="checkbox" name="services" value="Painting"> Painting</label>
+            <label class="check"><input type="checkbox" name="services" value="HVAC"> HVAC</label>
+            <label class="check"><input type="checkbox" name="services" value="Plumbing"> Plumbing</label>
+            <label class="check"><input type="checkbox" name="services" value="Roofing"> Roofing</label>
+            <label class="check"><input type="checkbox" name="services" value="Remodeling"> Remodeling</label>
+            <label class="check"><input type="checkbox" name="services" value="Electrical"> Electrical</label>
+            <label class="check"><input type="checkbox" name="services" value="Landscaping"> Landscaping</label>
+            <label class="check"><input type="checkbox" name="services" value="Pressure washing / exterior cleaning"> Pressure washing / exterior cleaning</label>
+            <label class="check"><input type="checkbox" name="services" value="Cleaning"> Cleaning</label>
+            <label class="check"><input type="checkbox" name="services" value="Other"> Other</label>
+          </div>
+          <div class="err" id="svcErr" style="display:none">Select at least one service.</div>
+        </fieldset>
+        <div class="full field" id="servicesOtherWrap" hidden>
+          <label for="services_other">Other services</label>
+          <input id="services_other" name="services_other" type="text">
+        </div>
+        <div class="field">
+          <label for="pricing_approach">Pricing approach <span class="req">*</span></label>
+          <select id="pricing_approach" name="pricing_approach" required>
+            <option value="">Select</option>
+            <option>Flat-rate packages</option>
+            <option>By-the-job written estimate</option>
+            <option>Per square foot</option>
+            <option>Hourly / time and materials</option>
+            <option>A mix, depending on the job</option>
+            <option>Other</option>
+          </select>
+          <div class="err">Select a pricing approach.</div>
+        </div>
+        <div class="field">
+          <label for="pricing_notes">Pricing notes</label>
+          <input id="pricing_notes" name="pricing_notes" type="text" placeholder="Minimum job, trip fee, etc.">
+        </div>
+        <div class="field">
+          <label for="service_cities">Cities you serve</label>
+          <input id="service_cities" name="service_cities" type="text" placeholder="Pensacola, Gulf Breeze, Navarre">
+        </div>
+        <div class="field">
+          <label for="service_zips">ZIP codes</label>
+          <input id="service_zips" name="service_zips" type="text" placeholder="32501, 32507, 32561">
+        </div>
+        <div class="field">
+          <label for="service_radius_miles">Service radius (miles from shop)</label>
+          <input id="service_radius_miles" name="service_radius_miles" type="number" min="0" max="500">
+        </div>
+        <div class="full"><span class="help">Tell us at least one of: cities, ZIP codes, or a radius.</span>
+          <div class="err" id="areaErr" style="display:none">Enter at least one service-area detail.</div></div>
+        <div class="full field">
+          <label for="time_zone">Time zone <span class="req">*</span></label>
+          <select id="time_zone" name="time_zone" required>
+            <option value="America/New_York">Eastern</option>
+            <option value="America/Chicago" selected>Central</option>
+            <option value="America/Denver">Mountain</option>
+            <option value="America/Phoenix">Arizona (no DST)</option>
+            <option value="America/Los_Angeles">Pacific</option>
+            <option value="America/Anchorage">Alaska</option>
+            <option value="Pacific/Honolulu">Hawaii</option>
+          </select>
+        </div>
+        <div class="full">
+          <legend>Business hours <span class="req">*</span></legend>
+          <div class="hours" id="hours"></div>
+        </div>
+        <div class="field">
+          <label for="crew_size">Crew size <span class="req">*</span></label>
+          <input id="crew_size" name="crew_size" type="number" min="1" max="200" required>
+          <div class="err">Enter crew size.</div>
+        </div>
+        <div class="full">
+          <legend>SPL Field logins <span class="req">*</span></legend>
+          <span class="help">Name, email and role only. Each person gets a link to set their own password. Please don't put passwords in this form. Everyone with a login counts as a user: $80 a month covers 5, and each extra user is $20 a month. Pick at least one Owner / admin.</span>
+          <div id="crewList"></div>
+          <button type="button" class="btn" id="addCrew">Add another person</button>
+          <div class="err" id="crewErr" style="display:none">Add at least one name and email for an app login.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel card" data-step="4">
+      <h2>Prices and estimates</h2>
+      <p class="sub">These become the starting point for the estimates you send from the app. Every one of them can be changed later in Settings, so a rough answer is fine. Skip anything you're not sure about.</p>
+      <div class="grid">
+        <div class="field">
+          <label for="deposit_percent">Deposit you ask for up front (%)</label>
+          <input id="deposit_percent" name="deposit_percent" type="number" min="0" max="100" step="1" placeholder="50">
+          <span class="help">A percent of the approved estimate. Leave it blank if you don't take deposits.</span>
+          <div class="err">Enter a number from 0 to 100.</div>
+        </div>
+        <div class="full">
+          <legend>Discounts you offer</legend>
+          <span class="help">For example a military or first responder discount. Add a percent, and a dollar maximum if you cap it. Leave this empty if you don't discount.</span>
+          <div id="discountList"></div>
+          <button type="button" class="btn" id="addDiscount">Add a discount</button>
+        </div>
+        <div class="full field">
+          <label for="payment_terms">Payment terms</label>
+          <textarea id="payment_terms" name="payment_terms" maxlength="1000" placeholder="Example: Balance is due the day the job is finished. We take card, bank transfer, check or cash."></textarea>
+          <span class="help">This prints under "Payment" on your estimate.</span>
+        </div>
+        <div class="full field">
+          <label for="care_note">After-install note</label>
+          <textarea id="care_note" name="care_note" maxlength="1000" placeholder="Example: Light foot traffic after 24 hours, cars after 72 hours. Keep the floor dry for the first day."></textarea>
+          <span class="help">This prints as "After your install" on the estimate. Good place for cure times and care tips.</span>
+        </div>
+        <div class="full field">
+          <label for="estimate_terms">Your estimate terms</label>
+          <textarea id="estimate_terms" name="estimate_terms" maxlength="8000" style="min-height:130px" placeholder="Paste your terms here if you have them."></textarea>
+          <span class="help">Optional. Customers agree to these when they approve an estimate. If you leave it blank, we start you with a short plain-English version you can edit any time.</span>
+          <div class="err">That's too short to use as terms. Paste the full text, or clear it.</div>
+        </div>
+        <div class="full">
+          <legend>Your most common jobs</legend>
+          <span class="help">Add the jobs and prices you quote most. Three or four is plenty. This starts your price book. Skip it and you can start from our sample price book inside the app.</span>
+          <div id="itemList"></div>
+          <button type="button" class="btn" id="addItem">Add another job or item</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel card" data-step="5">
+      <h2>Getting paid with Stripe</h2>
+      <p class="sub">Your customers pay deposits and invoices online through Stripe. The money goes straight to your own Stripe account and your bank. This step just tells us which way you want to set it up.</p>
+      <aside class="callout warn">
+        <h3>Please keep these out of this form</h3>
+        <p>Don't type Stripe keys, bank account or routing numbers, card numbers, a Social Security number, or any password. We'll never ask for them and the form will refuse them. You enter all of that on Stripe's own secure pages, after you sign in to the app.</p>
+      </aside>
+      <div class="grid">
+        <fieldset class="full" id="stripeChoice">
+          <legend>Where are you with Stripe? <span class="req">*</span></legend>
+          <div class="checks">
+            <label class="check"><input type="radio" name="stripe_status" value="existing"> I already have a Stripe account and want to connect it</label>
+            <label class="check"><input type="radio" name="stripe_status" value="new"> I don't have one yet. Set me up with a new account</label>
+            <label class="check"><input type="radio" name="stripe_status" value="unsure"> I'm not sure</label>
+            <label class="check"><input type="radio" name="stripe_status" value="later"> I'll set up payments later</label>
+          </div>
+          <span class="help">Not sure? Search your email for a message from Stripe. If you find one, you probably have an account. A new account takes a few minutes on Stripe's side, and they'll ask for your business and bank details there.</span>
+          <div class="err" id="stripeErr" style="display:none">Pick the one that fits.</div>
+        </fieldset>
+        <div class="full field" id="stripeEmailWrap" hidden>
+          <label for="stripe_email">Email on your Stripe account <span class="req">*</span></label>
+          <input id="stripe_email" name="stripe_email" type="email" autocomplete="email">
+          <span class="help">If you have an account, use the email you sign in to Stripe with. If you're getting a new one, use the email you want on it. We only use it to fill in Stripe's sign-in or sign-up screen for you.</span>
+          <div class="err">Enter a valid email.</div>
+        </div>
+        <fieldset class="full">
+          <legend>How will customers be able to pay? <span class="req">*</span></legend>
+          <div class="checks">
+            <label class="check"><input type="radio" name="pay_methods" value="both" checked> Card and bank transfer (ACH)</label>
+            <label class="check"><input type="radio" name="pay_methods" value="card"> Card only</label>
+            <label class="check"><input type="radio" name="pay_methods" value="ach"> Bank transfer (ACH) only</label>
+          </div>
+          <span class="help">You can also record cash and checks in the app. You can change all of this later in Settings.</span>
+        </fieldset>
+        <fieldset class="full">
+          <legend>Should customers cover the processing fee? <span class="req">*</span></legend>
+          <div class="checks">
+            <label class="check"><input type="radio" name="pass_fee" value="no"> No, I'll absorb it</label>
+            <label class="check"><input type="radio" name="pass_fee" value="yes"> Yes, add it to what the customer pays</label>
+            <label class="check"><input type="radio" name="pass_fee" value="unsure" checked> Not sure yet</label>
+          </div>
+          <span class="help">Stripe's published U.S. rates are about 2.9% plus 30 cents for a card and 0.8% (capped at $5) for a bank transfer. They can change, so check Stripe for today's numbers. If you pass the fee on, the app adds it on top so you net the full amount. Rules on card surcharges vary by state and card network, so check yours. "Not sure" starts you with the fee off.</span>
+        </fieldset>
+      </div>
+    </section>
+
+    <section class="panel card" data-step="6">
+      <h2>Calendar and accounts</h2>
+      <div class="grid">
+        <div class="full field">
+          <label for="booking_preferences">Calendar and booking preferences</label>
+          <textarea id="booking_preferences" name="booking_preferences" placeholder="Example: Estimates Tue–Thu 10–4, 30-minute buffer, no same-day jobs, office confirms appointments."></textarea>
+        </div>
+        <fieldset class="full">
+          <legend>Where do most of your leads come from?</legend>
+          <div class="checks">
+            <label class="check"><input type="checkbox" name="lead_sources" value="Google"> Google</label>
+            <label class="check"><input type="checkbox" name="lead_sources" value="Facebook / Instagram"> Facebook / Instagram</label>
+            <label class="check"><input type="checkbox" name="lead_sources" value="Referrals"> Referrals</label>
+            <label class="check"><input type="checkbox" name="lead_sources" value="Angi"> Angi</label>
+            <label class="check"><input type="checkbox" name="lead_sources" value="Thumbtack"> Thumbtack</label>
+            <label class="check"><input type="checkbox" name="lead_sources" value="Website"> Website</label>
+            <label class="check"><input type="checkbox" name="lead_sources" value="Yard signs / wrap"> Yard signs / wrap</label>
+            <label class="check"><input type="checkbox" name="lead_sources" value="Other"> Other</label>
+          </div>
+        </fieldset>
+        <div class="field">
+          <label for="existing_crm">Current CRM or field app</label>
+          <select id="existing_crm" name="existing_crm">
+            <option value="None">None</option>
+            <option>Housecall Pro</option>
+            <option>Jobber</option>
+            <option>ServiceTitan</option>
+            <option>JobNimbus</option>
+            <option>GoHighLevel</option>
+            <option>Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="crm_notes">CRM notes</label>
+          <input id="crm_notes" name="crm_notes" type="text" placeholder="If other, tell us the name.">
+        </div>
+        <div class="full field">
+          <label for="numbers_to_port">Phone numbers you may want to port</label>
+          <textarea id="numbers_to_port" name="numbers_to_port" placeholder="Number and current carrier, one per line. Porting starts only after you and ServiceProLink agree."></textarea>
+        </div>
+        <div class="field">
+          <label for="gbp_status">Google Business Profile access <span class="req">*</span></label>
+          <select id="gbp_status" name="gbp_status" required>
+            <option value="">Select</option>
+            <option value="will_invite">I will invite admin@serviceprolink.io as a manager</option>
+            <option value="already_invited">I already sent the invite</option>
+            <option value="no_profile">I don't have a Google Business Profile yet</option>
+            <option value="not_now">Not now</option>
+          </select>
+          <div class="err">Select one.</div>
+        </div>
+        <div class="field">
+          <label for="facebook_access_status">Facebook page access <span class="req">*</span></label>
+          <select id="facebook_access_status" name="facebook_access_status" required>
+            <option value="">Select</option>
+            <option value="will_invite">I will add admin@serviceprolink.io as a page admin</option>
+            <option value="already_invited">I already sent the invite</option>
+            <option value="no_page">I don't have a Facebook page</option>
+            <option value="not_now">Not now</option>
+          </select>
+          <div class="err">Select one.</div>
+        </div>
+        <div class="full">
+          <span class="help">Invite admin@serviceprolink.io as a manager or page admin. Do not enter your Google or Facebook password, or any login codes, in this form.</span>
+        </div>
+        <label class="check full" for="social_access_ack">
+          <input id="social_access_ack" name="social_access_ack" type="checkbox" value="yes" required>
+          <span>I understand I should invite admin@serviceprolink.io and that I must not enter Google or Facebook passwords, or any login codes, in this form. <span class="req">*</span></span>
+        </label>
+        <div class="err" id="ackErr" style="display:none">Please confirm you will not share passwords in this form.</div>
+      </div>
+    </section>
+
+    <section class="panel card" data-step="7">
+      <h2>Review and consent</h2>
+      <p class="sub">Check everything below, especially the legal name, EIN, and address. Then agree to the three statements and send it.</p>
+      <div class="review" id="review"></div>
+      <label class="consent"><input id="consent_a2p" name="consent_a2p" type="checkbox" value="yes" required> <span>I am authorized to act for the business named in this form. I authorize Service Pro Link LLC to register this business for A2P 10DLC (business texting) with mobile carriers, including submitting the legal name, EIN, address, authorized-representative details and sample messages to Twilio and The Campaign Registry. I understand the authorized representative may need to reply YES to a verification text within 24 hours, or complete an email or identity check. I understand approval is decided by the carriers, is not guaranteed, and can take from several days up to about two weeks. <span class="req">*</span></span></label>
+      <label class="consent"><input id="consent_accuracy" name="consent_accuracy" type="checkbox" value="yes" required> <span>I confirm that the legal business name, EIN, and legal address I entered match what the IRS has on file for my EIN. I understand that a mismatch will cause the registration to be rejected and the review to start over. <span class="req">*</span></span></label>
+      <label class="consent"><input id="consent_use" name="consent_use" type="checkbox" value="yes" required> <span>I understand ServiceProLink will use this information only to set up my account and to register my business for texting, and will not sell it or share it beyond that carrier registration. <span class="req">*</span></span></label>
+      <div class="err" id="consentErr" style="display:none">Please agree to all three statements.</div>
+      <div class="err" id="sendErr" style="display:none" role="alert"></div>
+    </section>
+
+    <div class="actions no-print">
+      <button type="button" class="btn" id="backBtn">Back</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn" id="printBtn" hidden>Print / Save as PDF</button>
+        <button type="button" class="btn primary" id="nextBtn">Continue</button>
+      </div>
+    </div>
+  </form>
+  <section class="card" id="thanks" tabindex="-1" hidden>
+    <h2 id="thanksTitle">Got it, thank you</h2>
+    <div id="thanksBody"></div>
+  </section>
+</main>
+<footer>
+  <div class="w">
+    <div><strong>Service Pro Link LLC</strong><br>(844) 484-3800 · admin@serviceprolink.io</div>
+    <div>Please don't put passwords, login codes, Stripe keys, or card or bank numbers in this form.<br>Questions? Call (844) 484-3800 or email support@serviceprolink.io.</div>
+  </div>
+</footer>
+<script type="application/json" id="spl-boot">__SPL_BOOT__</script>
+<script src="/intake-assets/form.js"></script>
+</body>
+</html>

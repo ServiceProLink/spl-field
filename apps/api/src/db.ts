@@ -133,6 +133,12 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimates", "route_note", "TEXT");
   // Satellite pin: the spot the estimator confirmed or dragged for this estimate (used instead of the address lookup).
   ensureColumn(db, "payment_accounts", "connect_kind", "TEXT");
+  // Onboarding form answers: which Stripe path the contractor picked ("existing", "new", "unsure", "later") and the email on the Stripe account.
+  ensureColumn(db, "payment_accounts", "connect_intent", "TEXT");
+  ensureColumn(db, "payment_accounts", "stripe_email", "TEXT");
+  // EIN from the onboarding form: encrypted, plus the last 4 digits for display.
+  ensureColumn(db, "companies", "ein_enc", "TEXT");
+  ensureColumn(db, "companies", "ein_last4", "TEXT");
   ensureColumn(db, "estimates", "pin_lat", "REAL");
   ensureColumn(db, "estimates", "pin_lng", "REAL");
   ensureColumn(db, "estimates", "pin_status", "TEXT");
