@@ -3,7 +3,7 @@ import { dateKeyInZone, formatTimeInZone, JOB_STATUS_LABEL, type JobStatus } fro
 import { useEffect, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
-import { colors, fonts, MAX_CONTENT_WIDTH } from "../theme";
+import { colors, fonts, listLayout, MAX_CONTENT_WIDTH } from "../theme";
 
 const CACHE = "spl.cache.jobs";
 
@@ -13,6 +13,7 @@ export type CrewJob = {
   status: JobStatus;
   title: string;
   scheduledStart: string | null;
+  scheduledEnd?: string | null;
   address1: string | null;
   city: string | null;
   areaType: string | null;
@@ -54,13 +55,13 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
   }, [scope]);
 
   const { width } = useWindowDimensions();
-  const columns = width >= 700 ? 2 : 1;
+  const { maxWidth, columns } = listLayout(width);
   const dateLine = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: zone }).format(new Date());
 
   return (
     <View style={styles.wrap}>
       <View style={styles.hero}>
-        <View style={styles.inner}>
+        <View style={[styles.inner, { maxWidth }]}>
           <Text style={styles.brand}>SPL Field</Text>
           <Text style={styles.title}>{scope === "today" ? "Today" : "Open jobs"}</Text>
           <Text style={styles.date}>{dateLine}</Text>
@@ -74,7 +75,7 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
           </View>
         </View>
       </View>
-      <View style={[styles.inner, styles.listArea]}>
+      <View style={[styles.inner, styles.listArea, { maxWidth }]}>
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <FlatList
           key={`cols-${columns}`}
@@ -88,7 +89,7 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
           renderItem={({ item }) => {
             const active = item.status === "in_progress" || item.status === "en_route";
             return (
-              <Pressable style={[styles.card, columns > 1 && styles.cardHalf, active && styles.cardActive]} onPress={() => onOpen(item.id)} accessibilityRole="button">
+              <Pressable style={[styles.card, columns > 1 && styles.cardHalf, columns > 1 && { maxWidth: `${100 / columns}%` }, active && styles.cardActive]} onPress={() => onOpen(item.id)} accessibilityRole="button">
                 <View style={styles.cardTop}>
                   <Text style={styles.time}>{item.scheduledStart ? formatTimeInZone(new Date(item.scheduledStart), zone) : "Unscheduled"}</Text>
                   <Text style={[styles.pill, active ? styles.pillActive : item.status === "complete" ? styles.pillDone : null]}>{JOB_STATUS_LABEL[item.status]}</Text>
@@ -127,7 +128,7 @@ const styles = StyleSheet.create({
   list: { paddingTop: 12, paddingBottom: 24 },
   columns: { gap: 10 },
   card: { backgroundColor: colors.panel, borderRadius: 14, padding: 16, marginBottom: 10, borderWidth: 1, borderColor: colors.line },
-  cardHalf: { flex: 1, maxWidth: "50%" },
+  cardHalf: { flex: 1 },
   cardActive: { borderLeftWidth: 5, borderLeftColor: colors.accent },
   cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
   time: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 15 },
