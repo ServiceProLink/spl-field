@@ -1,6 +1,6 @@
 """Customer payment screen with processing fees on the demo estimate EST-1205 (made-up Jordan Sample).
 Checks: fee settings stored (public JSON), estimate Payment section (page/email/PDF) lists methods + rates with no fee
-dollars, and after approving Option 1 the deposit payment box shows card $1,404.00 + $41.02 = $1,445.02, ACH + $5.00 =
+dollars, and after approving Option 1 the deposit payment box shows card $1,404.00 + $42.25 = $1,446.25 (the fee is grossed up so the company nets the full $1,404), ACH + $5.00 =
 $1,409.00, and cash/check with no fee. The server quote (POST .../deposit/checkout, demo mode records nothing) must match.
 NOTE: approves EST-1205 on the target server (demo data; the demo API reseeds on restart). No payment is submitted.
 Usage: API=... WEB=... SHOTS=dir [SUFFIX=-v3] python3 scripts/e2e/estimate_payment_fees.py"""
@@ -25,13 +25,13 @@ tok = req("POST", "/auth/demo")["token"]
 preview = req("GET", f"/estimates/{EST}/send-preview", tok)
 METHODS = "We accept credit card, ACH bank transfer, cash or check."
 FEE_LINE = "A processing fee applies to credit card and ACH payments: credit card 2.9% + $0.30; ACH 0.8% (max $5.00) of the amount paid."
-check("email Payment section: methods, rates, cash/check no fee, no fee dollars", METHODS in preview["email"]["html"] and FEE_LINE in preview["email"]["html"] and "Cash and check have no fee." in preview["email"]["html"] and "$41.02" not in preview["email"]["html"])
+check("email Payment section: methods, rates, cash/check no fee, no fee dollars", METHODS in preview["email"]["html"] and FEE_LINE in preview["email"]["html"] and "Cash and check have no fee." in preview["email"]["html"] and "$42.25" not in preview["email"]["html"])
 check("text still has no terms link", "terms" not in preview["text"]["body"].lower(), preview["text"]["body"].replace("\n", " | "))
 pdf = urllib.request.urlopen(f"{API}/public/estimates/{TOKEN}/document.pdf", timeout=60).read()
 pdf_path = f"{SHOTS}/EST-1205-sample{SFX}.pdf"; open(pdf_path, "wb").write(pdf)
 txt = subprocess.run(["pdftotext", "-layout", pdf_path, "-"], capture_output=True, text=True).stdout
 flat = re.sub(r"\s+", " ", txt)
-check("PDF Payment: methods + rates + no fee for cash/check, no fee dollars", METHODS in flat and "credit card 2.9% + $0.30; ACH 0.8% (max $5.00)" in flat and "Cash and check have no fee." in flat and "41.02" not in flat)
+check("PDF Payment: methods + rates + no fee for cash/check, no fee dollars", METHODS in flat and "credit card 2.9% + $0.30; ACH 0.8% (max $5.00)" in flat and "Cash and check have no fee." in flat and "42.25" not in flat)
 subprocess.run(["pdftoppm", "-png", "-r", "110", pdf_path, f"{SHOTS}/10-estimate-pdf"], check=True)
 for f in os.listdir(SHOTS):
     mm = re.fullmatch(r"10-estimate-pdf-(\d+)\.png", f)
@@ -45,13 +45,13 @@ with sync_playwright() as pw:
     d = b.new_context(viewport={"width": 1280, "height": 900}, device_scale_factor=1.5).new_page()
     d.goto(f"{WEB}/e/{TOKEN}", wait_until="networkidle"); d.get_by_test_id("approve-button").wait_for(timeout=30000); d.wait_for_timeout(1200)
     body = d.frame_locator("iframe[title='Your estimate']").locator("body").inner_text()
-    check("customer page Payment section lists methods and rates", METHODS in body and "credit card 2.9% + $0.30; ACH 0.8% (max $5.00)" in body and "Cash and check have no fee." in body and "$41.02" not in body)
+    check("customer page Payment section lists methods and rates", METHODS in body and "credit card 2.9% + $0.30; ACH 0.8% (max $5.00)" in body and "Cash and check have no fee." in body and "$42.25" not in body)
     d.frame_locator("iframe[title='Your estimate']").locator("[data-payment-methods]").scroll_into_view_if_needed(); d.wait_for_timeout(300)
     d.screenshot(path=shot("12-customer-estimate-payment-section"))
 
     # Approve Option 1 (demo data) so the deposit payment box appears.
     req("POST", f"/public/estimates/{TOKEN}/approve", None, {"optionId": OPT})
-    for method, fee, total in [("card", 41.02, 1445.02), ("ach", 5.0, 1409.0)]:
+    for method, fee, total in [("card", 42.25, 1446.25), ("ach", 5.0, 1409.0)]:
         q = req("POST", f"/public/estimates/{TOKEN}/deposit/checkout", None, {"method": method, "processingFee": 0, "total": 1})
         check(f"server quote {method}: 1404.00 + {fee:.2f} = {total:.2f} (client fee ignored)", (q["amount"], q["processingFee"], q["total"]) == (1404, fee, total), json.dumps(q))
     def pay_shots(page, prefix):
@@ -66,13 +66,13 @@ with sync_playwright() as pw:
             page.screenshot(path=shot(f"{prefix}-{method}"))
         return results
     r = pay_shots(d, "13-payment-desktop")
-    check("desktop card: $1,404.00 + $41.02 = $1,445.02, Pay (DEMO) $1,445.02", r["card"][:3] == ("$1,404.00", "$41.02", "$1,445.02") and "$1,445.02" in r["card"][3], str(r["card"]))
+    check("desktop card: $1,404.00 + $42.25 = $1,446.25, Pay (DEMO) $1,446.25", r["card"][:3] == ("$1,404.00", "$42.25", "$1,446.25") and "$1,446.25" in r["card"][3], str(r["card"]))
     check("desktop ACH: $1,404.00 + $5.00 = $1,409.00", r["ach"][:3] == ("$1,404.00", "$5.00", "$1,409.00") and "$1,409.00" in r["ach"][3], str(r["ach"]))
     check("desktop cash/check: no fee, amount due $1,404.00, no Pay button, pay the office", all(r[m][1] == "No fee" and r[m][2] == "$1,404.00" and not r[m][3] and "No processing fee" in r[m][4] for m in ["cash", "check"]), str(r["cash"]))
     mctx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True, has_touch=True)
     m = mctx.new_page()
     rm = pay_shots(m, "14-payment-mobile")
-    check("mobile card/ACH/cash/check same numbers", rm["card"][:3] == ("$1,404.00", "$41.02", "$1,445.02") and rm["ach"][:3] == ("$1,404.00", "$5.00", "$1,409.00") and rm["cash"][1] == "No fee" and rm["check"][1] == "No fee")
+    check("mobile card/ACH/cash/check same numbers", rm["card"][:3] == ("$1,404.00", "$42.25", "$1,446.25") and rm["ach"][:3] == ("$1,404.00", "$5.00", "$1,409.00") and rm["cash"][1] == "No fee" and rm["check"][1] == "No fee")
     check("mobile: no sideways scroll", m.evaluate("() => document.documentElement.scrollWidth") <= 391)
     # Settings > Payments
     sp = b.new_context(viewport={"width": 1280, "height": 900}, device_scale_factor=1.5).new_page()
