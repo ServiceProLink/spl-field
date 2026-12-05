@@ -210,22 +210,23 @@ test("submitting the form creates the company with every answer in the right pla
   assert.equal(second.status, 410);
 });
 
-test("alerts for Michael, Leo and Sergio are written down but nothing is sent", async () => {
+test("alerts for Michael, Leo and Sergio are captured and nothing is sent", async () => {
   resetIntakeRateLimits();
   const ctx = createContext();
   const adm = await admin(ctx);
   const outboxBefore = one<{ n: number }>(ctx.db, `SELECT count(*) AS n FROM outbox_messages`)!.n;
   const { response } = await filled(ctx, adm.token);
   assert.equal(response.status, 201);
-  const alerts = many<any>(ctx.db, `SELECT recipient_name, to_address, status, reason, body FROM intake_alerts ORDER BY recipient_name`);
+  const alerts = many<any>(ctx.db, `SELECT recipient_name, to_address, from_address, status, reason, body, kind FROM intake_alerts WHERE kind = 'staff_alert' ORDER BY recipient_name`);
   assert.deepEqual(alerts.map((a) => a.recipient_name), ["Leo", "Michael", "Sergio"]);
-  assert.ok(alerts.every((a) => a.status === "blocked" && /Nothing was sent/.test(a.reason)));
-  assert.equal(alerts.find((a) => a.recipient_name === "Michael").to_address, "michael@serviceprolink.io");
+  assert.deepEqual(alerts.map((a) => a.to_address), ["leoduro.highlevel@gmail.com", "michael@serviceprolink.io", "sergio@goldsharksolutions.com"]);
+  assert.ok(alerts.every((a) => a.status === "captured" && /never send email/.test(a.reason)));
+  assert.ok(alerts.every((a) => a.from_address === "michael@serviceprolink.io"));
   assert.ok(alerts.every((a) => !/123456789|12-3456789/.test(a.body)), "alerts never carry the EIN");
   assert.match(alerts[0].body, /Gulf Coast Coatings just filled in/);
   assert.equal(one<{ n: number }>(ctx.db, `SELECT count(*) AS n FROM outbox_messages`)!.n, outboxBefore, "no company outbox rows either");
   const list = await json(await ctx.app.request("/platform/intake-links", { headers: auth(adm.token) }));
-  assert.equal(list.alerts.length, 3);
+  assert.equal(list.alerts.filter((a: any) => a.kind === "staff_alert").length, 3);
 });
 
 test("first sign-in: an invite link from SPL lands the owner on Set up payments, pointed at the Stripe option they picked", async () => {
@@ -537,4 +538,117 @@ test("a fresh install with no price items, no discount and 'unsure' still builds
   assert.equal(many(ctx.db, `SELECT 1 FROM price_book_items WHERE company_id = ?`, co.id).length, 0);
   assert.equal(many(ctx.db, `SELECT 1 FROM company_discount_types WHERE company_id = ?`, co.id).length, 0);
   assert.equal(one<any>(ctx.db, `SELECT connect_intent FROM payment_accounts WHERE company_id = ?`, co.id)!.connect_intent, "unsure");
+});
+
+async function signupOwner(ctx: Ctx, companyName: string, ownerName: string, email: string, password = "a solid test password") {
+  const response = await ctx.app.request("/public/signup", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ companyName, ownerName, email, password, acceptTerms: true, timezone: "America/Chicago" }),
+  });
+  assert.equal(response.status, 201, await response.clone().text());
+  const body = await json<{ token: string; companyId: string; user: { id: string } }>(response);
+  return { ...body, password };
+}
+
+test("signup emails a private intake link (captured, not sent) and starts a 14-day trial", async () => {
+  resetIntakeRateLimits();
+  const ctx = createContext();
+  const created = await signupOwner(ctx, "Bay Breeze Coatings", "Jamie Rivera", "jamie@baybreeze.example");
+  const sub = one<{ plan: string; status: string; trial_ends_at: string }>(ctx.db, `SELECT plan, status, trial_ends_at FROM subscriptions WHERE company_id = ?`, created.companyId)!;
+  assert.equal(sub.status, "trialing");
+  assert.equal(sub.trial_ends_at, new Date(ctx.now.value.getTime() + 14 * 86_400_000).toISOString());
+  const link = one<any>(ctx.db, `SELECT * FROM intake_links WHERE company_id = ?`, created.companyId)!;
+  assert.equal(link.source, "signup");
+  assert.equal(link.submitted_at, null);
+  const mail = one<any>(ctx.db, `SELECT * FROM intake_alerts WHERE kind = 'client_link' AND company_id = ?`, created.companyId)!;
+  assert.equal(mail.to_address, "jamie@baybreeze.example");
+  assert.equal(mail.from_address, "michael@serviceprolink.io");
+  assert.equal(mail.status, "captured");
+  assert.match(mail.reason, /never send email/);
+  assert.equal(mail.subject, "Your setup form for the SPL Field app");
+  assert.match(mail.body, /^Hi Jamie,/);
+  assert.match(mail.body, /14 days to try it at no charge/);
+  assert.doesNotMatch(mail.body, /walk on it in 24|drive on it in 48|24 hours, drive/i);
+  assert.match(mail.body, /Stripe/);
+  const token = /\/intake\/([A-Za-z0-9_-]{40,})/.exec(mail.body)?.[1];
+  assert.ok(token);
+  assert.match(mail.body, new RegExp(`/intake/${token}`));
+  // The signup response does not leak the private token.
+  assert.ok(!JSON.stringify(created).includes(token!));
+  const adm = await admin(ctx);
+  const list = await json<{ links: any[]; alerts: any[] }>(await ctx.app.request("/platform/intake-links", { headers: auth(adm.token) }));
+  const row = list.links.find((l) => l.companyId === created.companyId);
+  assert.equal(row.source, "signup");
+  assert.equal(row.canResend, true);
+  assert.ok(row.url.includes(token));
+  const resend = await json<{ to: string; status: string; sent: boolean; subject: string }>(await ctx.app.request(`/platform/intake-links/${row.id}/resend`, { method: "POST", headers: auth(adm.token) }));
+  assert.equal(resend.to, "jamie@baybreeze.example");
+  assert.equal(resend.sent, false);
+  assert.equal(resend.status, "captured");
+  assert.equal(many(ctx.db, `SELECT 1 FROM intake_alerts WHERE kind = 'client_link' AND company_id = ?`, created.companyId).length, 2);
+  // Admin-made links can still be revoked; signup link too.
+  const revoke = await ctx.app.request(`/platform/intake-links/${row.id}/revoke`, { method: "POST", headers: auth(adm.token) });
+  assert.equal(revoke.status, 200);
+  assert.equal((await ctx.app.request(`/intake/${token}`)).status, 404);
+});
+
+test("filling the form after signup updates that company and keeps the owner's password and 14-day trial", async () => {
+  resetIntakeRateLimits();
+  const ctx = createContext();
+  const created = await signupOwner(ctx, "Bay Breeze Coatings", "Jamie Rivera", "jamie@baybreeze.example");
+  const trialBefore = one<{ trial_ends_at: string; status: string }>(ctx.db, `SELECT trial_ends_at, status FROM subscriptions WHERE company_id = ?`, created.companyId)!;
+  const companiesBefore = one<{ n: number }>(ctx.db, `SELECT count(*) AS n FROM companies`)!.n;
+  const mail = one<any>(ctx.db, `SELECT body FROM intake_alerts WHERE kind = 'client_link' AND company_id = ? ORDER BY created_at`, created.companyId)!;
+  const token = /\/intake\/([A-Za-z0-9_-]{40,})/.exec(mail.body)![1];
+  const { boot } = await openPage(ctx, token);
+  const body = goodBody();
+  body.business.dba = "Bay Breeze Coatings";
+  body.business.legalName = "Bay Breeze Coatings LLC";
+  body.business.email = "jamie@baybreeze.example";
+  body.crew[0] = { name: "Jamie Rivera", email: "jamie@baybreeze.example", role: "Owner / admin" };
+  body.payments = { stripe: "new", stripeEmail: "jamie@baybreeze.example", methods: "both", passFee: "yes" };
+  const response = await submit(ctx, token, boot!.sessionKey, body);
+  assert.equal(response.status, 201, await response.clone().text());
+  const payload = await json<{ alreadyHasLogin: boolean; companyName: string }>(response);
+  assert.equal(payload.alreadyHasLogin, true);
+  assert.equal(one<{ n: number }>(ctx.db, `SELECT count(*) AS n FROM companies`)!.n, companiesBefore, "does not create a second company");
+  const co = one<any>(ctx.db, `SELECT * FROM companies WHERE id = ?`, created.companyId)!;
+  assert.equal(co.name, "Bay Breeze Coatings");
+  assert.equal(co.legal_name, "Bay Breeze Coatings LLC");
+  assert.equal(co.created_via, "signup");
+  assert.equal(co.address1, "55 Shop Rd");
+  assert.equal(co.ein_last4, "6789");
+  const pay = one<any>(ctx.db, `SELECT * FROM payment_accounts WHERE company_id = ?`, created.companyId)!;
+  assert.equal(pay.connect_intent, "new");
+  assert.equal(pay.stripe_email, "jamie@baybreeze.example");
+  const trialAfter = one<{ trial_ends_at: string; status: string; plan: string }>(ctx.db, `SELECT trial_ends_at, status, plan FROM subscriptions WHERE company_id = ?`, created.companyId)!;
+  assert.equal(trialAfter.status, "trialing");
+  assert.equal(trialAfter.trial_ends_at, trialBefore.trial_ends_at);
+  // Same password still works.
+  const login = await ctx.app.request("/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "jamie@baybreeze.example", password: created.password, companyId: created.companyId }) });
+  assert.equal(login.status, 200, await login.clone().text());
+  const staff = many<any>(ctx.db, `SELECT recipient_name, to_address, status, kind FROM intake_alerts WHERE intake_id IS NOT NULL AND kind = 'staff_alert' ORDER BY recipient_name`);
+  assert.deepEqual(staff.map((a) => [a.recipient_name, a.to_address, a.status]), [
+    ["Leo", "leoduro.highlevel@gmail.com", "captured"],
+    ["Michael", "michael@serviceprolink.io", "captured"],
+    ["Sergio", "sergio@goldsharksolutions.com", "captured"],
+  ]);
+});
+
+test("INTAKE_ALERT_EMAILS overrides the default staff list and still captures only", async () => {
+  resetIntakeRateLimits();
+  const previous = process.env.INTAKE_ALERT_EMAILS;
+  process.env.INTAKE_ALERT_EMAILS = "michael@serviceprolink.io, extras@example.com";
+  try {
+    const ctx = createContext();
+    const adm = await admin(ctx);
+    const { response } = await filled(ctx, adm.token);
+    assert.equal(response.status, 201);
+    const alerts = many<any>(ctx.db, `SELECT to_address, status FROM intake_alerts WHERE kind = 'staff_alert' ORDER BY to_address`);
+    assert.deepEqual(alerts.map((a) => [a.to_address, a.status]), [["extras@example.com", "captured"], ["michael@serviceprolink.io", "captured"]]);
+  } finally {
+    if (previous === undefined) delete process.env.INTAKE_ALERT_EMAILS;
+    else process.env.INTAKE_ALERT_EMAILS = previous;
+  }
 });

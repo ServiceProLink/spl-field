@@ -21,7 +21,7 @@ import {
 import { reports } from "./services/reports";
 import { SERVICE_TYPES } from "./services/serviceTypes";
 import { readFileSync } from "node:fs";
-import { INTAKE_MAX_BODY_BYTES, createIntakeLink, getIntakeDetail, inviteLanding, listIntakeAlerts, listIntakeLinks, openIntakeForm, readIntakeFile, refreshIntakeSession, reissueInvite, revealEin, revokeIntakeLink, submitIntake } from "./services/intake";
+import { INTAKE_MAX_BODY_BYTES, createIntakeLink, getIntakeDetail, inviteLanding, issueSignupIntakeLink, listIntakeAlerts, listIntakeLinks, openIntakeForm, readIntakeFile, refreshIntakeSession, reissueInvite, resendIntakeLink, revealEin, revokeIntakeLink, submitIntake } from "./services/intake";
 import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, normalizePhone, type Role } from "@serviceprolink/shared";
 import { listTrash, previewDelete, purgeTrash, restoreTrash, trashRecord, type TrashKind } from "./services/trash";
 import { Hono } from "hono";
@@ -489,6 +489,13 @@ export function createApp(deps: AppDeps) {
 
   app.post("/public/signup", async (c) => {
     const created = signup(deps, await readJson(c), clientIp(c));
+    const owner = one<{ name: string; email: string; phone: string | null }>(deps.db, `SELECT name, email, phone FROM users WHERE id = ?`, created.userId);
+    const company = one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, created.companyId);
+    try {
+      if (owner && company) issueSignupIntakeLink(deps, { companyId: created.companyId, userId: created.userId, companyName: company.name, ownerName: owner.name, email: owner.email, phone: owner.phone });
+    } catch {
+      // The company already exists. SPL admin can resend the form link from Customer onboarding.
+    }
     const user = loadUser(deps.db, created.userId);
     if (!user) throw new ApiError(500, "SIGNUP_FAILED", "The account was created but could not sign in.");
     const token = signToken(user.id, deps.authSecret, deps.now());
@@ -1371,6 +1378,7 @@ export function createApp(deps: AppDeps) {
   // SPL admin: customer onboarding links and what came back through them. Platform admins only.
   authed.post("/platform/intake-links", async (c) => c.json(createIntakeLink(deps, c.get("user"), await readJson(c)), 201));
   authed.get("/platform/intake-links", (c) => c.json({ links: listIntakeLinks(deps, c.get("user")), alerts: listIntakeAlerts(deps, c.get("user")) }));
+  authed.post("/platform/intake-links/:id/resend", (c) => c.json(resendIntakeLink(deps, c.get("user"), c.req.param("id"))));
   authed.post("/platform/intake-links/:id/revoke", (c) => c.json(revokeIntakeLink(deps, c.get("user"), c.req.param("id"))));
   authed.get("/platform/intakes/:id", (c) => c.json(getIntakeDetail(deps, c.get("user"), c.req.param("id"))));
   authed.post("/platform/intakes/:id/reveal-ein", async (c) => c.json(revealEin(deps, c.get("user"), c.req.param("id"), (await readJson(c)).reason), 200, { "Cache-Control": "no-store" }));

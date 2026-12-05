@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 
-type Link = { id: string; label: string; status: "waiting" | "opened" | "submitted" | "revoked" | "expired"; url: string | null; createdAt: string; expiresAt: string; openedCount: number; submittedAt: string | null; freeAccess: boolean; companyId: string | null; companyName: string | null; intakeId: string | null };
-type Alert = { id: string; intakeId: string | null; recipient: string; to: string | null; subject: string; body: string; status: string; reason: string | null; createdAt: string };
+type Link = { id: string; label: string; status: "waiting" | "opened" | "submitted" | "revoked" | "expired"; url: string | null; createdAt: string; expiresAt: string; openedCount: number; submittedAt: string | null; freeAccess: boolean; companyId: string | null; companyName: string | null; intakeId: string | null; source?: "signup" | "admin"; email?: string | null; lastEmailedAt?: string | null; canResend?: boolean };
+type Alert = { id: string; intakeId: string | null; linkId?: string | null; kind?: "client_link" | "staff_alert"; recipient: string; to: string | null; from?: string | null; subject: string; body: string; html?: string | null; status: string; reason: string | null; createdAt: string };
 type Detail = {
   id: string; companyName: string | null; submittedAt: string; einMasked: string;
   texting: { status: string; legal_name: string; dba: string | null; business_structure: string | null; legal_address1: string; legal_address2: string | null; legal_city: string; legal_state: string; legal_postal_code: string; rep_first_name: string; rep_last_name: string; rep_title: string; rep_email: string; rep_mobile: string; opt_in_method: string; sample_message_1: string; sample_message_2: string } | null;
@@ -28,9 +28,10 @@ export function PlatformIntake() {
   const [message, setMessage] = useState("");
   const [fresh, setFresh] = useState<{ title: string; url: string } | null>(null);
   const [ein, setEin] = useState<{ ein: string } | null>(null);
+  const [openMail, setOpenMail] = useState<Alert | null>(null);
 
   function load() {
-    api<{ links: Link[]; alerts: Alert[] }>("/platform/intake-links").then((data) => { setLinks(data.links); setAlerts(data.alerts); }).catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't load."));
+    api<{ links: Link[]; alerts: Alert[] }>("/platform/intake-links").then((data) => { setLinks(data.links); setAlerts(data.alerts); setOpenMail((current) => { if (current && data.alerts.some((a) => a.id === current.id)) return current; return data.alerts.find((a) => a.kind === "client_link") ?? current; }); }).catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't load."));
   }
   useEffect(load, []);
 
@@ -66,12 +67,19 @@ export function PlatformIntake() {
   async function revoke(link: Link) {
     try { await api(`/platform/intake-links/${link.id}/revoke`, { method: "POST" }); load(); } catch (err) { setMessage(err instanceof Error ? err.message : "That didn't work."); }
   }
+  async function resend(link: Link) {
+    try {
+      const data = await api<{ to: string; status: string }>(`/platform/intake-links/${link.id}/resend`, { method: "POST" });
+      setMessage(`The setup form email was captured for ${data.to}. Nothing was sent from this screen.`);
+      load();
+    } catch (err) { setMessage(err instanceof Error ? err.message : "That didn't work."); }
+  }
 
   const input = "mt-0.5 h-8 w-full rounded border border-line px-2 text-[12px]";
   return (
     <section className="mt-4 rounded-lg border border-line bg-white p-3" data-testid="platform-intake">
       <h2 className="text-sm font-medium">Customer onboarding</h2>
-      <p className="mt-1 text-[11px] text-muted">Make a private link for a new customer, send it to them yourself, and their answers create the company here. Nothing is emailed or texted from this screen.</p>
+      <p className="mt-1 text-[11px] text-muted">New signups get a private setup form by email automatically, from michael@serviceprolink.io. You can also make a link by hand, resend it, or revoke it. On the demo, emails are captured here and never sent to real addresses.</p>
       <form className="mt-2 grid max-w-3xl gap-2 sm:grid-cols-4" onSubmit={(event) => { event.preventDefault(); void make(); }}>
         <label className="block text-[10px] text-muted">Company name<input required className={input} value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} data-testid="intake-company" /></label>
         <label className="block text-[10px] text-muted">Owner name<input className={input} value={form.ownerName} onChange={(e) => setForm({ ...form, ownerName: e.target.value })} data-testid="intake-owner" /></label>
@@ -96,13 +104,14 @@ export function PlatformIntake() {
           {links.length === 0 ? <tr><td colSpan={5} className="py-2 text-muted">No links yet.</td></tr> : null}
           {links.map((link) => (
             <tr key={link.id} className="border-t border-line" data-testid={`intake-row-${link.label}`}>
-              <td className="py-1"><b>{link.companyName ?? link.label}</b>{link.freeAccess ? <span className="ml-1 text-[10px] text-muted">free access</span> : null}</td>
+              <td className="py-1"><b>{link.companyName ?? link.label}</b>{link.freeAccess ? <span className="ml-1 text-[10px] text-muted">free access</span> : null}{link.source === "signup" ? <span className="ml-1 text-[10px] text-muted">after signup</span> : null}</td>
               <td>{STATUS[link.status]}{link.status === "opened" ? <span className="text-[10px] text-muted"> ({link.openedCount}×)</span> : null}{link.submittedAt ? <span className="text-[10px] text-muted"> {when(link.submittedAt)}</span> : null}</td>
               <td>{when(link.createdAt)}</td>
               <td>{link.status === "submitted" ? "" : when(link.expiresAt)}</td>
               <td className="space-x-1 text-right">
                 {link.intakeId ? <Button size="sm" variant="outline" type="button" data-testid="intake-view" onClick={() => void view(link.intakeId!)}>Open</Button> : null}
                 {link.url ? <Button size="sm" variant="ghost" type="button" onClick={() => setFresh({ title: `Private onboarding link for ${link.label}`, url: link.url! })}>Show link</Button> : null}
+                {link.canResend ? <Button size="sm" variant="ghost" type="button" data-testid={`intake-resend-${link.label}`} onClick={() => void resend(link)}>Resend email</Button> : null}
                 {link.status === "waiting" || link.status === "opened" ? <Button size="sm" variant="ghost" type="button" onClick={() => void revoke(link)}>Revoke</Button> : null}
               </td>
             </tr>
@@ -134,12 +143,32 @@ export function PlatformIntake() {
             </tbody>
           </table>
           {open.files.length ? <p className="mt-2 text-muted">Files: {open.files.map((f) => `${f.kind} ${f.name}`).join(", ")}</p> : null}
-          <p className="mt-2 text-[11px] font-semibold">Alerts (stored only, nothing was sent)</p>
+          <p className="mt-2 text-[11px] font-semibold">Alerts (captured only, nothing was sent)</p>
           <ul className="text-[11px] text-muted">{open.alerts.map((a) => <li key={a.id}>{a.recipient}{a.to ? ` <${a.to}>` : ""}: {a.status}. {a.reason}</li>)}</ul>
           <details className="mt-2"><summary className="cursor-pointer text-[11px] text-muted">Activity log</summary><ul className="text-[11px] text-muted">{open.audit.map((a, i) => <li key={i}>{when(a.at)} · {a.actor === "public" ? "customer" : a.actor === "system" ? "system" : "SPL admin"} · {a.action.replace(/_/g, " ")}</li>)}</ul></details>
         </div>
       ) : null}
-      {alerts.length ? <details className="mt-3"><summary className="cursor-pointer text-[11px] text-muted">All alerts ({alerts.length}, none sent)</summary><ul className="mt-1 text-[11px] text-muted" data-testid="intake-alerts">{alerts.slice(0, 12).map((a) => <li key={a.id}>{when(a.createdAt)} · {a.recipient} · {a.subject} · {a.status}</li>)}</ul></details> : null}
+      {alerts.length ? (
+        <details className="mt-3" open>
+          <summary className="cursor-pointer text-[11px] text-muted">Captured emails ({alerts.length}, none sent)</summary>
+          <ul className="mt-1 text-[11px]" data-testid="intake-alerts">
+            {alerts.slice(0, 20).map((a) => (
+              <li key={a.id} className="border-t border-line py-1" data-testid={a.kind === "client_link" ? "intake-captured-client-email" : "intake-captured-staff-email"}>
+                <button type="button" className="text-left" onClick={() => setOpenMail(openMail?.id === a.id ? null : a)}>
+                  {when(a.createdAt)} · {a.kind === "client_link" ? "Client setup form" : "Staff alert"} · {a.recipient}{a.to ? ` <${a.to}>` : ""} · {a.subject} · {a.status}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {openMail ? (
+        <div className="mt-3 rounded border border-line bg-[#fffdf8] p-3 text-[12px]" data-testid="intake-email-preview">
+          <p className="font-semibold">{openMail.subject}</p>
+          <p className="mt-1 text-[11px] text-muted">From: {openMail.from || "michael@serviceprolink.io"} · To: {openMail.to || "—"} · {openMail.status}. {openMail.reason}</p>
+          <pre className="mt-2 whitespace-pre-wrap font-sans text-[12px] leading-5" data-testid="intake-email-body">{openMail.body}</pre>
+        </div>
+      ) : null}
     </section>
   );
 }

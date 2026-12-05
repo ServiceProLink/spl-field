@@ -488,7 +488,9 @@
     const body = document.getElementById("thanksBody");
     [
       `We set up ${result.companyName} in the SPL Field Management App with everything you told us: your business details, ${result.summary.people} ${result.summary.people === 1 ? "team member" : "team members"}${result.summary.priceItems ? ", " + result.summary.priceItems + " price " + (result.summary.priceItems === 1 ? "item" : "items") : ""} and your estimate settings.`,
-      `Next, we'll send your first sign-in link to ${result.ownerEmail}. ${stripe}`,
+      result.alreadyHasLogin
+        ? `You can sign in with the email and password you used when you signed up. ${stripe}`
+        : `Next, we'll send your first sign-in link to ${result.ownerEmail}. ${stripe}`,
       "Your texting registration answers are saved. We'll review them, then submit them to the carriers. Watch the authorized representative's phone and email: a verification text or code can arrive, and if you get a text you need to reply YES within 24 hours.",
       `Your reference is ${result.reference}. Questions? Call (844) 484-3800 or email support@serviceprolink.io.`
     ].forEach((t) => body.appendChild(el("p", { text: t })));

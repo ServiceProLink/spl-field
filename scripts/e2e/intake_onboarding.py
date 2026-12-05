@@ -133,7 +133,7 @@ with sync_playwright() as p:
     company_id = row["companyId"]; print("COMPANY_ID", company_id, flush=True)
     detail = req("GET", f"/platform/intakes/{row['intakeId']}", admin)
     check("EIN is masked in the admin view", detail["einMasked"].endswith("6789") and "123456789" not in json.dumps(detail))
-    check("3 alerts stored, none sent", len(detail["alerts"]) == 3 and all(a["status"] == "blocked" for a in detail["alerts"]))
+    check("3 staff alerts captured, none sent", len(detail["alerts"]) == 3 and all(a["status"] in ("captured", "blocked") and a.get("status") != "sent" for a in detail["alerts"]))
     owner_id = next(u["id"] for u in detail["users"] if u["role"] == "owner")
     if WEB:
         adm.reload(wait_until="networkidle")

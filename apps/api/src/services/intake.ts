@@ -16,15 +16,18 @@ import type { AppDeps, SessionUser } from "./types";
 /**
  * Customer onboarding intake.
  *
- * SPL staff make a private, expiring link for a new contractor. The contractor opens it, fills the form, and submitting it
- * creates (or fills in) their company in the app: business info, address, EIN (encrypted), crew logins with roles, deposit
- * and discounts, terms, price items, the texting (A2P) registration answers and the Stripe choice. Their first sign-in
- * (an invite link SPL staff hand over) lands on "Set up payments", pointed at the Stripe option they picked.
+ * After a client signs up (serviceprolink.io / /public/signup), the app emails them a private, one-time /intake/<token>
+ * link. SPL staff can also make, resend or revoke a link from Platform > Customer onboarding. Submitting the form
+ * creates a company, or fills in the company that already signed up: business info, address, EIN (encrypted), crew
+ * logins with roles, deposit and discounts, terms, price items, the texting (A2P) registration answers and the Stripe
+ * choice. New clients start on a 14-day trial. If they already have a password from signup, that login stays as it is.
+ * Otherwise an invite link from SPL staff lands them on "Set up payments", pointed at the Stripe option they picked.
  *
  * Safety rules baked in:
  *  - the form never asks for, and the server refuses, Stripe keys, card or bank numbers, SSNs and passwords;
  *  - the EIN is stored encrypted (AES-256-GCM) with only the last 4 digits readable, and every reveal is audited;
- *  - nothing is emailed or texted from here. Alerts to SPL staff are written to intake_alerts as "blocked".
+ *  - email is from michael@serviceprolink.io. On the demo and in tests, messages are captured in intake_alerts and
+ *    never sent to real addresses. Staff alerts go to INTAKE_ALERT_EMAILS (Michael, Leo and Sergio).
  */
 
 export const INTAKE_FORM_VERSION = "2.0";
@@ -58,6 +61,7 @@ export function resetIntakeRateLimits(): void {
 }
 
 const ipHash = (secret: string, ip: string) => createHmac("sha256", secret).update(`intake-ip:${ip}`).digest("hex").slice(0, 16);
+const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
 function auditRow(db: DB, row: { linkId?: string | null; intakeId?: string | null; companyId?: string | null; actor: string; action: string; detail?: unknown; ipHash?: string | null; now: Date }): void {
   run(
@@ -96,6 +100,7 @@ type LinkRow = {
   last_opened_at: string | null;
   submitted_at: string | null;
   company_id: string | null;
+  source: string | null;
 };
 
 function linkStatus(row: LinkRow, now: Date): "submitted" | "revoked" | "expired" | "opened" | "waiting" {
@@ -109,6 +114,167 @@ function linkUrl(deps: AppDeps, token: string): string {
   return `${(deps.publicApiUrl || "").replace(/\/$/, "")}/intake/${token}`;
 }
 
+export const INTAKE_FROM_ADDRESS = "michael@serviceprolink.io";
+/** Default staff alert list. Override with INTAKE_ALERT_EMAILS (comma-separated). */
+const DEFAULT_ALERT_EMAILS = "michael@serviceprolink.io,leoduro.highlevel@gmail.com,sergio@goldsharksolutions.com";
+const ALERT_NAMES: Record<string, string> = {
+  "michael@serviceprolink.io": "Michael",
+  "leoduro.highlevel@gmail.com": "Leo",
+  "sergio@goldsharksolutions.com": "Sergio",
+};
+
+export function intakeFromAddress(): string {
+  const from = (process.env.INTAKE_EMAIL_FROM ?? INTAKE_FROM_ADDRESS).trim();
+  return isEmail(from) ? from : INTAKE_FROM_ADDRESS;
+}
+
+/**
+ * Real sending is not wired yet. Demo and tests never send, even if someone sets INTAKE_EMAIL_SEND.
+ * Going live will need INTAKE_EMAIL_SEND=1 plus an SMTP transport, and Michael's OK.
+ */
+export function intakeEmailSendEnabled(): boolean {
+  return false;
+}
+
+export function alertRecipients(): { name: string; email: string }[] {
+  const raw = (process.env.INTAKE_ALERT_EMAILS ?? DEFAULT_ALERT_EMAILS).trim() || DEFAULT_ALERT_EMAILS;
+  const extras = ["INTAKE_ALERT_MICHAEL", "INTAKE_ALERT_LEO", "INTAKE_ALERT_SERGIO"]
+    .map((key) => process.env[key]?.trim().toLowerCase() ?? "")
+    .filter((value) => isEmail(value));
+  const seen = new Set<string>();
+  const list: { name: string; email: string }[] = [];
+  for (const value of [...raw.split(/[,;]+/), ...extras]) {
+    const email = value.trim().toLowerCase();
+    if (!isEmail(email) || seen.has(email)) continue;
+    seen.add(email);
+    list.push({ name: ALERT_NAMES[email] ?? (email.split("@")[0] || email), email });
+  }
+  return list;
+}
+
+function captureReason(): string {
+  if (process.env.DEMO_MODE === "1" || process.env.NODE_ENV === "test") {
+    return "Captured only. Demo and tests never send email to real addresses.";
+  }
+  return "Outbound email is off. The message was stored and not sent. Going live needs INTAKE_EMAIL_SEND=1 and an SMTP transport.";
+}
+
+function firstNameOf(name: string): string {
+  return name.trim().split(/\s+/)[0] || "there";
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+export function clientIntakeEmailCopy(input: { ownerName: string; url: string }): { subject: string; body: string; html: string } {
+  const first = firstNameOf(input.ownerName);
+  const subject = "Your setup form for the SPL Field app";
+  const body = [
+    `Hi ${first},`,
+    "",
+    "Thanks for signing up for the SPL Field Management App. You've got 14 days to try it at no charge and get your company set up.",
+    "",
+    "The next step is a short form about your business, your crew, your pricing, and how you want to take payments with Stripe. When you send it, that information goes into your account so you don't have to enter it again.",
+    "",
+    "Here's your private link. It's just for you, and it works once:",
+    "",
+    input.url,
+    "",
+    "If the link stops working or you need a new one, reply to this email and we'll send another.",
+    "",
+    "Michael",
+    "ServiceProLink",
+  ].join("\n");
+  const url = escapeHtml(input.url);
+  const html = `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.5;color:#121821;max-width:560px"><p>Hi ${escapeHtml(first)},</p><p>Thanks for signing up for the SPL Field Management App. You've got 14 days to try it at no charge and get your company set up.</p><p>The next step is a short form about your business, your crew, your pricing, and how you want to take payments with Stripe. When you send it, that information goes into your account so you don't have to enter it again.</p><p>Here's your private link. It's just for you, and it works once:</p><p><a href="${url}">${url}</a></p><p>If the link stops working or you need a new one, reply to this email and we'll send another.</p><p>Michael<br>ServiceProLink</p></div>`;
+  return { subject, body, html };
+}
+
+function recordIntakeEmail(deps: AppDeps, row: {
+  kind: "client_link" | "staff_alert";
+  linkId?: string | null;
+  intakeId?: string | null;
+  companyId?: string | null;
+  recipientName: string;
+  to: string | null;
+  subject: string;
+  body: string;
+  html?: string | null;
+  now: Date;
+}): { id: string; status: string; reason: string } {
+  const status = row.to ? "captured" : "blocked";
+  const reason = row.to ? captureReason() : "No email on file, so nothing was sent.";
+  const mailId = id("ial");
+  run(
+    deps.db,
+    `INSERT INTO intake_alerts (id, intake_id, company_id, link_id, kind, recipient_name, to_address, from_address, subject, body, html_body, status, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    mailId,
+    row.intakeId ?? null,
+    row.companyId ?? null,
+    row.linkId ?? null,
+    row.kind,
+    row.recipientName,
+    row.to,
+    intakeFromAddress(),
+    row.subject,
+    row.body,
+    row.html ?? null,
+    status,
+    reason,
+    row.now.toISOString(),
+  );
+  return { id: mailId, status, reason };
+}
+
+function sendClientLinkEmail(deps: AppDeps, input: { linkId: string; companyId: string | null; ownerName: string; email: string; url: string; now: Date }) {
+  const copy = clientIntakeEmailCopy({ ownerName: input.ownerName, url: input.url });
+  const stored = recordIntakeEmail(deps, {
+    kind: "client_link",
+    linkId: input.linkId,
+    companyId: input.companyId,
+    recipientName: input.ownerName || "Owner",
+    to: input.email,
+    subject: copy.subject,
+    body: copy.body,
+    html: copy.html,
+    now: input.now,
+  });
+  auditRow(deps.db, { linkId: input.linkId, companyId: input.companyId, actor: "system", action: "client_email_queued", detail: { to: input.email, status: stored.status, sent: false }, now: input.now });
+  return { ...copy, ...stored, to: input.email, from: intakeFromAddress() };
+}
+
+function insertLink(deps: AppDeps, input: {
+  label: string;
+  prefill: { companyName: string; ownerName: string; email: string; phone: string };
+  days: number;
+  freeAccess: boolean;
+  createdBy: string | null;
+  companyId: string | null;
+  source: "admin" | "signup";
+  now: Date;
+}): { id: string; token: string; url: string; expiresAt: string } {
+  const token = randomBytes(32).toString("base64url");
+  const linkId = id("ilk");
+  const expiresAt = addDays(input.now, input.days);
+  run(
+    deps.db,
+    `INSERT INTO intake_links (id, token_hash, token_enc, label, prefill_json, free_access, created_by, created_at, expires_at, company_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    linkId,
+    hashToken(token),
+    encryptSecret(token),
+    input.label,
+    JSON.stringify(input.prefill),
+    input.freeAccess ? 1 : 0,
+    input.createdBy,
+    input.now.toISOString(),
+    expiresAt,
+    input.companyId,
+    input.source,
+  );
+  return { id: linkId, token, url: linkUrl(deps, token), expiresAt };
+}
+
 export function createIntakeLink(deps: AppDeps, admin: SessionUser, input: Record<string, unknown>) {
   requirePlatformAdmin(deps.db, admin);
   const now = deps.now();
@@ -116,26 +282,78 @@ export function createIntakeLink(deps: AppDeps, admin: SessionUser, input: Recor
   const label = text(input.companyName ?? input.label, 80);
   if (label.length < 2) throw new ApiError(400, "BAD_COMPANY", "Enter the company name this link is for.");
   const email = text(input.email, 160).toLowerCase();
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(400, "BAD_EMAIL", "Enter a valid email, or leave it blank.");
+  if (email && !isEmail(email)) throw new ApiError(400, "BAD_EMAIL", "Enter a valid email, or leave it blank.");
   const days = Math.min(LINK_MAX_DAYS, Math.max(1, Math.trunc(Number(input.days ?? LINK_DEFAULT_DAYS)) || LINK_DEFAULT_DAYS));
-  const token = randomBytes(32).toString("base64url");
-  const linkId = id("ilk");
-  const prefill = { companyName: label, ownerName: text(input.ownerName, 80), email, phone: text(input.phone, 30) };
-  run(
-    deps.db,
-    `INSERT INTO intake_links (id, token_hash, token_enc, label, prefill_json, free_access, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    linkId,
-    hashToken(token),
-    encryptSecret(token),
+  const made = insertLink(deps, {
     label,
-    JSON.stringify(prefill),
-    input.freeAccess === true ? 1 : 0,
-    admin.id,
-    now.toISOString(),
-    addDays(now, days),
-  );
-  auditRow(deps.db, { linkId, actor: admin.id, action: "link_created", detail: { label, days, freeAccess: input.freeAccess === true }, now });
-  return { id: linkId, url: linkUrl(deps, token), expiresAt: addDays(now, days) };
+    prefill: { companyName: label, ownerName: text(input.ownerName, 80), email, phone: text(input.phone, 30) },
+    days,
+    freeAccess: input.freeAccess === true,
+    createdBy: admin.id,
+    companyId: null,
+    source: "admin",
+    now,
+  });
+  auditRow(deps.db, { linkId: made.id, actor: admin.id, action: "link_created", detail: { label, days, freeAccess: input.freeAccess === true, source: "admin" }, now });
+  return { id: made.id, url: made.url, expiresAt: made.expiresAt };
+}
+
+/** Called after a successful self-serve signup: make the private form link and capture the email to the owner. */
+export function issueSignupIntakeLink(deps: AppDeps, input: { companyId: string; userId: string; companyName: string; ownerName: string; email: string; phone?: string | null }) {
+  const now = deps.now();
+  const email = input.email.trim().toLowerCase();
+  if (!isEmail(email)) return { linkId: null as string | null, url: null as string | null, email: null };
+  const open = one<LinkRow>(deps.db, `SELECT * FROM intake_links WHERE company_id = ? AND submitted_at IS NULL AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC`, input.companyId, now.toISOString());
+  if (open?.token_enc) {
+    try {
+      const url = linkUrl(deps, decryptSecret(open.token_enc));
+      const mail = sendClientLinkEmail(deps, { linkId: open.id, companyId: input.companyId, ownerName: input.ownerName, email, url, now });
+      return { linkId: open.id, url, email: mail };
+    } catch {
+      /* fall through and make a fresh link */
+    }
+  }
+  const made = insertLink(deps, {
+    label: input.companyName,
+    prefill: { companyName: input.companyName, ownerName: input.ownerName, email, phone: input.phone ?? "" },
+    days: LINK_DEFAULT_DAYS,
+    freeAccess: false,
+    createdBy: null,
+    companyId: input.companyId,
+    source: "signup",
+    now,
+  });
+  auditRow(deps.db, { linkId: made.id, companyId: input.companyId, actor: input.userId, action: "link_created", detail: { label: input.companyName, days: LINK_DEFAULT_DAYS, source: "signup" }, now });
+  const mail = sendClientLinkEmail(deps, { linkId: made.id, companyId: input.companyId, ownerName: input.ownerName, email, url: made.url, now });
+  return { linkId: made.id, url: made.url, email: mail };
+}
+
+export function resendIntakeLink(deps: AppDeps, admin: SessionUser, linkId: string) {
+  requirePlatformAdmin(deps.db, admin);
+  const row = one<LinkRow>(deps.db, `SELECT * FROM intake_links WHERE id = ?`, linkId);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "No such link.");
+  const now = deps.now();
+  const status = linkStatus(row, now);
+  if (status === "submitted") throw new ApiError(409, "ALREADY_USED", "That link was already used.");
+  if (status === "revoked" || status === "expired") throw new ApiError(409, "LINK_INVALID", "That link isn't valid anymore. Make a new one.");
+  if (!row.token_enc) throw new ApiError(409, "LINK_INVALID", "That link isn't valid anymore. Make a new one.");
+  let prefill: { ownerName?: string; email?: string } = {};
+  try {
+    prefill = JSON.parse(row.prefill_json) as { ownerName?: string; email?: string };
+  } catch {
+    prefill = {};
+  }
+  const email = (prefill.email ?? "").trim().toLowerCase();
+  if (!isEmail(email)) throw new ApiError(400, "BAD_EMAIL", "This link doesn't have an email to send to.");
+  let url: string;
+  try {
+    url = linkUrl(deps, decryptSecret(row.token_enc));
+  } catch {
+    throw new ApiError(409, "LINK_INVALID", "That link isn't valid anymore. Make a new one.");
+  }
+  const mail = sendClientLinkEmail(deps, { linkId: row.id, companyId: row.company_id, ownerName: prefill.ownerName || row.label, email, url, now });
+  auditRow(deps.db, { linkId: row.id, companyId: row.company_id, actor: admin.id, action: "link_resent", detail: { to: email, status: mail.status }, now });
+  return { ok: true, to: email, from: mail.from, subject: mail.subject, body: mail.body, status: mail.status, sent: false, url };
 }
 
 export function listIntakeLinks(deps: AppDeps, admin: SessionUser) {
@@ -153,7 +371,7 @@ export function listIntakeLinks(deps: AppDeps, admin: SessionUser) {
       }
     }
     const company = row.company_id ? one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, row.company_id) : undefined;
-    const intake = row.company_id ? one<{ id: string }>(deps.db, `SELECT id FROM onboarding_intakes WHERE link_id = ?`, row.id) : undefined;
+    const intake = one<{ id: string }>(deps.db, `SELECT id FROM onboarding_intakes WHERE link_id = ?`, row.id);
     return {
       id: row.id,
       label: row.label,
@@ -168,6 +386,10 @@ export function listIntakeLinks(deps: AppDeps, admin: SessionUser) {
       companyId: row.company_id,
       companyName: company?.name ?? null,
       intakeId: intake?.id ?? null,
+      source: row.source === "signup" ? "signup" : "admin",
+      email: (() => { try { return ((JSON.parse(row.prefill_json) as { email?: string }).email ?? "") || null; } catch { return null; } })(),
+      lastEmailedAt: one<{ created_at: string }>(deps.db, `SELECT created_at FROM intake_alerts WHERE link_id = ? AND kind = 'client_link' ORDER BY created_at DESC`, row.id)?.created_at ?? null,
+      canResend: (status === "waiting" || status === "opened") && Boolean(row.token_enc) && isEmail((() => { try { return ((JSON.parse(row.prefill_json) as { email?: string }).email ?? "").trim().toLowerCase(); } catch { return ""; } })()),
     };
   });
 }
@@ -307,7 +529,6 @@ const STATE_CODES = new Set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS 
 
 const str = (value: unknown, max: number): string => (typeof value === "string" ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, max) : "");
 const obj = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
-const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 const isHttps = (value: string) => /^https:\/\/[^\s/]+\.[^\s/]+/i.test(value);
 const digitsOf = (value: string) => value.replace(/\D/g, "");
 const hhmm = (value: unknown, fallback: string) => (typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : fallback);
@@ -583,15 +804,6 @@ export function validateIntake(body: Record<string, unknown>) {
 
 /* ------------------------------------------------------------ apply (submit) */
 
-function alertRecipients(): { name: string; email: string | null }[] {
-  const pick = (key: string, fallback: string | null) => (process.env[key]?.trim() ? process.env[key]!.trim() : fallback);
-  return [
-    { name: "Michael", email: pick("INTAKE_ALERT_MICHAEL", "michael@serviceprolink.io") },
-    { name: "Leo", email: pick("INTAKE_ALERT_LEO", null) },
-    { name: "Sergio", email: pick("INTAKE_ALERT_SERGIO", null) },
-  ];
-}
-
 export function submitIntake(deps: AppDeps, token: string, sessionKey: string, rawBody: Record<string, unknown>, ip: string) {
   const now = deps.now();
   const hash = ipHash(deps.authSecret, ip);
@@ -616,7 +828,9 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
     throw error;
   }
 
-  const companyId = id("co");
+  const existingCompanyId = link.company_id && one<{ id: string }>(deps.db, `SELECT id FROM companies WHERE id = ? AND status != 'closed'`, link.company_id)?.id || null;
+  const alreadyHasLogin = Boolean(existingCompanyId);
+  const companyId = existingCompanyId ?? id("co");
   const intakeId = id("ink");
   const stamp = now.toISOString();
   const b = clean.business;
@@ -630,6 +844,7 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
   const acceptCard = paymentsRow.methods !== "ach" ? 1 : 0;
   const acceptAch = paymentsRow.methods !== "card" ? 1 : 0;
   const mode = paymentMode();
+  const onboardingMarks = JSON.stringify({ company: true, ...(clean.crew.length > 1 ? { team: true } : {}), ...(clean.prices.items.length ? { priceBook: true } : {}) });
 
   // What we keep as readable text: everything except the EIN and the files.
   const stored = {
@@ -648,39 +863,80 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
   tx(deps.db, () => {
     const fresh = one<{ submitted_at: string | null }>(deps.db, `SELECT submitted_at FROM intake_links WHERE id = ?`, link.id);
     if (fresh?.submitted_at) throw new ApiError(410, "LINK_USED", "This form was already submitted.");
-    run(
-      deps.db,
-      `INSERT INTO companies (id, name, slug, timezone, shop_phone, legal_name, created_at, address1, city, state, postal_code, website, support_email, license_number, description, logo_data_url,
-         business_hours_json, estimate_deposit_percent, estimate_payment_terms, estimate_care_note, pass_processing_fees, accept_cash, accept_check, ein_enc, ein_last4, status, created_via, onboarding_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 'active', 'intake', ?)`,
-      companyId,
-      companyName,
-      uniqueSlug(deps.db, companyName),
-      clean.services.timeZone,
-      b.phone,
-      b.legalName,
-      stamp,
-      workAddress.line1,
-      workAddress.city,
-      workAddress.state,
-      workAddress.postalCode,
-      b.website || b.facebook || null,
-      b.email,
-      b.license || null,
-      clean.branding.tagline || null,
-      logoDataUrl,
-      JSON.stringify(clean.services.hours),
-      clean.prices.deposit,
-      clean.prices.paymentTerms || null,
-      clean.prices.careNote || null,
-      paymentsRow.passFee === "yes" ? 1 : 0,
-      encryptSecret(b.ein),
-      b.ein.slice(-4),
-      JSON.stringify({ company: true, ...(clean.crew.length > 1 ? { team: true } : {}), ...(clean.prices.items.length ? { priceBook: true } : {}) }),
-    );
+    if (existingCompanyId) {
+      run(
+        deps.db,
+        `UPDATE companies SET name = ?, timezone = ?, shop_phone = ?, legal_name = ?, address1 = ?, city = ?, state = ?, postal_code = ?, website = ?, support_email = ?, license_number = ?, description = ?, logo_data_url = COALESCE(?, logo_data_url),
+           business_hours_json = ?, estimate_deposit_percent = ?, estimate_payment_terms = ?, estimate_care_note = ?, pass_processing_fees = ?, ein_enc = ?, ein_last4 = ?, onboarding_json = ? WHERE id = ?`,
+        companyName,
+        clean.services.timeZone,
+        b.phone,
+        b.legalName,
+        workAddress.line1,
+        workAddress.city,
+        workAddress.state,
+        workAddress.postalCode,
+        b.website || b.facebook || null,
+        b.email,
+        b.license || null,
+        clean.branding.tagline || null,
+        logoDataUrl,
+        JSON.stringify(clean.services.hours),
+        clean.prices.deposit,
+        clean.prices.paymentTerms || null,
+        clean.prices.careNote || null,
+        paymentsRow.passFee === "yes" ? 1 : 0,
+        encryptSecret(b.ein),
+        b.ein.slice(-4),
+        onboardingMarks,
+        companyId,
+      );
+    } else {
+      run(
+        deps.db,
+        `INSERT INTO companies (id, name, slug, timezone, shop_phone, legal_name, created_at, address1, city, state, postal_code, website, support_email, license_number, description, logo_data_url,
+           business_hours_json, estimate_deposit_percent, estimate_payment_terms, estimate_care_note, pass_processing_fees, accept_cash, accept_check, ein_enc, ein_last4, status, created_via, onboarding_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 'active', 'intake', ?)`,
+        companyId,
+        companyName,
+        uniqueSlug(deps.db, companyName),
+        clean.services.timeZone,
+        b.phone,
+        b.legalName,
+        stamp,
+        workAddress.line1,
+        workAddress.city,
+        workAddress.state,
+        workAddress.postalCode,
+        b.website || b.facebook || null,
+        b.email,
+        b.license || null,
+        clean.branding.tagline || null,
+        logoDataUrl,
+        JSON.stringify(clean.services.hours),
+        clean.prices.deposit,
+        clean.prices.paymentTerms || null,
+        clean.prices.careNote || null,
+        paymentsRow.passFee === "yes" ? 1 : 0,
+        encryptSecret(b.ein),
+        b.ein.slice(-4),
+        onboardingMarks,
+      );
+    }
     ensureCompanyBasics(deps.db, companyId, now);
     const officeId = one<{ default_office_id: string }>(deps.db, `SELECT default_office_id FROM companies WHERE id = ?`, companyId)?.default_office_id ?? null;
+    if (officeId) {
+      run(deps.db, `UPDATE offices SET address = ?, city = ?, state = ?, postal_code = ? WHERE id = ?`, workAddress.line1, workAddress.city, workAddress.state, workAddress.postalCode, officeId);
+    }
+    const existingUsers = many<{ id: string; email: string; role: string }>(deps.db, `SELECT id, email, role FROM users WHERE company_id = ? AND deleted_at IS NULL`, companyId);
     for (const person of clean.crew) {
+      const match = existingUsers.find((u) => u.email.toLowerCase() === person.email);
+      if (match) {
+        const role = match.role === "owner" ? "owner" : person.role;
+        run(deps.db, `UPDATE users SET name = ?, phone = COALESCE(?, phone), role = ?, permissions_json = ? WHERE id = ?`, person.name, person === owner ? b.phone : null, role, JSON.stringify(defaultPermissions(role)), match.id);
+        userIds.push({ id: match.id, email: person.email, name: person.name, role: role as Role });
+        continue;
+      }
       const userId = id("usr");
       userIds.push({ id: userId, email: person.email, name: person.name, role: person.role });
       run(
@@ -700,15 +956,21 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
       );
       run(deps.db, `INSERT INTO invites (id, company_id, user_id, token_hash, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)`, id("inv"), companyId, userId, hashToken(randomBytes(24).toString("base64url")), addDays(now, INVITE_DAYS), stamp);
     }
+    // Existing signup companies already have a 14-day trial; ON CONFLICT leaves that row alone.
     ensureSubscription(deps.db, companyId, "standard", "trialing", now, addDays(now, TRIAL_DAYS));
     // Terms: their own if they pasted them, otherwise the plain starter text ensureCompanyBasics wrote.
     ensureTermsHistory(deps.db, companyId, null, stamp);
     if (clean.prices.terms) saveTermsVersion(deps.db, companyId, clean.prices.terms, null, stamp);
-    if (clean.prices.items.length) seedPriceBook(deps.db, companyId, clean.prices.items, stamp);
+    if (clean.prices.items.length) {
+      const existingNames = new Set(many<{ name: string }>(deps.db, `SELECT name FROM price_book_items WHERE company_id = ? AND archived = 0`, companyId).map((item) => item.name.toLowerCase()));
+      const freshItems = clean.prices.items.filter((item) => !existingNames.has(item.name.toLowerCase()));
+      if (freshItems.length) seedPriceBook(deps.db, companyId, freshItems, stamp);
+    }
     run(
       deps.db,
       `INSERT INTO payment_accounts (company_id, provider, account_id, dashboard, charges_enabled, accept_card, accept_ach, application_fee_percent, connect_intent, stripe_email, updated_at)
-       VALUES (?, ?, NULL, 'full', 0, ?, ?, 0, ?, ?, ?)`,
+       VALUES (?, ?, NULL, 'full', 0, ?, ?, 0, ?, ?, ?)
+       ON CONFLICT(company_id) DO UPDATE SET accept_card = excluded.accept_card, accept_ach = excluded.accept_ach, connect_intent = excluded.connect_intent, stripe_email = excluded.stripe_email, updated_at = excluded.updated_at`,
       companyId,
       mode,
       acceptCard,
@@ -721,7 +983,8 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
       deps.db,
       `INSERT INTO a2p_registrations (company_id, intake_id, status, legal_name, dba, business_structure, years_in_business, legal_address1, legal_address2, legal_city, legal_state, legal_postal_code,
          rep_first_name, rep_last_name, rep_title, rep_email, rep_mobile, website, facebook_url, use_cases_json, marketing_texts, opt_in_method, sample_message_1, sample_message_2, consent_json, consent_at, updated_at)
-       VALUES (?, ?, 'collected', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, 'collected', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(company_id) DO UPDATE SET intake_id = excluded.intake_id, status = 'collected', legal_name = excluded.legal_name, dba = excluded.dba, business_structure = excluded.business_structure, years_in_business = excluded.years_in_business, legal_address1 = excluded.legal_address1, legal_address2 = excluded.legal_address2, legal_city = excluded.legal_city, legal_state = excluded.legal_state, legal_postal_code = excluded.legal_postal_code, rep_first_name = excluded.rep_first_name, rep_last_name = excluded.rep_last_name, rep_title = excluded.rep_title, rep_email = excluded.rep_email, rep_mobile = excluded.rep_mobile, website = excluded.website, facebook_url = excluded.facebook_url, use_cases_json = excluded.use_cases_json, marketing_texts = excluded.marketing_texts, opt_in_method = excluded.opt_in_method, sample_message_1 = excluded.sample_message_1, sample_message_2 = excluded.sample_message_2, consent_json = excluded.consent_json, consent_at = excluded.consent_at, updated_at = excluded.updated_at`,
       companyId,
       intakeId,
       b.legalName,
@@ -768,32 +1031,23 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
         .run(id("ifl"), intakeId, companyId, file.kind, file.filename, file.contentType, file.bytes.length, new Uint8Array(file.bytes), stamp);
     }
     run(deps.db, `UPDATE intake_links SET submitted_at = ?, company_id = ?, token_enc = NULL WHERE id = ?`, stamp, companyId, link.id);
-    platformAuditRow(deps.db, companyId, null, "intake_create_company", { intakeId, linkId: link.id }, now);
-    auditRow(deps.db, { linkId: link.id, intakeId, companyId, actor: "public", action: "submit_applied", detail: { users: clean.crew.length, priceItems: clean.prices.items.length, files: files.length, stripe: paymentsRow.stripe }, ipHash: hash, now });
-    // Alerts for SPL staff. Stored only. Nothing is sent from here.
+    platformAuditRow(deps.db, companyId, null, existingCompanyId ? "intake_apply_company" : "intake_create_company", { intakeId, linkId: link.id }, now);
+    auditRow(deps.db, { linkId: link.id, intakeId, companyId, actor: "public", action: "submit_applied", detail: { users: clean.crew.length, priceItems: clean.prices.items.length, files: files.length, stripe: paymentsRow.stripe, existingCompany: Boolean(existingCompanyId) }, ipHash: hash, now });
     const lines = [
       `${companyName} just filled in their onboarding form${workAddress.city ? ` (${workAddress.city}, ${workAddress.state})` : ""}.`,
       `Owner sign-in: ${owner.name} <${owner.email}>. ${clean.crew.length} ${clean.crew.length === 1 ? "person" : "people"} on the crew list.`,
       `Texting registration answers: collected, not submitted yet.`,
       `Stripe: ${({ existing: "already has an account", new: "needs a new account", unsure: "not sure", later: "wants to do it later" } as const)[paymentsRow.stripe]}.`,
-      `Next: open ServiceProLink admin, go to Customer onboarding, review it and get their first sign-in link.`,
+      alreadyHasLogin
+        ? "They already have a login from signup. Open ServiceProLink admin, go to Customer onboarding, and review what they sent."
+        : "Next: open ServiceProLink admin, go to Customer onboarding, review it and get their first sign-in link.",
     ];
+    const subject = `New onboarding form: ${companyName}`;
+    const body = lines.join("\n");
     for (const person of alertRecipients()) {
-      run(
-        deps.db,
-        `INSERT INTO intake_alerts (id, intake_id, company_id, recipient_name, to_address, subject, body, status, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'blocked', ?, ?)`,
-        id("ial"),
-        intakeId,
-        companyId,
-        person.name,
-        person.email,
-        `New onboarding form: ${companyName}`,
-        lines.join("\n"),
-        person.email ? "Outbound email is off. Nothing was sent." : "No email on file for this person yet, and outbound email is off. Nothing was sent.",
-        stamp,
-      );
+      recordIntakeEmail(deps, { kind: "staff_alert", linkId: link.id, intakeId, companyId, recipientName: person.name, to: person.email, subject, body, now });
     }
-    auditRow(deps.db, { linkId: link.id, intakeId, companyId, actor: "system", action: "alerts_queued", detail: { recipients: alertRecipients().map((r) => r.name), sent: false }, now });
+    auditRow(deps.db, { linkId: link.id, intakeId, companyId, actor: "system", action: "alerts_queued", detail: { recipients: alertRecipients().map((r) => r.email), sent: false }, now });
   });
 
   // Discounts last: replaceDiscountTypes opens its own transaction. The inputs were validated above.
@@ -809,6 +1063,7 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
     reference: intakeId.slice(-6).toUpperCase(),
     companyName,
     ownerEmail: owner.email,
+    alreadyHasLogin,
     summary: {
       people: clean.crew.length,
       priceItems: clean.prices.items.length,
@@ -826,9 +1081,10 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
 /** Where a freshly invited intake user should land after setting a password. */
 export function inviteLanding(db: DB, userId: string): string {
   const user = one<{ company_id: string; role: string }>(db, `SELECT company_id, role FROM users WHERE id = ?`, userId);
-  if (!user) return "/";
+  if (!user || user.role !== "owner") return "/";
   const company = one<{ created_via: string | null }>(db, `SELECT created_via FROM companies WHERE id = ?`, user.company_id);
-  if (company?.created_via !== "intake" || user.role !== "owner") return "/";
+  const hasIntake = Boolean(one<{ id: string }>(db, `SELECT id FROM onboarding_intakes WHERE company_id = ?`, user.company_id));
+  if (!hasIntake && company?.created_via !== "intake") return "/";
   const pay = one<{ connect_intent: string | null; account_id: string | null }>(db, `SELECT connect_intent, account_id FROM payment_accounts WHERE company_id = ?`, user.company_id);
   if (pay && !pay.account_id && pay.connect_intent && pay.connect_intent !== "later") return "/onboarding?step=payments";
   return "/onboarding";
@@ -902,8 +1158,8 @@ export function reissueInvite(deps: AppDeps, admin: SessionUser, intakeId: strin
 
 export function listIntakeAlerts(deps: AppDeps, admin: SessionUser) {
   requirePlatformAdmin(deps.db, admin);
-  return many<{ id: string; intake_id: string | null; recipient_name: string; to_address: string | null; subject: string; body: string; status: string; reason: string | null; created_at: string }>(deps.db, `SELECT * FROM intake_alerts ORDER BY created_at DESC LIMIT 100`).map((a) => ({
-    id: a.id, intakeId: a.intake_id, recipient: a.recipient_name, to: a.to_address, subject: a.subject, body: a.body, status: a.status, reason: a.reason, createdAt: a.created_at,
+  return many<{ id: string; intake_id: string | null; link_id: string | null; kind: string | null; recipient_name: string; to_address: string | null; from_address: string | null; subject: string; body: string; html_body: string | null; status: string; reason: string | null; created_at: string }>(deps.db, `SELECT * FROM intake_alerts ORDER BY created_at DESC LIMIT 100`).map((a) => ({
+    id: a.id, intakeId: a.intake_id, linkId: a.link_id, kind: a.kind === "client_link" ? "client_link" : "staff_alert", recipient: a.recipient_name, to: a.to_address, from: a.from_address || intakeFromAddress(), subject: a.subject, body: a.body, html: a.html_body, status: a.status, reason: a.reason, createdAt: a.created_at,
   }));
 }
 

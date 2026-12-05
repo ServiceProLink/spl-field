@@ -139,6 +139,11 @@ export function migrate(db: DB): void {
   // EIN from the onboarding form: encrypted, plus the last 4 digits for display.
   ensureColumn(db, "companies", "ein_enc", "TEXT");
   ensureColumn(db, "companies", "ein_last4", "TEXT");
+  ensureColumn(db, "intake_links", "source", "TEXT NOT NULL DEFAULT 'admin'");
+  ensureColumn(db, "intake_alerts", "link_id", "TEXT");
+  ensureColumn(db, "intake_alerts", "kind", "TEXT NOT NULL DEFAULT 'staff_alert'");
+  ensureColumn(db, "intake_alerts", "from_address", "TEXT");
+  ensureColumn(db, "intake_alerts", "html_body", "TEXT");
   ensureColumn(db, "estimates", "pin_lat", "REAL");
   ensureColumn(db, "estimates", "pin_lng", "REAL");
   ensureColumn(db, "estimates", "pin_status", "TEXT");

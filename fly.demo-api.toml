@@ -38,6 +38,9 @@ primary_region = "iad"
   FORTRESS_FROM_NUMBER = "+18505550100"
   # Demo "Send feedback" notes live on a small volume so they survive the re-seed above. Reading needs the DEMO_FEEDBACK_KEY secret.
   DEMO_FEEDBACK_DB = "/feedback-data/demo-feedback.sqlite"
+  # Staff alert recipients (captured only on this demo — never sent). Override any time.
+  INTAKE_ALERT_EMAILS = "michael@serviceprolink.io,leoduro.highlevel@gmail.com,sergio@goldsharksolutions.com"
+  INTAKE_EMAIL_FROM = "michael@serviceprolink.io"
 
 [mounts]
   source = "demo_feedback"

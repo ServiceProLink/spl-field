@@ -1028,7 +1028,8 @@ CREATE TABLE IF NOT EXISTS intake_links (
   opened_count INTEGER NOT NULL DEFAULT 0,
   last_opened_at TEXT,
   submitted_at TEXT,
-  company_id TEXT
+  company_id TEXT,
+  source TEXT NOT NULL DEFAULT 'admin'
 );
 
 -- One row per submitted form. payload_json never holds the EIN, files or anything secret; the EIN is encrypted in ein_enc.
@@ -1102,15 +1103,20 @@ CREATE TABLE IF NOT EXISTS intake_audit (
 );
 CREATE INDEX IF NOT EXISTS intake_audit_link ON intake_audit(link_id, created_at);
 
--- "Heads up, a new customer filled in onboarding" notes for SPL staff. Always stored as blocked: nothing is sent from here.
+-- Staff "a customer submitted the form" notes, and the client's setup-form email.
+-- On the demo and in tests these are always captured, never sent to real addresses.
 CREATE TABLE IF NOT EXISTS intake_alerts (
   id TEXT PRIMARY KEY,
   intake_id TEXT,
   company_id TEXT,
+  link_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'staff_alert',
   recipient_name TEXT NOT NULL,
   to_address TEXT,
+  from_address TEXT,
   subject TEXT NOT NULL,
   body TEXT NOT NULL,
+  html_body TEXT,
   status TEXT NOT NULL,
   reason TEXT,
   created_at TEXT NOT NULL
