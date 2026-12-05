@@ -5,7 +5,7 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, Text
 import { api, ApiError, companyTimeZone } from "../api";
 import { SignaturePad } from "../components/SignaturePad";
 import { runOrQueue } from "../offline";
-import { colors } from "../theme";
+import { colors, fonts } from "../theme";
 
 
 type DetailJob = {
@@ -92,7 +92,7 @@ export function JobDetailScreen({
   return (
     <ScrollView contentContainerStyle={styles.pad}>
       <Pressable onPress={onBack}>
-        <Text style={styles.back}>Today</Text>
+        <Text style={styles.back}>‹ Jobs</Text>
       </Pressable>
       <Text style={styles.kicker}>{job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), zone) : "Unscheduled"} · {JOB_STATUS_LABEL[job.status]}</Text>
       <Text style={styles.title}>
@@ -187,23 +187,23 @@ export function JobDetailScreen({
 
 const styles = StyleSheet.create({
   pad: { padding: 16, paddingBottom: 40 },
-  back: { color: colors.accent, fontWeight: "700", marginBottom: 8 },
-  kicker: { color: colors.muted, fontWeight: "700" },
-  title: { fontSize: 32, fontWeight: "700", color: colors.ink },
-  meta: { color: colors.muted, marginTop: 4 },
-  address: { marginTop: 12, fontSize: 16, color: colors.ink },
+  back: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 16, marginBottom: 8, paddingVertical: 4 },
+  kicker: { color: colors.muted, fontFamily: fonts.bold },
+  title: { fontSize: 32, fontFamily: fonts.display, color: colors.ink },
+  meta: { color: colors.muted, marginTop: 4, fontFamily: fonts.body },
+  address: { marginTop: 12, fontSize: 16, color: colors.ink, fontFamily: fonts.body },
   primary: { backgroundColor: colors.accent, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 10 },
-  primaryText: { color: "white", fontWeight: "700", fontSize: 16 },
-  secondary: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, alignItems: "center", marginTop: 10, flex: 1 },
-  secondaryText: { fontWeight: "700", color: colors.ink },
+  primaryText: { color: colors.onAccent, fontFamily: fonts.bold, fontSize: 16 },
+  secondary: { borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, alignItems: "center", marginTop: 10, flex: 1 },
+  secondaryText: { fontFamily: fonts.bold, color: colors.ink },
   row: { flexDirection: "row", gap: 8 },
   card: { marginTop: 14, backgroundColor: colors.panel, borderRadius: 12, padding: 14, borderWidth: 1, borderColor: colors.line },
-  cardLabel: { marginTop: 16, fontSize: 12, fontWeight: "700", color: colors.muted, textTransform: "uppercase" },
-  gate: { fontSize: 36, fontWeight: "700", color: colors.ink },
-  noGate: { fontSize: 16, color: "#6b645b", marginTop: 4 },
-  notes: { marginTop: 8, color: colors.ink },
-  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 8, padding: 12, marginTop: 8 },
-  error: { color: colors.attention, marginTop: 8 },
-  notice: { color: colors.complete, marginTop: 8 },
-  hint: { color: colors.muted, fontSize: 12, marginTop: 6 },
+  cardLabel: { marginTop: 16, fontSize: 12, fontFamily: fonts.bold, color: colors.muted, textTransform: "uppercase" },
+  gate: { fontSize: 36, fontFamily: fonts.display, color: colors.ink },
+  noGate: { fontSize: 16, color: colors.muted, marginTop: 4, fontFamily: fonts.body },
+  notes: { marginTop: 8, color: colors.ink, fontFamily: fonts.body },
+  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, marginTop: 8, fontFamily: fonts.body },
+  error: { color: colors.attention, marginTop: 8, fontFamily: fonts.body },
+  notice: { color: colors.complete, marginTop: 8, fontFamily: fonts.body },
+  hint: { color: colors.muted, fontSize: 12, marginTop: 6, fontFamily: fonts.body },
 });

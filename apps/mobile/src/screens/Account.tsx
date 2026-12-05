@@ -1,10 +1,14 @@
 import { useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { api, ApiError, WEB_URL } from "../api";
-import { colors } from "../theme";
+import { api, ApiError } from "../api";
+import { colors, fonts } from "../theme";
 
 /** Account: privacy policy, terms, and in-app account deletion (App Store guideline 5.1.1(v), Play account deletion). */
-export function AccountScreen({ onBack, onDeleted }: { onBack: () => void; onDeleted: () => void }) {
+/** Public pages on serviceprolink.io (the store listings link to the same pages). */
+export const PRIVACY_URL = "https://serviceprolink.io/app-privacy";
+export const TERMS_URL = "https://serviceprolink.io/app-terms";
+
+export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0 }: { onBack: () => void; onDeleted: () => void; onSignOut: () => void; unsynced?: number }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
@@ -28,9 +32,15 @@ export function AccountScreen({ onBack, onDeleted }: { onBack: () => void; onDel
       <Pressable onPress={onBack}><Text style={styles.back}>‹ Jobs</Text></Pressable>
       <Text style={styles.title}>Account</Text>
       <View style={styles.links}>
-        <Pressable onPress={() => void Linking.openURL(`${WEB_URL}/privacy`)}><Text style={styles.link}>Privacy policy</Text></Pressable>
-        <Pressable onPress={() => void Linking.openURL(`${WEB_URL}/terms`)}><Text style={styles.link}>Terms</Text></Pressable>
+        <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_URL)}><Text style={styles.link}>Privacy policy</Text></Pressable>
+        <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL)}><Text style={styles.link}>Terms</Text></Pressable>
       </View>
+      <Text style={styles.section}>Sign out</Text>
+      <Text style={styles.body}>Signing out removes your jobs and saved info from this phone, so the next person who uses it starts clean.</Text>
+      {unsynced > 0 ? <Text style={styles.warn}>{unsynced} change{unsynced === 1 ? " is" : "s are"} still saved only on this phone. Sync first (tap the banner at the top) or they will be lost.</Text> : null}
+      <Pressable accessibilityRole="button" style={styles.signOut} onPress={onSignOut} testID="sign-out">
+        <Text style={styles.signOutText}>Sign out</Text>
+      </Pressable>
       <Text style={styles.section}>Delete my account</Text>
       <Text style={styles.body}>
         This deletes your sign-in, name, email and phone and signs you out. Jobs, photos and notes you added stay with the company you work for.
@@ -48,17 +58,20 @@ export function AccountScreen({ onBack, onDeleted }: { onBack: () => void; onDel
 }
 
 const styles = StyleSheet.create({
-  wrap: { padding: 20, gap: 8 },
-  back: { color: colors.accent, fontWeight: "700", fontSize: 16 },
-  title: { fontSize: 30, fontWeight: "800", color: colors.ink, marginTop: 6 },
+  wrap: { padding: 20, gap: 8, width: "100%", maxWidth: 640, alignSelf: "center" },
+  back: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 16 },
+  title: { fontSize: 30, fontFamily: fonts.display, color: colors.ink, marginTop: 6 },
   links: { flexDirection: "row", gap: 20, marginVertical: 8 },
-  link: { color: colors.accent, fontWeight: "700", fontSize: 16 },
-  section: { fontSize: 18, fontWeight: "800", color: colors.ink, marginTop: 16 },
-  body: { color: colors.muted, fontSize: 15, lineHeight: 21 },
-  label: { color: colors.muted, fontWeight: "700", marginTop: 8 },
-  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, fontSize: 16, color: colors.ink },
-  error: { color: colors.attention, fontWeight: "600" },
+  link: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 16 },
+  section: { fontSize: 18, fontFamily: fonts.display, color: colors.ink, marginTop: 16 },
+  body: { color: colors.muted, fontSize: 15, lineHeight: 21, fontFamily: fonts.body },
+  label: { color: colors.muted, fontFamily: fonts.bold, marginTop: 8 },
+  input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, fontSize: 16, color: colors.ink, fontFamily: fonts.body },
+  error: { color: colors.attention, fontFamily: fonts.semibold },
   danger: { backgroundColor: colors.attention, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 12 },
   disabled: { opacity: 0.5 },
-  dangerText: { color: colors.white, fontWeight: "800", fontSize: 16 },
+  warn: { color: colors.accentText, fontFamily: fonts.semibold, fontSize: 14 },
+  signOut: { borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 4 },
+  signOutText: { color: colors.ink, fontFamily: fonts.bold, fontSize: 16 },
+  dangerText: { color: colors.white, fontFamily: fonts.bold, fontSize: 16 },
 });

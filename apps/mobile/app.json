@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "ServiceProLink",
+    "name": "SPL Field",
     "slug": "serviceprolink",
     "version": "0.1.0",
     "orientation": "portrait",
@@ -12,8 +12,8 @@
       "bundleIdentifier": "io.serviceprolink.crew",
       "buildNumber": "1",
       "infoPlist": {
-        "NSCameraUsageDescription": "ServiceProLink uses the camera to photograph the floor before, during, and after a coating job.",
-        "NSPhotoLibraryUsageDescription": "ServiceProLink uses your photo library so you can attach existing job-site photos.",
+        "NSCameraUsageDescription": "SPL Field uses the camera to photograph the floor before, during, and after a coating job.",
+        "NSPhotoLibraryUsageDescription": "SPL Field uses your photo library so you can attach existing job-site photos.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -44,11 +44,12 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "ServiceProLink uses your photo library so you can attach existing job-site photos.",
-          "cameraPermission": "ServiceProLink uses the camera to photograph the floor before, during, and after a coating job.",
+          "photosPermission": "SPL Field uses your photo library so you can attach existing job-site photos.",
+          "cameraPermission": "SPL Field uses the camera to photograph the floor before, during, and after a coating job.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-font"
     ]
   }
 }
