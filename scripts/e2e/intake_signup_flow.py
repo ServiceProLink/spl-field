@@ -64,7 +64,7 @@ with sync_playwright() as p:
         owner_token = created["token"]; company_id = created["companyId"]
 
     print("COMPANY_ID", company_id, flush=True)
-    sub = req("GET", "/settings/billing", owner_token)
+    sub = req("GET", "/billing", owner_token)
     # billing payload may wrap the subscription
     blob = json.dumps(sub)
     check("new company is on a 14-day trial", "trialing" in blob or "trial" in blob.lower())
