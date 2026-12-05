@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { SettingsNav } from "@/components/settings-nav";
 import { Button } from "@/components/ui/button";
+import { Toast } from "@/components/toast";
 import { api } from "@/lib/api";
 
 type Settings = {
@@ -87,7 +88,7 @@ export default function PaymentSettingsPage() {
     try {
       const data = await api<{ settings: Settings }>("/settings/payments", { method: "PATCH", body: JSON.stringify(body) });
       setSettings(data.settings);
-      setMessage("Saved for this company only.");
+      setMessage("Saved. Customers see this on new estimates and payment pages.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Couldn't save.");
     }
@@ -118,8 +119,8 @@ export default function PaymentSettingsPage() {
       <SettingsNav />
       <div className="space-y-3">
         <div>
-          <h1 className="text-2xl font-medium">Payments</h1>
-          <p className="text-xs text-muted">Customers pay deposits and invoices online. Money goes straight to this company&apos;s own Stripe account.</p>
+          <h1 className="text-3xl">Payments</h1>
+          <p className="mt-1 text-[13px] text-muted">Customers pay deposits and invoices online. Money goes straight to this company&apos;s own Stripe account.</p>
         </div>
         {!settings ? <p className="text-xs text-muted">{message || "Loading…"}</p> : (
           <>
@@ -129,7 +130,7 @@ export default function PaymentSettingsPage() {
               </p>
             ) : null}
             <section className="rounded-lg border border-line bg-white p-4 text-[12px]">
-              <h2 className="text-sm font-medium">Stripe account</h2>
+              <h2 className="text-lg">Stripe account</h2>
               <p className="mt-1">
                 Status:{" "}
                 {settings.chargesEnabled ? <span className="font-semibold text-[#1b5e20]">Connected, accepting payments</span> : settings.connected ? <span className="font-semibold text-[#7a5600]">Connected, finish onboarding</span> : <span className="font-semibold text-attention">Not connected</span>}
@@ -158,11 +159,11 @@ export default function PaymentSettingsPage() {
               ) : null}
             </section>
             <section className="rounded-lg border border-line bg-white p-4 text-[12px]">
-              <h2 className="text-sm font-medium">Payment methods</h2>
-              <label className="mt-2 flex items-center gap-2"><input type="checkbox" checked={settings.acceptCard} onChange={(event) => void patch({ acceptCard: event.target.checked })} /> Cards (credit and debit)</label>
-              <label className="mt-1 flex items-center gap-2"><input type="checkbox" checked={settings.acceptAch} onChange={(event) => void patch({ acceptAch: event.target.checked })} /> Bank transfer (ACH)</label>
-              <label className="mt-1 flex items-center gap-2"><input type="checkbox" name="acceptCash" checked={settings.acceptCash} onChange={(event) => void patch({ acceptCash: event.target.checked })} /> Cash (paid to the office)</label>
-              <label className="mt-1 flex items-center gap-2"><input type="checkbox" name="acceptCheck" checked={settings.acceptCheck} onChange={(event) => void patch({ acceptCheck: event.target.checked })} /> Check (paid to the office)</label>
+              <h2 className="text-lg">Payment methods</h2>
+              <label className="mt-2 flex items-center gap-2 py-1 text-[13px]"><input className="h-4 w-4 accent-[#ff7a1a]" type="checkbox" checked={settings.acceptCard} onChange={(event) => void patch({ acceptCard: event.target.checked })} /> Cards (credit and debit)</label>
+              <label className="mt-1 flex items-center gap-2 py-1 text-[13px]"><input className="h-4 w-4 accent-[#ff7a1a]" type="checkbox" checked={settings.acceptAch} onChange={(event) => void patch({ acceptAch: event.target.checked })} /> Bank transfer (ACH)</label>
+              <label className="mt-1 flex items-center gap-2 py-1 text-[13px]"><input className="h-4 w-4 accent-[#ff7a1a]" type="checkbox" name="acceptCash" checked={settings.acceptCash} onChange={(event) => void patch({ acceptCash: event.target.checked })} /> Cash (paid to the office)</label>
+              <label className="mt-1 flex items-center gap-2 py-1 text-[13px]"><input className="h-4 w-4 accent-[#ff7a1a]" type="checkbox" name="acceptCheck" checked={settings.acceptCheck} onChange={(event) => void patch({ acceptCheck: event.target.checked })} /> Check (paid to the office)</label>
               <p className="mt-2 text-[11px] text-muted">Accepted methods are listed on the customer estimate and on the payment screen. The office records cash and check payments when they come in.</p>
             </section>
             <form
@@ -180,18 +181,19 @@ export default function PaymentSettingsPage() {
                 });
               }}
             >
-              <h2 className="text-sm font-medium">Processing fee paid by the customer</h2>
-              <label className="mt-2 flex items-center gap-2"><input type="checkbox" name="passProcessingFees" defaultChecked={settings.passProcessingFees} /> Add a processing fee to credit card and ACH payments</label>
+              <h2 className="text-lg">Processing fee paid by the customer</h2>
+              <label className="mt-2 flex items-center gap-2 py-1 text-[13px]"><input className="h-4 w-4 accent-[#ff7a1a]" type="checkbox" name="passProcessingFees" defaultChecked={settings.passProcessingFees} /> Add a processing fee to credit card and ACH payments</label>
               <div className="mt-2 grid gap-3 sm:grid-cols-4">
-                <label className="block text-[11px] font-medium">Card fee (%)<input name="cardFeePercent" inputMode="decimal" className="mt-1 h-8 w-full rounded border border-line px-2" defaultValue={settings.cardFeePercent} /></label>
-                <label className="block text-[11px] font-medium">Card fee per payment ($)<input name="cardFeeFixed" inputMode="decimal" className="mt-1 h-8 w-full rounded border border-line px-2" defaultValue={settings.cardFeeFixed.toFixed(2)} /></label>
-                <label className="block text-[11px] font-medium">ACH fee (%)<input name="achFeePercent" inputMode="decimal" className="mt-1 h-8 w-full rounded border border-line px-2" defaultValue={settings.achFeePercent} /></label>
-                <label className="block text-[11px] font-medium">ACH fee maximum ($)<input name="achFeeCap" inputMode="decimal" className="mt-1 h-8 w-full rounded border border-line px-2" placeholder="0 = no maximum" defaultValue={settings.achFeeCap.toFixed(2)} /></label>
+                <label className="block text-[12px] font-semibold">Card fee (%)<input name="cardFeePercent" inputMode="decimal" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" defaultValue={settings.cardFeePercent} /></label>
+                <label className="block text-[12px] font-semibold">Card fee per payment ($)<input name="cardFeeFixed" inputMode="decimal" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" defaultValue={settings.cardFeeFixed.toFixed(2)} /></label>
+                <label className="block text-[12px] font-semibold">ACH fee (%)<input name="achFeePercent" inputMode="decimal" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" defaultValue={settings.achFeePercent} /></label>
+                <label className="block text-[12px] font-semibold">ACH fee maximum ($)<input name="achFeeCap" inputMode="decimal" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" placeholder="0 = no maximum" defaultValue={settings.achFeeCap.toFixed(2)} /></label>
               </div>
-              <p className="mt-2 text-[11px] text-muted">
-                When this is on, the customer pays the fee on top of the amount, worked out so the company nets the full amount after Stripe takes its cut: card total = (amount + per-payment fee) ÷ (1 − card %); ACH total = amount ÷ (1 − ACH %), never more than the maximum fee. Cash and check never have a fee. Stripe&apos;s published US rates are 2.9% + $0.30 for cards and 0.8% (max $5.00) for ACH. Each payment keeps the fee it was charged, so changing these doesn&apos;t change payments already recorded.
+              <p className="mt-2 text-[12px]">In plain terms: when this is on, the customer covers the card or bank fee, so you keep the full deposit or invoice amount. Cash and check never have a fee. The usual Stripe rates (2.9% + $0.30 for cards, 0.8% up to $5 for ACH) are filled in for you.</p>
+              <details className="mt-1 text-[11px] text-muted"><summary className="cursor-pointer font-semibold text-accent">How the fee is worked out</summary><p className="mt-1">
+                The customer pays the fee on top of the amount, worked out so the company nets the full amount after Stripe takes its cut: card total = (amount + per-payment fee) ÷ (1 − card %); ACH total = amount ÷ (1 − ACH %), never more than the maximum fee. Cash and check never have a fee. Stripe&apos;s published US rates are 2.9% + $0.30 for cards and 0.8% (max $5.00) for ACH. Each payment keeps the fee it was charged, so changing these doesn&apos;t change payments already recorded.
                 {" "}When this is off, Stripe&apos;s processing fees come out of each payment to this company. ServiceProLink platform fee: {settings.applicationFeePercent}% (separate from the customer&apos;s processing fee).
-              </p>
+              </p></details>
               {settings.passProcessingFees ? (
                 <p className="mt-2 rounded border border-line bg-[#f7f9fc] px-3 py-2 text-[11px]" data-testid="fee-example">
                   {(() => {
@@ -201,9 +203,9 @@ export default function PaymentSettingsPage() {
                   })()}
                 </p>
               ) : null}
-              <Button type="submit" className="mt-2" size="sm">Save processing fee</Button>
+              <Button type="submit" className="mt-3">Save processing fee</Button>
             </form>
-            {message ? <p className="text-xs">{message}</p> : null}
+            <Toast message={message} onClose={() => setMessage("")} tone={/n't|error|fail/i.test(message) ? "error" : "ok"} />
           </>
         )}
       </div>

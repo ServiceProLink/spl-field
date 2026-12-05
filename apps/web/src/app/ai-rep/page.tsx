@@ -393,7 +393,7 @@ export default function AiRepPage() {
                   ))}
                 </div>
                 <div className="mt-2 flex gap-2">
-                  <input className="h-8 flex-1 rounded-full border border-line bg-white px-3 text-[12px]" placeholder="Or type what the lead says" value={leadSays} onChange={(event) => setLeadSays(event.target.value)} />
+                  <input className="h-8 min-w-0 flex-1 rounded-full border border-line bg-white px-3 text-[12px]" placeholder="Or type what the lead says" value={leadSays} onChange={(event) => setLeadSays(event.target.value)} />
                   <Button type="button" size="sm" variant="outline" disabled={busy || !leadSays.trim()} onClick={() => void act("simulate", { body: leadSays }).then(() => setLeadSays(""))}>Lead replies</Button>
                 </div>
               </div>

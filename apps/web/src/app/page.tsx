@@ -22,7 +22,7 @@ export default function HomePage() {
 
   return (
     <div>
-      <h1 className="text-2xl font-medium">Hi, {name}</h1>
+      <h1 className="text-3xl">Hi, {name}</h1>
       <div className="mt-4 grid gap-3 md:grid-cols-4">
         <Card title="Estimates" stat={`${openEstimates.length} Open estimates`} href="/estimates" />
         <Card title="Jobs" stat={`${unscheduled.length} Unscheduled jobs`} href="/jobs" />
@@ -61,9 +61,9 @@ export default function HomePage() {
 
 function Card({ title, stat, href }: { title: string; stat: string; href: string }) {
   return (
-    <Link href={href} className="rounded-lg border border-line bg-white p-3">
-      <p className="text-xs text-muted">{title}</p>
-      <p className="mt-3 rounded-md bg-tint px-2 py-2 text-sm font-medium">{stat}</p>
+    <Link href={href} className="rounded-xl border border-line bg-white p-3 shadow-sm transition hover:border-accent">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted">{title}</p>
+      <p className="mt-3 rounded-lg bg-tint px-3 py-2 text-sm font-bold text-ink">{stat} →</p>
     </Link>
   );
 }
@@ -72,7 +72,7 @@ function Kpi({ label, value, note }: { label: string; value: string; note?: stri
   return (
     <div>
       <p className="text-[10px] font-semibold uppercase text-muted">{label}</p>
-      <p className="mt-1 text-lg">{value}</p>
+      <p className="mt-1 font-display text-2xl font-bold">{value}</p>
       {note ? <p className="text-[10px] text-muted">{note}</p> : null}
     </div>
   );

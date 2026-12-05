@@ -187,7 +187,7 @@ export default function PublicEstimatePage() {
                 <legend className="sr-only">Option</legend>
                 {options.map((option, index) => (
                   <label key={option.id} className={`flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 text-sm ${optionId === option.id ? "border-accent bg-tint/40" : "border-line"}`}>
-                    <input className="mt-1 accent-[#0057ff]" type="radio" name="option" checked={optionId === option.id} onChange={() => setOptionId(option.id)} />
+                    <input className="mt-1 accent-[#0e1c33]" type="radio" name="option" checked={optionId === option.id} onChange={() => setOptionId(option.id)} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[11px] font-semibold uppercase tracking-wide text-accent">Option {index + 1}</span>
                       <span className="block font-semibold">{option.name}</span>

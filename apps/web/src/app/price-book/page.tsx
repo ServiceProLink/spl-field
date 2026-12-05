@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { SettingsNav } from "@/components/settings-nav";
 import { API_URL, api, getToken } from "@/lib/api";
@@ -60,22 +61,30 @@ function toDraft(item: PriceBookItem): Draft {
   };
 }
 
-function InlineMoney({ value, label, testId, onSave }: { value: number; label: string; testId: string; onSave: (raw: string) => void }) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
+/** Prices show cents (6.50); costs keep their full precision (2.3791). */
+function moneyText(value: number, keepPrecision: boolean): string {
+  if (keepPrecision) return String(value);
+  return Number.isInteger(value * 100) ? value.toFixed(2) : String(value);
+}
+
+function InlineMoney({ value, label, testId, onSave, precise = false, unit }: { value: number; label: string; testId: string; onSave: (raw: string) => void; precise?: boolean; unit?: string }) {
+  const [text, setText] = useState(moneyText(value, precise));
+  useEffect(() => setText(moneyText(value, precise)), [value, precise]);
   return (
-    <span className="inline-flex items-center">
-      <span className="mr-0.5 text-muted">$</span>
+    <span className="inline-flex items-center rounded-lg border border-line bg-white pl-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30" title="Click to change. Enter saves, Esc cancels.">
+      <span className="text-muted">$</span>
       <input
         aria-label={label}
         data-testid={testId}
         inputMode="decimal"
-        className="h-7 w-20 rounded border border-transparent bg-transparent px-1 text-[12px] hover:border-line focus:border-accent focus:bg-white"
+        className="h-8 w-20 rounded-lg border-0 bg-transparent px-1 text-[13px] font-semibold text-ink outline-none"
         value={text}
         onChange={(event) => setText(event.target.value)}
-        onBlur={() => { if (text.trim() !== String(value)) onSave(text); }}
-        onKeyDown={(event) => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); if (event.key === "Escape") { setText(String(value)); (event.target as HTMLInputElement).blur(); } }}
+        onFocus={(event) => event.target.select()}
+        onBlur={() => { if (!text.trim()) { setText(moneyText(value, precise)); return; } if (Number(text.replace(/[$,]/g, "")) !== value) onSave(text); }}
+        onKeyDown={(event) => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); if (event.key === "Escape") { setText(moneyText(value, precise)); (event.target as HTMLInputElement).blur(); } }}
       />
+      {unit ? <span className="pr-2 text-[11px] text-muted">/{unit}</span> : null}
     </span>
   );
 }
@@ -89,6 +98,16 @@ export default function PriceBookPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [message, setMessage] = useState("");
+  const [undo, setUndo] = useState<(() => void) | null>(null);
+  const [search, setSearch] = useState("");
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const closeToast = useCallback(() => { setMessage(""); setUndo(null); }, []);
+  /** Show a result; pass an undo action to offer a one-tap Undo. */
+  function notify(text: string, undoAction?: () => Promise<unknown>) {
+    setMessage(text);
+    setUndo(undoAction ? () => () => { void undoAction().then(() => { setMessage("Undone."); load(); }).catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't undo.")); } : null);
+  }
+  useEffect(() => { if (draft) formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, [draft?.id, draft === null]);
 
   function load() {
     api<PriceBook>("/price-book?archived=1").then(setBook).catch((err) => setMessage(err instanceof Error ? err.message : "Price book didn't load."));
@@ -101,8 +120,9 @@ export default function PriceBookPage() {
       .filter((item) => tab === "cost" || item.kind === tab)
       .filter((item) => showArchived || !item.archived)
       .filter((item) => category === "all" || item.category === category)
+      .filter((item) => !search.trim() || `${item.name} ${item.description ?? ""} ${item.categoryLabel} ${item.options.join(" ")}`.toLowerCase().includes(search.trim().toLowerCase()))
       .sort((a, b) => (tab === "cost" ? a.name.localeCompare(b.name) : a.position - b.position));
-  }, [book, tab, category, showArchived]);
+  }, [book, tab, category, showArchived, search]);
 
   if (!book) return <p className="text-xs text-muted">{message || "Loading the price book…"}</p>;
 
@@ -149,9 +169,10 @@ export default function PriceBookPage() {
     const value = Number(raw.replace(/[$,]/g, ""));
     if (!Number.isFinite(value) || value < 0) { setMessage(`${field === "unitPrice" ? "Price" : "Cost"} must be a number, zero or more.`); load(); return; }
     if (value === (field === "unitPrice" ? item.unitPrice : item.unitCost ?? 0)) return;
+    const before = field === "unitPrice" ? item.unitPrice : item.unitCost ?? 0;
     try {
       await api(`/price-book/items/${item.id}`, { method: "PATCH", body: JSON.stringify({ [field]: value }) });
-      setMessage(`Saved ${field === "unitPrice" ? "price" : "cost"} for ${item.name}.`);
+      notify(`Saved ${field === "unitPrice" ? "price" : "cost"} for ${item.name}: ${money(before)} → ${money(value)}.`, () => api(`/price-book/items/${item.id}`, { method: "PATCH", body: JSON.stringify({ [field]: before }) }));
       load();
     } catch (err) { setMessage(err instanceof Error ? err.message : "Couldn't save."); load(); }
   }
@@ -161,7 +182,7 @@ export default function PriceBookPage() {
     if (!ids.length) return;
     try {
       await api("/price-book/bulk", { method: "POST", body: JSON.stringify({ ids, action }) });
-      setMessage(`${action === "archive" ? "Archived" : "Restored"} ${ids.length} item${ids.length === 1 ? "" : "s"}.`);
+      notify(`${action === "archive" ? "Archived" : "Restored"} ${ids.length} item${ids.length === 1 ? "" : "s"}.`, () => api("/price-book/bulk", { method: "POST", body: JSON.stringify({ ids, action: action === "archive" ? "restore" : "archive" }) }));
       setSelected(new Set());
       load();
     } catch (err) { setMessage(err instanceof Error ? err.message : "Couldn't update those items."); }
@@ -190,8 +211,10 @@ export default function PriceBookPage() {
   }
 
   async function archive(item: PriceBookItem, archived: boolean) {
-    await api(`/price-book/items/${item.id}`, { method: "PATCH", body: JSON.stringify({ archived }) });
-    setMessage(archived ? `Archived ${item.name}. It no longer shows in estimate pickers.` : `Restored ${item.name}.`);
+    try {
+      await api(`/price-book/items/${item.id}`, { method: "PATCH", body: JSON.stringify({ archived }) });
+    } catch (err) { setMessage(err instanceof Error ? err.message : "Couldn't update that item."); return; }
+    notify(archived ? `Archived ${item.name}. It no longer shows when you build an estimate.` : `Restored ${item.name}.`, () => api(`/price-book/items/${item.id}`, { method: "PATCH", body: JSON.stringify({ archived: !archived }) }));
     load();
   }
 
@@ -201,8 +224,8 @@ export default function PriceBookPage() {
       <div>
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h1 className="text-2xl font-medium">Price book and cost book</h1>
-            <p className="text-xs text-muted">Services and materials for this company only. Edit prices and costs right in the table. Other companies keep their own price book and cost book.</p>
+            <h1 className="text-3xl">Price book and cost book</h1>
+            <p className="mt-1 max-w-2xl text-[13px] text-muted">Everything you sell, with the price your customers see. <b className="text-ink">To change a price, click it, type the new amount and press Enter.</b> You can undo right after. Changes apply to new estimates; estimates you already sent keep their prices.</p>
           </div>
           {book.canManage ? (
             <div className="flex flex-wrap gap-2">
@@ -240,18 +263,19 @@ export default function PriceBookPage() {
             </div>
           ) : null}
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px]">
+          <input type="search" aria-label="Search the price book" data-testid="price-book-search" className="h-9 w-full rounded-lg border border-line bg-white px-3 text-[13px] sm:w-56" placeholder="Search items, e.g. flake or stairs" value={search} onChange={(event) => setSearch(event.target.value)} />
           {(["service", "material"] as const).map((kind) => (
-            <button key={kind} type="button" className={`rounded-full px-3 py-1 ${tab === kind ? "bg-accent font-semibold text-white" : "bg-tint"}`} onClick={() => setTab(kind)}>
+            <button key={kind} type="button" className={`rounded-lg px-3 py-1.5 font-semibold ${tab === kind ? "bg-accent" : "border border-line bg-white"}`} onClick={() => setTab(kind)}>
               {kind === "service" ? "Services" : "Materials"} ({book.items.filter((item) => item.kind === kind && !item.archived).length})
             </button>
           ))}
           {book.canSeeCosts ? (
-            <button type="button" data-testid="cost-book-tab" className={`rounded-full px-3 py-1 ${tab === "cost" ? "bg-accent font-semibold text-white" : "bg-tint"}`} onClick={() => setTab("cost")}>
+            <button type="button" data-testid="cost-book-tab" className={`rounded-lg px-3 py-1.5 font-semibold ${tab === "cost" ? "bg-accent" : "border border-line bg-white"}`} onClick={() => setTab("cost")}>
               Cost book
             </button>
           ) : null}
-          <select aria-label="Category" className="h-7 rounded-full border border-line bg-white px-2" value={category} onChange={(event) => setCategory(event.target.value)}>
+          <select aria-label="Category" className="h-9 rounded-lg border border-line bg-white px-2" value={category} onChange={(event) => setCategory(event.target.value)}>
             <option value="all">All categories</option>
             {book.categories.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
           </select>
@@ -278,8 +302,9 @@ export default function PriceBookPage() {
         ) : null}
         {!book.canSeeCosts ? <p className="mt-2 text-[11px] text-muted">Unit cost is owner-only and hidden for your role.</p> : null}
         {draft ? (
-          <form className="mt-4 rounded-lg border border-accent bg-white p-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-            <h2 className="text-sm font-medium">{draft.id ? `Edit ${draft.name}` : `New ${draft.kind}`}</h2>
+          <form ref={formRef} data-testid="price-book-form" className="mt-4 scroll-mt-20 rounded-xl border-2 border-accent bg-white p-4 shadow-sm" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+            <h2 className="text-lg">{draft.id ? `Edit ${draft.name}` : `Add a new ${draft.kind}`}</h2>
+            <p className="text-[12px] text-muted">Only the name and customer price are required. Everything else is optional.</p>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className="text-[11px] text-muted">Name<input required className="mt-1 h-9 w-full rounded border border-line px-2 text-[13px] text-ink" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="e.g. Metallic epoxy system" /></label>
               <label className="text-[11px] text-muted">Type
@@ -349,11 +374,11 @@ export default function PriceBookPage() {
                       </>
                     ) : null}
                   </td>
-                  <td className="px-3 py-2"><span className="font-medium">{item.name}</span>{item.archived ? <span className="ml-1 rounded bg-tint px-1 text-[10px]">archived</span> : null}{item.description ? <span className="block text-[11px] text-muted">{item.description}</span> : null}</td>
+                  <td className="min-w-[13rem] px-3 py-2"><span className="font-semibold">{item.name}</span>{item.archived ? <span className="ml-1 rounded bg-tint px-1 text-[10px]">archived</span> : null}{item.description ? <span className="block text-[11px] text-muted">{item.description}</span> : null}</td>
                   <td className="px-3 py-2">{item.categoryLabel}</td>
                   <td className="px-3 py-2">{item.unit}</td>
-                  <td className="px-3 py-2 font-medium">{book.canManage ? <InlineMoney label={`Price for ${item.name}`} testId="inline-price" value={item.unitPrice} onSave={(raw) => void saveField(item, "unitPrice", raw)} /> : money(item.unitPrice)}</td>
-                  {book.canSeeCosts ? <td className="px-3 py-2 text-muted">{book.canManage ? <InlineMoney label={`Cost for ${item.name}`} testId="inline-cost" value={item.unitCost ?? 0} onSave={(raw) => void saveField(item, "unitCost", raw)} /> : money(item.unitCost ?? 0)}</td> : null}
+                  <td className="px-3 py-2 font-medium">{book.canManage ? <InlineMoney label={`Price for ${item.name}`} testId="inline-price" value={item.unitPrice} unit={item.unit} onSave={(raw) => void saveField(item, "unitPrice", raw)} /> : money(item.unitPrice)}</td>
+                  {book.canSeeCosts ? <td className="px-3 py-2 text-muted">{book.canManage ? <InlineMoney label={`Cost for ${item.name}`} testId="inline-cost" precise value={item.unitCost ?? 0} onSave={(raw) => void saveField(item, "unitCost", raw)} /> : money(item.unitCost ?? 0)}</td> : null}
                   {tab === "cost" ? (
                     <>
                       <td className="px-3 py-2 text-[11px]" data-testid="unit-size-cell">{item.unitSize || <span className="text-muted">—</span>}</td>
@@ -362,12 +387,12 @@ export default function PriceBookPage() {
                     </>
                   ) : null}
                   {tab === "cost" ? <td className="px-3 py-2 text-[11px] whitespace-nowrap" data-testid="margin-cell">{item.unitPrice > 0 ? `${money(item.unitPrice - (item.unitCost ?? 0))} (${Math.round(((item.unitPrice - (item.unitCost ?? 0)) / item.unitPrice) * 100)}%)` : <span className="text-muted">—</span>}</td> : null}
-                  <td className="px-3 py-2 text-[11px]">{item.options.length ? item.options.join(", ") : <span className="text-muted">—</span>}</td>
+                  <td className="px-3 py-2 text-[11px]">{item.options.length > 4 ? <details><summary className="cursor-pointer font-semibold text-accent">{item.options.length} colors</summary><span className="mt-1 block max-w-xs">{item.options.join(", ")}</span></details> : item.options.length ? item.options.join(", ") : <span className="text-muted">—</span>}</td>
                   <td className="px-3 py-2 whitespace-nowrap">
                     {book.canManage ? (
                       <>
-                        <button type="button" className="text-accent" onClick={() => setDraft(toDraft(item))}>Edit</button>
-                        <button type="button" className="ml-3 text-muted" onClick={() => void archive(item, !item.archived)}>{item.archived ? "Restore" : "Archive"}</button>
+                        <button type="button" className="rounded-lg border border-line px-2.5 py-1 font-semibold text-ink hover:border-accent" onClick={() => setDraft(toDraft(item))}>Edit</button>
+                        <button type="button" className="ml-2 rounded-lg px-2 py-1 font-semibold text-muted hover:bg-tint" title={item.archived ? "Show it again when building estimates" : "Hide it from new estimates (you can restore it)"} onClick={() => void archive(item, !item.archived)}>{item.archived ? "Restore" : "Archive"}</button>
                         <DeleteButton kind="price_book_item" id={item.id} noun="price book item" variant="ghost" className="ml-1 h-6 px-2 text-[11px] text-attention" onDeleted={load} />
                       </>
                     ) : null}
@@ -376,9 +401,9 @@ export default function PriceBookPage() {
               ))}
             </tbody>
           </table>
-          {rows.length === 0 ? <p className="p-3 text-xs text-muted">Nothing here yet. Add one with the button above.</p> : null}
+          {rows.length === 0 ? <p className="p-6 text-center text-[13px] text-muted" data-testid="price-book-empty">{search.trim() ? `Nothing matches “${search.trim()}”. Clear the search or add it as a new item.` : "Nothing here yet. Use “+ Add” above to add your first item."}</p> : null}
         </div>
-        {message ? <p className="mt-3 text-xs">{message}</p> : null}
+        <Toast message={message} onUndo={undo} onClose={closeToast} tone={/n't|must|error|fail/i.test(message) ? "error" : "ok"} />
       </div>
     </div>
   );

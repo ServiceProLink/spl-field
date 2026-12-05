@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { US_TIME_ZONES } from "@serviceprolink/shared";
-import { setCompanyTimeZone } from "@/lib/company-tz";
+import { companyTz, setCompanyTimeZone } from "@/lib/company-tz";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { SettingsNav } from "@/components/settings-nav";
+import { Toast } from "@/components/toast";
 
 type DiscountType = {
   id?: string;
@@ -50,6 +51,8 @@ export default function CompanySettingsPage() {
   const [discountTypes, setDiscountTypes] = useState<DiscountType[]>([]);
   const [versions, setVersions] = useState<{ version: number; savedAt: string; savedBy: string | null; body: string }[]>([]);
   const [message, setMessage] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     api<{ company: Company }>("/settings/company").then((data) => {
@@ -69,9 +72,12 @@ export default function CompanySettingsPage() {
     <div className="grid gap-4 lg:grid-cols-[200px_1fr]">
       <SettingsNav />
       <form
-        className="rounded-lg border border-line bg-white p-4"
+        className="rounded-xl border border-line bg-white p-4 pb-0"
+        onChange={() => setDirty(true)}
         onSubmit={(event) => {
           event.preventDefault();
+          if (saving) return;
+          setSaving(true);
           const form = new FormData(event.currentTarget);
           const body = Object.fromEntries(form.entries());
           const types = discountTypes
@@ -90,17 +96,20 @@ export default function CompanySettingsPage() {
               setCompany(data.company);
               if (data.company.timezone) setCompanyTimeZone(data.company.timezone);
               setDiscountTypes(data.company.discountTypes ?? types);
-              setMessage("Saved for this company only.");
+              setMessage("Saved. New estimates and invoices use these settings.");
+              setDirty(false);
             })
-            .catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't save."));
+            .catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't save."))
+            .finally(() => setSaving(false));
         }}
       >
-        <h1 className="text-2xl font-medium">Company</h1>
-        <p className="text-xs text-muted">Profile for this login. Another contractor company keeps its own logo, terms, and phone.</p>
-        <div className="mt-4 flex items-center gap-3">
-          {company.logoDataUrl ? <img alt="" src={company.logoDataUrl} className="h-14 w-14 rounded-md" /> : <div className="h-14 w-14 rounded-md bg-tint" />}
-          <label className="text-[11px] text-accent">
-            Replace logo
+        <h1 className="text-3xl">Company</h1>
+        <p className="mt-1 text-[13px] text-muted">Your business details, what customers see on estimates, your deposit and discounts, and your terms. Make your changes, then press <b className="text-ink">Save changes</b> at the bottom.</p>
+        <h2 className="mt-5 text-lg">Logo</h2>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          {company.logoDataUrl ? <img alt="Company logo" src={company.logoDataUrl} className="h-16 w-16 rounded-lg border border-line object-contain" /> : <div className="grid h-16 w-16 place-items-center rounded-lg border border-dashed border-line bg-paper text-[10px] text-muted">No logo</div>}
+          <label className="inline-flex h-9 cursor-pointer items-center rounded-lg border border-line bg-white px-4 text-[13px] font-bold hover:border-accent" data-testid="logo-upload">
+            {company.logoDataUrl ? "Change logo" : "Upload logo"}
             <input
               className="sr-only"
               type="file"
@@ -108,24 +117,28 @@ export default function CompanySettingsPage() {
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 if (!file) return;
+                if (file.size > 1_500_000) { setMessage("That image is too big. Use a logo under 1.5 MB."); return; }
                 const reader = new FileReader();
-                reader.onload = () => setCompany({ ...company, logoDataUrl: String(reader.result) });
+                reader.onload = () => { setCompany({ ...company, logoDataUrl: String(reader.result) }); setDirty(true); };
                 reader.readAsDataURL(file);
               }}
             />
           </label>
+          {company.logoDataUrl ? <button type="button" className="text-[13px] font-semibold text-attention" onClick={() => { setCompany({ ...company, logoDataUrl: "" }); setDirty(true); }}>Remove</button> : null}
+          <p className="w-full text-[12px] text-muted">Shown on your estimates, the estimate PDF and payment pages. A square PNG works best.</p>
         </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <h2 className="mt-6 text-lg">Business info</h2>
+        <div className="mt-2 grid gap-3 sm:grid-cols-2">
           <Field name="name" label="Business name" value={company.name} />
           <Field name="phone" label="Phone" value={company.phone} />
           <Field name="email" label="Email" value={company.email} />
           <Field name="website" label="Website" value={company.website} />
-          <Field name="licenseNumber" label="License #" value={company.licenseNumber} />
-          <Field name="legalName" label="Legal name" value={company.legalName} />
+          <Field name="licenseNumber" label="License number (optional)" value={company.licenseNumber} />
+          <Field name="legalName" label="Legal business name (if different)" value={company.legalName} />
           <Field name="address1" label="Address" value={company.address1} />
           <Field name="city" label="City" value={company.city} />
           <Field name="state" label="State" value={company.state} />
-          <Field name="postalCode" label="Postal code" value={company.postalCode} />
+          <Field name="postalCode" label="ZIP code" value={company.postalCode} />
           <div>
             <label htmlFor="timezone" className="text-[11px] font-medium">Time zone</label>
             <select id="timezone" name="timezone" data-testid="company-timezone" className="mt-1 h-9 w-full rounded-md border border-line bg-white px-2 text-xs" defaultValue={company.timezone ?? "America/Chicago"}>
@@ -135,13 +148,14 @@ export default function CompanySettingsPage() {
             <p className="mt-1 text-[10px] text-muted">Schedule times, reminder send times and every time on screen use this zone.</p>
           </div>
         </div>
-        <label className="mt-3 block text-[11px] font-medium">Description<textarea name="description" className="mt-1 w-full rounded-md border border-line p-2 text-xs" defaultValue={company.description ?? ""} /></label>
-        <label className="mt-3 block text-[11px] font-medium">Message on invoice, receipt, and estimate<textarea name="footerMessage" className="mt-1 w-full rounded-md border border-line p-2 text-xs" value={company.footerMessage ?? ""} onChange={(event) => setCompany({ ...company, footerMessage: event.target.value })} /></label>
+        <label className="mt-3 block text-[12px] font-semibold">About your business (optional)<textarea name="description" className="mt-1 w-full rounded-lg border border-line p-2 text-[13px]" defaultValue={company.description ?? ""} /></label>
+        <h2 className="mt-6 text-lg">What customers see</h2>
+        <label className="mt-2 block text-[12px] font-semibold">Thank-you message at the bottom of estimates, invoices and receipts<textarea name="footerMessage" className="mt-1 w-full rounded-lg border border-line p-2 text-[13px]" value={company.footerMessage ?? ""} onChange={(event) => setCompany({ ...company, footerMessage: event.target.value })} /></label>
         <fieldset className="mt-4 rounded-lg border border-line p-3" data-testid="estimate-money-settings">
-          <legend className="px-1 text-sm font-medium">Estimate deposit and discounts</legend>
+          <legend className="px-1 font-display text-lg font-bold">Deposit and discounts</legend>
           <p className="text-[11px] text-muted">New estimates use the deposit. Discount types are a starting point the office can apply or change on each estimate. Changing them here doesn&apos;t change estimates customers already have.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
-            <label className="block text-[11px] font-medium">Deposit due at approval (%)
+            <label className="block text-[12px] font-semibold">Deposit due at approval (%)
               <Input name="estimateDepositPercent" inputMode="decimal" placeholder="Blank = no deposit" defaultValue={company.estimateDepositPercent ?? ""} />
               <span className="mt-1 block font-normal text-muted">Percent of the option total the customer picks, after any discount.</span>
             </label>
@@ -153,10 +167,10 @@ export default function CompanySettingsPage() {
               {discountTypes.map((type, index) => (
                 <li key={type.id ?? `new-${index}`} className="rounded-md border border-line bg-paper p-2" data-testid="discount-type-row">
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1.3fr)_10rem_5.5rem_6.5rem_auto_auto] sm:items-end">
-                    <label className="block text-[11px] font-medium">Name
+                    <label className="block text-[12px] font-semibold">Name
                       <Input data-testid="discount-type-name" value={type.name} onChange={(event) => updateType(index, { name: event.target.value })} placeholder="Military / First responder" />
                     </label>
-                    <label className="block text-[11px] font-medium">Type
+                    <label className="block text-[12px] font-semibold">Type
                       <select
                         data-testid="discount-type-kind"
                         className="mt-1 block h-10 w-full rounded-md border border-line bg-panel px-2 text-sm"
@@ -167,11 +181,11 @@ export default function CompanySettingsPage() {
                         <option value="amount">Dollars ($)</option>
                       </select>
                     </label>
-                    <label className="block text-[11px] font-medium">{type.kind === "percent" ? "Value (%)" : "Amount ($)"}
+                    <label className="block text-[12px] font-semibold">{type.kind === "percent" ? "Value (%)" : "Amount ($)"}
                       <Input data-testid="discount-type-value" inputMode="decimal" value={type.value ?? ""} onChange={(event) => updateType(index, { value: event.target.value })} />
                     </label>
                     {type.kind === "percent" ? (
-                      <label className="block text-[11px] font-medium">Cap ($)
+                      <label className="block text-[12px] font-semibold">Cap ($)
                         <Input data-testid="discount-type-cap" inputMode="decimal" placeholder="No max" value={type.cap ?? ""} onChange={(event) => updateType(index, { cap: event.target.value })} />
                       </label>
                     ) : <div />}
@@ -186,18 +200,23 @@ export default function CompanySettingsPage() {
             <Button type="button" size="sm" variant="outline" className="mt-2" data-testid="add-discount-type" onClick={() => setDiscountTypes((current) => [...current, blankType()])}>Add discount type</Button>
           </div>
         </fieldset>
-        <label className="mt-3 block text-[11px] font-medium">More payment terms on the customer estimate<textarea name="estimatePaymentTerms" className="mt-1 w-full rounded-md border border-line p-2 text-xs" placeholder="Example: when the remaining balance is due and which payment methods you accept. The deposit line is added for you. Leave blank to show only the deposit." defaultValue={company.estimatePaymentTerms ?? ""} /></label>
-        <label className="mt-3 block text-[11px] font-medium">&quot;After your install&quot; note on the customer estimate (cure times)<textarea name="estimateCareNote" className="mt-1 w-full rounded-md border border-line p-2 text-xs" placeholder="Light foot traffic: 12 hours&#10;Lightweight items: 24 hours&#10;Full use: 48–72 hours" defaultValue={company.estimateCareNote ?? ""} /></label>
+        <label className="mt-3 block text-[12px] font-semibold">More payment terms on the customer estimate<textarea name="estimatePaymentTerms" className="mt-1 w-full rounded-lg border border-line p-2 text-[13px]" placeholder="Example: when the remaining balance is due and which payment methods you accept. The deposit line is added for you. Leave blank to show only the deposit." defaultValue={company.estimatePaymentTerms ?? ""} /></label>
+        <label className="mt-3 block text-[12px] font-semibold">&quot;After your install&quot; note on the customer estimate (cure times)<textarea name="estimateCareNote" className="mt-1 w-full rounded-lg border border-line p-2 text-[13px]" placeholder="Light foot traffic: 12 hours&#10;Lightweight items: 24 hours&#10;Full use: 48–72 hours" defaultValue={company.estimateCareNote ?? ""} /></label>
         <p className="mt-1 text-[11px] text-muted">Shown on the online estimate, the estimate email and the PDF. Leave blank to hide.</p>
-        <label className="mt-3 block text-[11px] font-medium">Terms and conditions<textarea className="mt-1 min-h-40 w-full rounded-md border border-line p-2 text-xs" value={company.terms ?? ""} onChange={(event) => setCompany({ ...company, terms: event.target.value })} /></label>
+        <h2 className="mt-6 text-lg">Terms and conditions</h2>
+        <p className="text-[12px] text-muted">Customers agree to these when they approve an estimate.</p>
+        <label className="mt-2 block text-[12px] font-semibold">Your terms<textarea className="mt-1 min-h-40 w-full rounded-lg border border-line p-2 text-[13px]" value={company.terms ?? ""} onChange={(event) => setCompany({ ...company, terms: event.target.value })} /></label>
         <p className="mt-2 text-[11px] text-muted">Public page <Link className="text-accent" href={`/terms/${company.slug}`}>{company.termsUrl}</Link>. Saving creates a new version. Older versions stay as they were.</p>
         <h2 className="mt-4 text-sm font-medium">Version history</h2>
         <ul className="mt-2 divide-y divide-line rounded-lg border border-line">
-          {versions.map((item) => <li key={item.version} className="px-3 py-2 text-[12px]">Version {item.version} · {item.savedAt} · {item.savedBy || "System"}<span className="mt-1 block truncate text-muted">{item.body}</span></li>)}
+          {versions.map((item) => <li key={item.version} className="px-3 py-2 text-[12px]">Version {item.version} · {formatSaved(item.savedAt)} · {item.savedBy || "System"}<span className="mt-1 block truncate text-muted">{item.body}</span></li>)}
           {versions.length === 0 ? <li className="px-3 py-3 text-[12px] text-muted">No saved versions yet.</li> : null}
         </ul>
-        {message ? <p className="mt-2 text-xs">{message}</p> : null}
-        <Button className="mt-3" type="submit">Save</Button>
+        <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-line bg-white/95 px-4 py-3 backdrop-blur" data-testid="company-save-bar">
+          <span className={`text-[13px] font-semibold ${dirty ? "text-progress" : "text-muted"}`}>{dirty ? "You have unsaved changes." : "All changes saved."}</span>
+          <Button type="submit" size="lg" disabled={saving}>{saving ? "Saving…" : "Save changes"}</Button>
+        </div>
+        <Toast message={message} onClose={() => setMessage("")} tone={/n't|too big|error/i.test(message) ? "error" : "ok"} />
       </form>
     </div>
   );
@@ -210,4 +229,10 @@ function Field({ name, label, value }: { name: string; label: string; value: str
       <Input id={name} name={name} defaultValue={value ?? ""} />
     </div>
   );
+}
+
+function formatSaved(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: companyTz(), timeZoneName: "short" }).format(date);
 }

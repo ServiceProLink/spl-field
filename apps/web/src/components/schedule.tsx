@@ -905,7 +905,7 @@ function MapView({ date, blocks, people }: { date: string; blocks: Block[]; peop
         const marker = L.marker([pin.lat, pin.lng], {
           icon: L.divIcon({
             className: "",
-            html: `<span style="display:grid;place-items:center;width:22px;height:22px;border-radius:999px;background:${color};color:#fff;font:600 11px Manrope,sans-serif;border:2px solid #fff">${pin.order}</span>`,
+            html: `<span style="display:grid;place-items:center;width:22px;height:22px;border-radius:999px;background:${color};color:#fff;font:600 11px Inter,sans-serif;border:2px solid #fff">${pin.order}</span>`,
             iconSize: [22, 22],
             iconAnchor: [11, 11],
           }),
