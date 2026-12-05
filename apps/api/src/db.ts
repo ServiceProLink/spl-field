@@ -132,6 +132,7 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimates", "booking_hold", "TEXT");
   ensureColumn(db, "estimates", "route_note", "TEXT");
   // Satellite pin: the spot the estimator confirmed or dragged for this estimate (used instead of the address lookup).
+  ensureColumn(db, "payment_accounts", "connect_kind", "TEXT");
   ensureColumn(db, "estimates", "pin_lat", "REAL");
   ensureColumn(db, "estimates", "pin_lng", "REAL");
   ensureColumn(db, "estimates", "pin_status", "TEXT");

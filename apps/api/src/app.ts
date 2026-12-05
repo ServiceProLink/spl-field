@@ -160,6 +160,7 @@ import { bulkPriceBook, createPriceBookItem, exportPriceBookCsv, listPriceBook, 
 import { importPriceBook, SAMPLE_PRICE_BOOK_CSV } from "./services/priceBookImport";
 import { googlePlaceAddress, suggestAddresses, type AddressSuggestion } from "./services/addressSuggest";
 import {
+  completeConnectExisting,
   connectPayments,
   createInvoiceForJob,
   demoPay,
@@ -171,8 +172,12 @@ import {
   publicInvoice,
   recordDepositPayment,
   recordInvoicePayment,
+  paymentsSetupState,
   refreshPaymentAccount,
+  previewJobBalanceLink,
   sendInvoice,
+  sendJobBalanceLink,
+  startConnectExisting,
   startCheckout,
   updatePaymentSettings,
   editInvoice,
@@ -661,6 +666,7 @@ export function createApp(deps: AppDeps) {
       access: companyAccess(deps.db, user.companyId, deps.now()),
       memberships: otherMemberships(deps.db, user).map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role, current: item.userId === user.id })),
       onboarding: canDispatch(user.role) ? onboardingStatus(deps.db, user) : null,
+      payments: user.role === "owner" ? paymentsSetupState(deps.db, user.companyId) : null,
     });
   });
 
@@ -1592,12 +1598,16 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/jobs/:id/invoice", (c) => c.json(invoiceForJob(deps.db, c.get("user"), c.req.param("id"))));
 
+  authed.get("/jobs/:id/balance-link", (c) => c.json(previewJobBalanceLink(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/balance-link/send", async (c) => c.json(await sendJobBalanceLink(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/jobs/:id/invoice", (c) => c.json({ invoice: createInvoiceForJob(deps, c.get("user"), c.req.param("id")) }, 201));
 
   authed.get("/settings/payments", (c) => c.json({ settings: presentPaymentSettings(deps.db, c.get("user")) }));
 
   authed.patch("/settings/payments", async (c) => c.json({ settings: updatePaymentSettings(deps, c.get("user"), await readJson(c)) }));
 
+  authed.post("/settings/payments/connect-existing", async (c) => c.json(await startConnectExisting(deps, c.get("user"))));
+  authed.post("/settings/payments/connect-existing/complete", async (c) => c.json(await completeConnectExisting(deps, c.get("user"), await readJson(c))));
   authed.post("/settings/payments/connect", async (c) => c.json(await connectPayments(deps, c.get("user"))));
 
   authed.post("/settings/payments/refresh", async (c) => c.json({ settings: await refreshPaymentAccount(deps, c.get("user")) }));

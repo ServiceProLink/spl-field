@@ -997,8 +997,13 @@ function customerDocument(deps: AppDeps, row: EstimateRow) {
   const company = { ...profile, payment: payments };
   // Approved version, else the version pinned at send, else the company's latest (the one a send would pin).
   const pinned = estimate.approvedTermsVersion?.version ?? estimate.termsVersion?.version ?? listTermsVersions(deps.db, row.company_id).at(-1)?.version;
+  const approveUrl = estimateLink(deps, row.public_token);
+  // The deposit link is the same estimate page, opened on the deposit box. Only offered when this company can take the
+  // deposit online, the estimate has a deposit, and the link is the web page (not the API fallback page).
+  const depositOnline = Boolean(payments?.enabled) && Number(estimate.deposit?.amount) > 0 && approveUrl.includes("/e/");
   const links = {
-    approveUrl: estimateLink(deps, row.public_token),
+    approveUrl,
+    depositUrl: depositOnline ? `${approveUrl}?pay=deposit` : null,
     termsUrl: termsLink(deps, company.slug, pinned),
     pdfUrl: estimatePdfLink(deps, row.public_token),
     logoUrl: companyLogoLink(deps, company),

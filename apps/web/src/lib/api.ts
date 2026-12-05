@@ -106,6 +106,8 @@ export type Session = {
   access?: Access;
   memberships?: Membership[];
   onboarding?: { steps: { key: string; done: boolean; skipped: boolean; optional?: boolean }[]; done: boolean; selfServe: boolean } | null;
+  /** Owner only. show = the "Set up payments" reminder is due (Stripe not ready yet). */
+  payments?: { mode: "demo" | "stripe" | "off"; connected: boolean; ready: boolean; show: boolean; pendingVerification: boolean } | null;
 };
 
 /** Demo only: enter one of the sample companies as its owner. */

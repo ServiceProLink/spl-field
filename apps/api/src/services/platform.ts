@@ -355,23 +355,26 @@ export function onboardingStatus(db: DB, user: SessionUser) {
   const staff = one<{ n: number }>(db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND active = 1`, user.companyId)?.n ?? 0;
   const conn = one<{ location_id: string }>(db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, user.companyId);
   const items = one<{ n: number }>(db, `SELECT count(*) AS n FROM price_book_items WHERE company_id = ? AND archived = 0`, user.companyId)?.n ?? 0;
-  const payments = one<{ account_id: string | null }>(db, `SELECT account_id FROM payment_accounts WHERE company_id = ?`, user.companyId);
+  const payments = one<{ account_id: string | null; charges_enabled: number | null }>(db, `SELECT account_id, charges_enabled FROM payment_accounts WHERE company_id = ?`, user.companyId);
+  // Payments counts as done only once Stripe says the account can take charges; skipping it never blocks the rest of setup.
+  const paymentsReady = Boolean(payments?.account_id && payments.charges_enabled);
   const facts: Record<Step, boolean> = {
     company: Boolean(marks.company || (company?.shop_phone && company.city)),
     team: Boolean(marks.team || staff > 1),
     ghl: Boolean(marks.ghl || conn?.location_id),
     priceBook: Boolean(marks.priceBook || items > 0),
-    payments: Boolean(marks.payments || payments?.account_id),
+    payments: paymentsReady,
   };
+  const settled: Record<Step, boolean> = { ...facts, payments: paymentsReady || Boolean(marks.payments) };
   // Optional step: bring data over from Housecall Pro / Jobber / a spreadsheet. Never required for "done".
   const imported = Boolean(one<{ n: number }>(db, `SELECT count(*) AS n FROM import_batches WHERE company_id = ? AND status = 'imported'`, user.companyId)?.n);
   const importMark = (marks as Record<string, boolean>).import;
   return {
     steps: [
-      ...STEPS.map((key) => ({ key, done: facts[key], skipped: Boolean(marks[key]) && !facts[key], optional: false })),
+      ...STEPS.map((key) => ({ key, done: facts[key], skipped: key === "payments" ? Boolean(marks.payments) && !paymentsReady : Boolean(marks[key]) && !facts[key], optional: false, ...(key === "payments" ? { pending: Boolean(payments?.account_id) && !paymentsReady } : {}) })),
       { key: "import", done: imported, skipped: Boolean(importMark) && !imported, optional: true },
     ],
-    done: Boolean(marks.done) || STEPS.every((key) => facts[key]),
+    done: Boolean(marks.done) || STEPS.every((key) => settled[key]),
     selfServe: company?.created_via === "signup",
   };
 }

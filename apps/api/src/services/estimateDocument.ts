@@ -90,6 +90,8 @@ export type DocEstimate = {
 export type DocLinks = {
   /** Where the customer approves (the web page /e/:token). */
   approveUrl: string;
+  /** Same page, opened on the deposit box (only when this company can take the deposit online and the estimate has one). */
+  depositUrl?: string | null;
   termsUrl: string;
   pdfUrl: string;
   /** Absolute logo URL for email (many inboxes block data: images). */
@@ -519,6 +521,7 @@ export function renderEstimateEmail(company: DocCompany, estimate: DocEstimate, 
   ${paymentMethodLines(company).length ? `<tr><td style="padding:14px 28px 0"><div style="font-family:${font};font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#5d6b7b">Payment</div><div style="font-family:${font};font-size:13.5px;line-height:1.5;color:#344252;padding-top:4px">${paymentMethodLines(company).map(esc).join("<br>")}</div></td></tr>` : ""}
   <tr><td align="center" style="padding:24px 28px 6px">
     <a href="${esc(links.approveUrl)}" style="display:inline-block;background:#0057ff;color:#ffffff;font-family:${font};font-size:16px;font-weight:700;text-decoration:none;border-radius:999px;padding:14px 30px">Review &amp; approve estimate</a>
+    ${links.depositUrl ? `<div style="padding-top:12px"><a href="${esc(links.depositUrl)}" data-testid="email-deposit-link" style="display:inline-block;border:2px solid #0057ff;color:#0057ff;font-family:${font};font-size:14px;font-weight:700;text-decoration:none;border-radius:999px;padding:10px 22px">Approve &amp; pay your deposit</a></div>` : ""}
     <div style="font-family:${font};font-size:13px;color:#5d6b7b;padding-top:12px"><a href="${esc(links.pdfUrl)}" style="color:#0057ff;text-decoration:none">Download a PDF copy</a></div>
   </td></tr>
   <tr><td style="padding:10px 28px 22px;font-family:${font};font-size:12.5px;color:#5d6b7b;line-height:1.5" align="center">
@@ -548,15 +551,16 @@ export const ESTIMATE_EMAIL_DEFAULT =
  * Short, professional text: greeting, the estimate link and a callback number. No prices and no separate terms link:
  * the customer reaches the Terms and Conditions through the estimate itself. The STOP footer is added by the caller.
  */
-export function composeEstimateText(body: string, links: { approveUrl: string }, phone: string | null): string {
+export function composeEstimateText(body: string, links: { approveUrl: string; depositUrl?: string | null }, phone: string | null): string {
   const parts = [`${body.trim()}\n${links.approveUrl}`];
+  if (links.depositUrl) parts.push(`To hold your spot, you can pay the deposit right after you approve:\n${links.depositUrl}`);
   if (phone) parts.push(`Questions? Call ${phone}.`);
   return parts.join("\n\n");
 }
 
 /** Plain-text email body (the HTML part carries the full estimate). */
-export function composeEstimateEmailText(body: string, links: { approveUrl: string; termsUrl: string; pdfUrl: string }): string {
-  return `${body.trim()}\n\nReview and approve your estimate: ${links.approveUrl}\nPDF copy: ${links.pdfUrl}\nPlease make sure to read our Terms and Conditions: ${links.termsUrl}`;
+export function composeEstimateEmailText(body: string, links: { approveUrl: string; depositUrl?: string | null; termsUrl: string; pdfUrl: string }): string {
+  return `${body.trim()}\n\nReview and approve your estimate: ${links.approveUrl}${links.depositUrl ? `\nApprove and pay your deposit online: ${links.depositUrl}` : ""}\nPDF copy: ${links.pdfUrl}\nPlease make sure to read our Terms and Conditions: ${links.termsUrl}`;
 }
 
 /* ------------------------------------------------------------------ */

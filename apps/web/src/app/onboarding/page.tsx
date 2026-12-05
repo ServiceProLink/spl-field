@@ -7,7 +7,8 @@ import { Input, Label } from "@/components/ui/input";
 import { DataImport } from "@/components/data-import";
 import { api } from "@/lib/api";
 
-type Status = { steps: { key: string; done: boolean; skipped: boolean; optional?: boolean }[]; done: boolean };
+type Status = { steps: { key: string; done: boolean; skipped: boolean; optional?: boolean; pending?: boolean }[]; done: boolean };
+type PaySettings = { mode: "demo" | "stripe" | "off"; demo: boolean; connected: boolean; chargesEnabled: boolean; existingConnectAvailable: boolean };
 type Company = { name: string; phone: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null; email: string | null; website: string | null };
 
 const LABELS: Record<string, { title: string; blurb: string }> = {
@@ -15,7 +16,7 @@ const LABELS: Record<string, { title: string; blurb: string }> = {
   team: { title: "Invite your team", blurb: "Office staff and crew get their own sign-in. Each invite is a link that sets their password." },
   ghl: { title: "Connect GoHighLevel", blurb: "Your own GoHighLevel location and private integration token. Your texts come from your number." },
   priceBook: { title: "Price book", blurb: "Start with a sample coating price book and edit it, or build your own." },
-  payments: { title: "Online payments", blurb: "Customers pay deposits and invoices by card or bank. Stripe Connect pays you directly." },
+  payments: { title: "Set up payments", blurb: "Let customers pay deposits and invoices by card or bank. Money goes straight to your own Stripe account. You can skip this and finish later; estimates work either way." },
   import: { title: "Import your data (optional)", blurb: "Bring customers, jobs, estimates and invoices from Housecall Pro, Jobber or a spreadsheet. Preview first; you can roll an import back." },
 };
 
@@ -26,6 +27,7 @@ export default function OnboardingPage() {
   const [company, setCompany] = useState<Company | null>(null);
   const [invite, setInvite] = useState({ name: "", email: "", role: "crew_lead" });
   const [invites, setInvites] = useState<{ name: string; url: string }[]>([]);
+  const [pay, setPay] = useState<PaySettings | null>(null);
   const [ghl, setGhl] = useState({ locationId: "", token: "", fromNumber: "" });
 
   function load(advance = true) {
@@ -34,6 +36,7 @@ export default function OnboardingPage() {
       const next = data.steps.find((step) => !step.done && !step.skipped && !step.optional);
       if (advance && next) setActive(next.key);
     }).catch(() => undefined);
+    api<{ settings: PaySettings }>("/settings/payments").then((data) => setPay(data.settings)).catch(() => undefined);
     api<{ company: Company }>("/settings/company").then((data) => setCompany(data.company)).catch(() => undefined);
   }
   useEffect(() => load(), []);
@@ -54,7 +57,7 @@ export default function OnboardingPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <h1 className="text-2xl font-medium">Set up {company?.name ?? "your company"}</h1>
-      <p className="text-xs text-muted">Five steps plus an optional data import. You can skip any of them and come back from Settings → Setup checklist.</p>
+      <p className="text-xs text-muted">Five steps plus an optional data import. You can skip any of them (including payments) and come back from Settings → Setup checklist.</p>
       <div className="mt-4 grid gap-4 md:grid-cols-[220px_1fr]">
         <ol className="space-y-1">
           {steps.map((step, index) => (
@@ -133,9 +136,42 @@ export default function OnboardingPage() {
             </div>
           ) : null}
           {active === "payments" ? (
-            <div className="mt-3 flex gap-2">
-              <Button type="button" onClick={() => void act(() => api<{ note?: string }>("/settings/payments/connect", { method: "POST" }).then(() => api("/onboarding/payments", { method: "POST" })), "Payments connected (demo: a pretend Stripe account, no real account created).")}>Connect payments</Button>
-              <Button type="button" variant="ghost" onClick={() => void act(() => api("/onboarding/payments", { method: "POST" }), "Skipped.")}>Skip for now</Button>
+            <div className="mt-3 space-y-3" data-testid="onboarding-payments-step">
+              {pay?.demo ? <p className="rounded border border-dashed border-[#e0b000] bg-[#fffbea] px-3 py-2 text-[12px] text-[#5c4300]"><b>DEMO mode.</b> Pretend Stripe, no real account is touched and no money moves.</p> : null}
+              {pay?.chargesEnabled ? (
+                <p className="rounded bg-[#e8f3ec] px-3 py-2 text-[12px] text-[#2f6f4e]" data-testid="payments-ready">Stripe is connected and ready. Card and bank payments are on for your company.</p>
+              ) : pay?.connected ? (
+                <p className="rounded bg-[#fff6e0] px-3 py-2 text-[12px] text-[#7a5600]" data-testid="payments-pending">Your Stripe account is linked but Stripe is still verifying it. Card and bank payments turn on by themselves once Stripe says it is ready. Finish any open steps in Settings → Payments.</p>
+              ) : null}
+              {pay?.mode === "off" ? (
+                <p className="text-[12px] text-attention">Online payments aren&apos;t turned on for this server yet. You can skip this step.</p>
+              ) : !pay?.chargesEnabled ? (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {pay?.existingConnectAvailable ? (
+                    <div className="rounded-lg border border-line p-3">
+                      <p className="text-[12px] font-semibold">Already have Stripe?</p>
+                      <p className="mt-1 text-[11px] text-muted">Sign in to your Stripe account, approve, and come right back. Nothing to copy or paste.</p>
+                      <Button type="button" className="mt-2" data-testid="onboarding-connect-existing" onClick={() => void act(async () => {
+                        const data = await api<{ authorizeUrl: string }>("/settings/payments/connect-existing", { method: "POST" });
+                        window.location.href = data.authorizeUrl;
+                      }, "Opening Stripe…", false)}>Connect my existing Stripe account</Button>
+                    </div>
+                  ) : null}
+                  <div className="rounded-lg border border-line p-3">
+                    <p className="text-[12px] font-semibold">New to Stripe?</p>
+                    <p className="mt-1 text-[11px] text-muted">Create a Stripe account in a few clicks. Payouts go to your bank.</p>
+                    <Button type="button" className="mt-2" variant="outline" data-testid="onboarding-create-new" onClick={() => void act(async () => {
+                      const data = await api<{ onboardingUrl: string | null; note: string | null }>("/settings/payments/connect", { method: "POST" });
+                      if (data.onboardingUrl) window.location.href = data.onboardingUrl;
+                    }, "Stripe account started.")}>Create a new Stripe account</Button>
+                  </div>
+                </div>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                {!pay?.chargesEnabled ? <Button type="button" variant="ghost" data-testid="onboarding-skip-payments" onClick={() => void act(() => api("/onboarding/payments", { method: "POST" }), "Skipped for now. You\u2019ll see a \"Set up payments\" reminder on the home screen and in Settings until it's done.")}>Skip for now</Button> : null}
+                {pay?.chargesEnabled ? <Button type="button" variant="outline" onClick={() => void act(() => api("/onboarding/payments", { method: "POST" }), "Payments step done.")}>Continue</Button> : null}
+              </div>
+              <p className="text-[11px] text-muted">Skipping is fine: estimates still work, they just have no online pay button until Stripe is ready.</p>
             </div>
           ) : null}
           {active === "import" ? (

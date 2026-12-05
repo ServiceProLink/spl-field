@@ -237,6 +237,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <Link href="/onboarding" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">Continue setup</Link>
           </div>
         ) : null}
+        {session?.payments?.show && path !== "/onboarding" && path !== "/settings/payments" && (path === "/" || path.startsWith("/settings")) ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e0b000] bg-[#fffbea] px-4 py-2 text-[12px] text-[#5c4300]" data-testid="payments-reminder">
+            <span>
+              <b>Set up payments.</b>{" "}
+              {session.payments.pendingVerification ? "Stripe is still verifying your account. Card and bank payments turn on by themselves once it's ready." : "Let customers pay deposits and invoices online. Estimates work without it, just with no online pay button."}
+            </span>
+            <Link href="/settings/payments" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">{session.payments.pendingVerification ? "Check status" : "Set up payments"}</Link>
+          </div>
+        ) : null}
         <main className="px-3 py-4 md:px-5">{children}</main>
       </div>
     </div>

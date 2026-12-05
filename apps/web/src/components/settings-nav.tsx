@@ -6,8 +6,9 @@ import { DEMO_MODE, api } from "@/lib/api";
 
 export function SettingsNav() {
   const [inbox, setInbox] = useState(false);
+  const [payDue, setPayDue] = useState(false);
   useEffect(() => {
-    api<{ features?: { feedbackInbox?: boolean } }>("/auth/me").then((me) => setInbox(Boolean(me.features?.feedbackInbox))).catch(() => setInbox(false));
+    api<{ features?: { feedbackInbox?: boolean }; payments?: { show?: boolean } | null }>("/auth/me").then((me) => { setInbox(Boolean(me.features?.feedbackInbox)); setPayDue(Boolean(me.payments?.show)); }).catch(() => setInbox(false));
   }, []);
   return (
     <nav className="rounded-lg border border-line bg-white p-2 text-[12px]">
@@ -15,7 +16,7 @@ export function SettingsNav() {
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings">Company</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/price-book">Price book and cost book</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/billing">ServiceProLink plan</Link>
-      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/payments">Payments</Link>
+      <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/payments">Payments{payDue ? <span className="ml-1 rounded-full bg-[#e0b000] px-1.5 text-[9px] font-semibold text-white" data-testid="payments-nav-dot">set up</span> : null}</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/accounting">Accounting</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/ai-rep">AI rep</Link>
       <Link className="block rounded px-2 py-1 hover:bg-tint" href="/settings/reminders">Appointment reminders</Link>
