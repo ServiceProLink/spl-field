@@ -100,7 +100,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     const needs = (item as { needs?: string }).needs;
     if (!needs) return true;
     if (!features) return false;
-    if (needs === "ai") return features.ai;
+    if (needs === "ai") return Boolean(features.ask ?? features.ai);
     if (needs === "aiOffice") return features.ai && features.office;
     if (needs === "finance") return features.finance;
     if (needs === "phase2Finance") return Boolean(features.phase2 ?? features.ai) && features.finance;
@@ -171,7 +171,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             role="search"
             onSubmit={(event) => {
               event.preventDefault();
-              if (features?.ai && (looksLikeQuestion || recent.length === 0)) askFromBar();
+              if ((features?.ask ?? features?.ai) && (looksLikeQuestion || recent.length === 0)) askFromBar();
               else if (recent[0]) {
                 setSearchOpen(false);
                 router.push(`/jobs/${recent[0].id}`);
@@ -180,8 +180,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
           >
             <input
               className="h-9 w-full min-w-0 rounded-full bg-search px-4 text-xs outline-none"
-              placeholder={features?.ai ? "Search records or ask a question" : "Search records"}
-              aria-label={features?.ai ? "Search records or ask a question" : "Search records"}
+              placeholder={(features?.ask ?? features?.ai) ? "Search records or ask a question" : "Search records"}
+              aria-label={(features?.ask ?? features?.ai) ? "Search records or ask a question" : "Search records"}
               value={query}
               onFocus={() => setSearchOpen(true)}
               onBlur={() => window.setTimeout(() => setSearchOpen(false), 150)}
@@ -193,7 +193,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 setSearchOpen(true);
               }}
             />
-            {searchOpen && !(features?.ai && looksLikeQuestion) ? (
+            {searchOpen && !((features?.ask ?? features?.ai) && looksLikeQuestion) ? (
               <div className="absolute left-0 right-0 top-10 z-30 rounded-lg border border-line bg-white p-2 shadow-sm" data-testid="search-dropdown">
                 <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">{query.trim() ? "Matching records" : "Recently viewed"}</p>
                 {recent.map((job) => (
@@ -204,13 +204,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] text-scheduled">{JOB_STATUS_LABEL[job.status as JobStatus]}</span>
                   </Link>
                 ))}
-                {recent.length === 0 ? <p className="px-2 py-2 text-xs text-muted">No matching records.{features?.ai && query.trim() ? " Press Enter or Ask to ask it as a question." : ""}</p> : null}
-                {features?.ai && query.trim() ? (
+                {recent.length === 0 ? <p className="px-2 py-2 text-xs text-muted">No matching records.{(features?.ask ?? features?.ai) && query.trim() ? " Press Enter or Ask to ask it as a question." : ""}</p> : null}
+                {(features?.ask ?? features?.ai) && query.trim() ? (
                   <button type="submit" className="mt-1 w-full rounded-md px-2 py-1.5 text-left text-xs text-accent hover:bg-search" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.preventDefault(); askFromBar(); }}>Ask: “{query.trim()}”</button>
                 ) : null}
               </div>
             ) : null}
-            {features?.ai ? (
+            {(features?.ask ?? features?.ai) ? (
               <button type="button" onClick={askFromBar} className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-white" aria-label="Ask a question">Ask</button>
             ) : null}
           </form>

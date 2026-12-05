@@ -32,6 +32,7 @@ export function paymentMode(): PaymentMode {
   // Same check as demo.ts isDemoMode(); not imported to avoid a seed/demo import cycle.
   if (process.env.DEMO_MODE === "1") return "demo";
   if (process.env.PAYMENTS_PROVIDER === "stripe" && process.env.STRIPE_SECRET_KEY?.trim()) return "stripe";
+  if (process.env.PAYMENTS_PROVIDER === "off") return "off";
   if (process.env.NODE_ENV === "test") return "demo";
   if (process.env.PAYMENTS_PROVIDER === "demo" && process.env.NODE_ENV !== "production") return "demo";
   return "off";
@@ -124,8 +125,7 @@ export function presentPaymentSettings(db: DB, user: SessionUser) {
     provider: row?.provider ?? null,
     accountIdHint: accountId ? `${accountId.slice(0, 8)}…${accountId.slice(-4)}` : null,
     connectKind: accountId ? (row?.connect_kind === "existing" ? "existing" : "new") : null,
-    /** The "Connect your existing Stripe account" button: always in the demo, on a real install only when the Connect OAuth client id is set. */
-    existingConnectAvailable: mode === "demo" || (mode === "stripe" && Boolean(connectClientId())),
+    existingConnectAvailable: existingStripeLinkAvailable(),
     dashboard: row?.dashboard ?? "full",
     acceptCard: row ? Boolean(row.accept_card) : true,
     acceptAch: row ? Boolean(row.accept_ach) : true,
@@ -227,6 +227,12 @@ export async function connectPayments(deps: AppDeps, user: SessionUser) {
 
 function connectClientId(): string {
   return process.env.STRIPE_CONNECT_CLIENT_ID?.trim() ?? "";
+}
+
+/** The "Connect your existing Stripe account" button: always in the demo, on a real install only when the Connect OAuth client id is set. */
+export function existingStripeLinkAvailable(): boolean {
+  const mode = paymentMode();
+  return mode === "demo" || (mode === "stripe" && Boolean(connectClientId()));
 }
 
 const OAUTH_STATE_TTL_SECONDS = 15 * 60;

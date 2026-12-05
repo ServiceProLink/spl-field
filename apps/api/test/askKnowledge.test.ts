@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { DAWN_EMAIL } from "../src/seed";
-import { HELP_ARTICLES, NON_HELP_ROUTES, searchHelp } from "../src/services/ai/helpGuide";
+import { HELP_ARTICLES, NON_HELP_ROUTES, lineText, searchHelp } from "../src/services/ai/helpGuide";
 import { feedbackIntent } from "../src/services/feedback";
 import { auth, createContext, login } from "./helpers";
 
@@ -11,6 +11,7 @@ const OWNER = "rickmauro1@hotmail.com";
 const CREW_LEAD = "lukekeenum@gmail.com";
 const WEB_APP = path.resolve(import.meta.dirname, "../../web/src/app");
 const WEB_SRC = path.resolve(import.meta.dirname, "../../web/src");
+const MOBILE_SRC = path.resolve(import.meta.dirname, "../../mobile/src");
 const SECRET_KEYS = /^(profit|margin|unitCost|unit_cost|hourlyRate|hourly_rate|laborCost|labor|totalCost|expenses?)$/;
 
 type AskOut = { answer: string; toolsUsed: { name: string; args: Record<string, unknown> }[]; actions: { id: string; kind: string; label: string; href?: string; path?: string; body?: Record<string, unknown>; confirm?: string }[]; blocks: any[]; readOnly: boolean };
@@ -56,9 +57,9 @@ test("help guide matches the real app: every link is a real screen, every quoted
   const uncovered = [...all].filter((route) => !covered.has(route) && !NON_HELP_ROUTES.includes(route));
   assert.deepEqual(uncovered, [], "every screen is in the help guide or listed as not needing help");
 
-  const source = [...walk(WEB_SRC), path.resolve(import.meta.dirname, "../src/services/ai/ask.ts")].filter((file) => /\.(tsx|ts)$/.test(file)).map((file) => readFileSync(file, "utf8")).join("\n");
+  const source = [...walk(WEB_SRC), ...walk(MOBILE_SRC), path.resolve(import.meta.dirname, "../src/services/ai/ask.ts")].filter((file) => /\.(tsx|ts)$/.test(file)).map((file) => readFileSync(file, "utf8")).join("\n");
   const missing: string[] = [];
-  for (const article of HELP_ARTICLES) for (const step of [...article.steps, ...(article.notes ?? [])]) for (const [, label] of step.matchAll(/"([^"]{2,60})"/g)) {
+  for (const article of HELP_ARTICLES) for (const step of [...article.steps, ...(article.notes ?? [])].map(lineText)) for (const [, label] of step.matchAll(/"([^"]{2,60})"/g)) {
     const plain = label.replace(/\u2026|\.\.\.$/g, "").trim();
     if (!source.includes(plain) && !source.includes(plain.replace(/&/g, "&amp;"))) missing.push(`${article.id}: "${label}"`);
   }

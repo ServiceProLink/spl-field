@@ -102,7 +102,7 @@ export type Session = {
   user: { id: string; name: string; email: string; role: string; mustChangePassword?: boolean };
   company: { id?: string; name: string; timezone: string };
   ghlMode: "mock" | "live";
-  features?: { ai: boolean; phase2?: boolean; finance: boolean; office: boolean; platformAdmin?: boolean; feedbackInbox?: boolean };
+  features?: { ai: boolean; ask?: boolean; askMode?: "full" | "help" | "off"; phase2?: boolean; finance: boolean; office: boolean; platformAdmin?: boolean; feedbackInbox?: boolean };
   access?: Access;
   memberships?: Membership[];
   onboarding?: { steps: { key: string; done: boolean; skipped: boolean; optional?: boolean }[]; done: boolean; selfServe: boolean } | null;
