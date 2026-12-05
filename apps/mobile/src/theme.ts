@@ -7,6 +7,7 @@ export const colors = {
   line: "#d5dce6",
   navy: "#0e1c33",
   navyMuted: "#9aacc4",
+  navySoft: "#1b2c48",
   accent: "#ff7a1a",
   /** Orange text on white/paper (darker so it stays readable in sun). */
   accentText: "#b34f00",
@@ -30,3 +31,13 @@ export const fonts = {
 
 /** Content never stretches wider than this on iPad / tablets. */
 export const MAX_CONTENT_WIDTH = 760;
+
+/**
+ * Layout for list screens: phones get one column, iPad portrait two, iPad landscape three
+ * (content capped and centered so nothing stretches edge to edge).
+ */
+export function listLayout(width: number): { maxWidth: number; columns: number } {
+  if (width >= 1200) return { maxWidth: 1100, columns: 3 };
+  if (width >= 700) return { maxWidth: MAX_CONTENT_WIDTH, columns: 2 };
+  return { maxWidth: MAX_CONTENT_WIDTH, columns: 1 };
+}

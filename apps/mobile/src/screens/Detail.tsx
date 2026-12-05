@@ -32,12 +32,14 @@ type DetailJob = {
 export function JobDetailScreen({
   jobId,
   onBack,
+  backLabel = "Jobs",
   onChecklist,
   onMessages,
   onQueued,
 }: {
   jobId: string;
   onBack: () => void;
+  backLabel?: string;
   onChecklist: () => void;
   onMessages: () => void;
   onQueued: () => void;
@@ -92,7 +94,7 @@ export function JobDetailScreen({
   return (
     <ScrollView contentContainerStyle={styles.pad}>
       <Pressable onPress={onBack}>
-        <Text style={styles.back}>‹ Jobs</Text>
+        <Text style={styles.back}>‹ {backLabel}</Text>
       </Pressable>
       <Text style={styles.kicker}>{job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), zone) : "Unscheduled"} · {JOB_STATUS_LABEL[job.status]}</Text>
       <Text style={styles.title}>

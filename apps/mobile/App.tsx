@@ -17,18 +17,24 @@ import { JobListScreen } from "./src/screens/Jobs";
 import { LoginScreen } from "./src/screens/Login";
 import { MessagesScreen } from "./src/screens/Messages";
 import { PasswordScreen } from "./src/screens/Password";
+import { ScheduleScreen } from "./src/screens/Schedule";
 import { colors, fonts, MAX_CONTENT_WIDTH } from "./src/theme";
 
+type Tab = "jobs" | "schedule" | "account";
+/** Which list a job was opened from, so "back" returns there. */
+type From = "jobs" | "schedule";
 type Route =
   | { name: "jobs" }
-  | { name: "job"; jobId: string }
-  | { name: "checklist"; jobId: string }
-  | { name: "messages"; jobId: string }
+  | { name: "schedule" }
+  | { name: "job"; jobId: string; from: From }
+  | { name: "checklist"; jobId: string; from: From }
+  | { name: "messages"; jobId: string; from: From }
   | { name: "account" };
 
-/** Bottom tabs only for screens that exist on their own. Schedule and Messages live inside each job. */
-const TABS: { key: "jobs" | "account"; label: string }[] = [
+/** Bottom tabs. Messages live inside each job, so there is no Messages tab. */
+const TABS: { key: Tab; label: string }[] = [
   { key: "jobs", label: "Jobs" },
+  { key: "schedule", label: "Schedule" },
   { key: "account", label: "Account" },
 ];
 
@@ -129,8 +135,8 @@ export default function App() {
     );
   }
 
-  const activeTab = route.name === "account" ? "account" : "jobs";
-  const onJobsHome = route.name === "jobs";
+  const activeTab: Tab = route.name === "account" ? "account" : route.name === "schedule" || ("from" in route && route.from === "schedule") ? "schedule" : "jobs";
+  const onListHome = route.name === "jobs" || route.name === "schedule";
 
   return (
     <SafeAreaView style={styles.shell}>
@@ -143,19 +149,21 @@ export default function App() {
         </Pressable>
       ) : null}
       <View style={styles.body}>
-        <View style={onJobsHome ? styles.fill : styles.content}>
-          {route.name === "jobs" ? <JobListScreen onOpen={(jobId) => setRoute({ name: "job", jobId })} /> : null}
+        <View style={onListHome ? styles.fill : styles.content}>
+          {route.name === "jobs" ? <JobListScreen onOpen={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })} /> : null}
+          {route.name === "schedule" ? <ScheduleScreen onOpen={(jobId) => setRoute({ name: "job", jobId, from: "schedule" })} /> : null}
           {route.name === "job" ? (
             <JobDetailScreen
               jobId={route.jobId}
-              onBack={() => setRoute({ name: "jobs" })}
-              onChecklist={() => setRoute({ name: "checklist", jobId: route.jobId })}
-              onMessages={() => setRoute({ name: "messages", jobId: route.jobId })}
+              backLabel={route.from === "schedule" ? "Schedule" : "Jobs"}
+              onBack={() => setRoute({ name: route.from } as Route)}
+              onChecklist={() => setRoute({ name: "checklist", jobId: route.jobId, from: route.from })}
+              onMessages={() => setRoute({ name: "messages", jobId: route.jobId, from: route.from })}
               onQueued={() => void refreshPending()}
             />
           ) : null}
           {route.name === "checklist" ? (
-            <ChecklistScreen jobId={route.jobId} onBack={() => setRoute({ name: "job", jobId: route.jobId })} onQueued={() => void refreshPending()} />
+            <ChecklistScreen jobId={route.jobId} onBack={() => setRoute({ name: "job", jobId: route.jobId, from: route.from })} onQueued={() => void refreshPending()} />
           ) : null}
           {route.name === "account" ? (
             <AccountScreen
@@ -166,7 +174,7 @@ export default function App() {
             />
           ) : null}
           {route.name === "messages" ? (
-            <MessagesScreen jobId={route.jobId} onBack={() => setRoute({ name: "job", jobId: route.jobId })} onQueued={() => void refreshPending()} />
+            <MessagesScreen jobId={route.jobId} onBack={() => setRoute({ name: "job", jobId: route.jobId, from: route.from })} onQueued={() => void refreshPending()} />
           ) : null}
         </View>
       </View>
@@ -180,7 +188,7 @@ export default function App() {
               accessibilityRole="tab"
               accessibilityState={{ selected: on }}
               style={styles.tab}
-              onPress={() => setRoute(tab.key === "account" ? { name: "account" } : { name: "jobs" })}
+              onPress={() => setRoute({ name: tab.key } as Route)}
               testID={`tab-${tab.key}`}
             >
               <View style={[styles.tabMark, on && styles.tabMarkOn]} />
