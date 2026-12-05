@@ -69,6 +69,8 @@ export type DocEstimate = {
   createdAt?: string | null;
   expirationDate: string | null;
   summary: string | null;
+  /** "Garage, Patio, Misc / Other: Basement floor" (chosen when the estimate was set up). */
+  jobTypeLabel?: string | null;
   taxRate: number;
   discountName: string | null;
   discountAmount: number;
@@ -436,6 +438,7 @@ a{color:var(--accent);text-decoration:none}
       <div class="card"><div class="label">Prepared for</div><div class="big">${esc(name || "Customer")}</div></div>
       <div class="card"><div class="label">Job address</div>${jobLines.length ? jobLines.map((line) => `<div>${esc(line)}</div>`).join("") : `<div class="sub">To be confirmed</div>`}</div>
     </div>
+    ${estimate.jobTypeLabel?.trim() ? `<section class="overview" data-testid="job-type"><div class="label">Project type</div><p><b>${esc(estimate.jobTypeLabel.trim())}</b></p></section>` : ""}
     ${estimate.summary?.trim() ? `<section class="overview"><div class="label">Project overview</div><p>${esc(estimate.summary.trim())}</p></section>` : ""}
     ${multi && state === "open" ? `<p class="sub" style="margin:0 0 10px">Choose one option when you approve.</p>` : ""}
     <div class="options">${optionHtml}</div>
@@ -683,6 +686,13 @@ export function renderEstimatePdfDocument(
     rect(L, y - 8, R - L, 22, [0.94, 0.95, 0.96]);
     text(L + 10, y - 1, `Declined ${prettyDateTime(estimate.decline.declinedAt, estimate.decline.timezone || tz)}${estimate.decline.reason ? ` · Reason: ${estimate.decline.reason}` : ""}`.slice(0, 120), 9.5, true, MUTED);
     y -= 32;
+  }
+
+  if (estimate.jobTypeLabel?.trim()) {
+    text(L, y, "PROJECT TYPE", 8, true, MUTED);
+    y -= 14;
+    for (const line of wrap(estimate.jobTypeLabel.trim(), 10, R - L)) { ensure(14); text(L, y, line, 10, true); y -= 13; }
+    y -= 8;
   }
 
   if (estimate.summary?.trim()) {

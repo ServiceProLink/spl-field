@@ -207,7 +207,7 @@ import {
   loadCompany,
 } from "./services/office";
 import type { SignatureStroke } from "@serviceprolink/shared";
-import { applyMeasurements, jobMeasurements, listMeasurements, saveMeasurements } from "./services/measure";
+import { applyMeasurements, clearPin, getPin, jobMeasurements, listMeasurements, savePin, saveMeasurements } from "./services/measure";
 
 /**
  * Opt-in paging for big lists: `?limit=N&offset=M` (limit 1..1000). Without `limit` the full list comes back
@@ -1550,6 +1550,9 @@ export function createApp(deps: AppDeps) {
   authed.post("/estimates/:id/send", async (c) => c.json(await sendEstimate(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
   // Measure from satellite (and AR later): areas saved with the estimate, total applied to a line qty.
+  authed.get("/estimates/:id/pin", (c) => c.json(getPin(deps.db, c.get("user"), c.req.param("id"))));
+  authed.put("/estimates/:id/pin", async (c) => c.json(savePin(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.delete("/estimates/:id/pin", (c) => c.json(clearPin(deps.db, c.get("user"), c.req.param("id"))));
   authed.get("/estimates/:id/measurements", (c) => c.json(listMeasurements(deps.db, c.get("user"), c.req.param("id"))));
   authed.put("/estimates/:id/measurements", async (c) => c.json(saveMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/estimates/:id/measurements/apply", async (c) => c.json(applyMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));

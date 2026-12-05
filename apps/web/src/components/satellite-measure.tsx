@@ -8,7 +8,8 @@ import { api } from "@/lib/api";
 import { addressLine, type MapAddress } from "@/components/address-map";
 import { AR_MEASURE_FLAG, arMeasureAvailability, measureWithAr } from "@/lib/arMeasure";
 
-type Located = { found: true; lat: number; lng: number; precision: string } | { found: false; reason: string };
+type Located = { found: true; lat: number; lng: number; precision: string; source?: string; confidence?: "high" | "medium" | "low"; interpolated?: boolean; warning?: string | null } | { found: false; reason: string };
+type SavedPin = { lat: number; lng: number; status: "confirmed" | "moved" } | null;
 type TargetLine = { name: string; unit?: string | null; qty: number };
 type BookItem = { id: string; name: string; unit: string; unitPrice: number };
 type Draft = { id: string; label: string; kind: MeasureKind; points: GeoPoint[] };
@@ -60,6 +61,13 @@ export function SatelliteMeasure({
   const layerRef = useRef<any>(null);
   const [ready, setReady] = useState(false);
   const [mapNote, setMapNote] = useState("");
+  // The pin: where the map thinks the house is (or where the estimator put it). Tracing waits until it is confirmed.
+  const markerRef = useRef<any>(null);
+  const pinPos = useRef<{ lat: number; lng: number } | null>(null);
+  const [pinState, setPinState] = useState<"loading" | "confirm" | "saved">("loading");
+  const [pinWarning, setPinWarning] = useState<{ strong: boolean; text: string } | null>(null);
+  const [pinStatus, setPinStatus] = useState<"confirmed" | "moved" | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
   const [areas, setAreas] = useState<Draft[]>([]);
   // AR / manual areas saved elsewhere: kept and counted, never dropped when satellite traces are saved.
   const [otherAreas, setOtherAreas] = useState<MeasuredArea[]>([]);
@@ -82,11 +90,14 @@ export function SatelliteMeasure({
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [saved, spot] = await Promise.all([
+      const [saved, savedPin] = await Promise.all([
         api<{ areas: MeasuredArea[] }>(`/estimates/${estimateId}/measurements`).catch(() => ({ areas: [] as MeasuredArea[] })),
-        line ? api<Located>(`/geocode/locate?q=${encodeURIComponent(line)}`).catch(() => ({ found: false, reason: "lookup_failed" }) as Located) : Promise.resolve({ found: false, reason: "no_address" } as Located),
+        api<{ pin: SavedPin }>(`/estimates/${estimateId}/pin`).then((r) => r.pin).catch(() => null as SavedPin),
       ]);
-      if (cancelled) return;
+      // A saved pin always wins: the same house opens every time, with no address lookup.
+      const spot: Located = savedPin
+        ? { found: true, lat: savedPin.lat, lng: savedPin.lng, precision: "address", source: "saved", confidence: "high", interpolated: false, warning: null }
+        : line ? await api<Located>(`/geocode/locate?q=${encodeURIComponent(line)}`).catch(() => ({ found: false, reason: "lookup_failed" }) as Located) : { found: false, reason: "no_address" };
       const drafts = saved.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points }));
       setAreas(drafts);
       setOtherAreas(saved.areas.filter((area) => area.geometry.type !== "geo"));
@@ -107,31 +118,44 @@ export function SatelliteMeasure({
       map.on("unload", () => observer.disconnect());
       setTimeout(() => map.invalidateSize(), 50);
       let skipPinZoom = 0;
-      if (spot.found) {
-        const pinHtml = `<span data-testid="house-pin" class="spl-house-pin" title="${(line || "Job address").replace(/"/g, "&quot;")}"><svg viewBox="0 0 28 40" width="28" height="40" aria-hidden="true"><path d="M14 0C7.4 0 2 5.4 2 12.2 2 21.5 14 40 14 40s12-18.5 12-27.8C26 5.4 20.6 0 14 0z" fill="#c41e3a"/><circle cx="14" cy="13" r="5.5" fill="#fff"/></svg></span>`;
-        L.marker([spot.lat, spot.lng], {
-          interactive: false,
-          keyboard: false,
-          zIndexOffset: 1200,
-          icon: L.divIcon({ className: "", html: pinHtml, iconSize: [28, 40], iconAnchor: [14, 40] }),
-        }).addTo(map);
-        // Zoom stays on the house pin so the correct building remains in view.
-        map.on("zoomend", () => {
-          if (skipPinZoom > 0) {
-            skipPinZoom -= 1;
-            return;
-          }
-          map.panTo([spot.lat, spot.lng], { animate: false });
-        });
-      }
-      if (spot.found) {
-        skipPinZoom += 1;
-        map.setView([spot.lat, spot.lng], spot.precision === "address" ? 20 : 17);
-        if (spot.precision !== "address") setMapNote("We couldn't pin the exact house. Pan to the property before tracing. The pin is our best match.");
-        else setMapNote("The pin marks the job address. Zoom stays on this house.");
+      const start = spot.found ? { lat: spot.lat, lng: spot.lng } : { lat: 30.4213, lng: -87.2169 };
+      pinPos.current = start;
+      const pinHtml = `<span data-testid="house-pin" class="spl-house-pin" title="${(line || "Job address").replace(/"/g, "&quot;")}"><svg viewBox="0 0 28 40" width="28" height="40" aria-hidden="true"><path d="M14 0C7.4 0 2 5.4 2 12.2 2 21.5 14 40 14 40s12-18.5 12-27.8C26 5.4 20.6 0 14 0z" fill="#c41e3a"/><circle cx="14" cy="13" r="5.5" fill="#fff"/></svg></span>`;
+      const marker = L.marker([start.lat, start.lng], {
+        draggable: true,
+        keyboard: false,
+        zIndexOffset: 1200,
+        icon: L.divIcon({ className: "", html: pinHtml, iconSize: [28, 40], iconAnchor: [14, 40] }),
+      }).addTo(map);
+      markerRef.current = marker;
+      // Dragging the pin onto the right roof saves it for this estimate straight away.
+      marker.on("dragend", () => {
+        const ll = marker.getLatLng();
+        pinPos.current = { lat: ll.lat, lng: ll.lng };
+        void persistPin(true);
+      });
+      // Zoom stays on the pin so the correct building remains in view.
+      map.on("zoomend", () => {
+        if (skipPinZoom > 0) {
+          skipPinZoom -= 1;
+          return;
+        }
+        if (pinPos.current) map.panTo([pinPos.current.lat, pinPos.current.lng], { animate: false });
+      });
+      skipPinZoom += 1;
+      map.setView([start.lat, start.lng], spot.found && spot.precision === "address" ? 20 : spot.found ? 17 : 13);
+      if (savedPin) {
+        setPinState("saved");
+        setPinStatus(savedPin.status);
+        setMapNote("Saved pin for this estimate. Drag it if it's on the wrong house.");
+      } else if (spot.found) {
+        setPinState("confirm");
+        const weak = spot.confidence !== "high" || spot.interpolated === true || spot.precision !== "address";
+        setPinWarning({ strong: weak, text: weak ? (spot.warning || "This pin is only a best guess. Check it against the roof and drag it onto the right house.") : "Check the pin is on the right house, then confirm it. Drag it if it's off." });
+        setMapNote(weak ? "Pin is an estimate. Confirm it or drag it to the right house before tracing." : "Confirm the pin is on the right house before tracing.");
       } else {
-        skipPinZoom += 1;
-        map.setView([30.4213, -87.2169], 13);
+        setPinState("confirm");
+        setPinWarning({ strong: true, text: line ? "We couldn't find that address on the map. Zoom to the property, drag the pin onto the house, then confirm." : "This estimate has no address yet. Zoom to the property, drag the pin onto the house, then confirm." });
         setMapNote(line ? "We couldn't find that address on the map. Pan and zoom to the property." : "This estimate has no address yet. Pan and zoom to the property.");
       }
       // Saved traces stay on the map; the view still opens on the house pin when we have one.
@@ -191,7 +215,27 @@ export function SatelliteMeasure({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [areas, drawing, editing, ready]);
 
+  /** Saves the pin where it is now. moved = the estimator dragged it (vs. confirmed as found). */
+  async function persistPin(moved: boolean) {
+    const pos = pinPos.current;
+    if (!pos) return;
+    setPinBusy(true);
+    try {
+      const result = await api<{ pin: SavedPin }>(`/estimates/${estimateId}/pin`, { method: "PUT", body: JSON.stringify({ lat: pos.lat, lng: pos.lng, moved }) });
+      setPinState("saved");
+      setPinStatus(result.pin?.status ?? (moved ? "moved" : "confirmed"));
+      setPinWarning(null);
+      setMapNote(moved ? "Pin moved and saved for this estimate. You can trace now." : "Pin confirmed and saved for this estimate. You can trace now.");
+    } catch (err) {
+      setPinState("confirm");
+      setPinWarning({ strong: true, text: err instanceof Error ? err.message : "The pin didn't save. Try again." });
+    } finally {
+      setPinBusy(false);
+    }
+  }
+
   function startDrawing() {
+    if (pinState !== "saved") { setStatus({ ok: false, text: "Confirm the pin first so we trace the right house." }); return; }
     setEditing(null);
     setStatus(null);
     setDrawing([]);
@@ -268,6 +312,21 @@ export function SatelliteMeasure({
                 <button type="button" className="rounded-full bg-white/20 px-2 py-0.5" onClick={() => setDrawing(null)}>Cancel</button>
               </div>
             ) : null}
+            {pinState === "confirm" ? (
+              <div className={`absolute left-2 top-2 z-[500] max-w-[min(26rem,75%)] rounded-lg border px-3 py-2 text-[12px] shadow ${pinWarning?.strong ? "border-[#d9534f] bg-[#fff1f0] text-[#7a1f1a]" : "border-line bg-white text-ink"}`} data-testid="pin-banner" role="alert">
+                <p className="font-semibold">{pinWarning?.strong ? "Check the pin before you trace" : "Confirm the pin"}</p>
+                <p className="mt-0.5">{pinWarning?.text}</p>
+                <p className="mt-0.5 text-[11px] opacity-80">Drag the red pin onto the roof of the right house. Dragging saves it.</p>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <button type="button" className="rounded-full bg-accent px-3 py-1 font-semibold text-white disabled:opacity-60" disabled={pinBusy} onClick={() => void persistPin(false)} data-testid="confirm-pin">{pinBusy ? "Saving…" : "Confirm pin"}</button>
+                </div>
+              </div>
+            ) : null}
+            {pinState === "saved" ? (
+              <div className="absolute left-2 top-2 z-[500] rounded-full bg-[#e8f5e9] px-3 py-1 text-[11px] font-medium text-[#1b5e20] shadow" data-testid="pin-confirmed">
+                ✓ Pin {pinStatus === "moved" ? "moved and saved" : "confirmed"} · drag it to change
+              </div>
+            ) : null}
             {mapNote ? <p className="absolute bottom-6 left-2 z-[500] max-w-[80%] rounded bg-white/90 px-2 py-1 text-[11px]">{mapNote}</p> : null}
           </div>
           <aside className="flex min-h-0 flex-col gap-2 overflow-y-auto border-t border-line p-3 text-[12px] lg:border-l lg:border-t-0">
@@ -275,7 +334,8 @@ export function SatelliteMeasure({
               <select aria-label="Area type" className="h-8 rounded-full border border-line bg-white px-2" value={newKind} onChange={(event) => setNewKind(event.target.value as MeasureKind)} disabled={Boolean(drawing)}>
                 {MEASURE_KINDS.map((kind) => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
               </select>
-              <Button type="button" size="sm" onClick={startDrawing} disabled={!ready || Boolean(drawing)} data-testid="trace-area">+ Trace area</Button>
+              <Button type="button" size="sm" onClick={startDrawing} disabled={!ready || Boolean(drawing) || pinState !== "saved"} data-testid="trace-area">+ Trace area</Button>
+              {pinState !== "saved" && ready ? <span className="text-[11px] text-[#8a5a00]" data-testid="trace-locked">Confirm the pin to unlock tracing.</span> : null}
             </div>
             <ul className="space-y-1.5" data-testid="area-list">
               {areas.length === 0 ? <li className="rounded bg-paper px-2 py-2 text-muted">No areas yet. Pick a type, tap + Trace area, then tap each corner of the driveway, patio or pool deck on the map.</li> : null}

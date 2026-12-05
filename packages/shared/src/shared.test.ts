@@ -145,3 +145,22 @@ test("filterFlakeColors ranks prefix matches first", () => {
   assert.deepEqual(filterFlakeColors(""), [...ARMORCOAT_FLAKE_COLORS]);
   assert.deepEqual(filterFlakeColors("zzz"), []);
 });
+
+test("Other (special flake) round-trips with a custom name and plain colors are not 'other'", async () => {
+  const { OTHER_FLAKE_LABEL, formatOtherFlake, parseOtherFlake } = await import("./armorcoatFlakeColors.js");
+  assert.equal(formatOtherFlake("  Midnight Gold "), "Other (special flake): Midnight Gold");
+  assert.equal(formatOtherFlake(""), OTHER_FLAKE_LABEL);
+  assert.deepEqual(parseOtherFlake("Other (special flake): Midnight Gold"), { isOther: true, custom: "Midnight Gold" });
+  assert.deepEqual(parseOtherFlake("Other (special flake)"), { isOther: true, custom: "" });
+  assert.deepEqual(parseOtherFlake("Nightfall"), { isOther: false, custom: "" });
+  assert.deepEqual(parseOtherFlake(null), { isOther: false, custom: "" });
+});
+
+test("job types: known keys only, standard order, readable label with the Other text", async () => {
+  const { cleanJobTypes, jobTypeLabel } = await import("./jobTypes.js");
+  assert.deepEqual(cleanJobTypes(["patio", "bogus", "garage", "patio"]), ["garage", "patio"]);
+  assert.deepEqual(cleanJobTypes("garage, pool_deck"), ["garage", "pool_deck"]);
+  assert.equal(jobTypeLabel(["garage", "misc"], "Basement floor"), "Garage, Misc / Other: Basement floor");
+  assert.equal(jobTypeLabel(["driveway"], "ignored"), "Driveway");
+  assert.equal(jobTypeLabel([], null), "");
+});

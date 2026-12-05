@@ -30,7 +30,7 @@ export function geoUrl(line: string, point?: { lat: number; lng: number }): stri
   return point ? `geo:${point.lat.toFixed(6)},${point.lng.toFixed(6)}?q=${encodeURIComponent(line)}` : `geo:0,0?q=${encodeURIComponent(line)}`;
 }
 
-export function AddressMap({ address, editHref, label = "Location" }: { address: MapAddress; editHref?: string; label?: string }) {
+export function AddressMap({ address, editHref, label = "Location", pin }: { address: MapAddress; editHref?: string; label?: string; pin?: { lat: number; lng: number } | null }) {
   const line = addressLine(address);
   const host = useRef<HTMLDivElement | null>(null);
   const [spot, setSpot] = useState<Located | null>(null);
@@ -42,12 +42,14 @@ export function AddressMap({ address, editHref, label = "Location" }: { address:
   useEffect(() => {
     let cancelled = false;
     setSpot(null);
+    // A pin confirmed or dragged on the satellite view wins over the address lookup.
+    if (pin) { setSpot({ found: true, lat: pin.lat, lng: pin.lng, precision: "address" } as Located); return; }
     if (!line) return;
     api<Located>(`/geocode/locate?q=${encodeURIComponent(line)}`)
       .then((result) => { if (!cancelled) setSpot(result); })
       .catch(() => { if (!cancelled) setSpot({ found: false, reason: "lookup_failed" }); });
     return () => { cancelled = true; };
-  }, [line]);
+  }, [line, pin?.lat, pin?.lng]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!spot?.found || !host.current) return;

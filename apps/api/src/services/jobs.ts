@@ -291,7 +291,7 @@ export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines:
         item.kind === "material" ? "material" : "service",
         name.slice(0, 120),
         typeof item.description === "string" && item.description.trim() ? item.description.trim().slice(0, 400) : null,
-        typeof item.color === "string" && item.color.trim() ? item.color.trim().slice(0, 40) : null,
+        typeof item.color === "string" && item.color.trim() ? item.color.trim().slice(0, 100) : null,
         typeof item.unit === "string" && item.unit.trim() ? item.unit.trim().slice(0, 40) : null,
         Number(item.qty) || 0,
         Number(item.unitPrice) || 0,

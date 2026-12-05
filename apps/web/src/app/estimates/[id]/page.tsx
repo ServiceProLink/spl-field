@@ -15,6 +15,7 @@ import { DeleteButton } from "@/components/confirm-delete";
 import { MarkWonButton, MoveBackDialog } from "@/components/mark-won";
 import { SatelliteMeasure } from "@/components/satellite-measure";
 import { ColorTypeahead } from "@/components/color-typeahead";
+import { JobTypePicker } from "@/components/job-type-picker";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
@@ -30,6 +31,10 @@ type Estimate = {
   customerCanApprove: string;
   layout: string;
   summary: string | null;
+  jobTypes?: string[];
+  jobTypeOther?: string | null;
+  jobTypeLabel?: string;
+  pin?: { lat: number; lng: number; status: string } | null;
   leadSource: string | null;
   privateNotes: string | null;
   taxRate: number;
@@ -138,6 +143,8 @@ export default function EstimateDetailPage() {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; name: string } | null>(null);
   const [measuring, setMeasuring] = useState(false);
+  const [jobTypes, setJobTypes] = useState<string[]>([]);
+  const [jobOther, setJobOther] = useState("");
 
   // The add row (price book item, color, qty) as a line, or null when nothing is picked.
   function pendingLine(): Line | null {
@@ -187,6 +194,8 @@ export default function EstimateDetailPage() {
   function load() {
     api<{ estimate: Estimate }>(`/estimates/${params.id}`).then((data) => {
       setEstimate(data.estimate);
+      setJobTypes(data.estimate.jobTypes ?? []);
+      setJobOther(data.estimate.jobTypeOther ?? "");
       const option = data.estimate.options.find((item) => item.id === optionId) ?? data.estimate.options[0];
       const sameOption = option?.id === optionId;
       setOptionId(option?.id ?? "");
@@ -425,7 +434,7 @@ export default function EstimateDetailPage() {
             <p className="mt-1 text-[12px]">{customer?.phone}<br />{customer?.email}</p>
             <p className="mt-2 text-[11px] text-muted">Notifications on · Deposit {estimate.payments && estimate.payments.deposit.amount > 0 ? <PaymentBadge status={estimate.payments.deposit.status} /> : "none"}</p>
           </section>
-          <AddressMap address={customer ?? {}} editHref={customer?.id ? `/customers/${customer.id}` : undefined} label="Job location" />
+          <AddressMap address={customer ?? {}} editHref={customer?.id ? `/customers/${customer.id}` : undefined} label="Job location" pin={estimate.pin} />
           {["Checklists", "Tasks", "Estimate tags", "Attachments"].map((title) => (
             <section key={title} className="rounded-lg border border-line bg-white p-3 text-[12px]"><div className="flex justify-between"><span>{title}</span><span className="text-accent">+</span></div></section>
           ))}
@@ -523,6 +532,15 @@ export default function EstimateDetailPage() {
               ))}
             </div>
             <p className="mt-3 text-[12px]">{estimate.summary}</p>
+            <div className="mt-3" data-testid="job-type-section">
+              <JobTypePicker
+                types={jobTypes}
+                other={jobOther}
+                onChange={(types, other) => { setJobTypes(types); setJobOther(other); }}
+                onCommit={(types, other) => patchEstimate({ jobTypes: types, jobTypeOther: other }, types.length ? "Job type saved on this estimate." : "Job type cleared.")}
+              />
+              {estimate.jobTypeLabel ? <p className="mt-1 text-[11px] text-muted" data-testid="job-type-label">Shows on the estimate, PDF and customer page as “Project type: {estimate.jobTypeLabel}”.</p> : null}
+            </div>
             <div className="mt-3 flex items-center justify-between">
               <p className="text-sm font-medium">Line items</p>
               <div className="flex items-center gap-2">

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { AddressFields } from "@/components/address-fields";
 import { MemberSelect, SourceSelect } from "@/components/pickers";
+import { JobTypePicker } from "@/components/job-type-picker";
 import { api } from "@/lib/api";
 
 function Form() {
@@ -14,6 +15,8 @@ function Form() {
   const [leadSource, setLeadSource] = useState("");
   const [assignee, setAssignee] = useState(params.get("assignee") ?? "");
   const [address, setAddress] = useState({ address1: "", city: "", state: "", postalCode: "" });
+  const [jobTypes, setJobTypes] = useState<string[]>([]);
+  const [jobOther, setJobOther] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   return (
@@ -37,6 +40,8 @@ function Form() {
             state: address.state,
             postalCode: address.postalCode,
             summary: form.get("summary"),
+            jobTypes,
+            jobTypeOther: jobOther,
             scheduledStart: params.get("start"),
             scheduledEnd: params.get("end"),
             assigneeUserId: assignee || null,
@@ -60,6 +65,7 @@ function Form() {
         <div><Label htmlFor="email">Email</Label><Input id="email" name="email" /></div>
         <AddressFields value={address} onChange={setAddress} />
         <div className="sm:col-span-2"><Label htmlFor="summary">Summary</Label><Input id="summary" name="summary" /></div>
+        <div className="sm:col-span-2"><JobTypePicker types={jobTypes} other={jobOther} onChange={(types, other) => { setJobTypes(types); setJobOther(other); }} /></div>
         <div className="grid gap-1"><Label htmlFor="leadSource">Lead source</Label><SourceSelect value={leadSource} onChange={setLeadSource} emptyLabel="Office (default)" className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
         <div className="grid gap-1"><Label htmlFor="estimator">Estimator</Label><MemberSelect label="Estimator" value={assignee} onChange={setAssignee} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
       </div>
