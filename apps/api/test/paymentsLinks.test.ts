@@ -176,6 +176,7 @@ test("job complete: balance link preview creates nothing, send needs the office'
     await ctx.app.request(`/jobs/${copy.jobId}/balance-link`, { headers: auth(owner.token) }),
   );
   assert.deepEqual([preview.invoice.exists, preview.invoice.total, preview.invoice.depositPaid, preview.invoice.balance], [false, 2600, 600, 2000]);
+  assert.match(preview.text.body, /invoice INV-\d+ from/);
   assert.match(preview.text.body, /Amount due: \$2,000\.00 \(invoice total \$2,600\.00, less \$600\.00 already paid\)/);
   assert.match(preview.email.body, /Amount due: \$2,000\.00/);
   assert.match(preview.text.body, /Reply STOP/i);

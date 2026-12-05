@@ -591,6 +591,12 @@ export function invoiceForJob(db: DB, user: SessionUser, jobId: string) {
   };
 }
 
+/** What the next invoice will be called, without using the number up (for previews). */
+function peekInvoiceNumber(db: DB, companyId: string): string {
+  const row = one<{ value: number }>(db, `SELECT value FROM counters WHERE company_id = ? AND name = 'invoice'`, companyId);
+  return `INV-${(row?.value ?? 1000) + 1}`;
+}
+
 function nextInvoiceNumber(db: DB, companyId: string): string {
   run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'invoice', 1000) ON CONFLICT(company_id, name) DO NOTHING`, companyId);
   run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'invoice'`, companyId);
@@ -779,7 +785,7 @@ export function previewJobBalanceLink(deps: AppDeps, user: SessionUser, jobId: s
   } else {
     const draft = invoiceDraftForJob(deps.db, user, jobId);
     const paid = draft.estimateId ? succeededSum(depositPayments(deps.db, draft.estimateId)) : 0;
-    numbers = { number: "(new invoice)", total: round2(draft.total), paid, balance: round2(Math.max(0, draft.total - paid)) };
+    numbers = { number: peekInvoiceNumber(deps.db, user.companyId), total: round2(draft.total), paid, balance: round2(Math.max(0, draft.total - paid)) };
     url = `${publicWebUrl(deps)}/pay/(secure link is created when you send)`;
   }
   const customer = customerBrief(deps.db, job.customer_id);
