@@ -313,7 +313,7 @@ export function SatelliteMeasure({
               </div>
             ) : null}
             {pinState === "confirm" ? (
-              <div className={`absolute left-2 top-2 z-[500] max-w-[min(26rem,75%)] rounded-lg border px-3 py-2 text-[12px] shadow ${pinWarning?.strong ? "border-[#d9534f] bg-[#fff1f0] text-[#7a1f1a]" : "border-line bg-white text-ink"}`} data-testid="pin-banner" role="alert">
+              <div className={`absolute left-14 top-2 z-[500] max-w-[min(26rem,70%)] rounded-lg border px-3 py-2 text-[12px] shadow ${pinWarning?.strong ? "border-[#d9534f] bg-[#fff1f0] text-[#7a1f1a]" : "border-line bg-white text-ink"}`} data-testid="pin-banner" role="alert">
                 <p className="font-semibold">{pinWarning?.strong ? "Check the pin before you trace" : "Confirm the pin"}</p>
                 <p className="mt-0.5">{pinWarning?.text}</p>
                 <p className="mt-0.5 text-[11px] opacity-80">Drag the red pin onto the roof of the right house. Dragging saves it.</p>
@@ -323,7 +323,7 @@ export function SatelliteMeasure({
               </div>
             ) : null}
             {pinState === "saved" ? (
-              <div className="absolute left-2 top-2 z-[500] rounded-full bg-[#e8f5e9] px-3 py-1 text-[11px] font-medium text-[#1b5e20] shadow" data-testid="pin-confirmed">
+              <div className="absolute left-14 top-2 z-[500] rounded-full bg-[#e8f5e9] px-3 py-1 text-[11px] font-medium text-[#1b5e20] shadow" data-testid="pin-confirmed">
                 ✓ Pin {pinStatus === "moved" ? "moved and saved" : "confirmed"} · drag it to change
               </div>
             ) : null}

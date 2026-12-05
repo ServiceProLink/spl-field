@@ -33,7 +33,7 @@ with sync_playwright() as p:
     got = req("GET", f"/estimates/{est['id']}", owner)["estimate"]
     check("job types saved on the estimate", got["jobTypes"] == ["garage", "pool_deck", "misc"] and got["jobTypeOther"] == "Boat shed floor", got["jobTypeLabel"])
     sec.scroll_into_view_if_needed(); pg.wait_for_timeout(300)
-    if SHOTS: sec.screenshot(path=SHOTS + "/pinfix-02-job-type-selector.png")
+    if SHOTS: pg.screenshot(path=SHOTS + "/pinfix-02-job-type-selector.png")
 
     # --- Other (special flake)
     pg.get_by_label("Add from price book").select_option(flake["id"])
@@ -41,9 +41,12 @@ with sync_playwright() as p:
     check("Other (special flake) is the last choice in the list", pg.get_by_test_id("color-typeahead-list").locator("li").last.inner_text().startswith("Other (special flake)"))
     pg.get_by_test_id("other-flake-option").click(); pg.get_by_test_id("other-flake-name").wait_for()
     pg.get_by_test_id("other-flake-name").fill("Midnight Gold with silver accents")
-    pg.get_by_test_id("add-line-qty").fill("480"); pg.get_by_role("button", name="Add line").click(); pg.wait_for_timeout(400)
+    pg.get_by_test_id("add-line-qty").fill("480")
     if SHOTS:
         pg.get_by_test_id("add-line-qty").scroll_into_view_if_needed(); pg.wait_for_timeout(200); pg.screenshot(path=SHOTS + "/pinfix-03-other-flake-field.png")
+    pg.get_by_role("button", name="Add line").click(); pg.wait_for_timeout(400)
+    if SHOTS:
+        pg.get_by_test_id("add-line-qty").scroll_into_view_if_needed(); pg.wait_for_timeout(200); pg.screenshot(path=SHOTS + "/pinfix-03b-other-flake-on-line.png")
     pg.get_by_role("button", name="Save lines").click(); pg.wait_for_timeout(1500)
     got = req("GET", f"/estimates/{est['id']}", owner)["estimate"]
     color = got["options"][0]["lines"][0]["color"]
