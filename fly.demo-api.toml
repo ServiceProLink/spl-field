@@ -41,6 +41,8 @@ primary_region = "iad"
   # Staff alert recipients (captured only on this demo — never sent). Override any time.
   INTAKE_ALERT_EMAILS = "michael@serviceprolink.io,leoduro.highlevel@gmail.com,sergio@goldsharksolutions.com"
   INTAKE_EMAIL_FROM = "michael@serviceprolink.io"
+  # Free-trial demo (branch free-trial-30d): a new trial company must add a Stripe TEST card (demo form, 4242 4242 4242 4242) before it can edit.
+  SPL_TRIAL_CARD_REQUIRED = "1"
 
 [mounts]
   source = "demo_feedback"
