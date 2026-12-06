@@ -403,7 +403,7 @@ function planFor(db: DB, companyId: string, question: string, now: Date): Plan {
     const category = ["materials", "fuel", "insurance", "marketing", "tools", "equipment", "subcontractor", "vehicle", "software", "meals", "office", "permits"].find((word) => q.includes(word.replace(/s$/, "")));
     plan.push({ name: "expenses", args: { period: periodFromText(q, now), ...(category ? { category } : {}) } });
   }
-  if (/revenue|sales|income|earned|brought in|collected|gross/.test(q)) plan.push({ name: "revenue", args: { period: periodFromText(q, now) } });
+  if (/revenue|sales|\bsell\b|\bsold\b|income|earned|brought in|collected|gross/.test(q)) plan.push({ name: "revenue", args: { period: periodFromText(q, now) } });
   if (/unpaid|owe|owes|outstanding|overdue|balance due|receivable|not paid|haven.?t paid/.test(q)) plan.push({ name: "unpaid_invoices", args: {} });
   if (/lead(?! source)|booking rate|conversion|close rate|book(ed)? rate/.test(q)) plan.push({ name: "lead_stats", args: { period: periodFromText(q, now, "this_month") } });
   if (/schedule|on deck|calendar|agenda|what.?s (on|happening)|who.?s (working|out)|appointments?|booked today|my day/.test(q) || (/\b(today|tomorrow|this week|next week)\b/.test(q) && !plan.length)) {

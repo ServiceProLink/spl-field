@@ -133,8 +133,14 @@ export function rulesEstimate(items: PriceItem[], notes: string): DraftLine[] {
     // A second area service only when it's named outright (e.g. "plus diamond grinding prep").
     for (const item of ranked.slice(1)) if (score(item) >= 1 && item !== main && /prep|grind/i.test(item.name) && /grind|prep/.test(q)) add(item, sqft ?? 0);
   }
-  for (const item of services.filter((entry) => !isArea(entry))) {
-    if (score(item) === 0) continue;
+  // Add-ons: one per category (so "crack repair" each and per-foot don't both land), priced items first.
+  const usedCategories = new Set<string>();
+  const addOns = services
+    .filter((entry) => !isArea(entry) && entry.unit_price > 0 && score(entry) > 0)
+    .sort((a, b) => score(b) - score(a) || Number(/each/i.test(b.unit)) - Number(/each/i.test(a.unit)));
+  for (const item of addOns) {
+    if (usedCategories.has(item.category)) continue;
+    usedCategories.add(item.category);
     const unit = item.unit.toLowerCase();
     const word = new RegExp(tokens(`${item.name} ${item.category}`).map(stem).map((w) => `${w}\\w*`).join("|") || "zzz");
     const counted = parseCount(notes, word);
