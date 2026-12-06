@@ -90,14 +90,16 @@ export default function BillingPage() {
                 <p className="mt-1 text-[12px]">
                   {welcome ? "Welcome. " : ""}Your first month is free, and ServiceProLink helps you load your price book, crew and first jobs so you&apos;re using the app in week one.{" "}
                   {!data.trial.started
-                    ? "The free month starts when texting is turned on for your account. " + (data.trial.cancelScheduled ? "You cancelled: you keep full access until the free month ends and you won't be charged." : data.trial.cardOnFile ? `${data.trial.cardLabel} is on file. You won't be charged until the day after the free month ends.` : "Add a card now. You won't be charged until the day after the free month ends, and you can cancel before then.")
+                    ? "The free month starts when texting is turned on for your account. " + (data.trial.cancelScheduled ? "You cancelled: you keep full access until the free month ends and you won't be charged." : data.trial.cardOnFile ? `${data.trial.cardLabel} is on file. You won't be charged until the day after the free month ends.` : data.trial.cardRequired ? "Add a card now. You won't be charged until the day after the free month ends, and you can cancel before then." : "We'll set up billing with you before then. You won't be charged until the day after the free month ends, and you can cancel before then.")
                     : data.trial.cancelScheduled
                       ? "You cancelled: you keep full access until the trial ends and you won't be charged."
                       : data.trial.cardOnFile
                         ? `${data.trial.cardLabel} is on file. You'll be billed ${data.trial.firstChargeLabel} the day after the trial ends unless you cancel before then.`
-                        : "Add a card now. You won't be charged until the day after the trial ends, and you can cancel before then."}
+                        : data.trial.cardRequired
+                          ? "Add a card now. You won't be charged until the day after the trial ends, and you can cancel before then."
+                          : "We'll set up billing with you before the trial ends. You won't be charged until the day after it ends, and you can cancel before then."}
                 </p>
-                {data.canManage && !data.trial.cardOnFile ? (
+                {data.canManage && data.trial.cardRequired && !data.trial.cardOnFile ? (
                   data.cardCollection === "stripe" ? (
                     <Button className="mt-2" type="button" onClick={() => void act("/billing/checkout", "")}>Add card (Stripe)</Button>
                   ) : data.cardCollection === "demo" ? (

@@ -278,7 +278,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   ? "Cancelled: you keep full access until the trial ends and won't be charged."
                   : session.trial.cardOnFile
                     ? "Billing starts the day after the trial ends unless you cancel."
-                    : "Add a card before the trial ends so there's no gap."}
+                    : session.trial.cardRequired
+                      ? "Add a card before the trial ends so there's no gap."
+                      : "We'll set up billing with you before the trial ends."}
             </span>
             {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">Trial and billing</Link> : null}
           </div>
