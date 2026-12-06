@@ -743,7 +743,7 @@ function ownerOf(db: DB, companyId: string): SessionUser | null {
   return owner ? loadUser(db, owner.id) : null;
 }
 
-/** Inbound reply from the lead. Live wiring (GHL InboundMessage webhook) is not connected yet. */
+/** Inbound reply from the lead (GHL inbound webhook via routeInboundToAiRep, or the demo simulator). */
 export async function receiveLeadMessage(deps: AppDeps, companyId: string, conversationId: string, body: string): Promise<void> {
   const row = load(deps.db, companyId, conversationId);
   const text = body.trim().slice(0, 1000);
@@ -757,6 +757,64 @@ export async function receiveLeadMessage(deps: AppDeps, companyId: string, conve
     discardPendingDrafts(deps, row.id, null);
     if (row.status === "pending_confirmation" && row.estimate_id) releaseHold(deps, companyId, row.estimate_id, "Lead opted out (STOP). Hold released.");
   } else if (row.status === "booked" || row.status === "pending_confirmation") notifyOffice(deps, companyId, row.lead_id, `New reply on an AI rep conversation with an estimate. Check the inbox.`);
+  else if (row.status === "taken_over" || row.status === "handed_off") notifyOffice(deps, companyId, row.lead_id, `New reply on an AI rep conversation the office is handling. Check the inbox.`);
+}
+
+const lastTen = (value: string | null | undefined) => {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : "";
+};
+
+/**
+ * Finds the AI rep conversation an incoming GoHighLevel text or message belongs to: same GHL contact id (the lead's
+ * external id or its customer's contact id), else the same phone number (last 10 digits), else the same email.
+ * Most recently active conversation wins. Company-scoped.
+ */
+export function findAiConversationForInbound(db: DB, companyId: string, match: { contactId?: string | null; phone?: string | null; email?: string | null }): ConversationRow | undefined {
+  const rows = many<ConversationRow & { lead_external_id: string | null; lead_phone: string | null; lead_email: string | null; customer_contact_id: string | null }>(
+    db,
+    `SELECT a.*, l.external_id AS lead_external_id, l.phone AS lead_phone, l.email AS lead_email, c.ghl_contact_id AS customer_contact_id
+     FROM ai_conversations a
+     LEFT JOIN leads l ON l.id = a.lead_id AND l.company_id = a.company_id
+     LEFT JOIN customers c ON c.id = a.customer_id AND c.company_id = a.company_id
+     WHERE a.company_id = ?
+     ORDER BY a.updated_at DESC, a.rowid DESC
+     LIMIT 500`,
+    companyId,
+  );
+  const contactId = match.contactId?.trim() || "";
+  const phone = lastTen(match.phone);
+  const email = match.email?.trim().toLowerCase() || "";
+  if (contactId) {
+    const byContact = rows.find((row) => row.lead_external_id === contactId || row.customer_contact_id === contactId);
+    if (byContact) return byContact;
+  }
+  if (phone) {
+    const byPhone = rows.find((row) => lastTen(row.lead_phone) === phone);
+    if (byPhone) return byPhone;
+  }
+  if (email) return rows.find((row) => (row.lead_email ?? "").trim().toLowerCase() === email);
+  return undefined;
+}
+
+/**
+ * GHL inbound text/message -> the lead's AI rep conversation. The AI answers only while the conversation is active
+ * (a draft when the office approves each reply). STOP closes it, "talk to a person" hands it to the office, and a
+ * taken-over or handed-off conversation just logs the reply and pings the office. Returns null when Phase 2 is off,
+ * the message is empty, or no conversation matches (the caller then keeps its old behavior).
+ */
+export async function routeInboundToAiRep(
+  deps: AppDeps,
+  companyId: string,
+  input: { contactId?: string | null; phone?: string | null; email?: string | null; body: string },
+): Promise<{ conversationId: string; status: string } | null> {
+  if (!aiFeaturesAvailable()) return null;
+  if (!input.body.trim()) return null;
+  const conversation = findAiConversationForInbound(deps.db, companyId, input);
+  if (!conversation) return null;
+  await receiveLeadMessage(deps, companyId, conversation.id, input.body);
+  const after = one<{ status: string }>(deps.db, `SELECT status FROM ai_conversations WHERE id = ?`, conversation.id);
+  return { conversationId: conversation.id, status: after?.status ?? conversation.status };
 }
 
 /* ---------------- office actions ---------------- */
