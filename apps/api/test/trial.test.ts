@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import test from "node:test";
 import { many, one, run } from "../src/db";
 import { setBillingFetch } from "../src/services/stripeBilling";
+import { purgeCompany } from "../src/services/platform";
 import { convertAllDueTrials } from "../src/services/trial";
 import { auth, createContext, login } from "./helpers";
 
@@ -280,4 +281,16 @@ test("Stripe test mode: Checkout always collects a card and carries the trial en
     setBillingFetch(null);
     for (const k of ENV) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
   }
+});
+
+test("purging a throwaway company also removes its intake_audit rows, including ones with no company_id", async () => {
+  const ctx = createContext();
+  const a = await signupCompany(ctx, "Purge Me Floors", "owner@purgeme.example");
+  const link = one<{ id: string }>(ctx.db, `SELECT id FROM intake_links WHERE company_id = ?`, a.companyId)!;
+  run(ctx.db, `INSERT INTO intake_audit (id, link_id, intake_id, company_id, actor, action, created_at) VALUES ('ia_test_open', ?, NULL, NULL, 'visitor', 'link_opened', ?)`, link.id, ctx.now.value.toISOString());
+  run(ctx.db, `UPDATE companies SET status = 'closed' WHERE id = ?`, a.companyId);
+  purgeCompany(ctx.db, a.companyId);
+  assert.equal(many(ctx.db, `SELECT 1 FROM intake_audit WHERE link_id = ? OR company_id = ?`, link.id, a.companyId).length, 0);
+  assert.equal(many(ctx.db, `SELECT 1 FROM companies WHERE id = ?`, a.companyId).length, 0);
+  assert.equal(many(ctx.db, `SELECT 1 FROM subscriptions WHERE company_id = ?`, a.companyId).length, 0);
 });

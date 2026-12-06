@@ -916,6 +916,11 @@ export function purgeCompany(db: DB, companyId: string): { tables: number; rows:
   db.exec("PRAGMA foreign_keys = OFF");
   try {
     db.exec("BEGIN");
+    // intake_audit rows written before a link is tied to a company (for example "link_opened") have no company_id: find them by link.
+    if (tables.includes("intake_audit") && tables.includes("intake_links")) {
+      rows += Number(db.prepare(`DELETE FROM intake_audit WHERE link_id IN (SELECT id FROM intake_links WHERE company_id = ?)`).run(companyId).changes);
+      if (tables.includes("onboarding_intakes")) rows += Number(db.prepare(`DELETE FROM intake_audit WHERE intake_id IN (SELECT id FROM onboarding_intakes WHERE company_id = ?)`).run(companyId).changes);
+    }
     for (const table of withCompany) {
       if (table === "platform_audit") continue; // keeps who closed it and when; no customer data
       const info = db.prepare(`DELETE FROM ${table} WHERE company_id = ?`).run(companyId);
