@@ -117,6 +117,9 @@ export function companyAccess(db: DB, companyId: string, now: Date): CompanyAcce
 /** Requests a read-only company may still make: billing, sign-in, its own account, closing, platform admin. */
 export function allowedWhenReadOnly(method: string, path: string): boolean {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
+  // Asking a question only reads (plus the usage log), so a company behind the card wall can still ask "how do I add a card".
+  // Saving an Ask draft (/ask/estimate-draft) is a change and stays blocked.
+  if (method === "POST" && path === "/ask") return true;
   return /^\/(billing|auth|account|company\/close|platform|onboarding\/status)/.test(path);
 }
 

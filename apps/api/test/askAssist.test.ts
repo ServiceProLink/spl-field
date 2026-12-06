@@ -9,6 +9,7 @@ import { many, one, run } from "../src/db";
 import { DEFAULT_PRICE_BOOK, seedPriceBook } from "../src/services/priceBook";
 import { getAiProvider } from "../src/services/ai/provider";
 import { dayStartIso, rulesEstimate } from "../src/services/ai/assist";
+import { allowedWhenReadOnly } from "../src/services/platform";
 import { DAWN_EMAIL, IDS } from "../src/seed";
 import { auth, createContext, login } from "./helpers";
 
@@ -194,4 +195,10 @@ test("rules engine and day boundary helpers", () => {
   const withDupes = [...items, { id: "d", kind: "service", category: "crack_repair", name: "Crack repair, per linear ft", unit: "linear ft", unit_price: 0 }];
   assert.deepEqual(rulesEstimate(withDupes, "2 car garage, 2 cracks").map((line) => [line.itemId, line.qty]), [["a", 480], ["b", 2]]);
   assert.equal(dayStartIso(new Date("2026-12-06T03:30:00.000Z"), "America/Chicago"), "2026-12-05T06:00:00.000Z");
+});
+
+test("read-only companies (card wall, trial over) can still ask, but can't save drafts", () => {
+  assert.equal(allowedWhenReadOnly("POST", "/ask"), true);
+  assert.equal(allowedWhenReadOnly("POST", "/ask/estimate-draft"), false);
+  assert.equal(allowedWhenReadOnly("POST", "/estimates"), false);
 });
