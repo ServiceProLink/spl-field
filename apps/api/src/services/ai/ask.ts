@@ -13,6 +13,7 @@ import { KNOWLEDGE_TOOLS, knowledgePlan, OWNER_ONLY_MESSAGE, toolAppHelp, toolBu
 import { feedbackIntent, isFeedbackHelp } from "../feedback";
 import { aiProviderStatus, getAiProvider, type AnswerInput, type AnswerOutput, type ToolCallRecord, type ToolSpec } from "./provider";
 import { recordAiUsage, withAiUsageLogging } from "./usage";
+import { CAP_MESSAGE, capReached, dailyCap, draftLeadReply, estimatePlanBlocks, planEstimate } from "./assist";
 
 /**
  * GB-7 Ask assistant. Plain-English questions answered from app data through read-only tools.
@@ -28,7 +29,8 @@ type Scope = { user: SessionUser; office: boolean; finance: boolean; prices: boo
 export type Block =
   | { type: "stats"; title: string; items: { label: string; value: string }[] }
   | { type: "table"; title: string; columns: string[]; rows: string[][]; links?: (string | null)[] }
-  | { type: "steps"; title: string; steps: string[]; notes?: string[]; href?: string | null };
+  | { type: "steps"; title: string; steps: string[]; notes?: string[]; href?: string | null }
+  | { type: "draft"; title: string; text: string; href?: string | null; note?: string };
 
 export type SuggestedAction = { id: string; label: string; kind: "navigate" | "api" | "feedback"; href?: string; method?: "POST"; path?: string; body?: Record<string, unknown>; confirm?: string };
 
@@ -658,6 +660,7 @@ export function askSuggestions(db: DB, user: SessionUser): string[] {
     ...guide.slice(0, 3),
     "What's on the schedule today?",
     scope.office ? "Which jobs are open?" : "What are my open jobs?",
+    ...(scope.office ? ["Draft an estimate for a 2-car garage, 480 sq ft, flake, 2 cracks", "Draft a reply to "] : []),
     ...(scope.office ? ["What's in the pipeline?", "Who has unpaid invoices?", "Look up Morgan Sample", "Hours worked this week"] : []),
     ...(scope.finance ? ["What's our profit this month?", "What was revenue last month?"] : []),
     "Suggestion: ",
@@ -676,8 +679,13 @@ export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string,
     run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, SECRET_LOG_PLACEHOLDER, "[]", "refused", deps.now().toISOString());
     return { question: SECRET_LOG_PLACEHOLDER, answer: secretRefusal(secret), blocks: [] as Block[], actions: [{ id: "help-account", label: "Go to My account", kind: "navigate", href: "/account" }] as SuggestedAction[], toolsUsed: [], provider: aiProviderStatus(), readOnly: true, role: { office: scope.office, finance: scope.finance } };
   }
+  if (capReached(deps.db, user.companyId, deps.now())) {
+    return { question, answer: CAP_MESSAGE(dailyCap()), blocks: [] as Block[], actions: [] as SuggestedAction[], toolsUsed: [], provider: aiProviderStatus(), readOnly: true, role: { office: scope.office, finance: scope.finance }, capped: true };
+  }
   const zone = loadCompany(deps.db, user.companyId).timezone || "America/Chicago";
   const ctx: ToolContext = { deps, scope, zone };
+  const drafted = mode === "full" && scope.office ? await draftIntent(deps, user, question, scope) : null;
+  if (drafted) return drafted;
   const page = pageRaw && /^\/[\w\-/[\]]{0,120}$/.test(pageRaw) ? pageRaw : null;
   const feedback = mode === "help" || isFeedbackHelp(question) ? null : feedbackIntent(question);
   if (feedback) {
@@ -733,4 +741,47 @@ export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string,
     readOnly: true,
     role: { office: scope.office, finance: scope.finance },
   };
+}
+
+const HOW_TO = /^\s*(how|where|what|why|can|does|is)\b/i;
+const ESTIMATE_INTENT = /\b(draft|build|make|create|write|start|price out|put together)\b[^?]*\b(estimate|quote|bid)\b|^\s*(estimate|quote)\s*(for|:)/i;
+const REPLY_INTENT = /^\s*(?:please\s+)?(?:draft|write|compose|help me (?:write|reply)|reply|respond|text)\s+(?:a\s+|an\s+)?(?:reply|text|message|response|follow[- ]?up)?\s*(?:text\s+)?(?:to|for)\s+(?:the\s+)?(?:lead\s+)?(.+?)[?.!]*\s*$/i;
+
+/** Draft an estimate or a lead reply from a chat message. Office only, full mode only. Never saves or sends on its own. */
+async function draftIntent(deps: AppDeps, user: SessionUser, question: string, scope: Scope) {
+  const base = { provider: aiProviderStatus(), readOnly: true, role: { office: scope.office, finance: scope.finance } };
+  const log = (kind: string) => run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, question, JSON.stringify([{ name: kind, args: {} }]), getAiProvider().name, deps.now().toISOString());
+  const reply = question.match(REPLY_INTENT);
+  if (reply && !HOW_TO.test(question)) {
+    const result = await draftLeadReply(deps, user, reply[1]);
+    if (result) {
+      return {
+        ...base,
+        question,
+        answer: `Here's a reply for ${result.lead.name} (${result.lead.number}). Copy it, change anything you like, and send it yourself from the lead's page. Ask never sends texts or emails.`,
+        blocks: [{ type: "draft", title: `Text to ${result.lead.name}${result.lead.phone ? ` · ${result.lead.phone}` : ""}`, text: result.text, href: `/leads/${result.lead.id}`, note: result.usedModel ? "Written by the AI model from your template." : "Built-in template (AI not connected yet)." }] as Block[],
+        actions: [{ id: "open-lead", label: `Open ${result.lead.number}`, kind: "navigate", href: `/leads/${result.lead.id}` }] as SuggestedAction[],
+        toolsUsed: [{ name: "lead_reply_draft", args: { lead: result.lead.number } }],
+      };
+    }
+    log("lead_reply_draft");
+    return { ...base, question, answer: `I couldn't find a lead matching "${reply[1]}" in your company. Try their first and last name or the lead number (like LD-1001).`, blocks: [] as Block[], actions: [{ id: "go-leads", label: "Go to Leads", kind: "navigate", href: "/leads" }] as SuggestedAction[], toolsUsed: [{ name: "lead_reply_draft", args: {} }] };
+  }
+  if (ESTIMATE_INTENT.test(question) && !HOW_TO.test(question)) {
+    const plan = await planEstimate(deps, user, question);
+    log("estimate_draft_preview");
+    if (!plan.lines.length) {
+      return { ...base, question, answer: "I couldn't match that to your price book yet. Give me the size and the kind of floor, like \"draft an estimate: 2-car garage, 480 sq ft, flake, 2 cracks\".", blocks: [] as Block[], actions: [{ id: "go-price-book", label: "Open the price book", kind: "navigate", href: "/price-book" }] as SuggestedAction[], toolsUsed: [{ name: "estimate_draft", args: {} }] };
+    }
+    const missingQty = plan.lines.some((line) => !(line.qty > 0)) || !plan.sqft;
+    return {
+      ...base,
+      question,
+      answer: `Here's a draft from your price book${plan.firstName !== "Draft" ? ` for ${plan.firstName} ${plan.lastName}`.trimEnd() : ""}. Prices come from your price book, not from me.${missingQty ? " I didn't see a size, so check the square footage." : ""} Tap "Save as draft estimate" to create it. It won't be sent to anyone.`,
+      blocks: estimatePlanBlocks(plan) as Block[],
+      actions: [{ id: "save-estimate-draft", label: "Save as draft estimate", kind: "api", method: "POST", path: "/ask/estimate-draft", body: { notes: question }, confirm: "Save this as a new draft estimate? Nothing is sent to the customer." }] as SuggestedAction[],
+      toolsUsed: [{ name: "estimate_draft", args: { lines: plan.lines.length } }],
+    };
+  }
+  return null;
 }

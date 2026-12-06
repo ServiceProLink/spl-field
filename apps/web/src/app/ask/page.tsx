@@ -9,16 +9,20 @@ import { api } from "@/lib/api";
 type Block =
   | { type: "stats"; title: string; items: { label: string; value: string }[] }
   | { type: "table"; title: string; columns: string[]; rows: string[][]; links?: (string | null)[] }
-  | { type: "steps"; title: string; steps: string[]; notes?: string[]; href?: string | null };
+  | { type: "steps"; title: string; steps: string[]; notes?: string[]; href?: string | null }
+  | { type: "draft"; title: string; text: string; href?: string | null; note?: string };
+type AiStatus = { connected: boolean; provider: string; model: string | null; dailyCap: number; usedToday: number; canDraft: boolean };
 type Action = { id: string; label: string; kind: "navigate" | "api" | "feedback"; href?: string; method?: "POST"; path?: string; body?: Record<string, unknown>; confirm?: string };
 type Answer = { question: string; answer: string; blocks: Block[]; actions: Action[]; toolsUsed: { name: string }[]; provider: { provider: string; live: boolean } };
-type Turn = { question: string; answer?: Answer; error?: string; done: Record<string, string> };
+type Turn = { question: string; answer?: Answer; error?: string; done: Record<string, string>; links?: Record<string, string> };
 
 type Recognition = { lang: string; interimResults: boolean; onresult: (event: { results: { 0: { transcript: string } }[] }) => void; onend: () => void; onerror: () => void; start: () => void; stop: () => void };
 
 export default function AskPage() {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [ai, setAi] = useState<AiStatus | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
@@ -32,10 +36,11 @@ export default function AskPage() {
   const bottom = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    api<{ available: boolean; suggestions: string[] }>("/ask")
+    api<{ available: boolean; suggestions: string[]; ai?: AiStatus }>("/ask")
       .then((data) => {
         setAvailable(data.available);
         setSuggestions(data.suggestions);
+        setAi(data.ai ?? null);
       })
       .catch(() => setAvailable(false));
     const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
@@ -119,9 +124,10 @@ export default function AskPage() {
     const { turn, action } = pending;
     setPending(null);
     try {
-      const result = await api<{ confirmation?: string; message?: string }>(action.path as string, { method: action.method ?? "POST", body: JSON.stringify(action.body ?? {}) });
+      const result = await api<{ confirmation?: string; message?: string; href?: string }>(action.path as string, { method: action.method ?? "POST", body: JSON.stringify(action.body ?? {}) });
       const text = result?.confirmation ?? result?.message ?? "Done.";
-      setTurns((list) => list.map((item, at) => (at === turn ? { ...item, done: { ...item.done, [action.id]: text } } : item)));
+      const href = typeof result?.href === "string" && result.href.startsWith("/") ? result.href : null;
+      setTurns((list) => list.map((item, at) => (at === turn ? { ...item, done: { ...item.done, [action.id]: text }, links: href ? { ...(item.links ?? {}), [action.id]: href } : item.links } : item)));
     } catch (err) {
       setTurns((list) => list.map((item, at) => (at === turn ? { ...item, done: { ...item.done, [action.id]: err instanceof Error ? err.message : "Didn't work." } } : item)));
     }
@@ -140,8 +146,18 @@ export default function AskPage() {
     <div className="mx-auto max-w-3xl">
       <h1 className="text-2xl font-medium">Ask</h1>
       <p className="mt-1 text-xs text-muted">
-        Plain-English questions about customers, jobs, the schedule, leads and money. Read-only: Ask never changes anything. Suggested actions wait for your tap. You only see what your role can see. Ask how to do anything in the app, too.
+        Plain-English questions about customers, jobs, the schedule, leads and money. Ask can also draft an estimate from your notes or a reply text to a lead. Drafts wait for your tap, and Ask never texts or emails anyone. You only see your own company&apos;s data and what your role can see. Ask how to do anything in the app, too.
       </p>
+      {ai ? (
+        <div className={`mt-3 rounded-lg border px-3 py-2 text-[11px] ${ai.connected ? "border-[#a5d6a7] bg-[#e8f5e9] text-[#1b5e20]" : "border-line bg-paper text-muted"}`} data-testid="ai-status">
+          {ai.connected ? (
+            <p><span className="font-semibold">AI connected.</span> Answers and drafts are written by the AI model, using only your company&apos;s data. {ai.usedToday}/{ai.dailyCap} questions used today.</p>
+          ) : (
+            <p><span className="font-semibold">AI not connected yet.</span> Ask is running on the built-in helper: it still answers common questions, drafts estimates from your price book and drafts lead replies from a template. Once the AI is connected, answers get smarter. {ai.usedToday}/{ai.dailyCap} questions used today.</p>
+          )}
+          {ai.canDraft ? <p className="mt-1">Try: &quot;Draft an estimate for a 2-car garage, 480 sq ft, flake, 2 cracks&quot; or &quot;Draft a reply to [lead name]&quot;.</p> : null}
+        </div>
+      ) : null}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-accent bg-tint px-3 py-2" data-testid="feedback-callout">
         <div>
           <p className="text-[12px] font-semibold text-accent">💬 Have a suggestion or found a problem?</p>
@@ -154,7 +170,7 @@ export default function AskPage() {
         {turns.length === 0 ? (
           <div className="flex flex-wrap gap-2">
             {suggestions.map((text) => (
-              <button key={text} type="button" className="rounded-full border border-line bg-white px-3 py-1.5 text-[12px] hover:bg-tint" onClick={() => (text.trim().endsWith(":") ? setQuestion(text) : void submit(text))}>{text.trim().endsWith(":") ? `${text.trim()} …` : text}</button>
+              <button key={text} type="button" className="rounded-full border border-line bg-white px-3 py-1.5 text-[12px] hover:bg-tint" onClick={() => (text.endsWith(" ") || text.trim().endsWith(":") ? setQuestion(text) : void submit(text))}>{text.endsWith(" ") || text.trim().endsWith(":") ? `${text.trim()} …` : text}</button>
             ))}
           </div>
         ) : null}
@@ -167,7 +183,25 @@ export default function AskPage() {
               <div className="rounded-lg border border-line bg-white p-3 text-[12px]">
                 <p className="whitespace-pre-wrap">{turn.answer.answer}</p>
                 {turn.answer.blocks.map((block, at) =>
-                  block.type === "steps" ? (
+                  block.type === "draft" ? (
+                    <div key={at} className="mt-3 rounded border border-accent bg-tint p-2" data-testid="ask-draft">
+                      <p className="text-[10px] font-semibold uppercase text-muted">{block.title}</p>
+                      <p className="mt-1 whitespace-pre-wrap rounded bg-white p-2 text-[12px]">{block.text}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(block.text).then(() => setCopied(`${index}-${at}`)).catch(() => setCopied(null));
+                          }}
+                        >
+                          {copied === `${index}-${at}` ? "Copied" : "Copy text"}
+                        </Button>
+                        {block.href ? <Button asChild size="sm" variant="outline"><Link href={block.href}>Open the lead to send it</Link></Button> : null}
+                        <span className="text-[10px] text-muted">{block.note ?? ""} Not sent. You send it yourself.</span>
+                      </div>
+                    </div>
+                  ) : block.type === "steps" ? (
                     <div key={at} className="mt-3 rounded border border-line bg-paper p-2">
                       <p className="text-[10px] font-semibold uppercase text-muted">{block.title}</p>
                       <ol className="mt-1 list-decimal space-y-1 pl-5">
@@ -208,7 +242,10 @@ export default function AskPage() {
                   <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-2">
                     {turn.answer.actions.map((action) =>
                       turn.done[action.id] ? (
-                        <p key={action.id} role="status" className="rounded border border-[#a5d6a7] bg-[#e8f5e9] px-2 py-1.5 text-[11px] text-[#1b5e20]">✓ {turn.done[action.id]}</p>
+                        <p key={action.id} role="status" className="rounded border border-[#a5d6a7] bg-[#e8f5e9] px-2 py-1.5 text-[11px] text-[#1b5e20]">
+                          ✓ {turn.done[action.id]}
+                          {turn.links?.[action.id] ? <> <Link className="font-semibold underline" href={turn.links[action.id]}>Open it</Link></> : null}
+                        </p>
                       ) : action.kind === "feedback" ? (
                         <Button key={action.id} size="sm" type="button" onClick={() => setFeedbackOpen(true)}>💬 {action.label}</Button>
                       ) : action.kind === "navigate" ? (
@@ -219,7 +256,7 @@ export default function AskPage() {
                     )}
                   </div>
                 ) : null}
-                <p className="mt-2 text-[10px] text-muted">Looked at: {turn.answer.toolsUsed.map((tool) => tool.name.replace(/_/g, " ")).join(", ") || "nothing"} · {turn.answer.provider.live ? "AI model" : "built-in demo engine"} · read-only</p>
+                <p className="mt-2 text-[10px] text-muted">Looked at: {turn.answer.toolsUsed.map((tool) => tool.name.replace(/_/g, " ")).join(", ") || "nothing"} · {turn.answer.provider.live ? "AI model" : "built-in helper (AI not connected yet)"} · nothing is sent</p>
               </div>
             ) : null}
           </div>

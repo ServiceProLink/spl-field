@@ -66,6 +66,7 @@ import { askMode } from "./services/capabilities";
 import { createFeedback, listFeedback, updateFeedback } from "./services/feedback";
 import { checkFeedbackKey, createDemoFeedback, deleteDemoFeedback, demoFeedbackCsv, listDemoFeedback } from "./services/demoFeedback";
 import { aiProviderStatus } from "./services/ai/provider";
+import { assistStatus, saveEstimateDraft } from "./services/ai/assist";
 import {
   aiFeaturesAvailable,
   aiRepOverview,
@@ -1745,7 +1746,12 @@ export function createApp(deps: AppDeps) {
   authed.post("/ai/holds/:estimateId/:action", async (c) => c.json(resolveHold(deps, c.get("user"), c.req.param("estimateId"), c.req.param("action"), await readJson(c))));
   authed.post("/ai/conversations/:id/simulate", async (c) => c.json({ conversation: await simulateLeadReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
 
-  authed.get("/ask", (c) => c.json({ available: askMode() !== "off", mode: askMode(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus() }));
+  authed.get("/ask", (c) => c.json({ available: askMode() !== "off", mode: askMode(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus(), ai: assistStatus(deps.db, c.get("user"), deps.now()) }));
+  // Saves an Ask estimate draft (unsent) in the signed-in user's company. Rate-limited by the daily Ask cap.
+  authed.post("/ask/estimate-draft", async (c) => {
+    const body = await readJson(c);
+    return c.json(await saveEstimateDraft(deps, c.get("user"), typeof body.notes === "string" ? body.notes : ""), 201);
+  });
 
   authed.post("/ask", async (c) => {
     const body = await readJson(c);
