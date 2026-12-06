@@ -88,7 +88,7 @@ export default function BillingPage() {
                   {data.trial.cancelScheduled
                     ? "You cancelled: you keep full access until the trial ends and you won't be charged."
                     : data.trial.cardOnFile
-                      ? `${data.trial.cardLabel} is on file. On day ${data.trialDays + 1} you'll be billed ${money(data.trial.firstChargeCents)}/mo (${data.trial.firstChargeLabel}) unless you cancel before then.`
+                      ? `${data.trial.cardLabel} is on file. On day ${data.trialDays + 1} you'll be billed ${data.trial.firstChargeLabel} unless you cancel before then.`
                       : `Add a card now. You won't be charged until day ${data.trialDays + 1}, and you can cancel before then.`}
                 </p>
                 {data.canManage && !data.trial.cardOnFile ? (

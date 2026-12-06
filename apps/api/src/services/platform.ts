@@ -21,7 +21,7 @@ import type { AppDeps, SessionUser } from "./types";
 export const PLANS = [
   {
     key: "standard",
-    name: "ServiceProLink Field",
+    name: "SPL Field Management App",
     monthlyCents: SEAT_PRICING.baseCents as number | null,
     placeholder: "$80/month includes 5 users, $20 per extra user",
     seatsIncluded: SEAT_PRICING.includedSeats,
@@ -30,8 +30,9 @@ export const PLANS = [
       "Dispatch board and crew app",
       "Estimates, invoices and online payments",
       "Your own GoHighLevel connection and number",
-      "AI rep, route-based estimator scheduling",
+      "AI rep and route-based estimator scheduling (the AI rep turns on once your business texting is approved)",
       "Time clock, timesheets, profit and reporting",
+      "First month free, with hands-on setup from ServiceProLink",
       "First 5 users included, $20/month for each extra user (no cap)",
     ],
   },
@@ -42,7 +43,7 @@ export const PLANS = [
     placeholder: "No charge: SPL-owned company",
     seatsIncluded: 999,
     extraSeatCents: 0,
-    features: ["Everything in ServiceProLink Field", "Not billed"],
+    features: ["Everything in the SPL Field Management App", "Not billed"],
   },
 ] as const;
 
@@ -63,7 +64,7 @@ export const PURGE_AFTER_DAYS = 30;
 
 function planOrThrow(key: unknown, allowPartner = false) {
   const plan = PLANS.find((item) => item.key === normalizePlanKey(key ?? "standard"));
-  if (!plan || (plan.key === "partner" && !allowPartner)) throw new ApiError(400, "BAD_PLAN", "Pick the ServiceProLink Field plan.");
+  if (!plan || (plan.key === "partner" && !allowPartner)) throw new ApiError(400, "BAD_PLAN", "Pick the SPL Field Management App plan.");
   return plan;
 }
 
