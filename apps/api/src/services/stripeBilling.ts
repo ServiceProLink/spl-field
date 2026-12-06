@@ -170,8 +170,10 @@ async function stripe<T>(method: "GET" | "POST", path: string, params: Record<st
 
 type SubRow = { company_id: string; plan: string; status: string; trial_ends_at: string | null; provider: string; provider_customer_id: string | null; provider_subscription_id: string | null; seats: number | null };
 
-function webBase(): string {
-  return (process.env.PUBLIC_WEB_URL || "http://localhost:4421").replace(/\/$/, "");
+/** Office web origin for Checkout/portal return links: same source as customer pay links (PUBLIC_WEB_URL, then the first CORS origin). */
+function webBase(deps?: AppDeps): string {
+  const corsFirst = (process.env.CORS_ORIGINS ?? "").split(",").map((item) => item.trim()).filter(Boolean)[0];
+  return (deps?.publicWebUrl || process.env.PUBLIC_WEB_URL || corsFirst || "http://localhost:4421").replace(/\/$/, "");
 }
 
 async function ensureCustomer(deps: AppDeps, user: SessionUser): Promise<string> {
@@ -215,8 +217,8 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
           client_reference_id: user.companyId,
           setup_intent_data: { metadata: { spl_company_id: user.companyId } },
           metadata: { spl_company_id: user.companyId },
-          success_url: `${webBase()}/settings/billing?checkout=done`,
-          cancel_url: `${webBase()}/settings/billing?checkout=canceled`,
+          success_url: `${webBase(deps)}/settings/billing?checkout=done`,
+          cancel_url: `${webBase(deps)}/settings/billing?checkout=canceled`,
         }
       : {
           mode: "subscription",
@@ -228,8 +230,8 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
           subscription_data: { metadata: { spl_company_id: user.companyId }, ...(trialEnd ? { trial_end: trialEnd } : {}) },
           metadata: { spl_company_id: user.companyId },
           ...(automaticTaxOn() ? { automatic_tax: { enabled: true }, billing_address_collection: "required", customer_update: { address: "auto", name: "auto" }, tax_id_collection: { enabled: true } } : {}),
-          success_url: `${webBase()}/settings/billing?checkout=done`,
-          cancel_url: `${webBase()}/settings/billing?checkout=canceled`,
+          success_url: `${webBase(deps)}/settings/billing?checkout=done`,
+          cancel_url: `${webBase(deps)}/settings/billing?checkout=canceled`,
         },
   );
   billingLog(deps.db, user.companyId, "checkout_started", `${stripeLabel()} Checkout for ${seats} user${seats === 1 ? "" : "s"}.`, user.id, now);
@@ -240,7 +242,7 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
 export async function createBillingPortal(deps: AppDeps, user: SessionUser): Promise<{ url: string }> {
   const sub = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
   if (!sub?.provider_customer_id || sub.provider_customer_id.startsWith("cus_mock_")) throw new ApiError(409, "NO_CUSTOMER", "Start the plan first.");
-  const portal = await stripe<{ url: string }>("POST", "/v1/billing_portal/sessions", { customer: sub.provider_customer_id, return_url: `${webBase()}/settings/billing` });
+  const portal = await stripe<{ url: string }>("POST", "/v1/billing_portal/sessions", { customer: sub.provider_customer_id, return_url: `${webBase(deps)}/settings/billing` });
   return { url: portal.url };
 }
 

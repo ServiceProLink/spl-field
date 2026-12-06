@@ -264,6 +264,7 @@ test("Stripe LIVE mode (live app only): setup Checkout, live webhooks accepted, 
     assert.equal(checkout.mode, "stripe_live");
     const session = calls.find((call) => call.path === "/v1/checkout/sessions")!;
     assert.deepEqual([session.body.get("mode"), session.body.get("allowed_payment_method_types[0]"), session.body.get("allowed_payment_method_types[1]")], ["setup", "card", null]);
+    assert.equal(session.body.get("success_url"), "http://web.test/settings/billing?checkout=done", "returns to the office web app, not localhost");
     assert.equal(one<{ provider: string }>(ctx.db, `SELECT provider FROM subscriptions WHERE company_id = ?`, owner.companyId)!.provider, "stripe_live");
     // A test-mode object coming back on the live server is refused.
     liveFlag = false;
