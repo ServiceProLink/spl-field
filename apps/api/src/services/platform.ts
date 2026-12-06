@@ -7,6 +7,7 @@ import { ApiError } from "./errors";
 import { defaultHours, defaultPermissions } from "./office";
 import { DEFAULT_PRICE_BOOK, seedPriceBook } from "./priceBook";
 import { summarizeAiUsage } from "./ai/usage";
+import { convertDueTrial, trialSummary } from "./trial";
 import { SEAT_PRICING, activeSeats, billingConfigSummary, billingProvider, seatQuote } from "./stripeBilling";
 import type { AppDeps, SessionUser } from "./types";
 
@@ -51,8 +52,12 @@ export function normalizePlanKey(key: unknown): string {
 }
 
 export type PlanKey = (typeof PLANS)[number]["key"];
-/** Placeholder decisions for Michael. */
-export const TRIAL_DAYS = 14;
+/** Michael, Dec 5 2026: the first month is free (30 days). Billing starts on day 31 unless the owner cancels. */
+export const TRIAL_DAYS = 30;
+/** SPL_TRIAL_CARD_REQUIRED=1: a new trial company is read-only until a card is added. Off by default (see services/trial.ts). */
+export function trialCardRequired(): boolean {
+  return process.env.SPL_TRIAL_CARD_REQUIRED === "1";
+}
 export const GRACE_DAYS = 3;
 export const PURGE_AFTER_DAYS = 30;
 
@@ -69,7 +74,7 @@ export function addDays(date: Date, days: number): string {
 /* -------------------------------------------------------------- access */
 
 type CompanyStatusRow = { id: string; name: string; status: string; suspended_reason: string | null; purge_after: string | null };
-type SubRow = { company_id: string; plan: string; status: string; trial_ends_at: string | null; current_period_end: string | null; provider: string; canceled_at: string | null; updated_at: string; free_until?: string | null; free_note?: string | null; free_granted_by?: string | null; free_granted_at?: string | null };
+type SubRow = { company_id: string; plan: string; status: string; trial_ends_at: string | null; current_period_end: string | null; provider: string; canceled_at: string | null; updated_at: string; card_added_at?: string | null; card_required?: number; cancel_at_trial_end?: number; free_until?: string | null; free_note?: string | null; free_granted_by?: string | null; free_granted_at?: string | null };
 
 export type CompanyAccess = {
   mode: "full" | "read_only" | "closed";
@@ -89,6 +94,9 @@ export function companyAccess(db: DB, companyId: string, now: Date): CompanyAcce
     // Free access never locks a company unless an optional end date has passed: then it is read-only immediately (no trial).
     if (!sub.free_until || new Date(sub.free_until) > now) return { mode: "full", reason: null, code: null };
     return { mode: "read_only", reason: "Your free access ended. Start the plan to keep adding and changing records.", code: "FREE_ACCESS_ENDED" };
+  }
+  if (sub.status === "trialing" && sub.card_required && !sub.card_added_at && new Date(sub.trial_ends_at ?? now.getTime() + 1) > now) {
+    return { mode: "read_only", reason: `Add a card to start your free ${TRIAL_DAYS} days. You won't be charged until day ${TRIAL_DAYS + 1}, and you can cancel before then.`, code: "CARD_REQUIRED" };
   }
   if (sub.status === "trialing" && sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) {
     return { mode: "read_only", reason: "Your free trial ended. Pick a plan to keep adding and changing records.", code: "TRIAL_ENDED" };
@@ -211,17 +219,18 @@ export function ensureCompanyBasics(db: DB, companyId: string, now = new Date())
   );
 }
 
-export function ensureSubscription(db: DB, companyId: string, plan: PlanKey, status: string, now = new Date(), trialEndsAt: string | null = null): void {
+export function ensureSubscription(db: DB, companyId: string, plan: PlanKey, status: string, now = new Date(), trialEndsAt: string | null = null, cardRequired: boolean = status === "trialing" && plan !== "partner" && trialCardRequired()): void {
   run(
     db,
-    `INSERT INTO subscriptions (company_id, plan, status, trial_ends_at, current_period_end, provider, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'mock', ?)
+    `INSERT INTO subscriptions (company_id, plan, status, trial_ends_at, current_period_end, provider, card_required, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'mock', ?, ?)
      ON CONFLICT(company_id) DO NOTHING`,
     companyId,
     plan,
     status,
     trialEndsAt,
     status === "active" ? addDays(now, 30) : null,
+    cardRequired ? 1 : 0,
     now.toISOString(),
   );
 }
@@ -495,6 +504,7 @@ export function acceptInvite(deps: AppDeps, token: string, password: string): { 
 
 export function billingSummary(db: DB, user: SessionUser, now: Date) {
   expireFreeAccess(db, now);
+  convertDueTrial({ db, now: () => now } as AppDeps, user.companyId);
   const sub = one<SubRow>(db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
   const seats = activeSeats(db, user.companyId);
   const events = many<{ id: string; kind: string; amount_cents: number | null; detail: string | null; created_at: string }>(
@@ -534,6 +544,8 @@ export function billingSummary(db: DB, user: SessionUser, now: Date) {
     canManage: user.role === "owner",
     events: events.map((event) => ({ id: event.id, kind: event.kind, amountCents: event.amount_cents, detail: event.detail, at: event.created_at })),
     trialDays: TRIAL_DAYS,
+    trial: trialSummary(db, user.companyId, now),
+    cardCollection: billingProvider() === "stripe_test" ? "stripe" : process.env.DEMO_MODE === "1" || process.env.NODE_ENV === "test" ? "demo" : "off",
     graceDays: GRACE_DAYS,
   };
 }
@@ -679,8 +691,8 @@ export function platformAction(deps: AppDeps, admin: SessionUser, companyId: str
     audit(deps.db, companyId, admin.id, "platform_revoke-free", detail, now);
     return { companies: platformCompanies(deps.db, now), audit: platformAuditLog(deps.db) };
   } else if (action === "extend-trial") {
-    const days = Math.max(1, Math.min(60, Number(input.days) || 14));
-    run(deps.db, `UPDATE subscriptions SET status = 'trialing', trial_ends_at = ?, updated_at = ? WHERE company_id = ? AND plan != 'partner'`, addDays(now, days), now.toISOString(), companyId);
+    const days = Math.max(1, Math.min(60, Number(input.days) || TRIAL_DAYS));
+    run(deps.db, `UPDATE subscriptions SET status = 'trialing', trial_ends_at = ?, cancel_at_trial_end = 0, canceled_at = NULL, updated_at = ? WHERE company_id = ? AND plan != 'partner'`, addDays(now, days), now.toISOString(), companyId);
   } else if (action === "purge") {
     if (company.status !== "closed") throw new ApiError(409, "NOT_CLOSED", "Only a closed company can be purged.");
     purgeCompany(deps.db, companyId);

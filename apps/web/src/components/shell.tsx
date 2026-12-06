@@ -264,10 +264,23 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
           ) : null}
         </nav>
+        {session?.trial?.active && session.access?.mode !== "read_only" ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]" data-testid="trial-banner">
+            <span>
+              <b>Free trial: {session.trial.daysLeft} day{session.trial.daysLeft === 1 ? "" : "s"} left.</b>{" "}
+              {session.trial.cancelScheduled
+                ? "Cancelled: you keep full access until the trial ends and won't be charged."
+                : session.trial.cardOnFile
+                  ? "Billing starts when the trial ends unless you cancel."
+                  : "Add a card before the trial ends so there's no gap."}
+            </span>
+            {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">Trial and billing</Link> : null}
+          </div>
+        ) : null}
         {session?.access && session.access.mode === "read_only" ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-attention bg-[#fdecee] px-4 py-2 text-[12px] text-attention" data-testid="read-only-banner">
             <span><b>Read-only.</b> {session.access.reason}</span>
-            {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-attention px-3 py-1 text-[11px] font-semibold text-white">Fix billing</Link> : null}
+            {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-attention px-3 py-1 text-[11px] font-semibold text-white">{session.access.code === "CARD_REQUIRED" ? "Add a card" : "Fix billing"}</Link> : null}
           </div>
         ) : null}
         {session?.onboarding && !session.onboarding.done && session.onboarding.selfServe && path !== "/onboarding" ? (

@@ -11,7 +11,8 @@ type Plan = { key: string; name: string; monthlyCents: number | null; placeholde
 
 export default function SignupPage() {
   const [plans, setPlans] = useState<Plan[]>([]);
-  const [trialDays, setTrialDays] = useState(14);
+  const [trialDays, setTrialDays] = useState(30);
+  const [cardRequired, setCardRequired] = useState(false);
   const [form, setForm] = useState({ companyName: "", ownerName: "", email: "", password: "", phone: "", city: "", state: "", postalCode: "", timezone: "America/Chicago", plan: "standard", acceptTerms: false });
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -25,10 +26,11 @@ export default function SignupPage() {
   useEffect(() => {
     fetch(`${API_URL}/public/plans`)
       .then((response) => response.json())
-      .then((data: { plans: Plan[]; trialDays: number; signupOpen?: boolean }) => {
+      .then((data: { plans: Plan[]; trialDays: number; cardRequired?: boolean; signupOpen?: boolean }) => {
         setOpen(data.signupOpen !== false);
         setPlans(data.plans);
         setTrialDays(data.trialDays);
+        setCardRequired(Boolean(data.cardRequired));
       })
       .catch(() => { setPlans([]); setOpen(DEMO_MODE); });
   }, []);
@@ -43,7 +45,7 @@ export default function SignupPage() {
       const data = (await response.json()) as { token?: string; error?: { message?: string } };
       if (!response.ok || !data.token) throw new Error(data.error?.message || "Signup failed.");
       localStorage.setItem("spl.token", data.token);
-      window.location.href = "/onboarding";
+      window.location.href = cardRequired ? "/settings/billing?welcome=1" : "/onboarding";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Signup failed.");
       setPending(false);
@@ -71,7 +73,9 @@ export default function SignupPage() {
         <p className="display text-3xl text-accent">ServiceProLink</p>
         <h1 className="display mt-2 text-4xl">Start your company</h1>
         <p className="mt-2 text-sm text-muted">
-          {trialDays}-day free trial. No card needed to start. Your company gets its own data, its own GoHighLevel connection and its own phone number.
+          Your first month is free ({trialDays} days), and we&apos;ll help you set up your price book and crew so you&apos;re using it in week one.{" "}
+          {cardRequired ? `Next you'll add a card. You won't be charged until day ${trialDays + 1}, and you can cancel any time before then.` : `No card needed to start. Billing starts after the free month unless you cancel.`}{" "}
+          Your company gets its own data, its own GoHighLevel connection and its own phone number.
         </p>
         {DEMO_MODE ? <p className="mt-2 rounded-md border border-accent bg-white px-3 py-2 text-xs">Demo: use made-up details only. Billing here is a mock: no card, no charge, no Stripe account. Sample companies reset when the demo restarts.</p> : null}
         <form onSubmit={submit} className="mt-6 grid gap-6 lg:grid-cols-[1fr_320px]">
@@ -111,7 +115,7 @@ export default function SignupPage() {
                   <span className="text-sm font-semibold">{plan.name}</span>
                   <input type="radio" name="plan" checked={form.plan === plan.key} onChange={() => setForm({ ...form, plan: plan.key })} />
                 </div>
-                <p className="mt-1 text-xs text-muted">{plan.monthlyCents == null ? plan.placeholder : `$${(plan.monthlyCents / 100).toFixed(0)}/month for up to 5 users, then $20/month per extra user`}</p>
+                <p className="mt-1 text-xs text-muted">{plan.monthlyCents == null ? plan.placeholder : `$${(plan.monthlyCents / 100).toFixed(0)}/month for up to 5 users, then $20/month per extra user, after your free month`}</p>
                 <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11px]">{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
               </label>
             ))}

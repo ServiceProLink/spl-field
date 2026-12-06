@@ -1,5 +1,6 @@
 import { addCrewMember, createCrew, deleteCrew, listCrews, removeCrewMember, updateCrew } from "./services/crews";
 import { matchesCustomerSearch, normalizeSearch } from "./services/search";
+import { cancelTrial, convertDueTrial, resumeTrial, saveDemoCard, trialForSession } from "./services/trial";
 import { SEAT_PRICING, billingProvider, createBillingCheckout, createBillingPortal, handleBillingWebhook } from "./services/stripeBilling";
 import {
   approveShifts,
@@ -130,6 +131,7 @@ import {
   signupOpen,
   starterPriceBook,
   TRIAL_DAYS,
+  trialCardRequired,
 } from "./services/platform";
 import { deleteHcpKey, importOverview, inspectImportCsv, previewOrImport, rollbackImport, saveHcpKey, testStoredHcpKey } from "./services/hcp/service";
 import {
@@ -485,7 +487,7 @@ export function createApp(deps: AppDeps) {
   const clientIp = (c: { req: { header: (name: string) => string | undefined } }) => c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 
   // Platform pages (no company): plans, self-serve signup, staff invites, account deletion requests.
-  app.get("/public/plans", (c) => c.json({ plans: PLANS.filter((plan) => plan.key !== "partner"), pricing: SEAT_PRICING, trialDays: TRIAL_DAYS, provider: billingProvider(), signupOpen: signupOpen() }));
+  app.get("/public/plans", (c) => c.json({ plans: PLANS.filter((plan) => plan.key !== "partner"), pricing: SEAT_PRICING, trialDays: TRIAL_DAYS, cardRequired: trialCardRequired(), provider: billingProvider(), signupOpen: signupOpen() }));
 
   app.post("/public/signup", async (c) => {
     const created = signup(deps, await readJson(c), clientIp(c));
@@ -679,6 +681,7 @@ export function createApp(deps: AppDeps) {
       return c.json({ error: { code: "PASSWORD_CHANGE_REQUIRED", message: "Set a new password before using ServiceProLink." } }, 403);
     }
     // Closed companies sign everyone out; read-only companies (unpaid, trial over, suspended) can view but not change.
+    convertDueTrial(deps, user.companyId); // mock billing: first bill on day 31 unless cancelled
     const access = companyAccess(deps.db, user.companyId, deps.now());
     if (access.mode === "closed") return c.json({ error: { code: "COMPANY_CLOSED", message: access.reason } }, 401);
     if (access.mode === "read_only" && !allowedWhenReadOnly(c.req.method, path)) {
@@ -726,6 +729,7 @@ export function createApp(deps: AppDeps) {
       ghlMode: deps.ghl.mode,
       features: { ai: aiFeaturesAvailable(), ask: askMode() !== "off", askMode: askMode(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id), feedbackInbox: user.role === "owner" || isPlatformAdmin(deps.db, user.id) },
       access: companyAccess(deps.db, user.companyId, deps.now()),
+      trial: canDispatch(user.role) ? trialForSession(deps.db, user.companyId, deps.now()) : null,
       memberships: otherMemberships(deps.db, user).map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role, current: item.userId === user.id })),
       onboarding: canDispatch(user.role) ? onboardingStatus(deps.db, user) : null,
       payments: user.role === "owner" ? paymentsSetupState(deps.db, user.companyId) : null,
@@ -1335,7 +1339,23 @@ export function createApp(deps: AppDeps) {
     return c.json(await createBillingPortal(deps, user));
   });
   authed.post("/billing/subscribe", async (c) => c.json(mockSubscribe(deps, c.get("user"), await readJson(c))));
-  authed.post("/billing/cancel", (c) => c.json(mockCancel(deps, c.get("user"))));
+  authed.post("/billing/cancel", async (c) => {
+    const user = c.get("user");
+    // During the free trial, cancelling keeps access to the end of the trial and nothing is charged.
+    if (await cancelTrial(deps, user)) return c.json(billingSummary(deps.db, user, deps.now()));
+    return c.json(mockCancel(deps, user));
+  });
+  authed.post("/billing/resume", async (c) => {
+    const user = c.get("user");
+    if (!(await resumeTrial(deps, user))) throw new ApiError(409, "NOT_CANCELLED", "Nothing to undo: this trial isn't set to cancel.");
+    return c.json(billingSummary(deps.db, user, deps.now()));
+  });
+  // Mock provider only (demo and tests): Stripe test cards, brand and last four stored, never the number.
+  authed.post("/billing/card", async (c) => {
+    const user = c.get("user");
+    saveDemoCard(deps, user, await readJson(c));
+    return c.json(billingSummary(deps.db, user, deps.now()));
+  });
   authed.post("/billing/simulate-failed-payment", (c) => c.json(mockFailPayment(deps, c.get("user"))));
 
   // Data import (owner of the company, or a platform admin). Housecall Pro is only ever read.

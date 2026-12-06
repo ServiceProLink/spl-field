@@ -9,7 +9,7 @@ export default function PlatformTermsPage() {
         <li><b>Accounts.</b> The person who signs up is the company owner and is responsible for who they invite and what those people do in the app.</li>
         <li><b>Your data.</b> Your company owns its customer and job data. We use it only to provide the service. Each company is kept separate from every other company.</li>
         <li><b>Connected services.</b> You connect your own GoHighLevel, Stripe and accounting accounts and follow their terms. You are responsible for getting customer consent before texting them, and for honoring STOP replies.</li>
-        <li><b>Plans and billing.</b> Plans are billed monthly after any free trial. If a payment fails and is not fixed within the grace period, the account becomes read-only until it is paid. Prices are shown before you subscribe.</li>
+        <li><b>Plans and billing.</b> New companies get a 30-day free trial. Billing starts on day 31 unless you cancel before then; if you cancel during the trial you keep access until it ends and are not charged. After that, plans are billed monthly. If a payment fails and is not fixed within the grace period, the account becomes read-only until it is paid. Prices are shown before you subscribe.</li>
         <li><b>Closing your account.</b> You can close your company at any time from My account. Data is permanently deleted 30 days later.</li>
         <li><b>Acceptable use.</b> No unlawful messages, spam or attempts to reach another company&apos;s data.</li>
         <li><b>No warranty.</b> The service is provided as is. Our liability is limited to the fees you paid in the last 3 months.</li>

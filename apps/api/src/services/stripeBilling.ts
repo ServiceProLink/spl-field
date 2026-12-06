@@ -149,6 +149,7 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
   const trialEnd = sub?.status === "trialing" && sub.trial_ends_at && new Date(sub.trial_ends_at).getTime() - now.getTime() > 48 * 3_600_000 ? Math.floor(new Date(sub.trial_ends_at).getTime() / 1000) : undefined;
   const session = await stripe<{ id: string; url: string }>("POST", "/v1/checkout/sessions", {
     mode: "subscription",
+    payment_method_collection: "always",
     customer,
     client_reference_id: user.companyId,
     line_items: [{ price: process.env.SPL_BILLING_PRICE_ID?.trim(), quantity: seats }],
@@ -168,6 +169,11 @@ export async function createBillingPortal(deps: AppDeps, user: SessionUser): Pro
   if (!sub?.provider_customer_id || sub.provider_customer_id.startsWith("cus_mock_")) throw new ApiError(409, "NO_CUSTOMER", "Start the plan first.");
   const portal = await stripe<{ url: string }>("POST", "/v1/billing_portal/sessions", { customer: sub.provider_customer_id, return_url: `${webBase()}/settings/billing` });
   return { url: portal.url };
+}
+
+/** Cancel (or undo cancel) at the end of the current period. During a trial that is the end of the trial, so nothing is billed. */
+export async function stripeSetCancelAtPeriodEnd(subscriptionId: string, cancel: boolean): Promise<void> {
+  await stripe("POST", `/v1/subscriptions/${subscriptionId}`, { cancel_at_period_end: cancel });
 }
 
 /** Keep the Stripe quantity equal to active users. Prorations are left to Stripe's default (create_prorations). */
@@ -214,6 +220,7 @@ type StripeSub = {
   trial_end?: number | null;
   current_period_end?: number | null;
   canceled_at?: number | null;
+  cancel_at_period_end?: boolean;
   items?: { data: { id: string; quantity?: number; current_period_end?: number | null }[] };
 };
 
@@ -270,6 +277,17 @@ function applySubscription(deps: AppDeps, sub: StripeSub, eventType: string): st
     item?.quantity ?? current?.seats ?? 0,
     status === "canceled" ? iso(sub.canceled_at ?? null) ?? now : null,
     now,
+  );
+  // Stripe collected a payment method at Checkout, so a trialing or active subscription means a card is on file.
+  run(
+    deps.db,
+    `UPDATE subscriptions SET card_added_at = CASE WHEN ? IN ('trialing', 'active') THEN COALESCE(card_added_at, ?) ELSE card_added_at END,
+       cancel_at_trial_end = CASE WHEN ? = 'trialing' THEN ? ELSE 0 END WHERE company_id = ?`,
+    status,
+    now,
+    status,
+    sub.cancel_at_period_end ? 1 : 0,
+    companyId,
   );
   billingLog(deps.db, companyId, `stripe_${status}`, `Stripe test: subscription ${status} (${eventType}).`, null, deps.now());
   return companyId;

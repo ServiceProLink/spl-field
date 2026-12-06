@@ -17,6 +17,7 @@ import { runScheduledMessaging } from "./services/reminders";
 import { runAllAppointmentReminders } from "./services/appointmentReminders";
 import { backupDue, backupKey, lastBackupAt, runOffsiteBackup, s3BlobStore, s3ConfigFromEnv } from "./services/offsiteBackup";
 import { assertBillingConfigSafe } from "./services/stripeBilling";
+import { convertAllDueTrials } from "./services/trial";
 import type { AppDeps } from "./services/types";
 
 lockDownDemoEnv();
@@ -120,6 +121,16 @@ const demoReminderTimer = isDemoMode() && deps.ghl.mode === "mock" ? setInterval
   });
 }, 60_000) : null;
 demoReminderTimer?.unref?.();
+
+// Mock billing only: day-31 first bill (or cancel) for trials that ended. Stripe-billed companies are handled by Stripe's webhook.
+const trialTimer = setInterval(() => {
+  try {
+    convertAllDueTrials(deps);
+  } catch (error) {
+    console.error("Trial conversion failed", error instanceof Error ? error.message : error);
+  }
+}, 15 * 60_000);
+trialTimer.unref?.();
 
 // Nightly off-host backup (database + photos, encrypted) to a private Tigris (S3) bucket. Off without both secrets.
 const backupStore = s3ConfigFromEnv();

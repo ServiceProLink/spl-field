@@ -90,7 +90,7 @@ export default function PlatformPage() {
       if (data.audit) setAudit(data.audit);
       setCreating(false);
       setCreate(emptyCreate);
-      setMessage(data.freeAccess ? `${create.companyName} was created with free access (no end date unless you set one).` : `${create.companyName} was created on a 14-day trial.`);
+      setMessage(data.freeAccess ? `${create.companyName} was created with free access (no end date unless you set one).` : `${create.companyName} was created on a 30-day trial.`);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "That didn't work.");
     }
@@ -209,7 +209,7 @@ export default function PlatformPage() {
                   <div className="flex flex-wrap gap-1">
                     {company.status === "active" ? <Button size="sm" variant="outline" type="button" onClick={() => { const reason = window.prompt("Reason for suspending (shown to the company)", "Unpaid balance"); if (reason !== null) void act(company, "suspend", { reason }); }}>Suspend</Button> : null}
                     {company.status === "suspended" ? <Button size="sm" type="button" onClick={() => void act(company, "unsuspend")}>Unsuspend</Button> : null}
-                    {company.subscriptionStatus === "trialing" || company.access.code === "TRIAL_ENDED" ? <Button size="sm" variant="ghost" type="button" onClick={() => void act(company, "extend-trial", { days: 14 })}>+14 day trial</Button> : null}
+                    {company.subscriptionStatus === "trialing" || company.access.code === "TRIAL_ENDED" ? <Button size="sm" variant="ghost" type="button" onClick={() => void act(company, "extend-trial", { days: 30 })}>+30 days of trial</Button> : null}
                     {company.status === "closed" ? <Button size="sm" variant="danger" type="button" onClick={() => { if (window.confirm(`Purge every record for ${company.name} now?`)) void act(company, "purge"); }}>Purge now</Button> : null}
                   </div>
                 </td>

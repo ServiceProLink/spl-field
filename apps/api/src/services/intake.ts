@@ -20,7 +20,7 @@ import type { AppDeps, SessionUser } from "./types";
  * link. SPL staff can also make, resend or revoke a link from Platform > Customer onboarding. Submitting the form
  * creates a company, or fills in the company that already signed up: business info, address, EIN (encrypted), crew
  * logins with roles, deposit and discounts, terms, price items, the texting (A2P) registration answers and the Stripe
- * choice. New clients start on a 14-day trial. If they already have a password from signup, that login stays as it is.
+ * choice. New clients start on a 30-day free trial. If they already have a password from signup, that login stays as it is.
  * Otherwise an invite link from SPL staff lands them on "Set up payments", pointed at the Stripe option they picked.
  *
  * Safety rules baked in:
@@ -173,7 +173,7 @@ export function clientIntakeEmailCopy(input: { ownerName: string; url: string })
   const body = [
     `Hi ${first},`,
     "",
-    "Thanks for signing up for the SPL Field Management App. You've got 14 days to try it at no charge and get your company set up.",
+    "Thanks for signing up for the SPL Field Management App. Your first month is free, and we'll help you get your price book and crew set up so you're using it in your first week. Billing starts after the free month, and you can cancel any time before then.",
     "",
     "The next step is a short form about your business, your crew, your pricing, and how you want to take payments with Stripe. When you send it, that information goes into your account so you don't have to enter it again.",
     "",
@@ -187,7 +187,7 @@ export function clientIntakeEmailCopy(input: { ownerName: string; url: string })
     "ServiceProLink",
   ].join("\n");
   const url = escapeHtml(input.url);
-  const html = `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.5;color:#121821;max-width:560px"><p>Hi ${escapeHtml(first)},</p><p>Thanks for signing up for the SPL Field Management App. You've got 14 days to try it at no charge and get your company set up.</p><p>The next step is a short form about your business, your crew, your pricing, and how you want to take payments with Stripe. When you send it, that information goes into your account so you don't have to enter it again.</p><p>Here's your private link. It's just for you, and it works once:</p><p><a href="${url}">${url}</a></p><p>If the link stops working or you need a new one, reply to this email and we'll send another.</p><p>Michael<br>ServiceProLink</p></div>`;
+  const html = `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.5;color:#121821;max-width:560px"><p>Hi ${escapeHtml(first)},</p><p>Thanks for signing up for the SPL Field Management App. Your first month is free, and we'll help you get your price book and crew set up so you're using it in your first week. Billing starts after the free month, and you can cancel any time before then.</p><p>The next step is a short form about your business, your crew, your pricing, and how you want to take payments with Stripe. When you send it, that information goes into your account so you don't have to enter it again.</p><p>Here's your private link. It's just for you, and it works once:</p><p><a href="${url}">${url}</a></p><p>If the link stops working or you need a new one, reply to this email and we'll send another.</p><p>Michael<br>ServiceProLink</p></div>`;
   return { subject, body, html };
 }
 
@@ -956,7 +956,7 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
       );
       run(deps.db, `INSERT INTO invites (id, company_id, user_id, token_hash, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)`, id("inv"), companyId, userId, hashToken(randomBytes(24).toString("base64url")), addDays(now, INVITE_DAYS), stamp);
     }
-    // Existing signup companies already have a 14-day trial; ON CONFLICT leaves that row alone.
+    // Existing signup companies already have a 30-day trial; ON CONFLICT leaves that row alone.
     ensureSubscription(deps.db, companyId, "standard", "trialing", now, addDays(now, TRIAL_DAYS));
     // Terms: their own if they pasted them, otherwise the plain starter text ensureCompanyBasics wrote.
     ensureTermsHistory(deps.db, companyId, null, stamp);

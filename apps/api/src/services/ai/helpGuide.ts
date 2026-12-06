@@ -358,9 +358,9 @@ const BASE_ARTICLES: HelpArticle[] = [
     href: "/settings/billing",
     alsoCovers: ["/platform"],
     audience: "owner",
-    keywords: ["billing", "plan", "subscription", "trial", "free access", "partner", "cancel plan", "card on file", "invoice history"],
-    steps: ["Go to Settings > \"ServiceProLink plan\".", "Use \"Manage card and invoices\" to change the card, or \"Cancel plan\" to stop.", "Free or partner access is granted by SPL admin (\"Give free access\" on the SPL admin page)."],
-    notes: ["Only an owner can change the plan."],
+    keywords: ["billing", "plan", "subscription", "trial", "free month", "free trial", "days left", "free access", "partner", "cancel plan", "cancel trial", "card on file", "add card", "invoice history"],
+    steps: ["Go to Settings > \"ServiceProLink plan\".", "While you're on the free month, the top box shows the days left, whether a card is on file, and what the first bill will be. Use \"Cancel before the first bill\" to cancel with no charge (you keep access to the end of the trial) or \"Keep my plan\" to undo it.", "Use \"Manage card and invoices\" to change the card, or \"Cancel plan\" to stop a paid plan.", "Free or partner access is granted by SPL admin (\"Give free access\" on the SPL admin page)."],
+    notes: ["Only an owner can change the plan.", "The first month is free (30 days). Billing starts on day 31 unless you cancel before then. ServiceProLink helps you load your price book and crew during the trial."],
   },
   {
     id: "hcp-import",

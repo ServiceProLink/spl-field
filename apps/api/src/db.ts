@@ -236,6 +236,13 @@ function migrateTenancy(db: DB): void {
     ensureColumn(db, "subscriptions", "free_note", "TEXT");
     ensureColumn(db, "subscriptions", "free_granted_by", "TEXT");
     ensureColumn(db, "subscriptions", "free_granted_at", "TEXT");
+    // 30-day free trial: card on file (brand and last four only, never the number), whether a card is required before the
+    // trial starts, and whether the owner cancelled (access runs to the end of the trial, no charge).
+    ensureColumn(db, "subscriptions", "card_brand", "TEXT");
+    ensureColumn(db, "subscriptions", "card_last4", "TEXT");
+    ensureColumn(db, "subscriptions", "card_added_at", "TEXT");
+    ensureColumn(db, "subscriptions", "card_required", "INTEGER NOT NULL DEFAULT 0");
+    ensureColumn(db, "subscriptions", "cancel_at_trial_end", "INTEGER NOT NULL DEFAULT 0");
   }
   const usersSql = (one<{ sql: string }>(db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`)?.sql ?? "");
   if (/email\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(usersSql)) {
