@@ -194,7 +194,8 @@ export async function stripeSetTrialEnd(subscriptionId: string, trialEndUnix: nu
 }
 
 /** Placeholder trial end used at Checkout when the company's free month hasn't started yet (clock starts when texting is turned on). */
-export const STRIPE_HOLD_TRIAL_SECONDS = 10 * 365 * 86_400;
+/** Stripe refuses a trial longer than 730 days (found in the Dec 5 2026 test-mode run), so the hold is 700 days. */
+export const STRIPE_HOLD_TRIAL_SECONDS = 700 * 86_400;
 
 /** Keep the Stripe quantity equal to active users. Prorations are left to Stripe's default (create_prorations). */
 export async function syncSeats(deps: AppDeps, companyId: string): Promise<{ changed: boolean; seats: number }> {

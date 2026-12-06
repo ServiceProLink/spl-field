@@ -9,6 +9,10 @@ import { STRIPE_HOLD_TRIAL_SECONDS } from "../src/services/stripeBilling";
 import { auth, createContext, login } from "./helpers";
 
 type Ctx = ReturnType<typeof createContext>;
+test("the Stripe hold trial stays inside Stripe's 730-day maximum", () => {
+  assert.ok(STRIPE_HOLD_TRIAL_SECONDS <= 730 * 86_400 - 86_400);
+});
+
 const json = async <T = any>(response: Response) => (await response.json()) as T;
 const DAY = 86_400_000;
 const CARD = { number: "4242 4242 4242 4242", exp: "12/29", cvc: "123" };
