@@ -1,6 +1,6 @@
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
-import { activeSeats, billingProvider, seatQuote, stripeSetCancelAtPeriodEnd, stripeSetTrialEnd } from "./stripeBilling";
+import { activeSeats, billingProvider, createTrialSubscription, seatQuote, stripeSetCancelAtPeriodEnd, stripeSetTrialEnd } from "./stripeBilling";
 import type { AppDeps, SessionUser } from "./types";
 
 /**
@@ -91,8 +91,12 @@ export async function startTrialWhenTextingEnabled(deps: AppDeps, companyId: str
   const ends = addDays(now, 30);
   run(deps.db, `UPDATE subscriptions SET trial_ends_at = ?, updated_at = ? WHERE company_id = ? AND status = 'trialing' AND trial_ends_at IS NULL`, ends, now.toISOString(), companyId);
   event(deps.db, companyId, "trial_started", `Free month started when texting was turned on. Ends ${ends.slice(0, 10)}. Billing starts the day after unless they cancel.`, actorId, now);
-  if (billingProvider() === "stripe_test" && sub.provider === "stripe_test" && sub.provider_subscription_id) {
-    await stripeSetTrialEnd(sub.provider_subscription_id, Math.floor(new Date(ends).getTime() / 1000));
+  if (billingProvider() === "stripe_test" && sub.provider === "stripe_test") {
+    const endsUnix = Math.floor(new Date(ends).getTime() / 1000);
+    // Card collected earlier in setup mode: the Stripe subscription is created now, with the real trial end. A subscription made
+    // by an older Checkout (placeholder trial end) is moved to the real end instead.
+    if (sub.provider_subscription_id) await stripeSetTrialEnd(sub.provider_subscription_id, endsUnix);
+    else await createTrialSubscription(deps, companyId, endsUnix);
   }
   return true;
 }

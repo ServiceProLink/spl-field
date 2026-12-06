@@ -5,13 +5,9 @@ import { many, one, run } from "../src/db";
 import { setBillingFetch } from "../src/services/stripeBilling";
 import { purgeCompany } from "../src/services/platform";
 import { convertAllDueTrials, startTrialWhenTextingEnabled } from "../src/services/trial";
-import { STRIPE_HOLD_TRIAL_SECONDS } from "../src/services/stripeBilling";
 import { auth, createContext, login } from "./helpers";
 
 type Ctx = ReturnType<typeof createContext>;
-test("the Stripe hold trial stays inside Stripe's 730-day maximum", () => {
-  assert.ok(STRIPE_HOLD_TRIAL_SECONDS <= 730 * 86_400 - 86_400);
-});
 
 const json = async <T = any>(response: Response) => (await response.json()) as T;
 const DAY = 86_400_000;
@@ -300,7 +296,7 @@ test("platform admin extend-trial defaults to 30 days and clears a scheduled can
   assert.equal(s.cancel_at_trial_end, 0);
 });
 
-test("Stripe test mode: Checkout always collects a card and carries the trial end; cancel/resume set cancel_at_period_end; webhook marks the card on file", async () => {
+test("Stripe test mode: card is collected in setup mode before the clock; the subscription is created when texting is turned on; cancel/resume; webhook marks the card on file", async () => {
   const ENV = ["SPL_BILLING_PROVIDER", "SPL_BILLING_STRIPE_KEY", "SPL_BILLING_PRICE_ID", "SPL_BILLING_WEBHOOK_SECRET"] as const;
   const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
   process.env.SPL_BILLING_PROVIDER = "stripe_test";
@@ -314,6 +310,9 @@ test("Stripe test mode: Checkout always collects a card and carries the trial en
     let data: unknown = { livemode: false };
     if (path === "/v1/customers") data = { id: "cus_test_trial", livemode: false };
     else if (path === "/v1/checkout/sessions") data = { id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1", livemode: false };
+    else if (path === "/v1/setup_intents/seti_1") data = { id: "seti_1", status: "succeeded", payment_method: { id: "pm_1", card: { brand: "visa", last4: "4242" } }, livemode: false };
+    else if (path === "/v1/customers/cus_test_trial") data = init.method === "GET" ? { id: "cus_test_trial", invoice_settings: { default_payment_method: "pm_1" }, livemode: false } : { id: "cus_test_trial", livemode: false };
+    else if (path === "/v1/subscriptions") data = { id: "sub_test_trial", object: "subscription", customer: "cus_test_trial", status: "trialing", livemode: false, metadata: {}, trial_end: Number(new URLSearchParams(init.body ?? "").get("trial_end")), items: { data: [{ id: "si_1", quantity: Number(new URLSearchParams(init.body ?? "").get("items[0][quantity]")) }] } };
     else if (path.startsWith("/v1/subscriptions/")) data = { id: "sub_test_trial", livemode: false };
     return { ok: true, json: async () => data };
   });
@@ -325,16 +324,33 @@ test("Stripe test mode: Checkout always collects a card and carries the trial en
     const checkout = await json(await post(ctx, a.token, "/billing/checkout"));
     assert.match(checkout.url, /checkout\.stripe\.com/);
     const session = calls.find((c) => c.path === "/v1/checkout/sessions")!;
-    assert.equal(session.body.get("payment_method_collection"), "always");
-    const hold = String(Math.floor(ctx.now.value.getTime() / 1000) + STRIPE_HOLD_TRIAL_SECONDS);
-    assert.equal(session.body.get("subscription_data[trial_end]"), hold, "Checkout holds the Stripe trial until texting is on");
-    // Pretend Stripe confirmed: subscription exists and is trialing, clock not started yet.
-    run(ctx.db, `UPDATE subscriptions SET provider = 'stripe_test', provider_customer_id = 'cus_test_trial', provider_subscription_id = 'sub_test_trial' WHERE company_id = ?`, a.companyId);
+    assert.equal(session.body.get("mode"), "setup", "before the clock starts only the card is collected (no placeholder trial)");
+    assert.equal(session.body.get("payment_method_types[0]"), "card");
+    assert.equal(session.body.get("subscription_data[trial_end]"), null);
+    assert.ok(!calls.some((x) => x.path === "/v1/subscriptions"), "no subscription yet");
+    // Stripe confirms the card: saved as the customer's default payment method, brand and last four kept, still no subscription.
+    const sendHook = async (event: Record<string, unknown>) => {
+      const payload = JSON.stringify({ livemode: false, ...event });
+      const t = Math.floor(ctx.now.value.getTime() / 1000);
+      const sig = createHmac("sha256", "whsec_test_fake_secret").update(`${t}.${payload}`).digest("hex");
+      return ctx.app.request("/webhooks/spl-billing", { method: "POST", headers: { "content-type": "application/json", "stripe-signature": `t=${t},v1=${sig}` }, body: payload });
+    };
+    assert.equal((await sendHook({ id: "evt_setup_1", type: "checkout.session.completed", data: { object: { id: "cs_test_1", mode: "setup", customer: "cus_test_trial", setup_intent: "seti_1", metadata: { spl_company_id: a.companyId } } } })).status, 200);
+    assert.ok(sub(ctx, a.companyId).card_added_at);
+    assert.equal((sub(ctx, a.companyId) as any).card_last4, "4242");
+    assert.ok(calls.some((x) => x.path === "/v1/customers/cus_test_trial" && x.method === "POST" && x.body.get("invoice_settings[default_payment_method]") === "pm_1"));
+    assert.ok(!calls.some((x) => x.path === "/v1/subscriptions"), "still no subscription before texting is on");
+    assert.equal(sub(ctx, a.companyId).trial_ends_at, null);
     await startClock(ctx, a.token, a.companyId);
-    const updated = calls.filter((x) => x.path === "/v1/subscriptions/sub_test_trial" && x.body.get("trial_end")).pop();
-    assert.ok(updated, "enabling texting updates the Stripe trial end");
-    assert.equal(updated!.body.get("trial_end"), String(Math.floor((ctx.now.value.getTime() + 30 * DAY) / 1000)));
+    const created = calls.find((x) => x.path === "/v1/subscriptions" && x.method === "POST");
+    assert.ok(created, "enabling texting creates the Stripe subscription");
+    assert.equal(created!.body.get("trial_end"), String(Math.floor((ctx.now.value.getTime() + 30 * DAY) / 1000)));
+    assert.equal(created!.body.get("default_payment_method"), "pm_1");
+    assert.equal(created!.body.get("items[0][price]"), "price_test_graduated");
+    assert.equal(created!.body.get("items[0][quantity]"), "1");
+    assert.equal(created!.body.get("cancel_at_period_end"), "false");
     assert.equal(sub(ctx, a.companyId).trial_ends_at, new Date(ctx.now.value.getTime() + 30 * DAY).toISOString());
+    assert.equal(sub(ctx, a.companyId).provider_subscription_id, "sub_test_trial");
     const c = await json(await post(ctx, a.token, "/billing/cancel"));
     assert.equal(c.trial.cancelScheduled, true);
     assert.equal(calls.filter((x) => x.path === "/v1/subscriptions/sub_test_trial").pop()!.body.get("cancel_at_period_end"), "true");
@@ -342,7 +358,6 @@ test("Stripe test mode: Checkout always collects a card and carries the trial en
     assert.equal(calls.filter((x) => x.path === "/v1/subscriptions/sub_test_trial").pop()!.body.get("cancel_at_period_end"), "false");
     assert.equal(sub(ctx, a.companyId).cancel_at_trial_end, 0);
     // Webhook: Stripe says the subscription is trialing, cancel at period end -> card on file and cancel scheduled.
-    assert.equal(sub(ctx, a.companyId).card_added_at, null);
     const payload = JSON.stringify({ id: "evt_trial_1", type: "customer.subscription.created", livemode: false, data: { object: { id: "sub_test_trial", object: "subscription", customer: "cus_test_trial", status: "trialing", cancel_at_period_end: true, metadata: { spl_company_id: a.companyId }, trial_end: Math.floor((ctx.now.value.getTime() + 30 * DAY) / 1000), items: { data: [{ id: "si_1", quantity: 1 }] } } } });
     const t = Math.floor(ctx.now.value.getTime() / 1000);
     const sig = createHmac("sha256", "whsec_test_fake_secret").update(`${t}.${payload}`).digest("hex");

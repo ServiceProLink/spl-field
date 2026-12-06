@@ -154,23 +154,39 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
   if (sub?.status === "trialing") {
     if (sub.trial_ends_at && new Date(sub.trial_ends_at).getTime() - now.getTime() > 48 * 3_600_000) {
       trialEnd = Math.floor(new Date(sub.trial_ends_at).getTime() / 1000);
-    } else if (!sub.trial_ends_at) {
-      // Clock has not started. Hold the Stripe trial until texting is turned on (startTrialWhenTextingEnabled updates it).
-      trialEnd = Math.floor(now.getTime() / 1000) + STRIPE_HOLD_TRIAL_SECONDS;
     }
   }
-  const session = await stripe<{ id: string; url: string }>("POST", "/v1/checkout/sessions", {
-    mode: "subscription",
-    payment_method_collection: "always",
-    customer,
-    client_reference_id: user.companyId,
-    line_items: [{ price: process.env.SPL_BILLING_PRICE_ID?.trim(), quantity: seats }],
-    subscription_data: { metadata: { spl_company_id: user.companyId }, ...(trialEnd ? { trial_end: trialEnd } : {}) },
-    metadata: { spl_company_id: user.companyId },
-    ...(automaticTaxOn() ? { automatic_tax: { enabled: true }, billing_address_collection: "required", customer_update: { address: "auto", name: "auto" }, tax_id_collection: { enabled: true } } : {}),
-    success_url: `${webBase()}/settings/billing?checkout=done`,
-    cancel_url: `${webBase()}/settings/billing?checkout=canceled`,
-  });
+  // Clock not started: only collect the card (setup mode). The subscription is created when texting is turned on, so the customer never
+  // sees a placeholder "699 days free". Clock already started (or a paid plan): a normal subscription Checkout with the real trial end.
+  const setupOnly = sub?.status === "trialing" && !sub.trial_ends_at;
+  const session = await stripe<{ id: string; url: string }>(
+    "POST",
+    "/v1/checkout/sessions",
+    setupOnly
+      ? {
+          mode: "setup",
+          payment_method_types: ["card"],
+          customer,
+          client_reference_id: user.companyId,
+          setup_intent_data: { metadata: { spl_company_id: user.companyId } },
+          metadata: { spl_company_id: user.companyId },
+          success_url: `${webBase()}/settings/billing?checkout=done`,
+          cancel_url: `${webBase()}/settings/billing?checkout=canceled`,
+        }
+      : {
+          mode: "subscription",
+          payment_method_types: ["card"],
+          payment_method_collection: "always",
+          customer,
+          client_reference_id: user.companyId,
+          line_items: [{ price: process.env.SPL_BILLING_PRICE_ID?.trim(), quantity: seats }],
+          subscription_data: { metadata: { spl_company_id: user.companyId }, ...(trialEnd ? { trial_end: trialEnd } : {}) },
+          metadata: { spl_company_id: user.companyId },
+          ...(automaticTaxOn() ? { automatic_tax: { enabled: true }, billing_address_collection: "required", customer_update: { address: "auto", name: "auto" }, tax_id_collection: { enabled: true } } : {}),
+          success_url: `${webBase()}/settings/billing?checkout=done`,
+          cancel_url: `${webBase()}/settings/billing?checkout=canceled`,
+        },
+  );
   billingLog(deps.db, user.companyId, "checkout_started", `Stripe test Checkout for ${seats} user${seats === 1 ? "" : "s"}.`, user.id, now);
   return { url: session.url, sessionId: session.id };
 }
@@ -192,10 +208,6 @@ export async function stripeSetCancelAtPeriodEnd(subscriptionId: string, cancel:
 export async function stripeSetTrialEnd(subscriptionId: string, trialEndUnix: number): Promise<void> {
   await stripe("POST", `/v1/subscriptions/${subscriptionId}`, { trial_end: trialEndUnix, proration_behavior: "none" });
 }
-
-/** Placeholder trial end used at Checkout when the company's free month hasn't started yet (clock starts when texting is turned on). */
-/** Stripe refuses a trial longer than 730 days (found in the Dec 5 2026 test-mode run), so the hold is 700 days. */
-export const STRIPE_HOLD_TRIAL_SECONDS = 700 * 86_400;
 
 /** Keep the Stripe quantity equal to active users. Prorations are left to Stripe's default (create_prorations). */
 export async function syncSeats(deps: AppDeps, companyId: string): Promise<{ changed: boolean; seats: number }> {
@@ -314,6 +326,65 @@ function applySubscription(deps: AppDeps, sub: StripeSub, eventType: string): st
   return companyId;
 }
 
+/**
+ * Setup-mode Checkout finished: the card is saved on the Stripe customer as its default payment method and recorded locally
+ * (brand and last four only). No subscription yet. If the 30-day clock has already started in the meantime, create it now.
+ */
+async function applyCardSetup(deps: AppDeps, session: Record<string, unknown>): Promise<string | null> {
+  const intentId = typeof session.setup_intent === "string" ? session.setup_intent : null;
+  const customerId = typeof session.customer === "string" ? session.customer : null;
+  if (!intentId || !customerId) return null;
+  const meta = (session.metadata as Record<string, string> | undefined) ?? {};
+  const companyId = companyForStripe(deps.db, { customer: customerId, metadata: meta.spl_company_id ? { spl_company_id: meta.spl_company_id } : undefined });
+  if (!companyId) return null;
+  const current = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
+  if (!current || current.plan === "partner") return null;
+  const intent = await stripe<{ status: string; payment_method?: { id: string; card?: { brand?: string; last4?: string } } | null }>("GET", `/v1/setup_intents/${intentId}`, { expand: ["payment_method"] });
+  const pm = intent.payment_method;
+  if (intent.status !== "succeeded" || !pm?.id) return companyId;
+  await stripe("POST", `/v1/customers/${customerId}`, { invoice_settings: { default_payment_method: pm.id } });
+  const now = deps.now().toISOString();
+  const brand = pm.card?.brand ? pm.card.brand.charAt(0).toUpperCase() + pm.card.brand.slice(1) : null;
+  run(deps.db, `UPDATE subscriptions SET card_added_at = COALESCE(card_added_at, ?), card_brand = ?, card_last4 = ?, updated_at = ? WHERE company_id = ?`, now, brand, pm.card?.last4 ?? null, now, companyId);
+  billingLog(deps.db, companyId, "card_added", `Card saved in Stripe test mode (${brand ?? "card"} ending ${pm.card?.last4 ?? "????"}). No charge.`, null, deps.now());
+  const fresh = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
+  if (fresh?.status === "trialing" && fresh.trial_ends_at && !fresh.provider_subscription_id) {
+    await createTrialSubscription(deps, companyId, Math.floor(new Date(fresh.trial_ends_at).getTime() / 1000));
+  }
+  return companyId;
+}
+
+/**
+ * Create the Stripe subscription for a company whose card is on file: trial until trialEndUnix, then $80 (5 users) + $20 per extra user.
+ * Called when the 30-day clock starts (texting turned on) after the card was collected in setup mode. Returns false if there is no card yet.
+ */
+export async function createTrialSubscription(deps: AppDeps, companyId: string, trialEndUnix: number): Promise<boolean> {
+  const sub = one<SubRow & { cancel_at_trial_end?: number }>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
+  if (!sub?.provider_customer_id?.startsWith("cus_") || sub.provider_subscription_id) return false;
+  const customer = await stripe<{ invoice_settings?: { default_payment_method?: string | null } }>("GET", `/v1/customers/${sub.provider_customer_id}`);
+  const pmId = customer.invoice_settings?.default_payment_method;
+  if (!pmId) return false;
+  const seats = Math.max(1, activeSeats(deps.db, companyId));
+  const created = await stripe<StripeSub>(
+    "POST",
+    "/v1/subscriptions",
+    {
+      customer: sub.provider_customer_id,
+      items: [{ price: process.env.SPL_BILLING_PRICE_ID?.trim(), quantity: seats }],
+      default_payment_method: pmId,
+      trial_end: trialEndUnix,
+      cancel_at_period_end: Boolean(sub.cancel_at_trial_end),
+      payment_behavior: "error_if_incomplete",
+      metadata: { spl_company_id: companyId },
+      ...(automaticTaxOn() ? { automatic_tax: { enabled: true } } : {}),
+    },
+    `spl-sub-${companyId}-${trialEndUnix}`,
+  );
+  applySubscription(deps, { ...created, metadata: { ...(created.metadata ?? {}), spl_company_id: companyId } }, "customer.subscription.created");
+  billingLog(deps.db, companyId, "stripe_subscription_created", `Stripe test subscription created for ${seats} user${seats === 1 ? "" : "s"}. First bill after the trial.`, null, deps.now());
+  return true;
+}
+
 /** POST /webhooks/spl-billing. Signed with SPL_BILLING_WEBHOOK_SECRET; idempotent on event id. */
 export async function handleBillingWebhook(deps: AppDeps, payload: string, signature: string) {
   const secret = process.env.SPL_BILLING_WEBHOOK_SECRET?.trim();
@@ -327,6 +398,8 @@ export async function handleBillingWebhook(deps: AppDeps, payload: string, signa
   const object = event.data.object;
   if (event.type.startsWith("customer.subscription.")) {
     companyId = applySubscription(deps, object as unknown as StripeSub, event.type);
+  } else if (event.type === "checkout.session.completed" && object.mode === "setup") {
+    companyId = await applyCardSetup(deps, object);
   } else if (event.type === "checkout.session.completed" && object.mode === "subscription" && typeof object.subscription === "string") {
     const sub = await stripe<StripeSub>("GET", `/v1/subscriptions/${object.subscription}`);
     companyId = applySubscription(deps, { ...sub, metadata: { ...(sub.metadata ?? {}), spl_company_id: String((object.metadata as Record<string, string> | undefined)?.spl_company_id ?? sub.metadata?.spl_company_id ?? "") } }, event.type);
