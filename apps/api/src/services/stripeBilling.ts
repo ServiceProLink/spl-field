@@ -62,6 +62,10 @@ export function assertBillingConfigSafe(): void {
   if (key && !/^(sk|rk)_test_/.test(key)) {
     throw new Error("SPL_BILLING_STRIPE_KEY must be a Stripe TEST key (sk_test_/rk_test_). Live SPL billing is not enabled in this build.");
   }
+  // Test keys belong on the demo (or in a test run) only, so a test key can never be mistaken for real billing on the live app.
+  if (key && process.env.DEMO_MODE !== "1" && process.env.NODE_ENV !== "test") {
+    throw new Error("A Stripe TEST key (SPL_BILLING_STRIPE_KEY) is refused outside the demo: live apps never run on test keys.");
+  }
   if (process.env.SPL_BILLING_PROVIDER === "stripe_test" && !process.env.SPL_BILLING_PRICE_ID?.trim()) {
     throw new Error("SPL_BILLING_PROVIDER=stripe_test needs SPL_BILLING_PRICE_ID (the graduated $80 + $20/user test price).");
   }

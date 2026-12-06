@@ -71,6 +71,16 @@ test("live Stripe keys are refused at startup; mock is the default; webhook is 4
   assert.throws(() => assertBillingConfigSafe(), /TEST key/);
   process.env.SPL_BILLING_STRIPE_KEY = "rk_live_not_allowed";
   assert.throws(() => assertBillingConfigSafe(), /TEST key/);
+  // A test key is refused when not demo and not a test run (the live app); allowed on the demo.
+  const savedEnv = { demo: process.env.DEMO_MODE, node: process.env.NODE_ENV, price: process.env.SPL_BILLING_PRICE_ID };
+  process.env.SPL_BILLING_STRIPE_KEY = "sk_test_ok_on_demo_only";
+  delete process.env.DEMO_MODE;
+  process.env.NODE_ENV = "production";
+  assert.throws(() => assertBillingConfigSafe(), /refused outside the demo/);
+  process.env.DEMO_MODE = "1";
+  assert.doesNotThrow(() => assertBillingConfigSafe());
+  process.env.NODE_ENV = savedEnv.node;
+  if (savedEnv.demo === undefined) delete process.env.DEMO_MODE; else process.env.DEMO_MODE = savedEnv.demo;
   if (saved === undefined) delete process.env.SPL_BILLING_STRIPE_KEY; else process.env.SPL_BILLING_STRIPE_KEY = saved;
   const ctx = createContext();
   assert.equal((await ctx.app.request("/webhooks/spl-billing", { method: "POST", body: "{}" })).status, 404);

@@ -39,7 +39,9 @@ export function lockDownDemoEnv(): void {
   delete process.env.STRIPE_WEBHOOK_SECRET;
   delete process.env.STRIPE_API_VERSION;
   // SPL subscription billing in the demo: Stripe TEST keys only, otherwise the in-app mock.
-  if (!/^(sk|rk)_test_/.test(process.env.SPL_BILLING_STRIPE_KEY?.trim() ?? "")) {
+  const billingKey = process.env.SPL_BILLING_STRIPE_KEY?.trim() ?? "";
+  if (billingKey && !/^(sk|rk)_test_/.test(billingKey)) throw new Error("DEMO_MODE=1 refuses a live Stripe key (SPL_BILLING_STRIPE_KEY). Demo billing uses Stripe TEST keys only.");
+  if (!billingKey) {
     delete process.env.SPL_BILLING_STRIPE_KEY;
     delete process.env.SPL_BILLING_PROVIDER;
   }
