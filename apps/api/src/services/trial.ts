@@ -1,6 +1,6 @@
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
-import { activeSeats, billingProvider, createTrialSubscription, seatQuote, stripeSetCancelAtPeriodEnd, stripeSetTrialEnd } from "./stripeBilling";
+import { activeSeats, billingProvider, createTrialSubscription, stripeBillingOn, seatQuote, stripeSetCancelAtPeriodEnd, stripeSetTrialEnd } from "./stripeBilling";
 import type { AppDeps, SessionUser } from "./types";
 
 /**
@@ -91,7 +91,7 @@ export async function startTrialWhenTextingEnabled(deps: AppDeps, companyId: str
   const ends = addDays(now, 30);
   run(deps.db, `UPDATE subscriptions SET trial_ends_at = ?, updated_at = ? WHERE company_id = ? AND status = 'trialing' AND trial_ends_at IS NULL`, ends, now.toISOString(), companyId);
   event(deps.db, companyId, "trial_started", `Free month started when texting was turned on. Ends ${ends.slice(0, 10)}. Billing starts the day after unless they cancel.`, actorId, now);
-  if (billingProvider() === "stripe_test" && sub.provider === "stripe_test") {
+  if (stripeBillingOn() && sub.provider === billingProvider()) {
     const endsUnix = Math.floor(new Date(ends).getTime() / 1000);
     // Card collected earlier in setup mode: the Stripe subscription is created now, with the real trial end. A subscription made
     // by an older Checkout (placeholder trial end) is moved to the real end instead.
@@ -150,7 +150,7 @@ export async function cancelTrial(deps: AppDeps, user: SessionUser): Promise<boo
   const now = deps.now();
   if (!sub || sub.plan === "partner" || sub.status !== "trialing") return false;
   if (sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) return false;
-  if (billingProvider() === "stripe_test" && sub.provider === "stripe_test" && sub.provider_subscription_id) await stripeSetCancelAtPeriodEnd(sub.provider_subscription_id, true);
+  if (stripeBillingOn() && sub.provider === billingProvider() && sub.provider_subscription_id) await stripeSetCancelAtPeriodEnd(sub.provider_subscription_id, true);
   run(deps.db, `UPDATE subscriptions SET cancel_at_trial_end = 1, updated_at = ? WHERE company_id = ?`, now.toISOString(), user.companyId);
   const until = sub.trial_ends_at ? `until ${sub.trial_ends_at.slice(0, 10)}` : "until the free month ends (it starts when texting is turned on)";
   event(deps.db, user.companyId, "trial_cancel_scheduled", `Cancelled during the free trial. Full access ${until}, no charge.`, user.id, now);
@@ -164,7 +164,7 @@ export async function resumeTrial(deps: AppDeps, user: SessionUser): Promise<boo
   const now = deps.now();
   if (!sub || sub.status !== "trialing" || !sub.cancel_at_trial_end) return false;
   if (sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) return false;
-  if (billingProvider() === "stripe_test" && sub.provider === "stripe_test" && sub.provider_subscription_id) await stripeSetCancelAtPeriodEnd(sub.provider_subscription_id, false);
+  if (stripeBillingOn() && sub.provider === billingProvider() && sub.provider_subscription_id) await stripeSetCancelAtPeriodEnd(sub.provider_subscription_id, false);
   run(deps.db, `UPDATE subscriptions SET cancel_at_trial_end = 0, updated_at = ? WHERE company_id = ?`, now.toISOString(), user.companyId);
   event(deps.db, user.companyId, "trial_cancel_undone", "Kept the plan. Billing starts when the trial ends.", user.id, now);
   return true;

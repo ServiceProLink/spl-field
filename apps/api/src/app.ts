@@ -1332,7 +1332,7 @@ export function createApp(deps: AppDeps) {
     const user = c.get("user");
     if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change billing.");
     if (billingProvider() === "mock") return c.json({ mode: "mock", ...mockSubscribe(deps, user, { plan: "standard" }) });
-    return c.json({ mode: "stripe_test", ...(await createBillingCheckout(deps, user)) });
+    return c.json({ mode: billingProvider(), ...(await createBillingCheckout(deps, user)) });
   });
   authed.post("/billing/portal", async (c) => {
     const user = c.get("user");

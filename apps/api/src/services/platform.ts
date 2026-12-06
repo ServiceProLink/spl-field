@@ -8,7 +8,7 @@ import { defaultHours, defaultPermissions } from "./office";
 import { DEFAULT_PRICE_BOOK, seedPriceBook } from "./priceBook";
 import { summarizeAiUsage } from "./ai/usage";
 import { convertDueTrial, startTrialWhenTextingEnabled, trialSummary } from "./trial";
-import { SEAT_PRICING, activeSeats, billingConfigSummary, billingProvider, seatQuote } from "./stripeBilling";
+import { SEAT_PRICING, activeSeats, billingConfigSummary, billingProvider, seatQuote, stripeBillingOn } from "./stripeBilling";
 import type { AppDeps, SessionUser } from "./types";
 
 /* ------------------------------------------------------------------ plans */
@@ -523,7 +523,9 @@ export function billingSummary(db: DB, user: SessionUser, now: Date) {
   return {
     provider: config.provider,
     providerNote:
-      config.provider === "stripe_test"
+      config.provider === "stripe_live"
+        ? "Billing runs through Stripe. Your card is entered on Stripe's secure page; ServiceProLink never sees the full card number."
+        : config.provider === "stripe_test"
         ? "Stripe TEST mode: Checkout and the customer portal use Stripe test cards only. No real charge."
         : "Demo billing: no Stripe account, no card, no charge. Real billing uses Stripe Billing on SPL's own account once Michael approves it.",
     pricing: SEAT_PRICING,
@@ -549,7 +551,7 @@ export function billingSummary(db: DB, user: SessionUser, now: Date) {
     events: events.map((event) => ({ id: event.id, kind: event.kind, amountCents: event.amount_cents, detail: event.detail, at: event.created_at })),
     trialDays: TRIAL_DAYS,
     trial: trialSummary(db, user.companyId, now),
-    cardCollection: billingProvider() === "stripe_test" ? "stripe" : process.env.DEMO_MODE === "1" || process.env.NODE_ENV === "test" ? "demo" : "off",
+    cardCollection: stripeBillingOn() ? "stripe" : process.env.DEMO_MODE === "1" || process.env.NODE_ENV === "test" ? "demo" : "off",
     graceDays: GRACE_DAYS,
   };
 }

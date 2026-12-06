@@ -9,7 +9,7 @@ import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 type Plan = { key: string; name: string; monthlyCents: number | null; features: string[] };
 type Quote = { seats: number; includedSeats: number; extraSeats: number; baseCents: number; extraCents: number; totalCents: number; label: string };
 type Billing = {
-  provider: "mock" | "stripe_test";
+  provider: "mock" | "stripe_test" | "stripe_live";
   providerNote: string;
   pricing: { baseCents: number; includedSeats: number; extraSeatCents: number };
   plans: Plan[];
@@ -156,9 +156,9 @@ export default function BillingPage() {
             {!partner && data.canManage ? (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button type="button" disabled={paid} onClick={() => void act("/billing/checkout", "Plan started (demo checkout: nothing charged).")}>
-                  {paid ? "Plan active" : data.trial?.active ? (data.provider === "stripe_test" ? "Start plan now (Stripe test checkout)" : "Start plan now, skip the rest of the trial (demo)") : data.provider === "stripe_test" ? "Start plan (Stripe test checkout)" : "Start plan (demo checkout)"}
+                  {paid ? "Plan active" : data.trial?.active ? (data.provider === "stripe_live" ? "Start plan (Stripe checkout, keeps your free days)" : data.provider === "stripe_test" ? "Start plan now (Stripe test checkout)" : "Start plan now, skip the rest of the trial (demo)") : data.provider === "stripe_live" ? "Start plan (Stripe checkout)" : data.provider === "stripe_test" ? "Start plan (Stripe test checkout)" : "Start plan (demo checkout)"}
                 </Button>
-                {data.provider === "stripe_test" ? <Button type="button" variant="outline" onClick={() => void act("/billing/portal", "")}>Manage card and invoices</Button> : null}
+                {data.provider === "stripe_test" || data.provider === "stripe_live" ? <Button type="button" variant="outline" onClick={() => void act("/billing/portal", "")}>Manage card and invoices</Button> : null}
                 {data.provider === "mock" && !data.trial ? <Button type="button" variant="ghost" size="sm" disabled={!sub || sub.status === "canceled"} onClick={() => void act("/billing/cancel", "Plan canceled. The company is read-only until the plan is restarted.")}>Cancel plan</Button> : null}
                 {DEMO_MODE && data.provider === "mock" ? <Button type="button" variant="outline" size="sm" disabled={!sub} onClick={() => void act("/billing/simulate-failed-payment", "Demo: simulated a failed card past the grace period.")}>Demo: simulate failed payment</Button> : null}
               </div>
