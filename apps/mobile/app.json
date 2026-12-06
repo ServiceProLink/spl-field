@@ -55,7 +55,8 @@
           "microphonePermission": false
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-status-bar"
     ],
     "splash": {
       "image": "./assets/splash-icon.png",
