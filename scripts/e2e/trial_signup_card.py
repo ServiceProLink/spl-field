@@ -37,7 +37,7 @@ with sync_playwright() as p:
     s = sx.new_page()
     s.goto(WEB + "/signup", wait_until="networkidle")
     body = s.inner_text("body")
-    check("signup page: first month free, 30 days, card next, no charge until day 31", "first month is free" in body and "30 days" in body and "add a card" in body and "day 31" in body, body[:200].replace("\n", " "))
+    check("signup page: first month free, starts when texting is on, card next", "first month is free" in body and "texting is turned on" in body and "add a card" in body, body[:240].replace("\n", " "))
     COMPANY = f"ZZ Trial UI {tag} (delete)"; EMAIL = f"zz-trial-ui-{tag}@example.com"
     s.fill("#companyName", COMPANY); s.fill("#ownerName", "Test Owner"); s.fill("#email", EMAIL); s.fill("#password", PASSWORD)
     box = s.locator("input[type=checkbox]").first
