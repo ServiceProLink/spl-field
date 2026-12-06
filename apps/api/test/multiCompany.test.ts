@@ -14,6 +14,7 @@ import { runScheduledMessaging } from "../src/services/reminders";
 import { seedOfficeLayer } from "../src/seedOffice";
 import { IDS, seedFortress } from "../src/seed";
 import { auth, createContext, login, postWebhook, scheduledPayload } from "./helpers";
+import { startTrialWhenTextingEnabled } from "../src/services/trial";
 
 type Ctx = ReturnType<typeof createContext>;
 
@@ -421,6 +422,7 @@ test("billing: trial, mock subscribe, failed payment makes the company read-only
   assert.equal((await ctx.app.request("/lead-sources", { method: "POST", headers: auth(owner.token), body: JSON.stringify({ name: "Paid source" }) })).status < 400, true);
   // Trial expiry.
   const trial = await signupCompany(ctx, "Trial Floors", "owner@trial.example");
+  await startTrialWhenTextingEnabled({ db: ctx.db, now: () => ctx.now.value } as any, trial.companyId);
   ctx.now.value = new Date(ctx.now.value.getTime() + 31 * 86_400_000);
   // Tokens last 30 days, so sign in again after the jump.
   const again = await json<{ token: string }>(await ctx.app.request("/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "owner@trial.example", password: "correct horse battery" }) }));
@@ -504,6 +506,7 @@ test("account deletion: delete my account, close company, public request page, p
 test("background loop runs company by company and skips read-only companies", async () => {
   const ctx = createContext();
   const unpaid = await signupCompany(ctx, "Skip Me Floors", "owner@skip.example");
+  await startTrialWhenTextingEnabled({ db: ctx.db, now: () => ctx.now.value } as any, unpaid.companyId);
   ctx.now.value = new Date(ctx.now.value.getTime() + 31 * 86_400_000); // trial over -> read-only
   const deps = { db: ctx.db, ghl: ctx.ghl, now: () => ctx.now.value, uploadDir: ctx.uploadDir, authSecret: "test-secret", publicApiUrl: "http://api.test" };
   const result = await runScheduledMessaging(deps);

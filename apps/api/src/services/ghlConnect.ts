@@ -6,6 +6,7 @@ import { GhlRequestError, type GhlClient } from "../ghl/types";
 import { ApiError } from "./errors";
 import { logSync } from "./stageSync";
 import type { AppDeps, GhlConnectionRow, SessionUser } from "./types";
+import { startTrialWhenTextingEnabled } from "./trial";
 
 /**
  * Per-company GoHighLevel connection.
@@ -190,7 +191,7 @@ function requireOwner(user: SessionUser): void {
   if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change the GoHighLevel connection.");
 }
 
-export function saveGhlConnection(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+export async function saveGhlConnection(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   requireOwner(user);
   const conn = connRow(deps.db, user.companyId);
   if (!conn) throw new ApiError(404, "NOT_FOUND", "Connection record missing.");
@@ -232,6 +233,7 @@ export function saveGhlConnection(deps: AppDeps, user: SessionUser, input: Recor
   );
   if (typeof input.outboundEnabled === "boolean") {
     run(deps.db, `UPDATE companies SET ghl_direct_send = ? WHERE id = ?`, input.outboundEnabled ? 1 : 0, user.companyId);
+    if (input.outboundEnabled) await startTrialWhenTextingEnabled(deps, user.companyId, user.id);
   }
   logSync(deps.db, {
     companyId: user.companyId,

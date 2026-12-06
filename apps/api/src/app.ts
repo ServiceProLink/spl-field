@@ -1,6 +1,6 @@
 import { addCrewMember, createCrew, deleteCrew, listCrews, removeCrewMember, updateCrew } from "./services/crews";
 import { matchesCustomerSearch, normalizeSearch } from "./services/search";
-import { cancelTrial, convertDueTrial, resumeTrial, saveDemoCard, trialForSession } from "./services/trial";
+import { cancelTrial, convertDueTrial, resumeTrial, saveDemoCard, startTrialWhenTextingEnabled, trialForSession } from "./services/trial";
 import { SEAT_PRICING, billingProvider, createBillingCheckout, createBillingPortal, handleBillingWebhook } from "./services/stripeBilling";
 import {
   approveShifts,
@@ -1307,7 +1307,7 @@ export function createApp(deps: AppDeps) {
     requireDispatch(c.get("user"));
     return c.json({ connection: presentGhlConnection(deps, c.get("user")) });
   });
-  authed.put("/settings/ghl-connection", async (c) => c.json({ connection: saveGhlConnection(deps, c.get("user"), await readJson(c)) }));
+  authed.put("/settings/ghl-connection", async (c) => c.json({ connection: await saveGhlConnection(deps, c.get("user"), await readJson(c)) }));
   authed.post("/settings/ghl-connection/test", async (c) => c.json(await testGhlConnection(deps, c.get("user"))));
   authed.post("/settings/ghl-connection/webhook-secret", (c) => c.json(rotateWebhookSecret(deps, c.get("user"))));
   authed.delete("/settings/ghl-connection", (c) => c.json({ connection: disconnectGhl(deps, c.get("user")) }));
@@ -1409,7 +1409,7 @@ export function createApp(deps: AppDeps) {
   });
   authed.post("/platform/companies/:id/:action", async (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
-    return c.json(platformAction(deps, c.get("user"), c.req.param("id"), c.req.param("action"), await readJson(c)));
+    return c.json(await platformAction(deps, c.get("user"), c.req.param("id"), c.req.param("action"), await readJson(c)));
   });
   authed.post("/platform/deletion-requests/:id", async (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
@@ -1591,7 +1591,13 @@ export function createApp(deps: AppDeps) {
   authed.patch("/notes/:id", async (c) => c.json({ note: editNote(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
   authed.patch("/invoices/:id", async (c) => c.json({ invoice: editInvoice(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
 
-  authed.patch("/settings/company", async (c) => c.json({ company: updateCompany(deps.db, c.get("user"), await readJson(c)) }));
+  authed.patch("/settings/company", async (c) => {
+    const user = c.get("user");
+    const body = await readJson(c);
+    const company = updateCompany(deps.db, user, body);
+    if (body.ghlDirectSend) await startTrialWhenTextingEnabled(deps, user.companyId, user.id);
+    return c.json({ company });
+  });
 
   authed.get("/settings/notifications", (c) => c.json({ notifications: listNotifications(deps.db, c.get("user").companyId) }));
 

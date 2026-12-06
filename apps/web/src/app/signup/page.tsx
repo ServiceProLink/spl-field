@@ -73,8 +73,8 @@ export default function SignupPage() {
         <p className="display text-3xl text-accent">ServiceProLink</p>
         <h1 className="display mt-2 text-4xl">Start your company</h1>
         <p className="mt-2 text-sm text-muted">
-          Your first month is free ({trialDays} days), and we&apos;ll help you set up your price book and crew so you&apos;re using it in week one.{" "}
-          {cardRequired ? `Next you'll add a card. You won't be charged until day ${trialDays + 1}, and you can cancel any time before then.` : `No card needed to start. Billing starts after the free month unless you cancel.`}{" "}
+          Your first month is free ({trialDays} days once texting is turned on for your account), and we&apos;ll help you set up your price book and crew so you&apos;re using it in week one.{" "}
+          {cardRequired ? "Next you'll add a card. You won't be charged until the day after your free month ends, and you can cancel any time before then." : "No card needed to start. Billing starts the day after your free month ends unless you cancel."}{" "}
           Your company gets its own data, its own GoHighLevel connection and its own phone number.
         </p>
         {DEMO_MODE ? <p className="mt-2 rounded-md border border-accent bg-white px-3 py-2 text-xs">Demo: use made-up details only. Billing here is a mock: no card, no charge, no Stripe account. Sample companies reset when the demo restarts.</p> : null}

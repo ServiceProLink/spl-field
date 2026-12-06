@@ -1,4 +1,4 @@
-"""End to end (DEMO): 30-day free trial. Signup -> add a Stripe TEST card -> days left shown -> cancel/undo -> day 31 billing.
+"""End to end (DEMO): 30-day free trial. Signup -> add a Stripe TEST card -> trial not started -> enable texting (clock starts) -> days left shown -> cancel/undo -> first bill the day after the trial ends.
 Throwaway companies only (fake example.com owners). Nothing is sent, nothing is charged (mock billing, test cards).
 Usage: API=https://... WEB=https://... SHOTS=dir [SHIFT_CMD="/workspace/spl-field-app-deploy/fly-run.sh spl-field-demo-api"] python3 scripts/e2e/trial_signup_card.py
 Prints COMPANY_IDS on the first lines so they can be closed and purged. Needs SPL_TRIAL_CARD_REQUIRED=1 on the API (the demo has it).
@@ -51,7 +51,7 @@ with sync_playwright() as p:
     print("COMPANY_IDS", ui_company, flush=True)
     check("new company is read-only until a card is added (CARD_REQUIRED)", me["access"]["mode"] == "read_only" and me["access"]["code"] == "CARD_REQUIRED")
     panel = s.get_by_test_id("trial-panel").inner_text()
-    check("trial panel: 30 days left, add a card, nothing charged until day 31", "30 days left" in panel and "Add a card" in panel and "day 31" in panel, panel[:200].replace("\n", " "))
+    check("trial panel: not started, starts when texting is on, add a card", "not started" in panel.lower() and "texting is turned on" in panel and "Add a card" in panel, panel[:240].replace("\n", " "))
     check("read-only banner offers Add a card", "Add a card" in s.get_by_test_id("read-only-banner").inner_text())
     shot(s, "02-welcome-add-card", full=True)
     # bad card first
@@ -63,13 +63,13 @@ with sync_playwright() as p:
     s.get_by_role("button", name="Save card").click()
     s.wait_for_url(re.compile(r"/onboarding"), timeout=30000)
     me = req("GET", "/auth/me", token)
-    check("after the card the company has full access and the trial shows 30 days left", me["access"]["mode"] == "full" and me["trial"]["daysLeft"] == 30 and me["trial"]["cardOnFile"] is True, json.dumps(me["trial"]))
+    check("after the card the company has full access and the trial is not started yet", me["access"]["mode"] == "full" and me["trial"]["started"] is False and me["trial"]["cardOnFile"] is True and me["trial"]["endsAt"] is None, json.dumps(me["trial"]))
     s.wait_for_timeout(800)
-    check("trial banner shows days left on the office pages", "Free trial: 30 days left" in s.get_by_test_id("trial-banner").inner_text())
+    check("trial banner says the free month starts when texting is turned on", "Free month not started yet" in s.get_by_test_id("trial-banner").inner_text() and "texting is turned on" in s.get_by_test_id("trial-banner").inner_text())
     shot(s, "04-onboarding-trial-banner", full=False)
     s.goto(WEB + "/settings/billing", wait_until="networkidle"); s.get_by_test_id("trial-panel").wait_for(timeout=30000)
     panel = s.get_by_test_id("trial-panel").inner_text()
-    check("billing: Visa ending 4242 on file, first bill $80/mo on day 31", "Visa ending 4242" in panel and "$80/mo" in panel and "day 31" in panel, panel[:300].replace("\n", " "))
+    check("billing before texting: Visa ending 4242 on file, free month not started", "Visa ending 4242" in panel and "not started" in panel.lower() and "texting is turned on" in panel, panel[:300].replace("\n", " "))
     shot(s, "05-billing-trial-card-on-file", full=True)
     s.get_by_test_id("trial-cancel").click(); s.get_by_test_id("trial-resume").wait_for(timeout=15000)
     panel = s.get_by_test_id("trial-panel").inner_text()
@@ -77,6 +77,14 @@ with sync_playwright() as p:
     shot(s, "06-billing-cancel-scheduled", full=True)
     s.get_by_test_id("trial-resume").click(); s.get_by_test_id("trial-cancel").wait_for(timeout=15000)
     check("keep my plan undoes the cancel", req("GET", "/auth/me", token)["trial"]["cancelScheduled"] is False)
+    # Start the 30-day clock (per-company texting flag).
+    ghl = req("PUT", "/settings/ghl-connection", token, {"outboundEnabled": True})
+    me = req("GET", "/auth/me", token)
+    check("turning texting on starts the 30-day clock", me["trial"]["started"] is True and me["trial"]["daysLeft"] == 30 and me["trial"]["endsAt"] is not None, json.dumps(me["trial"]))
+    s.goto(WEB + "/settings/billing", wait_until="networkidle"); s.get_by_test_id("trial-panel").wait_for(timeout=30000)
+    panel = s.get_by_test_id("trial-panel").inner_text()
+    check("billing after texting is on: 30 days left and first bill shown", "30 days left" in panel and "Visa ending 4242" in panel, panel[:300].replace("\n", " "))
+    shot(s, "05b-billing-clock-started", full=True)
     # mobile
     mx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2); m = mx.new_page()
     m.goto(WEB + "/login", wait_until="domcontentloaded"); m.evaluate("t => localStorage.setItem('spl.token', t)", token)
@@ -94,6 +102,9 @@ with sync_playwright() as p:
     req("POST", "/billing/card", tc, {"number": "4000000000000002", "exp": "12/29", "cvc": "123"})
     req("POST", "/billing/cancel", tb)
     check("isolation: UI company's card/cancel state is its own (A has no cancel, B has cancel)", req("GET", "/auth/me", ta)["trial"]["cancelScheduled"] is False and req("GET", "/auth/me", tb)["trial"]["cancelScheduled"] is True and req("GET", "/auth/me", token)["trial"]["cancelScheduled"] is False)
+    for tok in (ta, tb, tc):
+        req("PUT", "/settings/ghl-connection", tok, {"outboundEnabled": True})
+    check("clock starts only once texting is on, and is per company", req("GET", "/auth/me", ta)["trial"]["started"] is True and req("GET", "/auth/me", tb)["trial"]["started"] is True and req("GET", "/auth/me", tc)["trial"]["started"] is True and req("GET", "/auth/me", token)["trial"]["started"] is True)
     if SHIFT:
         js = "import { DatabaseSync } from 'node:sqlite';\nconst db = new DatabaseSync('/tmp/spl-demo/serviceprolink.sqlite');\n" + \
              "const past = new Date(Date.now() - 3600_000).toISOString();\n" + \

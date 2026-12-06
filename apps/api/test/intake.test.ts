@@ -551,13 +551,14 @@ async function signupOwner(ctx: Ctx, companyName: string, ownerName: string, ema
   return { ...body, password };
 }
 
-test("signup emails a private intake link (captured, not sent) and starts a 30-day trial", async () => {
+test("signup emails a private intake link (captured, not sent) and starts a trial that is not started yet (clock waits for texting)", async () => {
   resetIntakeRateLimits();
   const ctx = createContext();
   const created = await signupOwner(ctx, "Bay Breeze Coatings", "Jamie Rivera", "jamie@baybreeze.example");
   const sub = one<{ plan: string; status: string; trial_ends_at: string }>(ctx.db, `SELECT plan, status, trial_ends_at FROM subscriptions WHERE company_id = ?`, created.companyId)!;
   assert.equal(sub.status, "trialing");
-  assert.equal(sub.trial_ends_at, new Date(ctx.now.value.getTime() + 30 * 86_400_000).toISOString());
+  assert.equal(sub.trial_ends_at, null);
+  assert.equal(sub.status, "trialing");
   const link = one<any>(ctx.db, `SELECT * FROM intake_links WHERE company_id = ?`, created.companyId)!;
   assert.equal(link.source, "signup");
   assert.equal(link.submitted_at, null);
@@ -569,6 +570,7 @@ test("signup emails a private intake link (captured, not sent) and starts a 30-d
   assert.equal(mail.subject, "Your setup form for the SPL Field app");
   assert.match(mail.body, /^Hi Jamie,/);
   assert.match(mail.body, /first month is free/);
+  assert.match(mail.body, /starts when texting is turned on/);
   assert.doesNotMatch(mail.body, /walk on it in 24|drive on it in 48|24 hours, drive/i);
   assert.match(mail.body, /Stripe/);
   const token = /\/intake\/([A-Za-z0-9_-]{40,})/.exec(mail.body)?.[1];
@@ -593,7 +595,7 @@ test("signup emails a private intake link (captured, not sent) and starts a 30-d
   assert.equal((await ctx.app.request(`/intake/${token}`)).status, 404);
 });
 
-test("filling the form after signup updates that company and keeps the owner's password and 30-day trial", async () => {
+test("filling the form after signup updates that company and keeps the owner's password and unstarted trial", async () => {
   resetIntakeRateLimits();
   const ctx = createContext();
   const created = await signupOwner(ctx, "Bay Breeze Coatings", "Jamie Rivera", "jamie@baybreeze.example");

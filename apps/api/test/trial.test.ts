@@ -4,7 +4,8 @@ import test from "node:test";
 import { many, one, run } from "../src/db";
 import { setBillingFetch } from "../src/services/stripeBilling";
 import { purgeCompany } from "../src/services/platform";
-import { convertAllDueTrials } from "../src/services/trial";
+import { convertAllDueTrials, startTrialWhenTextingEnabled } from "../src/services/trial";
+import { STRIPE_HOLD_TRIAL_SECONDS } from "../src/services/stripeBilling";
 import { auth, createContext, login } from "./helpers";
 
 type Ctx = ReturnType<typeof createContext>;
@@ -40,20 +41,62 @@ async function withCardRequired<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-test("trial is 30 days; the office sees days left in /auth/me and /billing; the price is $80 incl. 5 users", async () => {
+async function startClock(ctx: Ctx, token: string, companyId: string) {
+  const r = await ctx.app.request("/settings/ghl-connection", { method: "PUT", headers: auth(token), body: JSON.stringify({ outboundEnabled: true }) });
+  assert.ok(r.status < 300, `enable texting status ${r.status}`);
+  assert.ok(sub(ctx, companyId).trial_ends_at, "clock should have started");
+}
+
+test("trial clock does not start at signup; office sees not started; the price is $80 incl. 5 users", async () => {
   const ctx = createContext();
   const a = await signupCompany(ctx, "Thirty Day Floors", "owner@thirty.example");
-  assert.equal(sub(ctx, a.companyId).trial_ends_at, new Date(ctx.now.value.getTime() + 30 * DAY).toISOString());
+  assert.equal(sub(ctx, a.companyId).trial_ends_at, null);
   const m = await me(ctx, a.token);
-  assert.deepEqual([m.trial.active, m.trial.daysLeft, m.trial.cardOnFile, m.trial.cancelScheduled], [true, 30, false, false]);
+  assert.deepEqual([m.trial.started, m.trial.active, m.trial.daysLeft, m.trial.endsAt, m.trial.cardOnFile], [false, true, 30, null, false]);
   assert.equal("firstChargeCents" in m.trial, false, "session payload has no prices");
   ctx.now.value = new Date(ctx.now.value.getTime() + 10 * DAY);
+  const still = await json(await ctx.app.request("/billing", { headers: auth(a.token) }));
+  assert.equal(still.trial.started, false);
+  assert.equal(still.trial.endsAt, null);
+  assert.equal(still.trial.daysLeft, 30, "days left stay at 30 until the clock starts");
+  await startClock(ctx, a.token, a.companyId);
+  const startedAt = ctx.now.value.getTime();
   const b = await json(await ctx.app.request("/billing", { headers: auth(a.token) }));
-  assert.equal(b.trial.daysLeft, 20);
+  assert.equal(b.trial.started, true);
+  assert.equal(b.trial.daysLeft, 30);
+  assert.equal(b.trial.endsAt, new Date(startedAt + 30 * DAY).toISOString());
   assert.equal(b.trial.firstChargeCents, 8000);
   assert.equal(b.trialDays, 30);
+  ctx.now.value = new Date(startedAt + 10 * DAY);
+  assert.equal((await json(await ctx.app.request("/billing", { headers: auth(a.token) }))).trial.daysLeft, 20);
   const plans = await json(await ctx.app.request("/public/plans"));
   assert.deepEqual([plans.trialDays, plans.cardRequired, plans.pricing.baseCents], [30, false, 8000]);
+});
+
+test("without texting turned on, time passing never ends the trial or bills the company", async () => {
+  const ctx = createContext();
+  const a = await signupCompany(ctx, "Wait For Texting Floors", "owner@waittext.example");
+  await post(ctx, a.token, "/billing/card", CARD);
+  ctx.now.value = new Date(ctx.now.value.getTime() + 40 * DAY);
+  a.token = await fresh(ctx, "owner@waittext.example");
+  const m = await me(ctx, a.token);
+  assert.equal(m.access.mode, "full");
+  assert.equal(m.trial.started, false);
+  assert.equal(sub(ctx, a.companyId).status, "trialing");
+  assert.equal(many(ctx.db, `SELECT 1 FROM billing_events WHERE company_id = ? AND kind = 'trial_converted'`, a.companyId).length, 0);
+});
+
+test("turning texting on twice does not restart the clock; turning it off leaves the end date", async () => {
+  const ctx = createContext();
+  const a = await signupCompany(ctx, "Once Floors", "owner@once.example");
+  await startClock(ctx, a.token, a.companyId);
+  const first = sub(ctx, a.companyId).trial_ends_at;
+  ctx.now.value = new Date(ctx.now.value.getTime() + 3 * DAY);
+  await startClock(ctx, a.token, a.companyId);
+  assert.equal(sub(ctx, a.companyId).trial_ends_at, first);
+  await ctx.app.request("/settings/ghl-connection", { method: "PUT", headers: auth(a.token), body: JSON.stringify({ outboundEnabled: false }) });
+  assert.equal(sub(ctx, a.companyId).trial_ends_at, first);
+  assert.equal(one<{ ghl_direct_send: number }>(ctx.db, `SELECT ghl_direct_send FROM companies WHERE id = ?`, a.companyId)!.ghl_direct_send, 0);
 });
 
 test("card required flag: read-only until a card is added, billing and card calls still allowed, bad cards refused, number never stored", async () => {
@@ -109,6 +152,7 @@ test("day 31: first bill with the user count at that time; day 30 is still free"
   const ctx = createContext();
   const a = await signupCompany(ctx, "Bill On 31 Floors", "owner@bill31.example");
   assert.equal((await post(ctx, a.token, "/billing/card", CARD)).status, 200);
+  await startClock(ctx, a.token, a.companyId);
   const start = ctx.now.value.getTime();
   ctx.now.value = new Date(start + 29 * DAY + 3_600_000); // still inside the 30 days
   assert.equal((await me(ctx, a.token)).trial.daysLeft, 1);
@@ -133,6 +177,7 @@ test("lazy day-31 conversion on a normal request, with 7 users priced $80 + 2 x 
   const ctx = createContext();
   const a = await signupCompany(ctx, "Seven Seat Floors", "owner@seven.example");
   await post(ctx, a.token, "/billing/card", CARD);
+  await startClock(ctx, a.token, a.companyId);
   const ownerId = one<{ id: string }>(ctx.db, `SELECT id FROM users WHERE company_id = ? LIMIT 1`, a.companyId)!.id;
   const office = one<{ default_office_id: string }>(ctx.db, `SELECT default_office_id FROM companies WHERE id = ?`, a.companyId)!.default_office_id;
   for (let i = 0; i < 6; i += 1) {
@@ -151,6 +196,7 @@ test("cancel during the trial: full access to the last day, no charge, then read
   const ctx = createContext();
   const a = await signupCompany(ctx, "Cancel Floors", "owner@cancel.example");
   await post(ctx, a.token, "/billing/card", CARD);
+  await startClock(ctx, a.token, a.companyId);
   const start = ctx.now.value.getTime();
   const c = await json(await post(ctx, a.token, "/billing/cancel"));
   assert.equal(c.trial.cancelScheduled, true);
@@ -175,6 +221,7 @@ test("declined card at day 31 starts the existing grace period instead of billin
   const ctx = createContext();
   const a = await signupCompany(ctx, "Decline Floors", "owner@decline.example");
   await post(ctx, a.token, "/billing/card", { ...CARD, number: "4000000000000002" });
+  await startClock(ctx, a.token, a.companyId);
   ctx.now.value = new Date(ctx.now.value.getTime() + 31 * DAY);
   a.token = await fresh(ctx, "owner@decline.example");
   const m = await me(ctx, a.token);
@@ -187,6 +234,7 @@ test("declined card at day 31 starts the existing grace period instead of billin
 test("no card and no cancel: when the trial ends the company is read-only (as before)", async () => {
   const ctx = createContext();
   const a = await signupCompany(ctx, "No Card Floors", "owner@nocard.example");
+  await startClock(ctx, a.token, a.companyId);
   ctx.now.value = new Date(ctx.now.value.getTime() + 31 * DAY);
   a.token = await fresh(ctx, "owner@nocard.example");
   assert.equal((await me(ctx, a.token)).access.code, "TRIAL_ENDED");
@@ -215,6 +263,23 @@ test("Partner (free access) companies never show a trial and can't add a card", 
   run(ctx.db, `UPDATE subscriptions SET plan = 'partner', status = 'active', trial_ends_at = NULL WHERE company_id = ?`, a.companyId);
   assert.equal((await me(ctx, a.token)).trial, null);
   assert.equal((await post(ctx, a.token, "/billing/card", CARD)).status, 409);
+});
+
+test("platform admin enable-texting starts the 30-day clock; a second call does not reset it", async () => {
+  const ctx = createContext();
+  const a = await signupCompany(ctx, "Admin Start Floors", "owner@adminstart.example");
+  run(ctx.db, `UPDATE users SET platform_admin = 1 WHERE email = 'dmenke2222@gmail.com'`);
+  const admin = await login(ctx.app, "dmenke2222@gmail.com");
+  assert.equal((await me(ctx, a.token)).trial.started, false);
+  const r = await post(ctx, admin.token, `/platform/companies/${a.companyId}/enable-texting`, {});
+  assert.ok(r.status < 300, `status ${r.status}`);
+  const ends = sub(ctx, a.companyId).trial_ends_at;
+  assert.equal(ends, new Date(ctx.now.value.getTime() + 30 * DAY).toISOString());
+  assert.equal(one<{ ghl_direct_send: number }>(ctx.db, `SELECT ghl_direct_send FROM companies WHERE id = ?`, a.companyId)!.ghl_direct_send, 1);
+  ctx.now.value = new Date(ctx.now.value.getTime() + 5 * DAY);
+  await post(ctx, admin.token, `/platform/companies/${a.companyId}/enable-texting`, {});
+  assert.equal(sub(ctx, a.companyId).trial_ends_at, ends);
+  assert.equal((await me(ctx, a.token)).trial.started, true);
 });
 
 test("platform admin extend-trial defaults to 30 days and clears a scheduled cancel", async () => {
@@ -257,9 +322,15 @@ test("Stripe test mode: Checkout always collects a card and carries the trial en
     assert.match(checkout.url, /checkout\.stripe\.com/);
     const session = calls.find((c) => c.path === "/v1/checkout/sessions")!;
     assert.equal(session.body.get("payment_method_collection"), "always");
-    assert.equal(session.body.get("subscription_data[trial_end]"), String(Math.floor(new Date(sub(ctx, a.companyId).trial_ends_at).getTime() / 1000)));
-    // Pretend Stripe confirmed: subscription exists and is trialing.
+    const hold = String(Math.floor(ctx.now.value.getTime() / 1000) + STRIPE_HOLD_TRIAL_SECONDS);
+    assert.equal(session.body.get("subscription_data[trial_end]"), hold, "Checkout holds the Stripe trial until texting is on");
+    // Pretend Stripe confirmed: subscription exists and is trialing, clock not started yet.
     run(ctx.db, `UPDATE subscriptions SET provider = 'stripe_test', provider_customer_id = 'cus_test_trial', provider_subscription_id = 'sub_test_trial' WHERE company_id = ?`, a.companyId);
+    await startClock(ctx, a.token, a.companyId);
+    const updated = calls.filter((x) => x.path === "/v1/subscriptions/sub_test_trial" && x.body.get("trial_end")).pop();
+    assert.ok(updated, "enabling texting updates the Stripe trial end");
+    assert.equal(updated!.body.get("trial_end"), String(Math.floor((ctx.now.value.getTime() + 30 * DAY) / 1000)));
+    assert.equal(sub(ctx, a.companyId).trial_ends_at, new Date(ctx.now.value.getTime() + 30 * DAY).toISOString());
     const c = await json(await post(ctx, a.token, "/billing/cancel"));
     assert.equal(c.trial.cancelScheduled, true);
     assert.equal(calls.filter((x) => x.path === "/v1/subscriptions/sub_test_trial").pop()!.body.get("cancel_at_period_end"), "true");

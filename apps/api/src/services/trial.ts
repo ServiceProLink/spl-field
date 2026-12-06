@@ -1,13 +1,15 @@
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
-import { activeSeats, billingProvider, seatQuote, stripeSetCancelAtPeriodEnd } from "./stripeBilling";
+import { activeSeats, billingProvider, seatQuote, stripeSetCancelAtPeriodEnd, stripeSetTrialEnd } from "./stripeBilling";
 import type { AppDeps, SessionUser } from "./types";
 
 /**
  * SPL Field Management App: 30-day free trial (Michael, Dec 5 2026).
  *  - First month free. SPL does the hands-on setup with the customer during the trial.
  *  - A card is collected up front (SPL_TRIAL_CARD_REQUIRED=1 makes a new trial company read-only until a card is added).
- *  - Billing starts on day 31 unless the owner cancels. Cancelling during the trial keeps access to the end of the trial, no charge.
+ *  - The 30-day clock starts when texting is turned on for that company (companies.ghl_direct_send), not at signup.
+ *    Until then the trial shows as not started: full access (after the card), no billing date.
+ *  - Billing starts the day after the trial ends unless the owner cancels. Cancelling during the trial keeps access to the end of the trial, no charge.
  *  - Mock provider (demo and tests): a demo card form that only accepts Stripe TEST card numbers. Only the brand and last four
  *    digits are stored. It is refused on any server that is not DEMO_MODE or a test run, so a real card number can never be typed
  *    into a build that has no Stripe behind it.
@@ -42,7 +44,9 @@ function event(db: DB, companyId: string, kind: string, detail: string, actorId:
 }
 
 export type TrialSummary = {
-  /** True while the company is on the free trial (not ended). */
+  /** True once texting has been turned on and the 30-day clock is running (or has ended). */
+  started: boolean;
+  /** True while the company is on the free trial (not ended). True before the clock starts too. */
   active: boolean;
   daysLeft: number;
   endsAt: string | null;
@@ -55,16 +59,12 @@ export type TrialSummary = {
   firstChargeLabel: string;
 };
 
-/** What the office sees: days left, whether a card is on file, whether cancel is scheduled. No card details beyond brand and last four. */
+/** What the office sees: whether the clock has started, days left, card on file, cancel scheduled. No card details beyond brand and last four. */
 export function trialSummary(db: DB, companyId: string, now: Date): TrialSummary | null {
   const sub = subRow(db, companyId);
-  if (!sub || sub.plan === "partner" || sub.status !== "trialing" || !sub.trial_ends_at) return null;
-  const msLeft = new Date(sub.trial_ends_at).getTime() - now.getTime();
+  if (!sub || sub.plan === "partner" || sub.status !== "trialing") return null;
   const quote = seatQuote(Math.max(1, activeSeats(db, companyId)));
-  return {
-    active: msLeft > 0,
-    daysLeft: Math.max(0, Math.ceil(msLeft / DAY)),
-    endsAt: sub.trial_ends_at,
+  const base = {
     cardRequired: Boolean(sub.card_required),
     cardOnFile: Boolean(sub.card_added_at),
     cardLabel: sub.card_added_at ? (sub.card_last4 ? `${sub.card_brand ?? "Card"} ending ${sub.card_last4}` : "Card on file") : null,
@@ -72,6 +72,29 @@ export function trialSummary(db: DB, companyId: string, now: Date): TrialSummary
     firstChargeCents: quote.totalCents,
     firstChargeLabel: quote.label,
   };
+  if (!sub.trial_ends_at) {
+    return { started: false, active: true, daysLeft: 30, endsAt: null, ...base };
+  }
+  const msLeft = new Date(sub.trial_ends_at).getTime() - now.getTime();
+  return { started: true, active: msLeft > 0, daysLeft: Math.max(0, Math.ceil(msLeft / DAY)), endsAt: sub.trial_ends_at, ...base };
+}
+
+/**
+ * Start the 30-day clock when texting is turned on for this company (ghl_direct_send goes on).
+ * Does nothing if the clock already started, the company isn't on a trial, or it's a Partner account.
+ * If the company has a Stripe test subscription with a placeholder trial end, that is updated to now + 30 days.
+ */
+export async function startTrialWhenTextingEnabled(deps: AppDeps, companyId: string, actorId: string | null = null): Promise<boolean> {
+  const sub = subRow(deps.db, companyId);
+  if (!sub || sub.plan === "partner" || sub.status !== "trialing" || sub.trial_ends_at) return false;
+  const now = deps.now();
+  const ends = addDays(now, 30);
+  run(deps.db, `UPDATE subscriptions SET trial_ends_at = ?, updated_at = ? WHERE company_id = ? AND status = 'trialing' AND trial_ends_at IS NULL`, ends, now.toISOString(), companyId);
+  event(deps.db, companyId, "trial_started", `Free month started when texting was turned on. Ends ${ends.slice(0, 10)}. Billing starts the day after unless they cancel.`, actorId, now);
+  if (billingProvider() === "stripe_test" && sub.provider === "stripe_test" && sub.provider_subscription_id) {
+    await stripeSetTrialEnd(sub.provider_subscription_id, Math.floor(new Date(ends).getTime() / 1000));
+  }
+  return true;
 }
 
 /* ------------------------------------------------------------------ card */
@@ -121,10 +144,12 @@ export async function cancelTrial(deps: AppDeps, user: SessionUser): Promise<boo
   if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change billing.");
   const sub = subRow(deps.db, user.companyId);
   const now = deps.now();
-  if (!sub || sub.plan === "partner" || sub.status !== "trialing" || !sub.trial_ends_at || new Date(sub.trial_ends_at) <= now) return false;
+  if (!sub || sub.plan === "partner" || sub.status !== "trialing") return false;
+  if (sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) return false;
   if (billingProvider() === "stripe_test" && sub.provider === "stripe_test" && sub.provider_subscription_id) await stripeSetCancelAtPeriodEnd(sub.provider_subscription_id, true);
   run(deps.db, `UPDATE subscriptions SET cancel_at_trial_end = 1, updated_at = ? WHERE company_id = ?`, now.toISOString(), user.companyId);
-  event(deps.db, user.companyId, "trial_cancel_scheduled", `Cancelled during the free trial. Full access until ${sub.trial_ends_at.slice(0, 10)}, no charge.`, user.id, now);
+  const until = sub.trial_ends_at ? `until ${sub.trial_ends_at.slice(0, 10)}` : "until the free month ends (it starts when texting is turned on)";
+  event(deps.db, user.companyId, "trial_cancel_scheduled", `Cancelled during the free trial. Full access ${until}, no charge.`, user.id, now);
   return true;
 }
 
@@ -133,7 +158,8 @@ export async function resumeTrial(deps: AppDeps, user: SessionUser): Promise<boo
   if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change billing.");
   const sub = subRow(deps.db, user.companyId);
   const now = deps.now();
-  if (!sub || sub.status !== "trialing" || !sub.cancel_at_trial_end || !sub.trial_ends_at || new Date(sub.trial_ends_at) <= now) return false;
+  if (!sub || sub.status !== "trialing" || !sub.cancel_at_trial_end) return false;
+  if (sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) return false;
   if (billingProvider() === "stripe_test" && sub.provider === "stripe_test" && sub.provider_subscription_id) await stripeSetCancelAtPeriodEnd(sub.provider_subscription_id, false);
   run(deps.db, `UPDATE subscriptions SET cancel_at_trial_end = 0, updated_at = ? WHERE company_id = ?`, now.toISOString(), user.companyId);
   event(deps.db, user.companyId, "trial_cancel_undone", "Kept the plan. Billing starts when the trial ends.", user.id, now);
@@ -195,5 +221,5 @@ function money(cents: number): string {
 /** Slim version for /auth/me: days left, card yes/no, cancel scheduled. No prices or card details. */
 export function trialForSession(db: DB, companyId: string, now: Date) {
   const t = trialSummary(db, companyId, now);
-  return t ? { active: t.active, daysLeft: t.daysLeft, endsAt: t.endsAt, cardRequired: t.cardRequired, cardOnFile: t.cardOnFile, cancelScheduled: t.cancelScheduled } : null;
+  return t ? { started: t.started, active: t.active, daysLeft: t.daysLeft, endsAt: t.endsAt, cardRequired: t.cardRequired, cardOnFile: t.cardOnFile, cancelScheduled: t.cancelScheduled } : null;
 }

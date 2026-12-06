@@ -173,7 +173,7 @@ export function clientIntakeEmailCopy(input: { ownerName: string; url: string })
   const body = [
     `Hi ${first},`,
     "",
-    "Thanks for signing up for the SPL Field Management App. Your first month is free, and we'll help you get your price book and crew set up so you're using it in your first week. Billing starts after the free month, and you can cancel any time before then.",
+    "Thanks for signing up for the SPL Field Management App. Your first month is free, and we'll help you get your price book and crew set up so you're using it in your first week. The free month starts when texting is turned on for your account. Billing starts the day after it ends, and you can cancel any time before then.",
     "",
     "The next step is a short form about your business, your crew, your pricing, and how you want to take payments with Stripe. When you send it, that information goes into your account so you don't have to enter it again.",
     "",
@@ -187,7 +187,7 @@ export function clientIntakeEmailCopy(input: { ownerName: string; url: string })
     "ServiceProLink",
   ].join("\n");
   const url = escapeHtml(input.url);
-  const html = `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.5;color:#121821;max-width:560px"><p>Hi ${escapeHtml(first)},</p><p>Thanks for signing up for the SPL Field Management App. Your first month is free, and we'll help you get your price book and crew set up so you're using it in your first week. Billing starts after the free month, and you can cancel any time before then.</p><p>The next step is a short form about your business, your crew, your pricing, and how you want to take payments with Stripe. When you send it, that information goes into your account so you don't have to enter it again.</p><p>Here's your private link. It's just for you, and it works once:</p><p><a href="${url}">${url}</a></p><p>If the link stops working or you need a new one, reply to this email and we'll send another.</p><p>Michael<br>ServiceProLink</p></div>`;
+  const html = `<div style="font-family:Georgia,serif;font-size:16px;line-height:1.5;color:#121821;max-width:560px"><p>Hi ${escapeHtml(first)},</p><p>Thanks for signing up for the SPL Field Management App. Your first month is free, and we'll help you get your price book and crew set up so you're using it in your first week. The free month starts when texting is turned on for your account. Billing starts the day after it ends, and you can cancel any time before then.</p><p>The next step is a short form about your business, your crew, your pricing, and how you want to take payments with Stripe. When you send it, that information goes into your account so you don't have to enter it again.</p><p>Here's your private link. It's just for you, and it works once:</p><p><a href="${url}">${url}</a></p><p>If the link stops working or you need a new one, reply to this email and we'll send another.</p><p>Michael<br>ServiceProLink</p></div>`;
   return { subject, body, html };
 }
 
@@ -957,7 +957,7 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
       run(deps.db, `INSERT INTO invites (id, company_id, user_id, token_hash, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)`, id("inv"), companyId, userId, hashToken(randomBytes(24).toString("base64url")), addDays(now, INVITE_DAYS), stamp);
     }
     // Existing signup companies already have a 30-day trial; ON CONFLICT leaves that row alone.
-    ensureSubscription(deps.db, companyId, "standard", "trialing", now, addDays(now, TRIAL_DAYS));
+    ensureSubscription(deps.db, companyId, "standard", "trialing", now, null); // clock starts when texting is turned on
     // Terms: their own if they pasted them, otherwise the plain starter text ensureCompanyBasics wrote.
     ensureTermsHistory(deps.db, companyId, null, stamp);
     if (clean.prices.terms) saveTermsVersion(deps.db, companyId, clean.prices.terms, null, stamp);

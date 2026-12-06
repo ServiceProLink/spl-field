@@ -90,7 +90,7 @@ export default function PlatformPage() {
       if (data.audit) setAudit(data.audit);
       setCreating(false);
       setCreate(emptyCreate);
-      setMessage(data.freeAccess ? `${create.companyName} was created with free access (no end date unless you set one).` : `${create.companyName} was created on a 30-day trial.`);
+      setMessage(data.freeAccess ? `${create.companyName} was created with free access (no end date unless you set one).` : `${create.companyName} was created. The free month starts when texting is turned on for the account.`);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "That didn't work.");
     }

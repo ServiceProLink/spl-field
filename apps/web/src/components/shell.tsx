@@ -267,12 +267,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {session?.trial?.active && session.access?.mode !== "read_only" ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]" data-testid="trial-banner">
             <span>
-              <b>Free trial: {session.trial.daysLeft} day{session.trial.daysLeft === 1 ? "" : "s"} left.</b>{" "}
-              {session.trial.cancelScheduled
-                ? "Cancelled: you keep full access until the trial ends and won't be charged."
-                : session.trial.cardOnFile
-                  ? "Billing starts when the trial ends unless you cancel."
-                  : "Add a card before the trial ends so there's no gap."}
+              {session.trial.started ? (
+                <><b>Free trial: {session.trial.daysLeft} day{session.trial.daysLeft === 1 ? "" : "s"} left.</b>{" "}</>
+              ) : (
+                <><b>Free month not started yet.</b>{" "}</>
+              )}
+              {!session.trial.started
+                ? "Your free month starts when texting is turned on for your account."
+                : session.trial.cancelScheduled
+                  ? "Cancelled: you keep full access until the trial ends and won't be charged."
+                  : session.trial.cardOnFile
+                    ? "Billing starts the day after the trial ends unless you cancel."
+                    : "Add a card before the trial ends so there's no gap."}
             </span>
             {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">Trial and billing</Link> : null}
           </div>

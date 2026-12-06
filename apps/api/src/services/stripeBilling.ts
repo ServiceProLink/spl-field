@@ -146,7 +146,15 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
   const customer = await ensureCustomer(deps, user);
   const seats = Math.max(1, activeSeats(deps.db, user.companyId));
   const now = deps.now();
-  const trialEnd = sub?.status === "trialing" && sub.trial_ends_at && new Date(sub.trial_ends_at).getTime() - now.getTime() > 48 * 3_600_000 ? Math.floor(new Date(sub.trial_ends_at).getTime() / 1000) : undefined;
+  let trialEnd: number | undefined;
+  if (sub?.status === "trialing") {
+    if (sub.trial_ends_at && new Date(sub.trial_ends_at).getTime() - now.getTime() > 48 * 3_600_000) {
+      trialEnd = Math.floor(new Date(sub.trial_ends_at).getTime() / 1000);
+    } else if (!sub.trial_ends_at) {
+      // Clock has not started. Hold the Stripe trial until texting is turned on (startTrialWhenTextingEnabled updates it).
+      trialEnd = Math.floor(now.getTime() / 1000) + STRIPE_HOLD_TRIAL_SECONDS;
+    }
+  }
   const session = await stripe<{ id: string; url: string }>("POST", "/v1/checkout/sessions", {
     mode: "subscription",
     payment_method_collection: "always",
@@ -175,6 +183,14 @@ export async function createBillingPortal(deps: AppDeps, user: SessionUser): Pro
 export async function stripeSetCancelAtPeriodEnd(subscriptionId: string, cancel: boolean): Promise<void> {
   await stripe("POST", `/v1/subscriptions/${subscriptionId}`, { cancel_at_period_end: cancel });
 }
+
+/** Update the Stripe trial end (used when the 30-day clock starts because texting was turned on). */
+export async function stripeSetTrialEnd(subscriptionId: string, trialEndUnix: number): Promise<void> {
+  await stripe("POST", `/v1/subscriptions/${subscriptionId}`, { trial_end: trialEndUnix, proration_behavior: "none" });
+}
+
+/** Placeholder trial end used at Checkout when the company's free month hasn't started yet (clock starts when texting is turned on). */
+export const STRIPE_HOLD_TRIAL_SECONDS = 10 * 365 * 86_400;
 
 /** Keep the Stripe quantity equal to active users. Prorations are left to Stripe's default (create_prorations). */
 export async function syncSeats(deps: AppDeps, companyId: string): Promise<{ changed: boolean; seats: number }> {

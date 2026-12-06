@@ -7,7 +7,7 @@ import { ApiError } from "./errors";
 import { defaultHours, defaultPermissions } from "./office";
 import { DEFAULT_PRICE_BOOK, seedPriceBook } from "./priceBook";
 import { summarizeAiUsage } from "./ai/usage";
-import { convertDueTrial, trialSummary } from "./trial";
+import { convertDueTrial, startTrialWhenTextingEnabled, trialSummary } from "./trial";
 import { SEAT_PRICING, activeSeats, billingConfigSummary, billingProvider, seatQuote } from "./stripeBilling";
 import type { AppDeps, SessionUser } from "./types";
 
@@ -53,7 +53,7 @@ export function normalizePlanKey(key: unknown): string {
 }
 
 export type PlanKey = (typeof PLANS)[number]["key"];
-/** Michael, Dec 5 2026: the first month is free (30 days). Billing starts on day 31 unless the owner cancels. */
+/** Michael, Dec 5 2026: the first month is free (30 days). The clock starts when texting is turned on for the company, not at signup. Billing starts the day after the trial ends unless they cancel. */
 export const TRIAL_DAYS = 30;
 /** SPL_TRIAL_CARD_REQUIRED=1: a new trial company is read-only until a card is added. Off by default (see services/trial.ts). */
 export function trialCardRequired(): boolean {
@@ -97,7 +97,7 @@ export function companyAccess(db: DB, companyId: string, now: Date): CompanyAcce
     return { mode: "read_only", reason: "Your free access ended. Start the plan to keep adding and changing records.", code: "FREE_ACCESS_ENDED" };
   }
   if (sub.status === "trialing" && sub.card_required && !sub.card_added_at && new Date(sub.trial_ends_at ?? now.getTime() + 1) > now) {
-    return { mode: "read_only", reason: `Add a card to start your free ${TRIAL_DAYS} days. You won't be charged until day ${TRIAL_DAYS + 1}, and you can cancel before then.`, code: "CARD_REQUIRED" };
+    return { mode: "read_only", reason: `Add a card to use the app during your free month. The free month starts when texting is turned on for your account. You won't be charged until the day after it ends, and you can cancel before then.`, code: "CARD_REQUIRED" };
   }
   if (sub.status === "trialing" && sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) {
     return { mode: "read_only", reason: "Your free trial ended. Pick a plan to keep adding and changing records.", code: "TRIAL_ENDED" };
@@ -344,7 +344,7 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
       stamp,
       JSON.stringify(defaultPermissions("owner")),
     );
-    ensureSubscription(deps.db, companyId, plan.key, "trialing", now, addDays(now, TRIAL_DAYS));
+    ensureSubscription(deps.db, companyId, plan.key, "trialing", now, null); // 30-day clock starts when texting is turned on
     audit(deps.db, companyId, userId, options?.admin ? "admin_create_company" : "signup", { plan: plan.key }, now);
   });
   return { companyId, userId };
@@ -672,7 +672,7 @@ export function platformCompanies(db: DB, now: Date) {
   }));
 }
 
-export function platformAction(deps: AppDeps, admin: SessionUser, companyId: string, action: string, input: Record<string, unknown>) {
+export async function platformAction(deps: AppDeps, admin: SessionUser, companyId: string, action: string, input: Record<string, unknown>) {
   const now = deps.now();
   const company = one<{ id: string; status: string }>(deps.db, `SELECT id, status FROM companies WHERE id = ?`, companyId);
   if (!company) throw new ApiError(404, "NOT_FOUND", "Company not found.");
@@ -691,6 +691,10 @@ export function platformAction(deps: AppDeps, admin: SessionUser, companyId: str
     const detail = revokeFreeAccess(deps, companyId, now);
     audit(deps.db, companyId, admin.id, "platform_revoke-free", detail, now);
     return { companies: platformCompanies(deps.db, now), audit: platformAuditLog(deps.db) };
+  } else if (action === "enable-texting") {
+    if (company.status === "closed") throw new ApiError(409, "CLOSED", "That company is closed.");
+    run(deps.db, `UPDATE companies SET ghl_direct_send = 1 WHERE id = ?`, companyId);
+    await startTrialWhenTextingEnabled(deps, companyId, admin.id);
   } else if (action === "extend-trial") {
     const days = Math.max(1, Math.min(60, Number(input.days) || TRIAL_DAYS));
     run(deps.db, `UPDATE subscriptions SET status = 'trialing', trial_ends_at = ?, cancel_at_trial_end = 0, canceled_at = NULL, updated_at = ? WHERE company_id = ? AND plan != 'partner'`, addDays(now, days), now.toISOString(), companyId);

@@ -1,4 +1,4 @@
-"""End to end: signup triggers a captured setup-form email, 30-day trial, form fills the same company.
+"""End to end: signup triggers a captured setup-form email, unstarted trial (clock waits for texting), form fills the same company.
 DEMO / local only. Sends nothing to real addresses. Fake contractor (example.com, fake EIN).
 Usage: API=https://... WEB=https://... SHOTS=dir python3 scripts/e2e/intake_signup_flow.py
 Prints COMPANY_ID. No secrets are printed.
@@ -42,7 +42,7 @@ with sync_playwright() as p:
         sx = b.new_context(viewport={"width": 1280, "height": 900}, device_scale_factor=1.25)
         s = sx.new_page()
         s.goto(WEB + "/signup", wait_until="networkidle")
-        check("signup page offers the free first month (30 days)", "first month is free" in s.inner_text("body") and "30 days" in s.inner_text("body"))
+        check("signup page offers the free first month (starts when texting is on)", "first month is free" in s.inner_text("body") and "texting is turned on" in s.inner_text("body"))
         s.fill("#companyName", COMPANY)
         s.fill("#ownerName", OWNER_NAME)
         s.fill("#email", OWNER_EMAIL)
@@ -67,7 +67,7 @@ with sync_playwright() as p:
     sub = req("GET", "/billing", owner_token)
     # billing payload may wrap the subscription
     blob = json.dumps(sub)
-    check("new company is on a 30-day trial", "trialing" in blob or "trial" in blob.lower())
+    check("new company is on a trial", "trialing" in blob or "trial" in blob.lower())
     # confirm from the admin company list / raw if needed
     access = req("GET", "/auth/me", owner_token)
     # trial end via platform if admin can see the company
@@ -75,15 +75,8 @@ with sync_playwright() as p:
     row = next((c for c in companies.get("companies", []) if c.get("id") == company_id or c.get("companyId") == company_id), None)
     if row:
         ends = row.get("trialEndsAt") or row.get("trial_ends_at")
-        if ends:
-            end = datetime.fromisoformat(ends.replace("Z", "+00:00"))
-            now = datetime.now(timezone.utc)
-            days = (end - now).total_seconds() / 86400
-            check("trial ends in about 30 days", 29.5 <= days <= 30.5, f"days={days:.2f}")
-        else:
-            check("platform company row includes trial end", False, json.dumps(row)[:300])
+        check("trial is not started yet (no end date until texting is on)", not ends, json.dumps({k: row.get(k) for k in ("trialEndsAt","trial_ends_at","subscriptionStatus")}))
     else:
-        # still assert later from DB-backed alerts path; try billing
         check("admin can see the new signup company for trial check", False, "not in platform list")
 
     # Captured client email
@@ -93,7 +86,7 @@ with sync_playwright() as p:
     client_mails = [a for a in links["alerts"] if a.get("kind") == "client_link" and (a.get("to") == OWNER_EMAIL or (link_row and a.get("linkId") == link_row["id"]))]
     check("client setup email was captured and not sent", len(client_mails) >= 1 and client_mails[0]["status"] == "captured" and client_mails[0].get("from") == "michael@serviceprolink.io")
     mail = client_mails[0]
-    check("email is written like a person and mentions the free first month and Stripe", mail["body"].startswith("Hi Jamie,") and "first month is free" in mail["body"] and "Stripe" in mail["body"] and "Michael" in mail["body"])
+    check("email is written like a person and mentions the free first month, texting start, and Stripe", mail["body"].startswith("Hi Jamie,") and "first month is free" in mail["body"] and "texting is turned on" in mail["body"] and "Stripe" in mail["body"] and "Michael" in mail["body"])
     check("email does not use the retired 24/48 line", "walk on it in 24" not in mail["body"].lower() and "drive on it in 48" not in mail["body"].lower())
     m = re.search(r"/intake/[A-Za-z0-9_-]{40,}", mail["body"])
     check("captured email contains the private form link", m is not None)

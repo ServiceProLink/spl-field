@@ -105,7 +105,7 @@ export type Session = {
   features?: { ai: boolean; ask?: boolean; askMode?: "full" | "help" | "off"; phase2?: boolean; finance: boolean; office: boolean; platformAdmin?: boolean; feedbackInbox?: boolean };
   access?: Access;
   /** Office roles only, while the company is on the free trial. */
-  trial?: { active: boolean; daysLeft: number; endsAt: string | null; cardRequired: boolean; cardOnFile: boolean; cancelScheduled: boolean } | null;
+  trial?: { started: boolean; active: boolean; daysLeft: number; endsAt: string | null; cardRequired: boolean; cardOnFile: boolean; cancelScheduled: boolean } | null;
   memberships?: Membership[];
   onboarding?: { steps: { key: string; done: boolean; skipped: boolean; optional?: boolean }[]; done: boolean; selfServe: boolean } | null;
   /** Owner only. show = the "Set up payments" reminder is due (Stripe not ready yet). */

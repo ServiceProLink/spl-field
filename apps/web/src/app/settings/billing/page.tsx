@@ -22,7 +22,7 @@ type Billing = {
   graceDays: number;
   trialDays: number;
   cardCollection: "stripe" | "demo" | "off";
-  trial: { active: boolean; daysLeft: number; endsAt: string | null; cardRequired: boolean; cardOnFile: boolean; cardLabel: string | null; cancelScheduled: boolean; firstChargeCents: number; firstChargeLabel: string } | null;
+  trial: { started: boolean; active: boolean; daysLeft: number; endsAt: string | null; cardRequired: boolean; cardOnFile: boolean; cardLabel: string | null; cancelScheduled: boolean; firstChargeCents: number; firstChargeLabel: string } | null;
 };
 
 const STATUS: Record<string, string> = { trialing: "Free trial", active: "Active", past_due: "Payment past due", canceled: "Canceled" };
@@ -60,7 +60,7 @@ export default function BillingPage() {
       const result = await api<Billing>("/billing/card", { method: "POST", body: JSON.stringify(card) });
       setData(result);
       setCard({ number: "", exp: "", cvc: "" });
-      setMessage("Card saved. You won't be charged until your free month ends.");
+      setMessage("Card saved. You won't be charged until the day after your free month ends.");
       if (welcome) window.location.href = "/onboarding";
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "That card didn't work.");
@@ -80,16 +80,22 @@ export default function BillingPage() {
             {data.trial ? (
               <section className="mt-3 rounded-lg border border-accent bg-tint p-4" data-testid="trial-panel">
                 <p className="text-sm font-semibold">
-                  {data.trial.active ? `Free trial: ${data.trial.daysLeft} day${data.trial.daysLeft === 1 ? "" : "s"} left` : "Your free trial has ended"}
+                  {!data.trial.started
+                    ? "Free month not started yet"
+                    : data.trial.active
+                      ? `Free trial: ${data.trial.daysLeft} day${data.trial.daysLeft === 1 ? "" : "s"} left`
+                      : "Your free trial has ended"}
                   {data.trial.endsAt ? <span className="font-normal text-muted"> · ends {new Date(data.trial.endsAt).toLocaleDateString("en-US", { timeZone: companyTz() })}</span> : null}
                 </p>
                 <p className="mt-1 text-[12px]">
                   {welcome ? "Welcome. " : ""}Your first month is free, and ServiceProLink helps you load your price book, crew and first jobs so you&apos;re using the app in week one.{" "}
-                  {data.trial.cancelScheduled
-                    ? "You cancelled: you keep full access until the trial ends and you won't be charged."
-                    : data.trial.cardOnFile
-                      ? `${data.trial.cardLabel} is on file. On day ${data.trialDays + 1} you'll be billed ${data.trial.firstChargeLabel} unless you cancel before then.`
-                      : `Add a card now. You won't be charged until day ${data.trialDays + 1}, and you can cancel before then.`}
+                  {!data.trial.started
+                    ? "The free month starts when texting is turned on for your account. " + (data.trial.cancelScheduled ? "You cancelled: you keep full access until the free month ends and you won't be charged." : data.trial.cardOnFile ? `${data.trial.cardLabel} is on file. You won't be charged until the day after the free month ends.` : "Add a card now. You won't be charged until the day after the free month ends, and you can cancel before then.")
+                    : data.trial.cancelScheduled
+                      ? "You cancelled: you keep full access until the trial ends and you won't be charged."
+                      : data.trial.cardOnFile
+                        ? `${data.trial.cardLabel} is on file. You'll be billed ${data.trial.firstChargeLabel} the day after the trial ends unless you cancel before then.`
+                        : "Add a card now. You won't be charged until the day after the trial ends, and you can cancel before then."}
                 </p>
                 {data.canManage && !data.trial.cardOnFile ? (
                   data.cardCollection === "stripe" ? (
