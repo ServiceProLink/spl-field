@@ -165,7 +165,7 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
     setupOnly
       ? {
           mode: "setup",
-          payment_method_types: ["card"],
+          allowed_payment_method_types: ["card"],
           customer,
           client_reference_id: user.companyId,
           setup_intent_data: { metadata: { spl_company_id: user.companyId } },
@@ -175,7 +175,7 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
         }
       : {
           mode: "subscription",
-          payment_method_types: ["card"],
+          allowed_payment_method_types: ["card"],
           payment_method_collection: "always",
           customer,
           client_reference_id: user.companyId,

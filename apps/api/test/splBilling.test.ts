@@ -112,7 +112,7 @@ test("Stripe test mode: Checkout uses the graduated price with quantity = active
     assert.equal(session.body.get("line_items[0][quantity]"), "7");
     assert.equal(session.body.get("subscription_data[metadata][spl_company_id]"), owner.companyId);
     assert.equal(session.body.get("subscription_data[trial_end]"), String(Math.floor(trialEnd.getTime() / 1000)), "remaining trial carries into Stripe");
-    assert.equal(session.body.get("payment_method_types[0]"), "card");
+    assert.equal(session.body.get("allowed_payment_method_types[0]"), "card");
     assert.equal(session.body.get("automatic_tax[enabled]"), null, "tax stays off until a registration exists");
     process.env.SPL_BILLING_AUTOMATIC_TAX = "1";
     await ctx.app.request("/billing/checkout", { method: "POST", headers: auth(owner.token) });

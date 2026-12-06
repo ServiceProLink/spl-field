@@ -325,7 +325,7 @@ test("Stripe test mode: card is collected in setup mode before the clock; the su
     assert.match(checkout.url, /checkout\.stripe\.com/);
     const session = calls.find((c) => c.path === "/v1/checkout/sessions")!;
     assert.equal(session.body.get("mode"), "setup", "before the clock starts only the card is collected (no placeholder trial)");
-    assert.equal(session.body.get("payment_method_types[0]"), "card");
+    assert.equal(session.body.get("allowed_payment_method_types[0]"), "card");
     assert.equal(session.body.get("subscription_data[trial_end]"), null);
     assert.ok(!calls.some((x) => x.path === "/v1/subscriptions"), "no subscription yet");
     // Stripe confirms the card: saved as the customer's default payment method, brand and last four kept, still no subscription.

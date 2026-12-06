@@ -118,7 +118,7 @@ test("Stripe mode with a stubbed Stripe: OAuth link for an existing account, dir
     const form = new URLSearchParams(session.body);
     assert.equal(form.get("line_items[0][price_data][unit_amount]"), "140400");
     assert.equal(form.get("line_items[1][price_data][unit_amount]"), "4225");
-    assert.equal(form.get("payment_method_types[0]"), "card");
+    assert.equal(form.get("allowed_payment_method_types[0]"), "card");
     assert.equal(form.get("payment_intent_data[application_fee_amount]"), null, "no SPL platform fee by default");
 
     // Webhook (as Stripe would send it for the connected account) records the deposit.

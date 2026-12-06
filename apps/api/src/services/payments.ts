@@ -1127,7 +1127,7 @@ export async function startCheckout(deps: AppDeps, kind: "invoice" | "deposit", 
     form.set("line_items[1][price_data][product_data][name]", `Processing fee (${charge.method === "card" ? "card" : "ACH"} ${charge.rate})`);
   }
   // The fee depends on the method, so Checkout offers only the method the customer chose.
-  form.set("payment_method_types[0]", charge.method === "ach" ? "us_bank_account" : "card");
+  form.set("allowed_payment_method_types[0]", charge.method === "ach" ? "us_bank_account" : "card");
   form.set("success_url", `${web}${payable.returnPath}?paid=1&session_id={CHECKOUT_SESSION_ID}`);
   form.set("cancel_url", `${web}${payable.returnPath}?cancelled=1`);
   if (payable.customerEmail) form.set("customer_email", payable.customerEmail);
