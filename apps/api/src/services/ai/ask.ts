@@ -758,9 +758,9 @@ async function draftIntent(deps: AppDeps, user: SessionUser, question: string, s
       return {
         ...base,
         question,
-        answer: `Here's a reply for ${result.lead.name} (${result.lead.number}). Copy it, change anything you like, and send it yourself from the lead's page. Ask never sends texts or emails.`,
-        blocks: [{ type: "draft", title: `Text to ${result.lead.name}${result.lead.phone ? ` · ${result.lead.phone}` : ""}`, text: result.text, href: `/leads/${result.lead.id}`, note: result.usedModel ? "Written by the AI model from your template." : "Built-in template (AI not connected yet)." }] as Block[],
-        actions: [{ id: "open-lead", label: `Open ${result.lead.number}`, kind: "navigate", href: `/leads/${result.lead.id}` }] as SuggestedAction[],
+        answer: `Here's a reply for ${result.lead.name} (${result.lead.number}). Copy it, change anything you like, and send it yourself from Leads. Ask never sends texts or emails.`,
+        blocks: [{ type: "draft", title: `Text to ${result.lead.name}${result.lead.phone ? ` · ${result.lead.phone}` : ""}`, text: result.text, href: "/leads", note: result.usedModel ? "Written by the AI model from your template." : "Built-in template (AI not connected yet)." }] as Block[],
+        actions: [{ id: "open-lead", label: `Go to Leads (${result.lead.number})`, kind: "navigate", href: "/leads" }] as SuggestedAction[],
         toolsUsed: [{ name: "lead_reply_draft", args: { lead: result.lead.number } }],
       };
     }

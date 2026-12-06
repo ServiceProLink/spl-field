@@ -197,7 +197,7 @@ export default function AskPage() {
                         >
                           {copied === `${index}-${at}` ? "Copied" : "Copy text"}
                         </Button>
-                        {block.href ? <Button asChild size="sm" variant="outline"><Link href={block.href}>Open the lead to send it</Link></Button> : null}
+                        {block.href ? <Button asChild size="sm" variant="outline"><Link href={block.href}>Go to Leads to send it</Link></Button> : null}
                         <span className="text-[10px] text-muted">{block.note ?? ""} Not sent. You send it yourself.</span>
                       </div>
                     </div>
