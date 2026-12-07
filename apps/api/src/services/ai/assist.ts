@@ -49,7 +49,7 @@ export function capReached(db: DB, companyId: string, now: Date): boolean {
 
 export const CAP_MESSAGE = (cap: number) => `Your company has used today's ${cap} Ask questions. The count resets at midnight. The rest of the app works as usual.`;
 
-function logAssist(db: DB, user: SessionUser, kind: string, text: string, providerName: string, now: Date) {
+export function logAssist(db: DB, user: SessionUser, kind: string, text: string, providerName: string, now: Date) {
   run(db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, text.slice(0, 500), JSON.stringify([{ name: kind, args: {} }]), providerName, now.toISOString());
 }
 
@@ -70,21 +70,21 @@ export function assistStatus(db: DB, user: SessionUser, now: Date) {
 
 /* ---------------- estimate draft ---------------- */
 
-type PriceItem = { id: string; kind: string; category: string; name: string; unit: string; unit_price: number };
+export type PriceItem = { id: string; kind: string; category: string; name: string; unit: string; unit_price: number };
 export type DraftLine = { itemId: string; name: string; qty: number; unit: string; unitPrice: number; total: number; kind: string };
 export type EstimatePlan = { firstName: string; lastName: string; customerId: string | null; sqft: number | null; lines: DraftLine[]; total: number; notes: string; usedModel: boolean };
 
 const GENERIC = new Set(["coating", "coatings", "floor", "floors", "system", "service", "services", "with", "and", "the", "full", "standard", "basic", "other", "each", "base"]);
 
-function tokens(text: string): string[] {
+export function tokens(text: string): string[] {
   return text.toLowerCase().replace(/[_/]+/g, " ").split(/[^a-z]+/).filter((word) => word.length >= 4 && !GENERIC.has(word));
 }
 
-function stem(word: string) {
+export function stem(word: string) {
   return word.replace(/(ing|es|s)$/, "");
 }
 
-function companyPriceBook(db: DB, companyId: string): PriceItem[] {
+export function companyPriceBook(db: DB, companyId: string): PriceItem[] {
   return many<PriceItem>(db, `SELECT id, kind, category, name, unit, unit_price FROM price_book_items WHERE company_id = ? AND archived = 0 ORDER BY kind DESC, position`, companyId);
 }
 
@@ -102,12 +102,12 @@ export function parseSqft(notes: string): number | null {
   return null;
 }
 
-function parseCount(notes: string, words: RegExp): number | null {
+export function parseCount(notes: string, words: RegExp): number | null {
   const match = notes.toLowerCase().match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*(?:lf|lin(?:ear)?\\.?\\s*f(?:ee)?t|ft|feet|x)?\\s*(?:of\\s+)?(?:${words.source})`));
   return match ? Number(match[1]) : null;
 }
 
-function isArea(item: PriceItem) {
+export function isArea(item: PriceItem) {
   return /sq/.test(item.unit.toLowerCase());
 }
 
@@ -173,7 +173,7 @@ function findCustomer(db: DB, companyId: string, name: { first: string; last: st
   return row?.id ?? null;
 }
 
-async function modelLines(items: PriceItem[], notes: string, companyName: string): Promise<DraftLine[] | null> {
+export async function modelLines(items: PriceItem[], notes: string, companyName: string): Promise<DraftLine[] | null> {
   const provider = getAiProvider();
   if (!provider.live) return null;
   const list = items.map((item) => `${item.id} | ${item.kind} | ${item.name} | per ${item.unit}`).join("\n");

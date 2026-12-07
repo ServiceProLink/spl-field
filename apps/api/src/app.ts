@@ -62,6 +62,7 @@ import { connectionFieldIds } from "./services/types";
 import { readToken, signToken } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ask, askSuggestions } from "./services/ai/ask";
+import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
 import { askMode } from "./services/capabilities";
 import { createFeedback, listFeedback, updateFeedback } from "./services/feedback";
 import { checkFeedbackKey, createDemoFeedback, deleteDemoFeedback, demoFeedbackCsv, listDemoFeedback } from "./services/demoFeedback";
@@ -1689,6 +1690,10 @@ export function createApp(deps: AppDeps) {
     return c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201);
   });
 
+  // "Draft with AI": a proposal only (nothing saved or sent), then a save that creates an unsent estimate from the reviewed lines.
+  authed.post("/estimates/ai-draft", async (c) => c.json({ proposal: await draftEstimateProposal(deps, c.get("user"), (await readJson(c)) as Parameters<typeof draftEstimateProposal>[2]) }));
+  authed.post("/estimates/ai-draft/save", async (c) => c.json(saveEstimateProposal(deps, c.get("user"), (await readJson(c)) as Parameters<typeof saveEstimateProposal>[2]), 201));
+
   authed.get("/estimates/:id", (c) => {
     const estimate = getEstimate(deps.db, c.get("user"), c.req.param("id"));
     // Route-based scheduling note (Phase 2, staff-only screen; never on customer pages).
@@ -1838,7 +1843,7 @@ export function createApp(deps: AppDeps) {
   authed.post("/ai/holds/:estimateId/:action", async (c) => c.json(resolveHold(deps, c.get("user"), c.req.param("estimateId"), c.req.param("action"), await readJson(c))));
   authed.post("/ai/conversations/:id/simulate", async (c) => c.json({ conversation: await simulateLeadReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
 
-  authed.get("/ask", (c) => c.json({ available: askMode() !== "off", mode: askMode(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus(), ai: assistStatus(deps.db, c.get("user"), deps.now()) }));
+  authed.get("/ask", (c) => c.json({ available: askMode() !== "off", mode: askMode(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus(), ai: { ...assistStatus(deps.db, c.get("user"), deps.now()), canDraft: canDraftEstimate(deps, c.get("user")) } }));
   // Saves an Ask estimate draft (unsent) in the signed-in user's company. Rate-limited by the daily Ask cap.
   authed.post("/ask/estimate-draft", async (c) => {
     const body = await readJson(c);
