@@ -26,7 +26,7 @@ export function reviewUrlFor(company: { name: string; slug: string; reviewUrl?: 
   const saved = (company.reviewUrl ?? "").trim();
   if (saved) return saved;
   if (isFortressCompany(company.name, company.slug)) return FORTRESS_REVIEW_URL;
-  return FORTRESS_REVIEW_URL;
+  return "";
 }
 
 type CampaignRow = {

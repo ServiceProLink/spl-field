@@ -100,6 +100,11 @@ test("marketing is office-only and never sends campaigns or review texts", async
   assert.equal(customPreview.reviewUrl, "https://example.com/reviews");
   assert.match(customPreview.body, /example\.com\/reviews/);
 
+  run(ctx.db, `UPDATE companies SET name = ?, slug = ?, review_url = NULL WHERE id = ?`, "Demo Floor Coatings", "demo", job.company_id);
+  const other = await body<{ reviews: { reviewUrl: string } }>(await ctx.app.request("/marketing", { headers: auth(dawn.token) }));
+  assert.equal(other.reviews.reviewUrl, "");
+
+
   const badUrl = await ctx.app.request("/settings/company", {
     method: "PATCH",
     headers: auth(dawn.token),
