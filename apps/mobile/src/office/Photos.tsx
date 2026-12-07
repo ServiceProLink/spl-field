@@ -171,7 +171,7 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
       <View style={[ui.between, { marginTop: 18 }]}>
         <Text style={[ui.section, { marginTop: 0 }]}>Photos{photos.length ? ` (${photos.length})` : ""}</Text>
         {!adding ? (
-          <Pressable accessibilityRole="button" onPress={() => { setAdding(true); setNotice(""); }} testID="photos-add" style={[ui.secondary, { flex: 0, marginTop: 0, paddingVertical: 8, paddingHorizontal: 14 }]}>
+          <Pressable accessibilityRole="button" onPress={() => { setAdding(true); setNotice(""); }} testID="photos-add" style={[ui.secondary, { flex: undefined, flexGrow: 0, flexShrink: 0, marginTop: 0, paddingVertical: 8, paddingHorizontal: 14 }]}>
             <Text style={ui.secondaryText}>Add photos</Text>
           </Pressable>
         ) : null}
@@ -182,7 +182,7 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
           <Text style={ui.cardTitle}>Add photos</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
             {categories.map((item) => (
-              <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: category === item.key }} testID={`photo-cat-${item.key}`} onPress={() => setCategory(item.key)} style={[ui.secondary, { flex: 0, marginTop: 0, paddingVertical: 8, paddingHorizontal: 14 }, category === item.key && { borderColor: colors.accent, backgroundColor: colors.tint }]}>
+              <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: category === item.key }} testID={`photo-cat-${item.key}`} onPress={() => setCategory(item.key)} style={[{ borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 14, alignItems: "center" }, category === item.key && { borderColor: colors.accent, backgroundColor: colors.tint }]}>
                 <Text style={ui.secondaryText}>{item.label}</Text>
               </Pressable>
             ))}

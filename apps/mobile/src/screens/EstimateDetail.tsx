@@ -231,12 +231,12 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
           <Text style={ui.section}>Options</Text>
           <View style={[ui.row, { marginTop: 6, flexWrap: "wrap" }]}>
             {estimate.options.map((option, index) => (
-              <Pressable key={option.id} testID={`option-${index}`} onPress={() => { if (dirty) { setError("Save line items before switching options."); return; } setOptionIndex(index); adopt(estimate, index); }} style={[ui.secondary, { flex: 0, paddingHorizontal: 14 }, index === optionIndex && { borderColor: "#ff7a1a" }]}>
+              <Pressable key={option.id} testID={`option-${index}`} onPress={() => { if (dirty) { setError("Save line items before switching options."); return; } setOptionIndex(index); adopt(estimate, index); }} style={[ui.secondary, { flex: undefined, flexGrow: 0, flexShrink: 0, paddingHorizontal: 14 }, index === optionIndex && { borderColor: "#ff7a1a" }]}>
                 <Text style={ui.secondaryText}>{option.name}{canSeePrices && option.totals ? ` · ${formatMoney(option.totals.total)}` : ""}{estimate.chosenOptionId === option.id && estimate.options.length > 1 && (estimate.status === "customer_approved" || won) ? " ✓" : ""}</Text>
               </Pressable>
             ))}
             {canSeePrices && !won && !approved ? (
-              <Pressable testID="option-add" disabled={Boolean(busy)} onPress={() => void optionChange({ addOption: true }, "Option added.", estimate.options.length)} style={[ui.secondary, { flex: 0, paddingHorizontal: 14 }]}>
+              <Pressable testID="option-add" disabled={Boolean(busy)} onPress={() => void optionChange({ addOption: true }, "Option added.", estimate.options.length)} style={[ui.secondary, { flex: undefined, flexGrow: 0, flexShrink: 0, paddingHorizontal: 14 }]}>
                 <Text style={ui.secondaryText}>+ Option</Text>
               </Pressable>
             ) : null}
