@@ -12,8 +12,9 @@ const extra = (Constants.expoConfig?.extra ?? {}) as Extra;
 
 /** The support email already used on the web app. */
 export const SUPPORT_EMAIL = extra.supportEmail || "support@serviceprolink.io";
-/** Empty until Michael confirms a support phone number. While it's empty, the app shows "Email support" instead of "Call support". */
-export const SUPPORT_PHONE = (extra.supportPhone || "").trim();
+/** SPL support line, confirmed by Michael Dec 7, 2026. If it is ever blank, the app hides "Call support" and keeps "Email support". */
+export const SUPPORT_PHONE = (extra.supportPhone ?? "(844) 484-3800").trim();
+export const supportTel = () => `tel:${SUPPORT_PHONE.replace(/[^\d+]/g, "")}`;
 
 export const DEMO_BUILD = process.env.EXPO_PUBLIC_DEMO_MODE === "1";
 

@@ -1,16 +1,15 @@
 /**
  * California privacy notice (CCPA / CPRA) for the SPL Field app.
  *
- * DRAFT written Dec 7, 2026 from the existing App Privacy Policy. It has NOT been approved by Michael or reviewed by counsel.
- * Items marked [CONFIRM] are statements about SPL's business that someone has to verify before this goes live.
- * The Legal screen hides this notice in production builds until CA_PRIVACY_APPROVED is set to true.
+ * Approved by Michael Dec 7, 2026. The [CONFIRM] items from the draft were resolved against what the code and infrastructure
+ * actually do (see /workspace/legal/spl-ca-privacy-notice-final.md for the change list). Not reviewed by counsel.
  */
-export const CA_PRIVACY_APPROVED = false;
+export const CA_PRIVACY_APPROVED = true;
 
 export const CA_PRIVACY_DRAFT_BANNER = "Draft for review. Not yet approved, so it is hidden in the App Store build.";
 
 export const CA_PRIVACY_TITLE = "California privacy notice";
-export const CA_PRIVACY_UPDATED = "Draft, December 2026";
+export const CA_PRIVACY_UPDATED = "Effective December 7, 2026";
 
 export const CA_PRIVACY_SECTIONS: { heading: string; body: string[] }[] = [
   {
@@ -28,8 +27,9 @@ export const CA_PRIVACY_SECTIONS: { heading: string; body: string[] }[] = [
       "• Customer records: estimates, invoices, notes and payment status.",
       "• Photos and drawn signatures attached to jobs and estimates.",
       "• Messages: texts and emails sent or received through a company's own business number or email.",
-      "• Time and location: clock-in and clock-out times, and location at clock-in only when the company turns that on and the person allows it.",
-      "• Device and log information needed to run and secure the app. [CONFIRM what logs and analytics are kept]",
+      "• Time and location: clock-in and clock-out times. On the web time clock, location is stamped at clock-in and clock-out only if the person leaves \"Stamp my location\" on and allows location in their browser. The phone app does not collect location.",
+      "• Approval records: when a customer approves or declines an estimate, the name typed, the drawn signature, the time, the IP address and the browser type, kept as proof of the agreement.",
+      "• Server logs: our hosting provider keeps short-term server logs (errors and service events) to run and secure the app. The app does not use advertising, analytics or crash-tracking tools.",
     ],
   },
   {
@@ -43,13 +43,20 @@ export const CA_PRIVACY_SECTIONS: { heading: string; body: string[] }[] = [
   {
     heading: "Who we share it with",
     body: [
-      "We share it with service providers that help run the app, such as hosting, payment, messaging and backup providers, and only for that purpose. Each company's data is kept separate from every other company's. [CONFIRM the provider list: Fly.io hosting, Stripe payments, GoHighLevel messaging, Tigris backups]",
-      "We do not sell personal information, and we do not share it for cross-context behavioral advertising. [CONFIRM]",
+      "We share it only with service providers that help run the app, and only for that purpose. Each company's data is kept separate from every other company's. They are:",
+      "• Fly.io: hosting and server logs.",
+      "• Tigris: encrypted off-site backups.",
+      "• Stripe: card and bank payments.",
+      "• GoHighLevel: texts and emails sent through the company's own account.",
+      "• Address lookup: Google Places, OpenStreetMap (Nominatim and Photon) and the U.S. Census geocoder receive the address being typed or mapped.",
+      "• An AI model provider, only when a company has AI features turned on: the question asked and the job or price-book details needed to answer it.",
+      "• Tools a company chooses to connect, such as QuickBooks, Wave or Housecall Pro (for importing), under that company's own account.",
+      "We do not sell personal information, and we do not share it for cross-context behavioral advertising.",
     ],
   },
   {
     heading: "Sensitive information",
-    body: ["Precise location is collected only at clock-in, only when the company turns it on and the person allows it, and it is not used to infer other characteristics about you."],
+    body: ["Precise location is collected only at web time-clock clock-in and clock-out, only when the person allows it, and it is not used to infer other characteristics about you."],
   },
   {
     heading: "How long we keep it",
@@ -59,15 +66,15 @@ export const CA_PRIVACY_SECTIONS: { heading: string; body: string[] }[] = [
     heading: "Your California rights",
     body: [
       "You can ask to know what personal information we hold about you, to get a copy, to correct it, and to delete it. You can also ask us not to sell or share it (we don't) and to limit use of sensitive information. We will not treat you differently for using these rights.",
-      "How to ask: in the app, go to More → Account → Delete my account to delete your own account and data. You can also email support@serviceprolink.io, or use the delete-account request page on our web app if you cannot sign in. We may need to confirm who you are first. An authorized agent can ask for you with your written permission.",
+      "How to ask: in the app, go to More → Account → Delete my account to delete your own account and data. You can also email support@serviceprolink.io, call (844) 484-3800, or use the delete-account request page on our web app if you cannot sign in. We may need to confirm who you are first. An authorized agent can ask for you with your written permission.",
     ],
   },
   {
     heading: "Children",
-    body: ["The app is for business use by adults. We do not knowingly collect information from children under 16. [CONFIRM]"],
+    body: ["The app is for business use by adults. We do not knowingly collect information from children under 16."],
   },
   {
     heading: "Changes and contact",
-    body: ["We will post changes here with a new date. Questions: Service Pro Link LLC, support@serviceprolink.io."],
+    body: ["We will post changes here with a new date. Questions: Service Pro Link LLC, support@serviceprolink.io or (844) 484-3800."],
   },
 ];

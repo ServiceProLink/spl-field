@@ -1,5 +1,5 @@
 import { Linking, Pressable, ScrollView, Text, View } from "react-native";
-import { footerLine, SUPPORT_EMAIL, SUPPORT_PHONE } from "../appInfo";
+import { footerLine, SUPPORT_EMAIL, SUPPORT_PHONE, supportTel } from "../appInfo";
 import { RowGroup, SectionHeader, type RowSpec } from "../office/ListRows";
 import { confirmAction, ui } from "../office/ui";
 import { colors, fonts } from "../theme";
@@ -28,12 +28,13 @@ export function MoreScreen({
   onLogout: () => void;
   unsynced?: number;
 }) {
-  const support: RowSpec = SUPPORT_PHONE
-    ? { key: "call", icon: "call-outline", label: "Call support", sub: SUPPORT_PHONE, onPress: () => void Linking.openURL(`tel:${SUPPORT_PHONE.replace(/[^\d+]/g, "")}`), testID: "more-call-support" }
-    : { key: "email", icon: "mail-outline", label: "Email support", sub: SUPPORT_EMAIL, onPress: () => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`), testID: "more-email-support" };
+  const support: RowSpec[] = [
+    ...(SUPPORT_PHONE ? [{ key: "call", icon: "call-outline" as const, label: "Call support", sub: SUPPORT_PHONE, onPress: () => void Linking.openURL(supportTel()), testID: "more-call-support" }] : []),
+    { key: "email", icon: "mail-outline", label: "Email support", sub: SUPPORT_EMAIL, onPress: () => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`), testID: "more-email-support" },
+  ];
   const general: RowSpec[] = [
     { key: "help", icon: "chatbubbles-outline", label: "Chat & help center", sub: "Ask SPL: how-to answers and your jobs", onPress: onHelp, testID: "more-ask" },
-    support,
+    ...support,
     { key: "about", icon: "information-circle-outline", label: "About", onPress: onAbout, testID: "more-about" },
     { key: "legal", icon: "document-text-outline", label: "Legal", onPress: onLegal, testID: "more-legal" },
     { key: "account", icon: "person-circle-outline", label: "My account", sub: "Password, privacy and delete account", onPress: onAccount, testID: "more-account" },

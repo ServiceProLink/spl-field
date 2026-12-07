@@ -1,7 +1,7 @@
 import * as WebBrowser from "expo-web-browser";
 import { useMemo, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { APP_NAME, appVersion, buildNumber, COMPANY_LEGAL_NAME, DEMO_BUILD, osLabel, PRIVACY_URL, SUPPORT_EMAIL, TERMS_URL } from "../appInfo";
+import { APP_NAME, appVersion, buildNumber, COMPANY_LEGAL_NAME, DEMO_BUILD, osLabel, PRIVACY_URL, SUPPORT_EMAIL, SUPPORT_PHONE, supportTel, TERMS_URL } from "../appInfo";
 import { CA_PRIVACY_APPROVED, CA_PRIVACY_DRAFT_BANNER, CA_PRIVACY_SECTIONS, CA_PRIVACY_TITLE, CA_PRIVACY_UPDATED } from "../legal/caPrivacy";
 import licenses from "../legal/licenses.json";
 import { RowGroup, type RowSpec } from "../office/ListRows";
@@ -19,7 +19,7 @@ export async function openInApp(url: string) {
 
 export type LegalDoc = "ca" | "licenses";
 
-/** The California notice is a draft until Michael approves it: shown in demo/TestFlight builds, hidden in production builds. */
+/** Michael approved the California notice Dec 7, 2026, so it shows in every build. */
 export const showCaPrivacy = CA_PRIVACY_APPROVED || DEMO_BUILD;
 
 export function LegalScreen({ onBack, onOpenDoc }: { onBack: () => void; onOpenDoc: (doc: LegalDoc) => void }) {
@@ -34,7 +34,7 @@ export function LegalScreen({ onBack, onOpenDoc }: { onBack: () => void; onOpenD
       <Pressable onPress={onBack} testID="legal-back"><Text style={ui.back}>‹ More</Text></Pressable>
       <Text style={ui.title}>Legal</Text>
       <View style={{ marginTop: 12 }}><RowGroup rows={rows} /></View>
-      <Text style={[ui.hint, { marginTop: 14 }]}>Questions about these? {SUPPORT_EMAIL}</Text>
+      <Text style={[ui.hint, { marginTop: 14 }]}>Questions about these? Email {SUPPORT_EMAIL}{SUPPORT_PHONE ? " or call " : ""}{SUPPORT_PHONE ? <Text style={{ color: colors.accentText, fontFamily: fonts.semibold }} onPress={() => void Linking.openURL(supportTel())} testID="legal-call">{SUPPORT_PHONE}</Text> : null}</Text>
     </ScrollView>
   );
 }
@@ -46,7 +46,8 @@ export function AboutScreen({ onBack }: { onBack: () => void }) {
     ["Version", appVersion()],
     ...(build ? ([["Build", build]] as [string, string][]) : []),
     ["Device", osLabel()],
-    ["Support", SUPPORT_EMAIL],
+    ["Support email", SUPPORT_EMAIL],
+    ...(SUPPORT_PHONE ? ([["Support phone", SUPPORT_PHONE]] as [string, string][]) : []),
   ];
   return (
     <ScrollView contentContainerStyle={ui.pad} testID="about-screen">
