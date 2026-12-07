@@ -5,6 +5,7 @@ import { NewPipelineItemScreen, type PipelineCreateKind } from "./NewPipelineIte
 import { AiDraftEstimateScreen } from "./AiDraftEstimate";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
+import { LeadExtras } from "../office/LeadExtras";
 import { colors, fonts, listLayout } from "../theme";
 
 /**
@@ -12,7 +13,7 @@ import { colors, fonts, listLayout } from "../theme";
  * at a time, and "Move to" instead of drag. Same endpoints and rules as the web:
  * PATCH /leads/:id {status}, PATCH /estimates/:id {pipelineStage} (Won Job = mark won), PATCH /jobs/:id/stage.
  */
-type Lead = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email: string | null; city: string | null; source: string | null; notes: string | null; status: string; value?: number; archived: boolean; assigneeName: string | null };
+type Lead = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email: string | null; city: string | null; source: string | null; notes: string | null; status: string; value?: number; archived: boolean; assigneeName: string | null; assigneeUserId?: string | null; tags?: string[]; attachmentCount?: number }; type TeamMember = { id: string; name: string; active?: boolean };
 type BoardEstimate = { id: string; number: string; status: string; total?: number; jobId: string | null; pipelineStage: string | null; scheduledStart: string | null; summary: string | null; customer: { firstName: string; lastName: string } | null; assignee: { name: string } | null };
 type BoardJob = { id: string; number: string; title: string; status: string; pipelineStage?: string | null; scheduledStart: string | null; monetaryValue?: number | null; customer: { firstName: string; lastName: string }; crew?: { name: string } | null; assigneeName?: string | null };
 
@@ -28,6 +29,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
   const [board, setBoard] = useState<PipelineBoard>("estimates");
   const [stage, setStage] = useState<string>("");
   const [data, setData] = useState<{ leads: Lead[]; estimates: BoardEstimate[]; jobs: BoardJob[] } | null>(null);
+  const [members, setMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -40,8 +42,12 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
   async function load() {
     setLoading(true);
     try {
-      const next = await api<{ leads: Lead[]; estimates: BoardEstimate[]; jobs: BoardJob[] }>("/pipeline");
+      const [next, team] = await Promise.all([
+        api<{ leads: Lead[]; estimates: BoardEstimate[]; jobs: BoardJob[] }>("/pipeline"),
+        api<{ members: TeamMember[] }>("/team").catch(() => ({ members: [] as TeamMember[] })),
+      ]);
       setData(next);
+      setMembers(team.members.filter((member) => member.active !== false));
       setError("");
     } catch (err) {
       setError(err instanceof ApiError && err.status === 0 ? "Offline. The pipeline needs a connection." : err instanceof Error ? err.message : "The pipeline didn't load.");
@@ -59,7 +65,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
     if (board === "leads")
       return data.leads
         .filter((lead) => !lead.archived)
-        .map((lead) => ({ kind: "leads" as const, id: lead.id, stage: lead.status, title: `${lead.firstName} ${lead.lastName}`.trim(), subtitle: [lead.number, lead.source, lead.city].filter(Boolean).join(" · "), value: typeof lead.value === "number" && lead.value > 0 ? lead.value : null, lead }));
+        .map((lead) => ({ kind: "leads" as const, id: lead.id, stage: lead.status, title: `${lead.firstName} ${lead.lastName}`.trim(), subtitle: [lead.number, lead.source, lead.city, lead.assigneeName, (lead.tags ?? []).join(", ")].filter(Boolean).join(" · "), value: typeof lead.value === "number" && lead.value > 0 ? lead.value : null, lead }));
     if (board === "estimates")
       return data.estimates.map((item) => ({
         kind: "estimates" as const,
@@ -237,12 +243,12 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
               </Pressable>
               {item.lead && openLead === item.id ? (
                 <View style={{ marginTop: 8 }}>
-                  {item.lead.notes ? <Text style={ui.body}>{item.lead.notes}</Text> : null}
                   <View style={[ui.row, { marginTop: 6 }]}>
                     {item.lead.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${item.lead?.phone}`)}><Text style={ui.link}>Call</Text></Pressable> : null}
                     {item.lead.phone ? <Pressable onPress={() => void Linking.openURL(`sms:${item.lead?.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}
                     {item.lead.email ? <Pressable onPress={() => void Linking.openURL(`mailto:${item.lead?.email}`)}><Text style={ui.link}>  Email</Text></Pressable> : null}
                   </View>
+                  <LeadExtras lead={item.lead} members={members} onUpdated={() => void load()} />
                 </View>
               ) : null}
               {moving?.id === item.id ? (

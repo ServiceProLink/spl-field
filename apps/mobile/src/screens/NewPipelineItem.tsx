@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
 import { useAskStatus } from "../office/aiStatus";
+import { LeadCreateFields } from "../office/LeadExtras";
 import { ui } from "../office/ui";
 
 export type PipelineCreateKind = "lead" | "estimate" | "job";
@@ -41,6 +42,13 @@ export function NewPipelineItemScreen({
   const [summary, setSummary] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
+  const [assigneeUserId, setAssigneeUserId] = useState<string | null>(null);
+  const [tags, setTags] = useState("");
+
+  useEffect(() => {
+    api<{ members: { id: string; name: string; active?: boolean }[] }>("/team").then((data) => setMembers(data.members.filter((member) => member.active !== false))).catch(() => setMembers([]));
+  }, []);
 
   useEffect(() => {
     if (mode !== "existing" || picked || q.trim().length < 2) {
@@ -57,7 +65,7 @@ export function NewPipelineItemScreen({
   const ready = mode === "existing" ? Boolean(picked) : form.firstName.trim().length > 0;
 
   function payload() {
-    const extra = kind === "lead" ? {} : { summary: summary.trim() || undefined, title: summary.trim() || undefined, leadSource: "Office" };
+    const extra = kind === "lead" ? { assigneeUserId, tags: tags.split(",").map((tag) => tag.trim()).filter(Boolean) } : { summary: summary.trim() || undefined, title: summary.trim() || undefined, leadSource: "Office" };
     if (mode === "existing" && picked) {
       return { customerId: picked.id, firstName: picked.firstName, lastName: picked.lastName, phone: picked.phone, email: picked.email, address1: picked.address1, city: picked.city, state: picked.state, postalCode: picked.postalCode, ...extra };
     }
@@ -154,6 +162,7 @@ export function NewPipelineItemScreen({
         </>
       )}
 
+      {kind === "lead" ? <LeadCreateFields members={members} assigneeUserId={assigneeUserId} onAssignee={setAssigneeUserId} tags={tags} onTags={setTags} /> : null}
       {kind !== "lead" ? (
         <>
           <Text style={ui.label}>{kind === "job" ? "Job title (optional)" : "What's the job? (optional)"}</Text>
