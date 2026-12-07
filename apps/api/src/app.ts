@@ -147,6 +147,7 @@ import {
   listConnectors,
   listIntake,
   listLeads,
+  createLead,
   listSources,
   createSource,
   updateSource,
@@ -182,6 +183,8 @@ import {
   previewJobBalanceLink,
   sendInvoice,
   previewInvoiceSend,
+  previewPaymentReceipt,
+  sendPaymentReceipt,
   payLink,
   sendJobBalanceLink,
   startConnectExisting,
@@ -459,14 +462,14 @@ export function createApp(deps: AppDeps) {
   app.post("/public/invoices/:token/checkout", async (c) => c.json(await startCheckout(deps, "invoice", c.req.param("token"), await readJson(c))));
 
   app.post("/public/invoices/:token/demo-pay", async (c) => {
-    const result = demoPay(deps, "invoice", c.req.param("token"), await readJson(c));
+    const result = await demoPay(deps, "invoice", c.req.param("token"), await readJson(c));
     return c.json({ ...result, ...publicInvoice(deps.db, c.req.param("token")) }, result.ok ? 200 : 402);
   });
 
   app.post("/public/estimates/:token/deposit/checkout", async (c) => c.json(await startCheckout(deps, "deposit", c.req.param("token"), await readJson(c))));
 
   app.post("/public/estimates/:token/deposit/demo-pay", async (c) => {
-    const result = demoPay(deps, "deposit", c.req.param("token"), await readJson(c));
+    const result = await demoPay(deps, "deposit", c.req.param("token"), await readJson(c));
     return c.json({ ...result, ...publicEstimate(deps.db, c.req.param("token")) }, result.ok ? 200 : 402);
   });
 
@@ -478,7 +481,7 @@ export function createApp(deps: AppDeps) {
 
   app.post("/webhooks/stripe", async (c) => {
     const payload = await c.req.text();
-    return c.json(handleStripeWebhook(deps, payload, c.req.header("stripe-signature") ?? ""));
+    return c.json(await handleStripeWebhook(deps, payload, c.req.header("stripe-signature") ?? ""));
   });
 
   app.get("/public/jobs/:token/photos/:photoId", (c) => {
@@ -1497,6 +1500,8 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/leads", (c) => c.json({ leads: listLeads(deps.db, c.get("user")), stages: LEAD_STAGES }));
 
+  authed.post("/leads", async (c) => c.json({ lead: createLead(deps, c.get("user"), await readJson(c)) }, 201));
+
   authed.patch("/leads/:id", async (c) => {
     const body = await readJson(c);
     let lead = null;
@@ -1760,9 +1765,20 @@ export function createApp(deps: AppDeps) {
   authed.get("/invoices/:id/send-preview", (c) => c.json(previewInvoiceSend(deps, c.get("user"), c.req.param("id"))));
   authed.post("/invoices/:id/send", async (c) => c.json(await sendInvoice(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
-  authed.post("/invoices/:id/payments", async (c) => c.json({ invoice: withPayUrl(recordInvoicePayment(deps, c.get("user"), c.req.param("id"), await readJson(c))) }, 201));
+  authed.post("/invoices/:id/payments", async (c) => {
+    const user = c.get("user");
+    const recorded = recordInvoicePayment(deps, user, c.req.param("id"), await readJson(c));
+    return c.json({ invoice: withPayUrl(recorded.invoice), payment: recorded.invoice.payments.find((item) => item.id === recorded.paymentId) ?? { id: recorded.paymentId }, receipt: previewPaymentReceipt(deps, user, recorded.paymentId) }, 201);
+  });
 
-  authed.post("/estimates/:id/payments", async (c) => c.json({ estimate: recordDepositPayment(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
+  authed.post("/estimates/:id/payments", async (c) => {
+    const user = c.get("user");
+    const recorded = recordDepositPayment(deps, user, c.req.param("id"), await readJson(c));
+    return c.json({ estimate: recorded.estimate, paymentId: recorded.paymentId, receipt: previewPaymentReceipt(deps, user, recorded.paymentId) }, 201);
+  });
+
+  authed.get("/payments/:id/receipt", (c) => c.json({ receipt: previewPaymentReceipt(deps, c.get("user"), c.req.param("id")) }));
+  authed.post("/payments/:id/receipt", async (c) => c.json(await sendPaymentReceipt(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
   authed.get("/jobs/:id/invoice", (c) => {
     const result = invoiceForJob(deps.db, c.get("user"), c.req.param("id"));

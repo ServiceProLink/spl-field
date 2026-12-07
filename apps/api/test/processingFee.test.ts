@@ -38,6 +38,9 @@ test("processing fee: card 2.9% + $0.30, ACH 0.8% capped at $5.00, cash and chec
   assert.equal(processingFee("ach", 2808, FEES), 5);
   assert.equal(processingFee("ach", 500, FEES), 4.04, "500 / (1 - 0.008) - 500, rounded up");
   assert.equal(processingFee("ach", 625, FEES), 5, "exactly at the cap");
+  assert.equal(processingFee("card", 1000, FEES), 30.18, "$1,000 card grossed up so the company nets $1,000 (customer pays $1,030.18)");
+  assert.equal(processingFee("ach", 1000, FEES), 5, "$1,000 ACH hits the $5.00 cap");
+  assert.equal(processingFee("ach", 400, FEES), 3.23, "$400 ACH grossed up from 0.8%");
   assert.equal(processingFee("card", 100, FEES), 3.3);
   assert.equal(processingFee("card", 0.5, FEES), 0.33);
   assert.equal(processingFee("cash", 1404, FEES), 0);

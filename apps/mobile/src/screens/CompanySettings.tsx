@@ -24,6 +24,7 @@ type Company = {
   estimateDepositPercent: number | null;
   estimatePaymentTerms: string | null;
   discountTypes: DiscountType[];
+  autoSendReceipts?: boolean;
 };
 const FIELDS: { key: keyof Company; label: string; keyboard?: "phone-pad" | "email-address" | "url" | "number-pad" }[] = [
   { key: "name", label: "Company name" },
@@ -76,6 +77,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
     if (form.estimateDepositPercent !== saved!.estimateDepositPercent) changes.push(`Default deposit: ${form.estimateDepositPercent ?? "none"}%`);
     if (form.estimatePaymentTerms !== saved!.estimatePaymentTerms) changes.push("Payment terms text");
     if (JSON.stringify(form.discountTypes) !== JSON.stringify(saved!.discountTypes)) changes.push("Discount types");
+    if (Boolean(form.autoSendReceipts) !== Boolean(saved!.autoSendReceipts)) changes.push(`Automatic receipts after online payments: ${form.autoSendReceipts ? "on" : "off"}`);
     if (!(await confirmAction("Save company settings?", `${changes.join("\n")}\n\nThis changes every new estimate and invoice for the company.`, "Save"))) return;
     setBusy(true);
     setError("");
@@ -85,6 +87,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       body.estimateDepositPercent = form.estimateDepositPercent;
       body.estimatePaymentTerms = form.estimatePaymentTerms ?? "";
       body.discountTypes = form.discountTypes.map(({ id, name, kind, value, cap, enabled }) => ({ id, name, kind, value, cap, enabled }));
+      body.autoSendReceipts = Boolean(form.autoSendReceipts);
       const data = await api<{ company: Company }>("/settings/company", { method: "PATCH", body: JSON.stringify(body) });
       setSaved(data.company);
       setForm(data.company);
@@ -149,6 +152,15 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       <Pressable onPress={() => setForm({ ...form, discountTypes: [...form.discountTypes, { id: `new_${Date.now()}`, name: "New discount", kind: "percent", value: 10, cap: null, enabled: true }] })}>
         <Text style={ui.link}>+ Add discount type</Text>
       </Pressable>
+
+      <Text style={ui.section}>Payment receipts</Text>
+      <View style={[ui.between, { marginTop: 8 }]}>
+        <View style={{ flex: 1, paddingRight: 12 }}>
+          <Text style={ui.body}>Automatically send a receipt after online card/ACH payments</Text>
+          <Text style={ui.hint}>Off by default. When this is on, a card or bank payment on the customer pay page sends the default receipt text and email. Cash and check still use the Send receipt step on the payment.</Text>
+        </View>
+        <Switch testID="co-auto-receipts" value={Boolean(form.autoSendReceipts)} onValueChange={(value) => setForm({ ...form, autoSendReceipts: value })} />
+      </View>
 
       <Pressable testID="co-save" style={[ui.primary, (!dirty || busy) && ui.disabled]} disabled={!dirty || busy} onPress={() => void save()}>
         <Text style={ui.primaryText}>{busy ? "Saving…" : "Save settings"}</Text>

@@ -147,6 +147,7 @@ type CompanyRow = {
   estimate_discount_label?: string | null;
   estimate_discount_percent?: number | null;
   estimate_discount_cap?: number | null;
+  auto_send_receipts?: number | null;
 };
 
 export { DEFAULT_DISCOUNT_LABEL };
@@ -194,6 +195,8 @@ export function presentCompany(db: DB, row: CompanyRow) {
       cap: row.estimate_discount_cap,
     }),
     termsUrl: `/public/companies/${row.slug}/terms`,
+    /** Admin setting: automatically text and email a receipt after online card/ACH payments. Off by default. */
+    autoSendReceipts: Boolean(row.auto_send_receipts),
   };
 }
 
@@ -256,6 +259,9 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
   if (input.ghlDirectSend !== undefined) {
     run(db, `UPDATE companies SET ghl_direct_send = ? WHERE id = ?`, input.ghlDirectSend ? 1 : 0, user.companyId);
   }
+  if (input.autoSendReceipts !== undefined) {
+    run(db, `UPDATE companies SET auto_send_receipts = ? WHERE id = ?`, input.autoSendReceipts ? 1 : 0, user.companyId);
+  }
   ensureTermsHistory(db, user.companyId, user.id, new Date().toISOString());
   return presentCompany(db, loadCompany(db, user.companyId));
 }
@@ -292,6 +298,8 @@ export const NOTIFICATION_DEFAULTS: { key: string; channel: "text" | "email"; na
   { key: "estimate_followup_3", channel: "text", name: "Follow-up, 3 days", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, following up on your estimate from {Company Name}.", config: { daysAfter: 3 } },
   { key: "estimate_followup_5", channel: "text", name: "Follow-up, 5 days", group: "Estimates", locked: false, subject: null, body: "Hi {Customer First Name}, this is a last note on your estimate from {Company Name}.", config: { daysAfter: 5 } },
   { key: "invoice_sent", channel: "email", name: "Sent", group: "Invoices", locked: true, subject: "Invoice {Invoice Number} due from {Company Name}", body: "Hi {Customer First Name}, Thank you for choosing {Company Name}. Please see the attached invoice." },
+  { key: "receipt_sent", channel: "text", name: "Payment receipt", group: "Payments", locked: false, subject: null, body: "Hi {Customer First Name}, we received your {Payment Method} payment of {Amount Paid} for {Document Number} from {Company Name}. {Balance Line} View it here: {Pay Link}" },
+  { key: "receipt_sent", channel: "email", name: "Payment receipt", group: "Payments", locked: false, subject: "Receipt for {Document Number} from {Company Name}", body: "Hi {Customer First Name},\n\nWe received your {Payment Method} payment of {Amount Paid} for {Document Number} from {Company Name}. {Balance Line}\n\nYou can view it here: {Pay Link}\n\nThank you,\n{Company Name}" },
   { key: "invoice_reminder", channel: "email", name: "Reminder", group: "Invoices", locked: false, subject: "Reminder: invoice {Invoice Number} is due from {Company Name}", body: "Hi {Customer First Name}, this is a reminder from {Company Name} that invoice {Invoice Number} is due.", config: { everyDays: 7, maxReminders: 5, enabled: false } },
   { key: "review_request", channel: "text", name: "Review request", group: "Reviews", locked: false, subject: null, body: "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out." },
   { key: "team_estimate_viewed", channel: "email", name: "Estimate viewed", group: "Team", locked: false, subject: "Estimate viewed", body: "{Customer Display Name} opened estimate {Estimate Number}." },

@@ -46,7 +46,7 @@ export type Estimate = {
   /** Only for people who see costs (the API strips these for everyone else). */
   cost?: number;
   profit?: number;
-  payments?: { deposit: { amount: number; paid: number; balance: number; status: string }; history: { id: string; methodLabel?: string; amount: number; createdAt?: string; note?: string | null }[] };
+  payments?: { deposit: { amount: number; paid: number; balance: number; status: string }; history: { id: string; methodLabel?: string; amount: number; createdAt?: string; note?: string | null; receiptSentAt?: string | null }[] };
 };
 
 export type PriceItem = { id: string; kind: string; name: string; description: string | null; unit: string | null; unitPrice: number; categoryLabel?: string };

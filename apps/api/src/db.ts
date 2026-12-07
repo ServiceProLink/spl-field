@@ -49,9 +49,13 @@ export function migrate(db: DB): void {
   ensureColumn(db, "companies", "card_fee_fixed", "REAL");
   ensureColumn(db, "companies", "ach_fee_percent", "REAL");
   ensureColumn(db, "companies", "ach_fee_cap", "REAL");
+  // After an online card/ACH payment, automatically text and email the default receipt (off until an admin turns it on).
+  ensureColumn(db, "companies", "auto_send_receipts", "INTEGER NOT NULL DEFAULT 0");
   // Each payment keeps the processing fee it was charged (amount stays the base applied to the deposit/invoice).
   ensureColumn(db, "payments", "processing_fee", "REAL NOT NULL DEFAULT 0");
   ensureColumn(db, "payments", "fee_rate", "TEXT");
+  ensureColumn(db, "payments", "receipt_sent_at", "TEXT");
+  ensureColumn(db, "payments", "receipt_sent_by", "TEXT");
   ensureColumn(db, "jobs", "assignee_user_id", "TEXT");
   ensureColumn(db, "jobs", "recurrence", "TEXT");
   ensureColumn(db, "companies", "ghl_direct_send", "INTEGER NOT NULL DEFAULT 0");

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Estimate, type EstimateLine, type PriceItem, type SendPreview } from "../office/types";
+import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { confirmAction, ui } from "../office/ui";
 import { EstimatePricing } from "./EstimatePricing";
 import { MeasureScreen } from "./Measure";
@@ -25,12 +26,18 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [depositMethod, setDepositMethod] = useState<"cash" | "check" | "other">("cash");
+  const [depositAmount, setDepositAmount] = useState("");
+  const [depositCheck, setDepositCheck] = useState("");
+  const [receipt, setReceipt] = useState<ReceiptPreview | null>(null);
 
   function adopt(next: Estimate, index = optionIndex) {
     setEstimate(next);
     const option = next.options[index] ?? next.options[0];
     setLines((option?.lines ?? []).map((line) => ({ ...line })));
     setDirty(false);
+    const balance = next.payments?.deposit.balance ?? 0;
+    setDepositAmount(balance > 0 ? String(balance) : "");
   }
 
   async function load() {
@@ -317,7 +324,67 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         {!dirty && viewed.tax ? <View style={ui.between}><Text style={ui.body}>Tax</Text><Text style={ui.body}>{formatMoney(viewed.tax)}</Text></View> : null}
         <View style={[ui.between, { marginTop: 6 }]}><Text style={ui.cardTitle}>Total</Text><Text style={ui.money}>{dirty ? "Save to update" : formatMoney(viewed.total)}</Text></View>
         {!dirty && viewed.deposit ? <Text style={ui.hint}>Deposit due on approval: {formatMoney(viewed.deposit)}</Text> : null}
+        {estimate.payments ? (
+          <Text style={ui.hint}>Deposit paid {formatMoney(estimate.payments.deposit.paid)} of {formatMoney(estimate.payments.deposit.amount)}. Balance {formatMoney(estimate.payments.deposit.balance)}.</Text>
+        ) : null}
       </View> : null}
+
+      {canSeePrices && estimate.payments && estimate.payments.deposit.amount > 0 ? (
+        <>
+          <Text style={ui.section}>Deposit</Text>
+          {estimate.payments.deposit.balance > 0 ? (
+            <>
+              <View style={[ui.row, { marginTop: 6 }]}>
+                {(["cash", "check", "other"] as const).map((key) => (
+                  <Pressable key={key} testID={`deposit-method-${key}`} onPress={() => setDepositMethod(key)} style={[ui.secondary, depositMethod === key && { borderColor: "#ff7a1a" }]}>
+                    <Text style={ui.secondaryText}>{key === "other" ? "Other" : key === "check" ? "Check" : "Cash"}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={ui.label}>Amount</Text>
+              <TextInput testID="deposit-amount" style={ui.input} keyboardType="decimal-pad" value={depositAmount} onChangeText={setDepositAmount} />
+              {depositMethod === "check" ? <TextInput style={ui.input} placeholder="Check number" value={depositCheck} onChangeText={setDepositCheck} /> : null}
+              <Pressable
+                testID="deposit-record"
+                style={[ui.primary, Boolean(busy) && ui.disabled]}
+                disabled={Boolean(busy)}
+                onPress={() => void (async () => {
+                  const value = Math.round(Number(depositAmount.replace(/[^0-9.]/g, "")) * 100) / 100;
+                  if (!Number.isFinite(value) || value <= 0) return setError("Enter an amount above $0.");
+                  if (!(await confirmAction("Record deposit?", `${depositMethod} ${formatMoney(value)} on ${estimate.number}.`, "Record"))) return;
+                  setBusy("deposit");
+                  setError("");
+                  try {
+                    const data = await api<{ estimate: Estimate; receipt?: ReceiptPreview }>(`/estimates/${estimate.id}/payments`, { method: "POST", body: JSON.stringify({ method: depositMethod, amount: value, checkNumber: depositMethod === "check" ? depositCheck : undefined }) });
+                    adopt(data.estimate);
+                    setNotice(`Deposit ${formatMoney(value)} recorded.`);
+                    if (data.receipt) setReceipt(data.receipt);
+                    setDepositCheck("");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "The deposit wasn't recorded.");
+                  } finally {
+                    setBusy("");
+                  }
+                })()}
+              >
+                <Text style={ui.primaryText}>{busy === "deposit" ? "Recording…" : "Record deposit"}</Text>
+              </Pressable>
+            </>
+          ) : <Text style={ui.meta}>Deposit paid in full.</Text>}
+          {estimate.payments.history.map((payment) => (
+            <View key={payment.id} style={[ui.between, { paddingVertical: 8 }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={ui.body}>{payment.methodLabel ?? "Payment"} · {formatMoney(payment.amount)}</Text>
+                <Pressable testID={`deposit-receipt-${payment.id}`} onPress={() => void loadReceipt(payment.id).then(setReceipt).catch((err) => setError(err instanceof Error ? err.message : "The receipt didn't load."))}>
+                  <Text style={ui.link}>{payment.receiptSentAt ? "Resend receipt" : "Send receipt"}</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))}
+          {receipt ? <SendReceiptCard preview={receipt} onClose={() => setReceipt(null)} onSent={(message) => { setNotice(message); void load(); }} onError={setError} /> : null}
+        </>
+      ) : null}
+
       {canSeePrices ? (
         <EstimatePricing
           estimate={estimate}

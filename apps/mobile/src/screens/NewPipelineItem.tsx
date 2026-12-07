@@ -1,0 +1,160 @@
+import { useEffect, useState } from "react";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { api, ApiError } from "../api";
+import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
+import { ui } from "../office/ui";
+
+export type PipelineCreateKind = "lead" | "estimate" | "job";
+
+const TITLES: Record<PipelineCreateKind, string> = {
+  lead: "New lead",
+  estimate: "New estimate",
+  job: "New job",
+};
+
+/**
+ * Shared create form for a pipeline Lead, Estimate or Job: pick an existing customer or type a new one
+ * (name, phone, email, address). Nothing is texted or emailed on create.
+ */
+export function NewPipelineItemScreen({
+  kind,
+  onBack,
+  onCreatedLead,
+  onCreatedEstimate,
+  onCreatedJob,
+}: {
+  kind: PipelineCreateKind;
+  onBack: () => void;
+  onCreatedLead: (leadId: string, status: string) => void;
+  onCreatedEstimate: (estimateId: string) => void;
+  onCreatedJob: (jobId: string) => void;
+}) {
+  const [mode, setMode] = useState<"existing" | "new">("new");
+  const [picked, setPicked] = useState<Customer | null>(null);
+  const [q, setQ] = useState("");
+  const [matches, setMatches] = useState<Customer[]>([]);
+  const [form, setForm] = useState({ firstName: "", lastName: "", phone: "", email: "", address1: "", city: "", state: "FL", postalCode: "" });
+  const [summary, setSummary] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (mode !== "existing" || picked || q.trim().length < 2) {
+      setMatches([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      api<{ customers: Customer[] }>(`/customers?q=${encodeURIComponent(q.trim())}`).then((data) => setMatches(data.customers.slice(0, 20))).catch(() => setMatches([]));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [q, mode, picked]);
+
+  const set = (key: keyof typeof form) => (value: string) => setForm((current) => ({ ...current, [key]: value }));
+  const ready = mode === "existing" ? Boolean(picked) : form.firstName.trim().length > 0;
+
+  function payload() {
+    const extra = kind === "lead" ? {} : { summary: summary.trim() || undefined, title: summary.trim() || undefined, leadSource: "Office" };
+    if (mode === "existing" && picked) {
+      return { customerId: picked.id, firstName: picked.firstName, lastName: picked.lastName, phone: picked.phone, email: picked.email, address1: picked.address1, city: picked.city, state: picked.state, postalCode: picked.postalCode, ...extra };
+    }
+    return { ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim() || undefined])), ...extra };
+  }
+
+  async function create() {
+    setSaving(true);
+    setError("");
+    try {
+      const body = JSON.stringify(payload());
+      if (kind === "lead") {
+        const data = await api<{ lead: { id: string; status: string } }>("/leads", { method: "POST", body });
+        onCreatedLead(data.lead.id, data.lead.status);
+        return;
+      }
+      if (kind === "estimate") {
+        const data = await api<{ estimate: Estimate }>("/estimates", { method: "POST", body });
+        onCreatedEstimate(data.estimate.id);
+        return;
+      }
+      const data = await api<{ job: { id: string } }>("/jobs", { method: "POST", body });
+      onCreatedJob(data.job.id);
+    } catch (err) {
+      setError(err instanceof ApiError && err.status === 0 ? "Offline. This needs a connection." : err instanceof Error ? err.message : "That wasn't created.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+      <Pressable onPress={onBack} testID="pipeline-new-back"><Text style={ui.back}>‹ Pipeline</Text></Pressable>
+      <Text style={ui.title}>{TITLES[kind]}</Text>
+      <Text style={ui.hint}>This won't text or email the customer.</Text>
+      <View style={[ui.row, { marginTop: 12 }]}>
+        {(["existing", "new"] as const).map((key) => (
+          <Pressable key={key} testID={`pipeline-customer-${key}`} accessibilityRole="button" accessibilityState={{ selected: mode === key }} onPress={() => setMode(key)} style={[ui.secondary, mode === key && { borderColor: "#ff7a1a" }]}>
+            <Text style={ui.secondaryText}>{key === "existing" ? "Existing customer" : "New customer"}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {mode === "existing" ? (
+        picked ? (
+          <View style={ui.card}>
+            <Text style={ui.cardTitle}>{customerName(picked)}</Text>
+            {addressLine(picked) ? <Text style={ui.meta}>{addressLine(picked)}</Text> : null}
+            <Pressable onPress={() => setPicked(null)}><Text style={[ui.link, { marginTop: 8 }]}>Pick someone else</Text></Pressable>
+          </View>
+        ) : (
+          <>
+            <TextInput testID="pipeline-customer-search" style={ui.input} placeholder="Search customers" value={q} onChangeText={setQ} autoCapitalize="none" autoCorrect={false} />
+            {matches.map((customer) => (
+              <Pressable key={customer.id} testID={`pipeline-pick-${customer.id}`} style={ui.card} onPress={() => setPicked(customer)}>
+                <Text style={ui.cardTitle}>{customerName(customer)}</Text>
+                {addressLine(customer) ? <Text style={ui.meta}>{addressLine(customer)}</Text> : null}
+              </Pressable>
+            ))}
+          </>
+        )
+      ) : (
+        <>
+          <Text style={ui.label}>First name *</Text>
+          <TextInput testID="pipeline-first-name" style={ui.input} value={form.firstName} onChangeText={set("firstName")} textContentType="givenName" />
+          <Text style={ui.label}>Last name</Text>
+          <TextInput style={ui.input} value={form.lastName} onChangeText={set("lastName")} textContentType="familyName" />
+          <Text style={ui.label}>Mobile phone</Text>
+          <TextInput style={ui.input} value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" textContentType="telephoneNumber" />
+          <Text style={ui.label}>Email</Text>
+          <TextInput style={ui.input} value={form.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" textContentType="emailAddress" />
+          <Text style={ui.label}>Street address</Text>
+          <TextInput style={ui.input} value={form.address1} onChangeText={set("address1")} textContentType="streetAddressLine1" />
+          <View style={ui.row}>
+            <View style={{ flex: 2 }}>
+              <Text style={ui.label}>City</Text>
+              <TextInput style={ui.input} value={form.city} onChangeText={set("city")} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={ui.label}>State</Text>
+              <TextInput style={ui.input} value={form.state} onChangeText={set("state")} autoCapitalize="characters" maxLength={2} />
+            </View>
+            <View style={{ flex: 1.3 }}>
+              <Text style={ui.label}>ZIP</Text>
+              <TextInput style={ui.input} value={form.postalCode} onChangeText={set("postalCode")} keyboardType="number-pad" maxLength={10} />
+            </View>
+          </View>
+        </>
+      )}
+
+      {kind !== "lead" ? (
+        <>
+          <Text style={ui.label}>{kind === "job" ? "Job title (optional)" : "What's the job? (optional)"}</Text>
+          <TextInput style={ui.input} value={summary} onChangeText={setSummary} placeholder="e.g. 2-car garage, flake" />
+        </>
+      ) : null}
+
+      {error ? <Text style={ui.error}>{error}</Text> : null}
+      <Pressable accessibilityRole="button" testID="pipeline-create" style={[ui.primary, (!ready || saving) && ui.disabled]} disabled={!ready || saving} onPress={() => void create()}>
+        <Text style={ui.primaryText}>{saving ? "Creating…" : `Create ${kind}`}</Text>
+      </Pressable>
+    </ScrollView>
+  );
+}
