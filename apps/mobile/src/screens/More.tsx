@@ -2,7 +2,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { ui } from "../office/ui";
 
 /** Office "More" tab: Customers, Team (admins) and Account (the bottom bar holds five tabs). */
-export function MoreScreen({ onCustomers, onAccount, onAsk, onTeam, onInvoices, onPriceBook, onSettings, roleLabel }: { onCustomers: () => void; onAccount: () => void; onAsk?: () => void; onTeam?: () => void; onInvoices?: () => void; onPriceBook?: () => void; onSettings?: () => void; roleLabel: string }) {
+export function MoreScreen({ onCustomers, onAccount, onAsk, onIssues, issueCount = 0, onTeam, onInvoices, onPriceBook, onSettings, roleLabel }: { onCustomers: () => void; onAccount: () => void; onAsk?: () => void; onIssues?: () => void; issueCount?: number; onTeam?: () => void; onInvoices?: () => void; onPriceBook?: () => void; onSettings?: () => void; roleLabel: string }) {
   return (
     <ScrollView contentContainerStyle={ui.pad}>
       <Text style={ui.title}>More</Text>
@@ -11,6 +11,12 @@ export function MoreScreen({ onCustomers, onAccount, onAsk, onTeam, onInvoices, 
         <Text style={ui.cardTitle}>Customers</Text>
         <Text style={ui.meta}>Search, call, text, and start an estimate</Text>
       </Pressable>
+      {onIssues ? (
+        <Pressable style={[ui.card, issueCount > 0 && { borderColor: "#c81e1e" }]} onPress={onIssues} testID="more-issues" accessibilityRole="button">
+          <Text style={ui.cardTitle}>Photo issues{issueCount > 0 ? ` (${issueCount})` : ""}</Text>
+          <Text style={ui.meta}>Issue photos flagged by the field and estimators</Text>
+        </Pressable>
+      ) : null}
       {onAsk ? (
         <Pressable style={ui.card} onPress={onAsk} testID="more-ask" accessibilityRole="button">
           <Text style={ui.cardTitle}>Ask SPL</Text>

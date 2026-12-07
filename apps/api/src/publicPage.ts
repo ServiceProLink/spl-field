@@ -24,7 +24,7 @@ export function renderSharePage(db: DB, token: string): { status: number; html: 
     link.job_id,
   );
   if (!job) return { status: 404, html: page("Missing job", "<p>This job is no longer available.</p>") };
-  const photos = many<{ id: string; category: string }>(db, `SELECT id, category FROM photos WHERE job_id = ? ORDER BY created_at`, link.job_id);
+  const photos = many<{ id: string; category: string }>(db, `SELECT id, category FROM photos WHERE job_id = ? AND category <> 'issue' ORDER BY created_at`, link.job_id);
   const signature = one<{ signer_name: string; storage_path: string }>(
     db,
     `SELECT signer_name, storage_path FROM signatures WHERE job_id = ? ORDER BY created_at DESC LIMIT 1`,
@@ -53,7 +53,7 @@ export function sharePhoto(db: DB, token: string, photoId: string): { path: stri
   if (!link || new Date(link.expires_at).getTime() < Date.now()) return null;
   const photo = one<{ storage_path: string; content_type: string }>(
     db,
-    `SELECT storage_path, content_type FROM photos WHERE id = ? AND job_id = ?`,
+    `SELECT storage_path, content_type FROM photos WHERE id = ? AND job_id = ? AND category <> 'issue'`,
     photoId,
     link.job_id,
   );

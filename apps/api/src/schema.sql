@@ -182,6 +182,22 @@ CREATE TABLE IF NOT EXISTS photos (
   created_at TEXT NOT NULL
 );
 
+-- Photos taken on an estimate (site / measurement / issue). They copy onto the job when the estimate is copied to a job.
+CREATE TABLE IF NOT EXISTS estimate_photos (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  estimate_id TEXT NOT NULL REFERENCES estimates(id),
+  category TEXT NOT NULL,
+  caption TEXT,
+  storage_path TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  taken_by TEXT,
+  resolved_at TEXT,
+  resolved_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_estimate_photos_estimate ON estimate_photos(estimate_id);
+
 CREATE TABLE IF NOT EXISTS notes (
   id TEXT PRIMARY KEY,
   company_id TEXT NOT NULL REFERENCES companies(id),

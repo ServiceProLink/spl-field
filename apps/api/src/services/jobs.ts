@@ -14,7 +14,7 @@ import { pushAppointment, syncJobToGhl } from "./stageSync";
 import type { AppDeps, CustomerRow, JobRow, SessionUser } from "./types";
 import { ghlFor } from "./ghlConnect";
 
-const IMAGE_TYPES: Record<string, string> = {
+export const IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
   "image/webp": "webp",
@@ -154,7 +154,8 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
   );
   const photos = many<Record<string, unknown>>(
     db,
-    `SELECT id, checklist_item_id, category, content_type, taken_by, created_at FROM photos WHERE job_id = ? ORDER BY created_at`,
+    `SELECT p.id, p.checklist_item_id, p.category, p.content_type, p.taken_by, p.created_at, p.caption, p.resolved_at, p.origin_estimate_id, p.origin_category, u.name AS taken_by_name
+     FROM photos p LEFT JOIN users u ON u.id = p.taken_by WHERE p.job_id = ? ORDER BY p.created_at`,
     jobId,
   );
   const notes = many<Record<string, unknown>>(
@@ -200,6 +201,11 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
       category: String(photo.category),
       contentType: String(photo.content_type),
       takenBy: photo.taken_by ? String(photo.taken_by) : null,
+      takenByName: photo.taken_by_name ? String(photo.taken_by_name) : null,
+      caption: photo.caption ? String(photo.caption) : null,
+      resolvedAt: photo.resolved_at ? String(photo.resolved_at) : null,
+      fromEstimate: Boolean(photo.origin_estimate_id),
+      originCategory: photo.origin_category ? String(photo.origin_category) : null,
       createdAt: String(photo.created_at),
     })),
     notes: notes.map((note) => ({
@@ -596,7 +602,7 @@ export function savePhoto(
   deps: AppDeps,
   user: SessionUser,
   jobId: string,
-  input: { contentType: string; dataBase64: string; checklistItemId?: string | null; category?: string | null },
+  input: { contentType: string; dataBase64: string; checklistItemId?: string | null; category?: string | null; caption?: string | null },
 ) {
   const job = assertJobAccess(deps.db, user, jobId);
   const contentType = input.contentType.toLowerCase();
@@ -611,7 +617,9 @@ export function savePhoto(
     if (!item) throw new ApiError(404, "NOT_FOUND", "Checklist step not found.");
     category = photoCategoryForStep(item.step_key);
   }
-  if (!["before", "during", "after"].includes(category)) category = "during";
+  if (!["before", "during", "after", "issue"].includes(category)) category = "during";
+  const caption = (input.caption ?? "").toString().replace(/\s+/g, " ").trim().slice(0, 300);
+  if (category === "issue" && caption.length < 3) throw new ApiError(400, "NOTE_REQUIRED", "Add a short note about the issue so the office knows what to look at.");
   const photoId = id("photo");
   const dir = path.join(deps.uploadDir, job.company_id, job.id);
   mkdirSync(dir, { recursive: true });
@@ -620,7 +628,7 @@ export function savePhoto(
   const now = deps.now();
   run(
     deps.db,
-    `INSERT INTO photos (id, company_id, job_id, checklist_item_id, category, storage_path, content_type, taken_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO photos (id, company_id, job_id, checklist_item_id, category, storage_path, content_type, taken_by, created_at, caption) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     photoId,
     job.company_id,
     job.id,
@@ -630,9 +638,10 @@ export function savePhoto(
     contentType,
     user.id,
     now.toISOString(),
+    caption || null,
   );
   run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ?`, now.toISOString(), job.id);
-  return { id: photoId, category, checklistItemId: input.checklistItemId ?? null };
+  return { id: photoId, category, caption: caption || null, checklistItemId: input.checklistItemId ?? null };
 }
 
 export function strokesToSvg(strokes: SignatureStroke[]): string {

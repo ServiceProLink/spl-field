@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_CHECKLIST } from "./checklist.js";
 import { OfflineQueue, memoryStore } from "./offlineQueue.js";
+import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL } from "./types.js";
 import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, renderTemplate } from "./templates.js";
 import {
   dateKeyInZone,
@@ -163,4 +164,25 @@ test("job types: known keys only, standard order, readable label with the Other 
   assert.equal(jobTypeLabel(["garage", "misc"], "Basement floor"), "Garage, Misc / Other: Basement floor");
   assert.equal(jobTypeLabel(["driveway"], "ignored"), "Driveway");
   assert.equal(jobTypeLabel([], null), "");
+});
+
+test("photo categories: job Before/During/Completed/Issue, estimate Site/Measurement/Issue", () => {
+  assert.deepEqual(JOB_PHOTO_CATEGORIES.map((item) => item.label), ["Before", "During", "Completed", "Issue"]);
+  assert.deepEqual(JOB_PHOTO_CATEGORIES.map((item) => item.key), ["before", "during", "after", "issue"]);
+  assert.deepEqual(ESTIMATE_PHOTO_CATEGORIES.map((item) => item.label), ["Site", "Measurement", "Issue"]);
+  assert.equal(PHOTO_CATEGORY_LABEL.after, "Completed");
+});
+
+test("offline queue keeps several photos with captions, job and estimate, in the order they were taken", async () => {
+  const queue = new OfflineQueue(memoryStore());
+  await queue.enqueue({ kind: "photo", jobId: "job_1", category: "issue", caption: "Peeling at the door", contentType: "image/jpeg", dataBase64: "AAAA" });
+  await queue.enqueue({ kind: "photo", jobId: "job_1", category: "after", caption: null, contentType: "image/jpeg", dataBase64: "BBBB" });
+  await queue.enqueue({ kind: "estimate_photo", estimateId: "est_1", category: "measurement", caption: "Back wall", contentType: "image/png", dataBase64: "CCCC" });
+  assert.equal((await queue.list()).length, 3);
+  const sent: string[] = [];
+  const result = await queue.flush(async (action) => {
+    sent.push(action.kind === "estimate_photo" ? `estimate:${action.category}:${action.caption}` : action.kind === "photo" ? `job:${action.category}:${action.caption}` : action.kind);
+  });
+  assert.deepEqual(sent, ["job:issue:Peeling at the door", "job:after:null", "estimate:measurement:Back wall"]);
+  assert.equal(result.kept.length, 0);
 });

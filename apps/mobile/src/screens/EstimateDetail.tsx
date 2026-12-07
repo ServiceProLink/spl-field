@@ -1,4 +1,5 @@
 import { ESTIMATE_STATUS_LABEL, formatMoney, linesSubtotal, displayPhone } from "@serviceprolink/shared";
+import { PhotoSection } from "../office/Photos";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
@@ -13,7 +14,7 @@ import { MeasureScreen } from "./Measure";
  * PATCH /estimates/:id, GET send-preview, POST send, POST won all 403 for crew.
  * Cost and profit show only for people who see costs (the API scrubs them for everyone else anyway).
  */
-export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false }: { estimateId: string; onBack: () => void; backLabel?: string; canSeePrices?: boolean; canSeeCosts?: boolean }) {
+export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false, onQueued }: { estimateId: string; onBack: () => void; backLabel?: string; canSeePrices?: boolean; canSeeCosts?: boolean; onQueued?: () => void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const [estimate, setEstimate] = useState<Estimate | null>(null);
@@ -394,6 +395,8 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
           onError={(message) => { setError(message); setNotice(""); }}
         />
       ) : null}
+
+      <PhotoSection target={{ kind: "estimate", id: estimateId }} onQueued={onQueued} />
 
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {notice ? <Text style={ui.notice}>{notice}</Text> : null}

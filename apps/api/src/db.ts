@@ -13,6 +13,11 @@ export function openDatabase(filename: string): DB {
 export function migrate(db: DB): void {
   const schema = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
   db.exec(schema);
+  ensureColumn(db, "photos", "caption", "TEXT");
+  ensureColumn(db, "photos", "resolved_at", "TEXT");
+  ensureColumn(db, "photos", "resolved_by", "TEXT");
+  ensureColumn(db, "photos", "origin_estimate_id", "TEXT");
+  ensureColumn(db, "photos", "origin_category", "TEXT");
   ensureColumn(db, "users", "must_change_password", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "users", "color", "TEXT");
   ensureColumn(db, "users", "permissions_json", "TEXT");

@@ -8,7 +8,7 @@ import { colors, fonts } from "../theme";
 export const PRIVACY_URL = "https://serviceprolink.io/app-privacy";
 export const TERMS_URL = "https://serviceprolink.io/app-terms";
 
-export function AccountScreen({ onBack, onDeleted, onSignOut, onAsk, unsynced = 0, backLabel = "Jobs" }: { onBack: () => void; onAsk?: () => void; onDeleted: () => void; onSignOut: () => void; unsynced?: number; backLabel?: string }) {
+export function AccountScreen({ onBack, onDeleted, onSignOut, onAsk, onMyEstimates, unsynced = 0, backLabel = "Jobs" }: { onBack: () => void; onAsk?: () => void; onMyEstimates?: () => void; onDeleted: () => void; onSignOut: () => void; unsynced?: number; backLabel?: string }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
@@ -31,6 +31,12 @@ export function AccountScreen({ onBack, onDeleted, onSignOut, onAsk, unsynced = 
     <ScrollView contentContainerStyle={styles.wrap}>
       <Pressable onPress={onBack}><Text style={styles.back}>‹ {backLabel}</Text></Pressable>
       <Text style={styles.title}>Account</Text>
+      {onMyEstimates ? (
+        <Pressable accessibilityRole="button" style={styles.askRow} onPress={onMyEstimates} testID="account-estimates">
+          <Text style={styles.askTitle}>My estimates</Text>
+          <Text style={styles.askMeta}>Estimates assigned to you. Add site photos and measurements</Text>
+        </Pressable>
+      ) : null}
       {onAsk ? (
         <Pressable accessibilityRole="button" style={styles.askRow} onPress={onAsk} testID="account-ask">
           <Text style={styles.askTitle}>Ask SPL</Text>

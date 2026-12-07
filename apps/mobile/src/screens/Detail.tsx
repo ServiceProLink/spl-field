@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { PhotoSection } from "../office/Photos";
 import { formatTimeInZone, JOB_STATUS_LABEL, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -205,6 +206,7 @@ export function JobDetailScreen({
           Checklist {job.checklist.complete}/{job.checklist.total}
         </Text>
       </Pressable>
+      <PhotoSection target={{ kind: "job", id: jobId }} onQueued={onQueued} />
       {canSeeCosts ? <JobProfitCard jobId={jobId} /> : null}
       {onInvoice ? (
         <Pressable style={styles.secondary} onPress={onInvoice} testID="job-invoice" accessibilityRole="button">

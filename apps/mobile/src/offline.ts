@@ -49,7 +49,14 @@ async function dispatch(action: OfflineAction): Promise<void> {
           dataBase64: action.dataBase64,
           checklistItemId: action.checklistItemId,
           category: action.category,
+          caption: action.caption ?? null,
         }),
+      });
+      return;
+    case "estimate_photo":
+      await api(`/estimates/${action.estimateId}/photos`, {
+        method: "POST",
+        body: JSON.stringify({ contentType: action.contentType, dataBase64: action.dataBase64, category: action.category, caption: action.caption ?? null }),
       });
       return;
     case "message":

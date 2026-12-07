@@ -22,7 +22,7 @@ export type CrewJob = {
 };
 
 /** `everyone` (office roles only): the whole company's jobs, like HCP office staff. Crew always get their own (`mine=1`). */
-export function JobListScreen({ onOpen, everyone = false }: { onOpen: (jobId: string) => void; everyone?: boolean }) {
+export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpen: (jobId: string) => void; everyone?: boolean; issueBanner?: { count: number; onOpen: () => void } }) {
   const mine = everyone ? "" : "mine=1";
   const cacheKey = everyone ? `${CACHE}.office` : CACHE;
   const [jobs, setJobs] = useState<CrewJob[]>([]);
@@ -79,6 +79,11 @@ export function JobListScreen({ onOpen, everyone = false }: { onOpen: (jobId: st
         </View>
       </View>
       <View style={[styles.inner, styles.listArea, { maxWidth }]}>
+        {issueBanner && issueBanner.count > 0 ? (
+          <Pressable accessibilityRole="button" onPress={issueBanner.onOpen} testID="issues-banner" style={{ backgroundColor: "#fde8e8", borderColor: colors.attention, borderWidth: 1, borderRadius: 10, padding: 12, marginTop: 12 }}>
+            <Text style={{ color: colors.attention, fontFamily: fonts.bold }}>{issueBanner.count} photo issue{issueBanner.count === 1 ? "" : "s"} flagged. Tap to review.</Text>
+          </Pressable>
+        ) : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <FlatList
           key={`cols-${columns}`}

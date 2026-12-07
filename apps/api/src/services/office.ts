@@ -1,4 +1,5 @@
 import { matchesCustomerSearch } from "./search";
+import { carryEstimatePhotosToJob } from "./photos";
 import { canDispatch, cleanJobTypes, dateKeyInZone, isValidTimeZone, jobTypeLabel, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
 import { decodePngDataUrl } from "./png";
@@ -1224,6 +1225,7 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
         line.item_id,
       );
     });
+    carryEstimatePhotosToJob(deps, row.id, jobId);
     // GB-9: the job keeps the estimate's lead source and gets a service type for reporting.
     const lineNames = many<{ name: string }>(deps.db, `SELECT l.name FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = ? ORDER BY o.position, l.position`, row.id).map((line) => line.name).join(" ");
     run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, row.lead_source, classifyService(`${lineNames} ${estimate.summary ?? ""}`), jobId);

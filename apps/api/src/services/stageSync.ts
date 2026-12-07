@@ -77,7 +77,7 @@ function crewHours(db: DB, jobId: string, now: Date): number | null {
 }
 
 export function buildFieldSnapshot(db: DB, job: JobRow, connection: GhlConnectionRow, now: Date, publicApiUrl: string, reason: "started" | "completed" | "fields"): CustomFieldMap {
-  const photoCount = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM photos WHERE job_id = ?`, job.id);
+  const photoCount = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM photos WHERE job_id = ? AND category <> 'issue'`, job.id);
   const link = reason === "completed" || (photoCount?.n ?? 0) > 0 ? ensureShareLink(db, job.company_id, job.id, now, publicApiUrl) : null;
   const crew = job.crew_id ? one<{ name: string }>(db, `SELECT name FROM crews WHERE id = ?`, job.crew_id) : undefined;
   return {

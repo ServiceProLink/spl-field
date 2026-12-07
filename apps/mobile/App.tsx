@@ -14,6 +14,8 @@ import { flushQueue, queue } from "./src/offline";
 import { AccountScreen } from "./src/screens/Account";
 import { AiDraftEstimateScreen } from "./src/screens/AiDraftEstimate";
 import { AskScreen } from "./src/screens/Ask";
+import { FieldEstimateScreen, FieldEstimatesScreen } from "./src/screens/FieldEstimates";
+import { PhotoIssuesScreen, type PhotoIssue } from "./src/screens/PhotoIssues";
 import { ChecklistScreen } from "./src/screens/Checklist";
 import { CustomerDetailScreen, CustomersScreen } from "./src/screens/Customers";
 import { EstimateDetailScreen } from "./src/screens/EstimateDetail";
@@ -47,6 +49,10 @@ type Route =
   // Ask SPL: every role (the API scopes the answers). Office reaches it from More, field techs from Account.
   | { name: "ask"; from: "more" | "account" }
   | { name: "aiDraft"; customerId?: string }
+  | { name: "issues" }
+  // Field techs / estimators: the estimates assigned to them, with photos (read-only otherwise).
+  | { name: "myEstimates" }
+  | { name: "myEstimate"; estimateId: string }
   // Office only (owner / dispatcher). The API enforces the same rules; these routes are just never offered to crew.
   | { name: "estimates" }
   | { name: "estimate"; estimateId: string; from: "estimates" | "customer" | "pipeline" | "schedule"; customerId?: string }
@@ -62,7 +68,7 @@ type Route =
   // Not office-only: a field tech opens their own job's invoice (the API checks the job is theirs).
   | { name: "invoice"; invoiceId?: string; jobId?: string; from: "invoices" | "job"; jobFrom?: From };
 
-const OFFICE_ROUTES = new Set<Route["name"]>(["aiDraft", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings"]);
+const OFFICE_ROUTES = new Set<Route["name"]>(["aiDraft", "issues", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings"]);
 
 /** Field view until /auth/me says otherwise (fail closed). Crew keep exactly the build 6 tabs: Jobs, Schedule, Account. */
 const FIELD_ACCESS = mobileAccess({ role: null });
@@ -93,6 +99,7 @@ export default function App() {
   const [access, setAccess] = useState<MobileAccess>(FIELD_ACCESS);
   const [roleLabel, setRoleLabel] = useState("");
   const [me, setMe] = useState<{ id: string | null; role: string | null }>({ id: null, role: null });
+  const [issueCount, setIssueCount] = useState(0);
 
   function adoptMe(me: Me) {
     rememberCompanyTimeZone(me.company?.timezone);
@@ -130,6 +137,15 @@ export default function App() {
     void flushQueue().then(() => refreshPending());
   }, [signedIn, route.name]);
 
+  // Office / owner: how many issue photos are waiting (the badge on Jobs and More, and the banner on the job list).
+  useEffect(() => {
+    if (!signedIn || access.view !== "office") {
+      setIssueCount(0);
+      return;
+    }
+    api<{ count: number }>("/photo-issues").then((data) => setIssueCount(data.count)).catch(() => undefined);
+  }, [signedIn, access.view, route.name]);
+
   async function syncNow() {
     setSyncNote("Syncing…");
     const result = await flushQueue();
@@ -147,6 +163,7 @@ export default function App() {
     setSignedIn(false);
     setMustChangePassword(false);
     setAccess(FIELD_ACCESS);
+    setIssueCount(0);
     setRoute({ name: "jobs" });
   }
 
@@ -190,9 +207,9 @@ export default function App() {
   const office = access.view === "office";
   const fromOf = "from" in safeRoute ? safeRoute.from : null;
   const activeTab: Tab =
-    safeRoute.name === "account" || safeRoute.name === "ask"
+    safeRoute.name === "account" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate"
       ? office ? "more" : "account"
-      : safeRoute.name === "more" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
+      : safeRoute.name === "more" || safeRoute.name === "issues" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
         ? "more"
         : safeRoute.name === "pipeline" || fromOf === "pipeline"
           ? "pipeline"
@@ -241,7 +258,7 @@ export default function App() {
       ) : null}
       <View style={styles.body}>
         <View style={onListHome ? styles.fill : styles.content}>
-          {safeRoute.name === "jobs" ? <JobListScreen everyone={access.view === "office"} onOpen={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })} /> : null}
+          {safeRoute.name === "jobs" ? <JobListScreen everyone={access.view === "office"} issueBanner={office ? { count: issueCount, onOpen: () => setRoute({ name: "issues" }) } : undefined} onOpen={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })} /> : null}
           {safeRoute.name === "schedule" && access.canDispatch ? (
             <DispatchScreen
               canText={access.canChat}
@@ -273,6 +290,7 @@ export default function App() {
               backLabel={office ? "More" : "Jobs"}
               onBack={() => setRoute(office ? { name: "more" } : { name: "jobs" })}
               onAsk={office ? undefined : () => setRoute({ name: "ask", from: "account" })}
+              onMyEstimates={office ? undefined : () => setRoute({ name: "myEstimates" })}
               onDeleted={() => void signOut()}
               onSignOut={() => void signOut()}
             />
@@ -292,6 +310,15 @@ export default function App() {
               onSaved={(estimateId) => setRoute(safeRoute.customerId ? { name: "estimate", estimateId, from: "customer", customerId: safeRoute.customerId } : { name: "estimate", estimateId, from: "estimates" })}
             />
           ) : null}
+          {safeRoute.name === "issues" ? (
+            <PhotoIssuesScreen
+              onBack={() => setRoute({ name: "more" })}
+              onChanged={setIssueCount}
+              onOpen={(issue: PhotoIssue) => setRoute(issue.kind === "job" ? { name: "job", jobId: issue.targetId, from: "jobs" } : { name: "estimate", estimateId: issue.targetId, from: "estimates" })}
+            />
+          ) : null}
+          {safeRoute.name === "myEstimates" ? <FieldEstimatesScreen onBack={() => setRoute({ name: "account" })} onOpen={(estimateId) => setRoute({ name: "myEstimate", estimateId })} /> : null}
+          {safeRoute.name === "myEstimate" ? <FieldEstimateScreen estimateId={safeRoute.estimateId} onBack={() => setRoute({ name: "myEstimates" })} onQueued={() => void refreshPending()} /> : null}
           {safeRoute.name === "estimates" ? (
             <EstimatesScreen onOpen={(estimateId) => setRoute({ name: "estimate", estimateId, from: "estimates" })} onNew={() => setRoute({ name: "newEstimate" })} />
           ) : null}
@@ -308,6 +335,7 @@ export default function App() {
               estimateId={safeRoute.estimateId}
               canSeePrices={access.canSeePrices}
               canSeeCosts={access.canSeeCosts}
+              onQueued={() => void refreshPending()}
               backLabel={safeRoute.from === "customer" ? "Customer" : safeRoute.from === "pipeline" ? "Pipeline" : safeRoute.from === "schedule" ? "Schedule" : "Estimates"}
               onBack={() => setRoute(safeRoute.from === "customer" && safeRoute.customerId ? { name: "customer", customerId: safeRoute.customerId } : safeRoute.from === "pipeline" ? { name: "pipeline" } : safeRoute.from === "schedule" ? { name: "schedule" } : { name: "estimates" })}
             />
@@ -319,7 +347,7 @@ export default function App() {
               onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "pipeline" })}
             />
           ) : null}
-          {safeRoute.name === "more" ? <MoreScreen roleLabel={roleLabel} onCustomers={() => setRoute({ name: "customers" })} onAccount={() => setRoute({ name: "account" })} onAsk={() => setRoute({ name: "ask", from: "more" })} onTeam={access.canEditTeam ? () => setRoute({ name: "team" }) : undefined} onInvoices={access.canManageInvoices ? () => setRoute({ name: "invoices" }) : undefined} onPriceBook={access.canEditPriceBook && access.canSeePrices ? () => setRoute({ name: "priceBook" }) : undefined} onSettings={access.canEditSettings ? () => setRoute({ name: "companySettings" }) : undefined} /> : null}
+          {safeRoute.name === "more" ? <MoreScreen roleLabel={roleLabel} onCustomers={() => setRoute({ name: "customers" })} onAccount={() => setRoute({ name: "account" })} onAsk={() => setRoute({ name: "ask", from: "more" })} onIssues={() => setRoute({ name: "issues" })} issueCount={issueCount} onTeam={access.canEditTeam ? () => setRoute({ name: "team" }) : undefined} onInvoices={access.canManageInvoices ? () => setRoute({ name: "invoices" }) : undefined} onPriceBook={access.canEditPriceBook && access.canSeePrices ? () => setRoute({ name: "priceBook" }) : undefined} onSettings={access.canEditSettings ? () => setRoute({ name: "companySettings" }) : undefined} /> : null}
           {safeRoute.name === "priceBook" && access.canEditPriceBook && access.canSeePrices ? <PriceBookScreen canSeeCosts={access.canSeeCosts} onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "companySettings" && access.canEditSettings ? <CompanySettingsScreen onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "invoices" && access.canManageInvoices ? (
@@ -371,7 +399,7 @@ export default function App() {
               testID={`tab-${tab.key}`}
             >
               <View style={[styles.tabMark, on && styles.tabMarkOn]} />
-              <Text style={[styles.tabText, on && styles.tabTextOn]}>{tab.label}</Text>
+              <Text style={[styles.tabText, on && styles.tabTextOn]}>{tab.label}{office && issueCount > 0 && (tab.key === "jobs" || tab.key === "more") ? `  ●${tab.key === "jobs" ? issueCount : ""}` : ""}</Text>
             </Pressable>
           );
         })}

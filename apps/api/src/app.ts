@@ -62,6 +62,7 @@ import { connectionFieldIds } from "./services/types";
 import { readToken, signToken } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ask, askSuggestions } from "./services/ai/ask";
+import { listEstimatePhotos, listPhotoIssues, readEstimatePhoto, resolvePhotoIssue, saveEstimatePhoto } from "./services/photos";
 import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
 import { askMode } from "./services/capabilities";
 import { createFeedback, listFeedback, updateFeedback } from "./services/feedback";
@@ -896,6 +897,7 @@ export function createApp(deps: AppDeps) {
       dataBase64: String(body.dataBase64 ?? ""),
       checklistItemId: typeof body.checklistItemId === "string" ? body.checklistItemId : null,
       category: typeof body.category === "string" ? body.category : null,
+      caption: typeof body.caption === "string" ? body.caption : null,
     });
     return c.json({ photo }, 201);
   });
@@ -1688,6 +1690,20 @@ export function createApp(deps: AppDeps) {
   authed.post("/estimates", async (c) => {
     assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
     return c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201);
+  });
+
+  // Estimate photos (site / measurement / issue) and the office's issue list. Nothing here texts or emails anyone.
+  authed.get("/estimates/:id/photos", (c) => c.json({ photos: listEstimatePhotos(deps.db, c.get("user"), c.req.param("id")) }));
+  authed.post("/estimates/:id/photos", async (c) => c.json({ photo: saveEstimatePhoto(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
+  authed.get("/estimate-photos/:id/content", (c) => {
+    const photo = readEstimatePhoto(deps.db, c.get("user"), c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+  authed.get("/photo-issues", (c) => c.json(listPhotoIssues(deps.db, c.get("user"))));
+  authed.post("/photo-issues/:kind/:id/resolve", (c) => {
+    const kind = c.req.param("kind");
+    if (kind !== "job" && kind !== "estimate") throw new ApiError(404, "NOT_FOUND", "Issue not found.");
+    return c.json(resolvePhotoIssue(deps, c.get("user"), kind, c.req.param("id")));
   });
 
   // "Draft with AI": a proposal only (nothing saved or sent), then a save that creates an unsent estimate from the reviewed lines.

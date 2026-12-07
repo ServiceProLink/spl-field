@@ -13,7 +13,16 @@ export type OfflineAction =
       kind: "photo";
       jobId: string;
       checklistItemId?: string | null;
-      category: "before" | "during" | "after";
+      category: "before" | "during" | "after" | "issue";
+      caption?: string | null;
+      contentType: string;
+      dataBase64: string;
+    }
+  | {
+      kind: "estimate_photo";
+      estimateId: string;
+      category: "site" | "measurement" | "issue";
+      caption?: string | null;
       contentType: string;
       dataBase64: string;
     }
