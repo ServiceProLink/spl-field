@@ -61,7 +61,7 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
       <Pressable onPress={onBack}><Text style={ui.back}>‹ Back</Text></Pressable>
       <Text style={ui.title}>New estimate</Text>
       {onAiDraft && ask.status?.ai.canDraft ? (
-        <Pressable style={[ui.secondary, { flex: 0, alignSelf: "stretch" }]} onPress={() => onAiDraft(customerId)} testID="new-estimate-ai" accessibilityRole="button">
+        <Pressable style={[ui.secondaryFit, { alignSelf: "stretch" }]} onPress={() => onAiDraft(customerId)} testID="new-estimate-ai" accessibilityRole="button">
           <Text style={ui.secondaryText}>Draft with AI instead</Text>
           <Text style={ui.hint}>Describe the job and get a draft from your price book</Text>
         </Pressable>

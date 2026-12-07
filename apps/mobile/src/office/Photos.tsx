@@ -171,7 +171,7 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
       <View style={[ui.between, { marginTop: 18 }]}>
         <Text style={[ui.section, { marginTop: 0 }]}>Photos{photos.length ? ` (${photos.length})` : ""}</Text>
         {!adding ? (
-          <Pressable accessibilityRole="button" onPress={() => { setAdding(true); setNotice(""); }} testID="photos-add" style={[ui.secondary, { flex: undefined, flexGrow: 0, flexShrink: 0, marginTop: 0, paddingVertical: 8, paddingHorizontal: 14 }]}>
+          <Pressable accessibilityRole="button" onPress={() => { setAdding(true); setNotice(""); }} testID="photos-add" style={[ui.secondaryFit, { marginTop: 0, paddingVertical: 8, paddingHorizontal: 14, alignSelf: "flex-start" }]}>
             <Text style={ui.secondaryText}>Add photos</Text>
           </Pressable>
         ) : null}

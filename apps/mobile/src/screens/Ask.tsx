@@ -120,7 +120,7 @@ export function AskScreen({ onBack, backLabel, resolveHref }: { onBack: () => vo
                     const invoiceOpen = invoiceSend ? resolveHref(`/invoices/${action.path!.split("/")[2]}`) : null;
                     if (!canRun && !invoiceOpen) return null;
                     return (
-                      <Pressable key={action.id} testID="ask-action" accessibilityRole="button" style={[ui.secondary, { flex: 0, alignSelf: "stretch" }]} onPress={() => (invoiceOpen ? invoiceOpen() : void runAction(turn.id, action))}>
+                      <Pressable key={action.id} testID="ask-action" accessibilityRole="button" style={[ui.secondaryFit, { alignSelf: "stretch" }]} onPress={() => (invoiceOpen ? invoiceOpen() : void runAction(turn.id, action))}>
                         <Text style={ui.secondaryText}>{invoiceOpen ? `Open invoice to ${action.label.toLowerCase()}` : action.label}</Text>
                       </Pressable>
                     );

@@ -39,6 +39,7 @@ export const ui = StyleSheet.create({
   primary: { backgroundColor: colors.accent, borderRadius: 10, padding: 14, alignItems: "center", marginTop: 12 },
   primaryText: { color: colors.onAccent, fontFamily: fonts.bold, fontSize: 16 },
   secondary: { borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, alignItems: "center", marginTop: 10, flex: 1 },
+  secondaryFit: { borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, alignItems: "center", marginTop: 10 },
   secondaryText: { fontFamily: fonts.bold, color: colors.ink },
   disabled: { opacity: 0.5 },
   error: { color: colors.attention, marginTop: 8, fontFamily: fonts.body },

@@ -94,7 +94,7 @@ export function NewPipelineItemScreen({
       <Text style={ui.title}>{TITLES[kind]}</Text>
       <Text style={ui.hint}>This won't text or email the customer.</Text>
       {kind === "estimate" && onAiDraft && ask.status?.ai.canDraft ? (
-        <Pressable style={[ui.secondary, { flex: 0, alignSelf: "stretch" }]} onPress={onAiDraft} testID="pipeline-ai-draft" accessibilityRole="button">
+        <Pressable style={[ui.secondaryFit, { alignSelf: "stretch" }]} onPress={onAiDraft} testID="pipeline-ai-draft" accessibilityRole="button">
           <Text style={ui.secondaryText}>Draft with AI instead</Text>
           <Text style={ui.hint}>Describe the job and get a draft from your price book</Text>
         </Pressable>

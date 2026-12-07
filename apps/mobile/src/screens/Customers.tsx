@@ -129,7 +129,7 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
         <Text style={ui.primaryText}>+ New estimate for {customer.firstName}</Text>
       </Pressable>
       {onAiDraft && ask.status?.ai.canDraft ? (
-        <Pressable style={[ui.secondary, { flex: 0, alignSelf: "stretch" }]} onPress={() => onAiDraft(customer.id)} testID="customer-ai-draft" accessibilityRole="button">
+        <Pressable style={[ui.secondaryFit, { alignSelf: "stretch" }]} onPress={() => onAiDraft(customer.id)} testID="customer-ai-draft" accessibilityRole="button">
           <Text style={ui.secondaryText}>Draft with AI</Text>
         </Pressable>
       ) : null}
