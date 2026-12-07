@@ -36,6 +36,26 @@ export function AuthImage({ path, size, contain }: { path: string; size?: number
     void getToken().then((token) => setHeaders(token ? { authorization: `Bearer ${token}` } : {}));
   }, []);
   const box = size ? { width: size, height: size } : { width: "100%" as const, height: 360 };
+  // Web only (the demo web build and QA): browsers block cross-origin <img> with auth headers, so fetch the bytes and show a blob URL. Phones send the headers natively.
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== "web" || !headers) return;
+    let revoked = false;
+    let made: string | null = null;
+    void fetch(`${API_URL}${path}`, { headers })
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob || revoked) return;
+        made = URL.createObjectURL(blob);
+        setBlobUrl(made);
+      })
+      .catch(() => undefined);
+    return () => {
+      revoked = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [headers, path]);
+  if (Platform.OS === "web") return blobUrl ? <Image source={{ uri: blobUrl }} style={[box, { backgroundColor: colors.line }]} resizeMode={contain ? "contain" : "cover"} accessibilityLabel="Job photo" /> : <View style={[box, { backgroundColor: colors.line }]} />;
   if (!headers) return <View style={[box, { backgroundColor: colors.line }]} />;
   return <Image source={{ uri: `${API_URL}${path}`, headers }} style={[box, { backgroundColor: colors.line }]} resizeMode={contain ? "contain" : "cover"} accessibilityLabel="Job photo" />;
 }
