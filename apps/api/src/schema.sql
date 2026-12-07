@@ -241,6 +241,22 @@ CREATE TABLE IF NOT EXISTS inbox_reads (
 );
 CREATE INDEX IF NOT EXISTS inbox_reads_job ON inbox_reads(job_id);
 
+-- Marketing campaigns are office drafts only. They never send to customers from the app.
+CREATE TABLE IF NOT EXISTS marketing_campaigns (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  subject TEXT,
+  body TEXT NOT NULL,
+  audience TEXT,
+  status TEXT NOT NULL,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS marketing_campaigns_company ON marketing_campaigns(company_id, updated_at);
+
 CREATE TABLE IF NOT EXISTS message_templates (
   id TEXT PRIMARY KEY,
   company_id TEXT NOT NULL REFERENCES companies(id),

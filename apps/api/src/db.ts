@@ -39,6 +39,7 @@ export function migrate(db: DB): void {
   // Company estimate defaults (Settings): deposit percent and the military / first responder discount.
   ensureColumn(db, "companies", "estimate_deposit_percent", "REAL");
   ensureColumn(db, "companies", "default_tax_rate", "REAL");
+  ensureColumn(db, "companies", "review_url", "TEXT");
   ensureColumn(db, "companies", "service_area_json", "TEXT");
   ensureColumn(db, "companies", "estimate_discount_enabled", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "companies", "estimate_discount_label", "TEXT");
@@ -348,6 +349,21 @@ function migrateTenancy(db: DB): void {
     PRIMARY KEY (user_id, job_id)
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS inbox_reads_job ON inbox_reads(job_id)`);
+
+  db.exec(`CREATE TABLE IF NOT EXISTS marketing_campaigns (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    name TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    subject TEXT,
+    body TEXT NOT NULL,
+    audience TEXT,
+    status TEXT NOT NULL,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS marketing_campaigns_company ON marketing_campaigns(company_id, updated_at)`);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

@@ -32,6 +32,7 @@ import { cors } from "hono/cors";
 import { many, one, run } from "./db";
 import { loadUser, loadUserByEmail, requireDispatch } from "./services/access";
 import { createOfficeEstimate, decideEstimate, listEstimateRequests, presentBookingChannel, setGoogleAiModePreference } from "./services/bookingChannel";
+import { createCampaign, listCampaigns, listReviewJobs, marketingOverview, previewReviewRequest, refuseCampaignSend, setReviewAutoRequest, submitCampaignForApproval, updateCampaign, websiteOverview } from "./services/marketing";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { ApiError } from "./services/errors";
 import {
@@ -1605,6 +1606,22 @@ export function createApp(deps: AppDeps) {
   });
 
   authed.post("/integrations/gohighlevel/poll", async (c) => c.json(await pollGhlReadonly(deps, c.get("user"))));
+
+
+  authed.get("/marketing", (c) => c.json(marketingOverview(deps, c.get("user"))));
+  authed.get("/marketing/reviews", (c) => c.json(listReviewJobs(deps.db, c.get("user"))));
+  authed.get("/marketing/reviews/:jobId/preview", (c) => c.json(previewReviewRequest(deps.db, c.get("user"), c.req.param("jobId"))));
+  authed.patch("/marketing/reviews/settings", async (c) => {
+    const body = await readJson(c);
+    if (typeof body.autoRequest !== "boolean") throw new ApiError(400, "BAD_SETTING", "Send autoRequest as true or false.");
+    return c.json(setReviewAutoRequest(deps.db, c.get("user"), body.autoRequest, deps.now()));
+  });
+  authed.get("/marketing/campaigns", (c) => c.json({ campaigns: listCampaigns(deps.db, c.get("user")) }));
+  authed.post("/marketing/campaigns", async (c) => c.json({ campaign: createCampaign(deps.db, c.get("user"), await readJson(c), deps.now()) }, 201));
+  authed.patch("/marketing/campaigns/:id", async (c) => c.json({ campaign: updateCampaign(deps.db, c.get("user"), c.req.param("id"), await readJson(c), deps.now()) }));
+  authed.post("/marketing/campaigns/:id/submit-for-approval", (c) => c.json(submitCampaignForApproval(deps.db, c.get("user"), c.req.param("id"), deps.now())));
+  authed.post("/marketing/campaigns/:id/send", (c) => refuseCampaignSend(deps.db, c.get("user"), c.req.param("id")));
+  authed.get("/marketing/website", (c) => c.json(websiteOverview(deps, c.get("user"))));
 
   authed.get("/lead-sources", (c) => c.json({ sources: listSources(deps.db, c.get("user").companyId, c.req.query("all") === "1"), serviceTypes: SERVICE_TYPES }));
   authed.post("/lead-sources", async (c) => c.json({ source: createSource(deps.db, c.get("user"), await readJson(c)) }, 201));

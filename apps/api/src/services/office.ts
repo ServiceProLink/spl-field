@@ -163,6 +163,7 @@ type CompanyRow = {
   estimate_deposit_percent?: number | null;
   default_tax_rate?: number | null;
   service_area_json?: string | null;
+  review_url?: string | null;
   estimate_discount_enabled?: number | null;
   estimate_discount_label?: string | null;
   estimate_discount_percent?: number | null;
@@ -220,6 +221,7 @@ export function presentCompany(db: DB, row: CompanyRow) {
     /** Starting tax percent on new estimates. Null or 0 means no tax unless the office adds it on the estimate. */
     defaultTaxRate: row.default_tax_rate ?? null,
     serviceArea: row.service_area_json ? (JSON.parse(row.service_area_json) as string[]) : [],
+    reviewUrl: row.review_url ?? null,
   };
 }
 
@@ -267,6 +269,12 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
   }
   if (input.serviceArea !== undefined) {
     run(db, `UPDATE companies SET service_area_json = ? WHERE id = ?`, JSON.stringify(parseServiceArea(input.serviceArea)), user.companyId);
+  }
+  if (input.reviewUrl !== undefined) {
+    const raw = String(input.reviewUrl ?? "").trim();
+    if (raw && !/^https:\/\//i.test(raw)) throw new ApiError(400, "BAD_REVIEW_URL", "The review link must start with https://.");
+    if (raw.length > 300) throw new ApiError(400, "BAD_REVIEW_URL", "That review link is too long.");
+    run(db, `UPDATE companies SET review_url = ? WHERE id = ?`, raw || null, user.companyId);
   }
   if (input.discountTypes !== undefined) {
     replaceDiscountTypes(db, user.companyId, input.discountTypes);
