@@ -8,7 +8,7 @@ import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 
 
-type OnMyWayPreview = { to: string | null; customerName: string; body: string; blocked: string | null; lastSentAt: string | null; lastSentBy: string | null };
+type OnMyWayPreview = { to: string | null; customerName: string; body: string; draft?: string; footer?: string; maxLength?: number; blocked: string | null; lastSentAt: string | null; lastSentBy: string | null };
 
 type DetailJob = {
   id: string;
@@ -56,6 +56,7 @@ export function JobDetailScreen({
   const [note, setNote] = useState("");
   const [omw, setOmw] = useState<OnMyWayPreview | null>(null);
   const [omwBusy, setOmwBusy] = useState(false);
+  const [omwText, setOmwText] = useState("");
   const [notice, setNotice] = useState("");
   const [zone, setZone] = useState("America/Chicago");
 
@@ -95,6 +96,7 @@ export function JobDetailScreen({
     try {
       const data = await api<{ onMyWay: OnMyWayPreview }>(`/jobs/${jobId}/on-my-way`);
       setOmw(data.onMyWay);
+      setOmwText(data.onMyWay.draft ?? data.onMyWay.body);
     } catch (err) {
       setError(err instanceof ApiError && err.status === 0 ? "Offline. On my way needs a connection." : err instanceof Error ? err.message : "Couldn't load the On my way text.");
     }
@@ -102,10 +104,17 @@ export function JobDetailScreen({
 
   async function sendOnMyWay() {
     if (!omw) return;
-    if (!(await confirmAction("Text the customer?", `To ${omw.customerName}${omw.to ? ` (${omw.to})` : ""}:\n\n${omw.body}`, "Send text"))) return;
+    const text = omwText.trim();
+    if (!text) {
+      setError("Write the On my way text before sending.");
+      return;
+    }
+    // The confirm shows exactly what goes out: the edited text plus the opt-out line the server adds.
+    const outgoing = omw.footer ? `${text}\n\n${omw.footer}` : text;
+    if (!(await confirmAction("Text the customer?", `To ${omw.customerName}${omw.to ? ` (${omw.to})` : ""}:\n\n${outgoing}`, "Send text"))) return;
     setOmwBusy(true);
     try {
-      await api(`/jobs/${jobId}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+      await api(`/jobs/${jobId}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true, body: text }) });
       setOmw(null);
       setNotice("On my way sent.");
       await load();
@@ -193,7 +202,14 @@ export function JobDetailScreen({
         omw ? (
           <View style={styles.card} testID="omw-preview">
             <Text style={styles.cardLabel}>On my way text</Text>
-            <Text style={styles.notes}>{omw.body}</Text>
+            {canText ? (
+              <>
+                <TextInput testID="omw-text" style={[styles.input, { minHeight: 110, textAlignVertical: "top" }]} multiline value={omwText} maxLength={omw.maxLength ?? 480} onChangeText={setOmwText} />
+                <Text style={styles.hint}>{omw.footer ? `"${omw.footer}" is added at the end. ` : ""}{omwText.trim().length}/{omw.maxLength ?? 480}</Text>
+              </>
+            ) : (
+              <Text style={styles.notes}>{omw.body}</Text>
+            )}
             <Text style={styles.hint}>{omw.to ? `To ${omw.customerName} · ${omw.to}` : `To ${omw.customerName}`}{omw.lastSentAt ? ` · last sent ${formatTimeInZone(new Date(omw.lastSentAt), zone)}${omw.lastSentBy ? ` by ${omw.lastSentBy}` : ""}` : ""}</Text>
             {omw.blocked ? <Text style={styles.error}>{omw.blocked}</Text> : null}
             {canText && !omw.blocked ? (

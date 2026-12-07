@@ -1,6 +1,7 @@
-import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, dispatchDay, formatDayKey, formatTimeInZone, movedTimes, routeUrl, stopAddress, visitClock, type DispatchItem } from "@serviceprolink/shared";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, DISPATCH_VIEWS, dispatchDay, formatDayKey, formatTimeInZone, isDispatchView, monthGrid, monthLabel, movedTimes, routeUrl, shiftMonth, stopAddress, visitClock, visitCounts, weekKeys, type DispatchItem, type DispatchView } from "@serviceprolink/shared";
 import { useEffect, useMemo, useState } from "react";
-import { Linking, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { colors, listLayout } from "../theme";
@@ -16,7 +17,8 @@ type Calendar = {
   estimates: Omit<DispatchItem, "kind">[];
 };
 type Crew = { id: string; name: string };
-type OnMyWay = { to: string | null; customerName: string; body: string; blocked: string | null };
+const VIEW_KEY = "spl.dispatch.view";
+type OnMyWay = { to: string | null; customerName: string; body: string; draft?: string; footer?: string; maxLength?: number; blocked: string | null };
 
 export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { onOpenJob: (id: string) => void; onOpenEstimate: (id: string) => void; canText?: boolean }) {
   const [zone, setZone] = useState("America/Chicago");
@@ -29,6 +31,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ personId: string | null; crewId: string | null; day: string; hour: number; minute: number } | null>(null);
   const [omw, setOmw] = useState<{ key: string; preview: OnMyWay } | null>(null);
+  const [omwText, setOmwText] = useState("");
   const [busy, setBusy] = useState(false);
   const { width } = useWindowDimensions();
   const { maxWidth } = listLayout(width);
@@ -56,6 +59,19 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
   const items: DispatchItem[] = useMemo(() => (data ? [...data.jobs.map((job) => ({ ...job, kind: "job" as const })), ...data.estimates.map((estimate) => ({ ...estimate, kind: "estimate" as const }))] : []), [data]);
   const day = useMemo(() => (data && dateKey ? dispatchDay(items, data.people, dateKey, zone) : { groups: [], unscheduled: [] }), [items, data, dateKey, zone]);
   const today = dateKeyInZone(new Date(), zone);
+  // Day / Week / Month; the last choice is remembered on this phone.
+  const [view, setView] = useState<DispatchView>("day");
+  useEffect(() => {
+    void AsyncStorage.getItem(VIEW_KEY).then((saved) => {
+      if (isDispatchView(saved)) setView(saved);
+    });
+  }, []);
+  function chooseView(next: DispatchView) {
+    setView(next);
+    setEditing(null);
+    setOmw(null);
+    void AsyncStorage.setItem(VIEW_KEY, next);
+  }
   const keyOf = (item: DispatchItem) => `${item.kind}:${item.id}`;
   const personName = (id: string | null) => data?.people.find((person) => person.id === id)?.name ?? "Unassigned";
 
@@ -96,6 +112,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
       const path = item.kind === "job" ? `/jobs/${item.id}/on-my-way` : `/estimates/${item.id}/on-my-way`;
       const result = await api<{ onMyWay: OnMyWay }>(path);
       setOmw({ key: keyOf(item), preview: result.onMyWay });
+      setOmwText(result.onMyWay.draft ?? result.onMyWay.body);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't load the On my way text.");
     }
@@ -104,10 +121,16 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
   async function sendOmw(item: DispatchItem) {
     if (!omw) return;
     const p = omw.preview;
-    if (!(await confirmAction("Text the customer?", `To ${p.customerName}${p.to ? ` (${p.to})` : ""}:\n\n${p.body}`, "Send text"))) return;
+    const text = omwText.trim();
+    if (!text) {
+      setError("Write the On my way text before sending.");
+      return;
+    }
+    const outgoing = p.footer ? `${text}\n\n${p.footer}` : text;
+    if (!(await confirmAction("Text the customer?", `To ${p.customerName}${p.to ? ` (${p.to})` : ""}:\n\n${outgoing}`, "Send text"))) return;
     setBusy(true);
     try {
-      await api(item.kind === "job" ? `/jobs/${item.id}/on-my-way` : `/estimates/${item.id}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+      await api(item.kind === "job" ? `/jobs/${item.id}/on-my-way` : `/estimates/${item.id}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true, body: text }) });
       setNotice(`On my way sent to ${p.customerName}.`);
       setOmw(null);
       await load();
@@ -181,7 +204,14 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
         {showOmw && omw ? (
           <View style={{ marginTop: 8 }} testID={`omw-preview-${item.id}`}>
             <Text style={ui.section}>On my way text</Text>
-            <Text style={[ui.body, { marginTop: 6 }]}>{omw.preview.body}</Text>
+            {canText ? (
+              <>
+                <TextInput testID={`omw-text-${item.id}`} style={[ui.input, { minHeight: 110, textAlignVertical: "top" }]} multiline value={omwText} maxLength={omw.preview.maxLength ?? 480} onChangeText={setOmwText} />
+                <Text style={ui.hint}>{omw.preview.footer ? `"${omw.preview.footer}" is added at the end. ` : ""}{omwText.trim().length}/{omw.preview.maxLength ?? 480}</Text>
+              </>
+            ) : (
+              <Text style={[ui.body, { marginTop: 6 }]}>{omw.preview.body}</Text>
+            )}
             <Text style={ui.hint}>{omw.preview.to ? `To ${omw.preview.customerName} · ${omw.preview.to}` : `To ${omw.preview.customerName}`}</Text>
             {omw.preview.blocked ? <Text style={ui.error}>{omw.preview.blocked}</Text> : null}
             {canText && !omw.preview.blocked ? (
@@ -196,42 +226,148 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     );
   }
 
+  const nav = view === "day"
+    ? { prev: () => dateKey && setDateKey(addDaysKey(dateKey, -1)), next: () => dateKey && setDateKey(addDaysKey(dateKey, 1)), current: today, currentLabel: "Today", isCurrent: dateKey === today }
+    : view === "week"
+      ? { prev: () => dateKey && setDateKey(addDaysKey(dateKey, -7)), next: () => dateKey && setDateKey(addDaysKey(dateKey, 7)), current: today, currentLabel: "This week", isCurrent: Boolean(dateKey && weekKeys(dateKey).includes(today)) }
+      : { prev: () => dateKey && setDateKey(shiftMonth(dateKey, -1)), next: () => dateKey && setDateKey(shiftMonth(dateKey, 1)), current: today, currentLabel: "This month", isCurrent: Boolean(dateKey && dateKey.slice(0, 7) === today.slice(0, 7)) };
+  const week = dateKey ? weekKeys(dateKey) : [];
+  const grid = dateKey ? monthGrid(dateKey) : [];
+  const counts = useMemo(() => visitCounts(items, view === "month" ? grid.map((cell) => cell.key) : week, zone), [items, view, dateKey, zone]);
+  const title = !dateKey
+    ? "Schedule"
+    : view === "day"
+      ? dateKey === today ? "Today" : formatDayKey(dateKey)
+      : view === "week"
+        ? `${formatDayKey(week[0]!)} – ${formatDayKey(week[6]!)}`
+        : monthLabel(dateKey);
+  const openDay = (key: string) => {
+    setDateKey(key);
+    chooseView("day");
+  };
+  const needsScheduling = day.unscheduled.length ? (
+    <Pressable style={[ui.card, { marginTop: 18 }]} onPress={() => openDay(today)} testID="needs-scheduling-link">
+      <Text style={ui.cardTitle}>Needs scheduling · {day.unscheduled.length}</Text>
+      <Text style={ui.meta}>Open today's board to schedule them</Text>
+    </Pressable>
+  ) : null;
+
   return (
     <View style={{ flex: 1 }}>
       <View style={ui.hero}>
         <View style={{ width: "100%", maxWidth, alignSelf: "center" }}>
           <Text style={ui.brand}>SPL Field · Dispatch</Text>
-          <Text style={ui.heroTitle}>{dateKey ? (dateKey === today ? "Today" : formatDayKey(dateKey)) : "Schedule"}</Text>
+          <Text style={ui.heroTitle} numberOfLines={1}>{title}</Text>
+          <View style={[ui.row, { marginTop: 10, backgroundColor: colors.navySoft, borderRadius: 999, padding: 3, alignSelf: "flex-start" }]} accessibilityRole="tablist">
+            {DISPATCH_VIEWS.map((option) => (
+              <Pressable key={option.key} testID={`view-${option.key}`} accessibilityRole="tab" accessibilityState={{ selected: view === option.key }} onPress={() => chooseView(option.key)} style={{ paddingHorizontal: 16, paddingVertical: 6, borderRadius: 999, backgroundColor: view === option.key ? colors.accent : "transparent" }}>
+                <Text style={view === option.key ? ui.chipOnText : ui.chipText}>{option.label}</Text>
+              </Pressable>
+            ))}
+          </View>
           <View style={[ui.row, { marginTop: 10 }]}>
-            <Pressable testID="day-prev" style={ui.chip} onPress={() => dateKey && setDateKey(addDaysKey(dateKey, -1))}><Text style={ui.chipText}>‹ Prev</Text></Pressable>
-            <Pressable testID="day-today" style={[ui.chip, dateKey === today && ui.chipOn]} onPress={() => setDateKey(today)}><Text style={dateKey === today ? ui.chipOnText : ui.chipText}>Today</Text></Pressable>
-            <Pressable testID="day-next" style={ui.chip} onPress={() => dateKey && setDateKey(addDaysKey(dateKey, 1))}><Text style={ui.chipText}>Next ›</Text></Pressable>
+            <Pressable testID={`${view}-prev`} style={ui.chip} onPress={nav.prev}><Text style={ui.chipText}>‹ Prev</Text></Pressable>
+            <Pressable testID={`${view}-today`} style={[ui.chip, nav.isCurrent && ui.chipOn]} onPress={() => setDateKey(nav.current)}><Text style={nav.isCurrent ? ui.chipOnText : ui.chipText}>{nav.currentLabel}</Text></Pressable>
+            <Pressable testID={`${view}-next`} style={ui.chip} onPress={nav.next}><Text style={ui.chipText}>Next ›</Text></Pressable>
           </View>
         </View>
       </View>
       <ScrollView contentContainerStyle={[ui.pad, { width: "100%", maxWidth, alignSelf: "center" }]} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}>
         {error ? <Text style={ui.error}>{error}</Text> : null}
         {notice ? <Text style={ui.notice}>{notice}</Text> : null}
-        {!loading && day.groups.length === 0 ? <Text style={ui.empty}>Nothing scheduled this day.</Text> : null}
-        {day.groups.map((group) => {
-          const url = routeUrl(group.items);
-          return (
-            <View key={group.personId ?? "none"} style={{ marginTop: 14 }} testID={`group-${group.personId ?? "none"}`}>
-              <View style={ui.between}>
-                <Text style={ui.cardTitle}>{group.name} · {group.items.length}</Text>
-                {url && group.personId ? (
-                  <Pressable onPress={() => void Linking.openURL(url)} testID={`route-${group.personId}`}><Text style={ui.link}>Route ({group.items.length} stop{group.items.length === 1 ? "" : "s"})</Text></Pressable>
-                ) : null}
+        {view === "day" ? (
+          <>
+            {!loading && day.groups.length === 0 ? <Text style={ui.empty}>Nothing scheduled this day.</Text> : null}
+            {day.groups.map((group) => {
+              const url = routeUrl(group.items);
+              return (
+                <View key={group.personId ?? "none"} style={{ marginTop: 14 }} testID={`group-${group.personId ?? "none"}`}>
+                  <View style={ui.between}>
+                    <Text style={ui.cardTitle}>{group.name} · {group.items.length}</Text>
+                    {url && group.personId ? (
+                      <Pressable onPress={() => void Linking.openURL(url)} testID={`route-${group.personId}`}><Text style={ui.link}>Route ({group.items.length} stop{group.items.length === 1 ? "" : "s"})</Text></Pressable>
+                    ) : null}
+                  </View>
+                  {group.items.map(card)}
+                </View>
+              );
+            })}
+            {day.unscheduled.length ? (
+              <View style={{ marginTop: 18 }} testID="needs-scheduling">
+                <Text style={ui.cardTitle}>Needs scheduling · {day.unscheduled.length}</Text>
+                {day.unscheduled.slice(0, 20).map(card)}
               </View>
-              {group.items.map(card)}
+            ) : null}
+          </>
+        ) : null}
+        {view === "week" && data ? (
+          <>
+            {week.map((key) => {
+              const groups = dispatchDay(items, data.people, key, zone).groups;
+              const count = counts[key] ?? { total: 0, jobs: 0, estimates: 0 };
+              return (
+                <View key={key} style={[ui.card, key === today && { borderColor: colors.accent, borderWidth: 2 }]} testID={`week-day-${key}`}>
+                  <Pressable onPress={() => openDay(key)} style={ui.between} testID={`open-day-${key}`}>
+                    <Text style={ui.cardTitle}>{key === today ? "Today · " : ""}{formatDayKey(key)}</Text>
+                    <Text style={ui.link}>{count.total ? `${count.total} visit${count.total === 1 ? "" : "s"} ›` : "Open ›"}</Text>
+                  </Pressable>
+                  {count.total === 0 ? <Text style={ui.hint}>Nothing scheduled</Text> : null}
+                  {groups.map((group) => (
+                    <View key={group.personId ?? "none"} style={{ marginTop: 6 }}>
+                      <Text style={[ui.hint, { fontWeight: "700", color: colors.ink }]}>{group.name} · {group.items.length}</Text>
+                      {group.items.map((visit) => (
+                        <Pressable key={`${visit.kind}:${visit.id}`} onPress={() => (visit.kind === "job" ? onOpenJob(visit.id) : onOpenEstimate(visit.id))} style={{ flexDirection: "row", gap: 8, paddingVertical: 3 }}>
+                          <Text style={[ui.hint, { marginTop: 0, width: 64, color: colors.accentText }]}>{visit.scheduledStart ? formatTimeInZone(new Date(visit.scheduledStart), zone) : ""}</Text>
+                          <Text style={[ui.hint, { marginTop: 0, flex: 1, color: colors.ink }]} numberOfLines={1}>{visit.customerName}</Text>
+                          <Text style={[ui.hint, { marginTop: 0 }]}>{visit.kind === "job" ? "Job" : "Est."}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              );
+            })}
+            {needsScheduling}
+          </>
+        ) : null}
+        {view === "month" && dateKey ? (
+          <>
+            <View style={{ flexDirection: "row", marginTop: 4 }}>
+              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((name) => (
+                <Text key={name} style={[ui.hint, { flex: 1, textAlign: "center" }]}>{name}</Text>
+              ))}
             </View>
-          );
-        })}
-        {dateKey === today && day.unscheduled.length ? (
-          <View style={{ marginTop: 18 }}>
-            <Text style={ui.cardTitle}>Needs scheduling · {day.unscheduled.length}</Text>
-            {day.unscheduled.slice(0, 20).map(card)}
-          </View>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", marginTop: 4 }}>
+              {grid.map((cell) => {
+                const count = counts[cell.key] ?? { total: 0, jobs: 0, estimates: 0 };
+                const isToday = cell.key === today;
+                return (
+                  <Pressable key={cell.key} testID={`month-day-${cell.key}`} onPress={() => openDay(cell.key)} style={{ width: `${100 / 7}%`, aspectRatio: 0.8, padding: 2 }}>
+                    <View style={{ flex: 1, borderRadius: 8, borderWidth: isToday ? 2 : 1, borderColor: isToday ? colors.accent : colors.line, backgroundColor: cell.inMonth ? colors.panel : colors.paper, alignItems: "center", paddingTop: 4 }}>
+                      <Text style={[ui.body, { fontSize: 14, color: cell.inMonth ? colors.ink : colors.muted, fontWeight: isToday ? "700" : "400" }]}>{Number(cell.key.slice(8))}</Text>
+                      {count.total ? (
+                        <View style={{ marginTop: 4, backgroundColor: colors.accent, borderRadius: 999, minWidth: 22, paddingHorizontal: 5, paddingVertical: 1, alignItems: "center" }}>
+                          <Text style={{ color: colors.onAccent, fontWeight: "700", fontSize: 12 }}>{count.total}</Text>
+                        </View>
+                      ) : null}
+                      {count.total ? (
+                        <View style={{ flexDirection: "row", gap: 3, marginTop: 3 }}>
+                          {count.jobs ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.ink }} /> : null}
+                          {count.estimates ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.complete }} /> : null}
+                        </View>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <View style={[ui.row, { marginTop: 8 }]}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.ink }} /><Text style={[ui.hint, { marginTop: 0 }]}>Jobs</Text>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colors.complete, marginLeft: 10 }} /><Text style={[ui.hint, { marginTop: 0 }]}>Estimates</Text>
+              <Text style={[ui.hint, { marginTop: 0, marginLeft: 10 }]}>Tap a day to open it</Text>
+            </View>
+            {needsScheduling}
+          </>
         ) : null}
       </ScrollView>
     </View>

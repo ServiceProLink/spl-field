@@ -74,3 +74,67 @@ export const DISPATCH_TIMES: readonly { hour: number; minute: number; label: str
   const label = `${hour % 12 || 12}:${minute ? "30" : "00"} ${hour < 12 ? "AM" : "PM"}`;
   return { hour, minute, label };
 });
+
+export type DispatchView = "day" | "week" | "month";
+export const DISPATCH_VIEWS: readonly { key: DispatchView; label: string }[] = [
+  { key: "day", label: "Day" },
+  { key: "week", label: "Week" },
+  { key: "month", label: "Month" },
+];
+export function isDispatchView(value: unknown): value is DispatchView {
+  return value === "day" || value === "week" || value === "month";
+}
+
+function weekday(key: string): number {
+  const [year, month, day] = key.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+}
+
+/** The Sunday-to-Saturday week holding this day. */
+export function weekKeys(dateKey: string): string[] {
+  const start = addDays(dateKey, -weekday(dateKey));
+  return Array.from({ length: 7 }, (_, index) => addDays(start, index));
+}
+
+/** Month grid: whole weeks (Sunday first) covering the month, each cell flagged in/out of the month. */
+export function monthGrid(dateKey: string): { key: string; inMonth: boolean }[] {
+  const first = `${dateKey.slice(0, 7)}-01`;
+  const [year, month] = first.split("-").map(Number) as [number, number];
+  const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const last = `${dateKey.slice(0, 7)}-${String(days).padStart(2, "0")}`;
+  const start = addDays(first, -weekday(first));
+  const end = addDays(last, 6 - weekday(last));
+  const cells: { key: string; inMonth: boolean }[] = [];
+  for (let key = start; key <= end; key = addDays(key, 1)) cells.push({ key, inMonth: key.slice(0, 7) === first.slice(0, 7) });
+  return cells;
+}
+
+/** Same day-of-month in the next/previous month (clamped), for Prev / Next month. */
+export function shiftMonth(dateKey: string, months: number): string {
+  const [year, month, day] = dateKey.split("-").map(Number) as [number, number, number];
+  const target = new Date(Date.UTC(year, month - 1 + months, 1));
+  const max = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}-${String(Math.min(day, max)).padStart(2, "0")}`;
+}
+
+/** Scheduled, open visits per day (jobs and estimates separately) for the week strip and month grid. */
+export function visitCounts(items: DispatchItem[], keys: string[], timeZone: string): Record<string, { jobs: number; estimates: number; total: number }> {
+  const open = items.filter((item) => !CLOSED.has(item.status) && item.scheduledStart);
+  return Object.fromEntries(
+    keys.map((key) => {
+      const today = open.filter((item) => coversDate(item.scheduledStart, item.scheduledEnd, key, timeZone));
+      const jobs = today.filter((item) => item.kind === "job").length;
+      return [key, { jobs, estimates: today.length - jobs, total: today.length }];
+    }),
+  );
+}
+
+export function monthLabel(dateKey: string): string {
+  const [year, month] = dateKey.split("-").map(Number) as [number, number];
+  return new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(year, month - 1, 1)));
+}
+
+function addDays(key: string, days: number): string {
+  const [year, month, day] = key.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}

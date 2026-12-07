@@ -1,5 +1,5 @@
 import { companyAccess } from "./platform";
-import { addDaysKey, canDispatch, dateKeyInZone, formatDateInZone, formatTimeInZone, isWithinSendWindow, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
+import { addDaysKey, canDispatch, dateKeyInZone, formatDateInZone, formatTimeInZone, isWithinSendWindow, SMS_OPT_OUT_FOOTER, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { isDemoMode } from "../demo";
 import { ghlDelivery, withStopFooter } from "./compliance";
@@ -520,10 +520,26 @@ export function onMyWayStatus(deps: AppDeps, user: SessionUser, kind: Kind, refI
     to: customer.phone,
     customerName: `${customer.first_name ?? ""} ${customer.last_name ?? ""}`.trim(),
     body: withStopFooter(omwBody(deps.db, user, appt, customer)),
+    // Editable on the phone: the suggested text without the opt-out line (that's always added on send).
+    draft: omwBody(deps.db, user, appt, customer),
+    footer: SMS_OPT_OUT_FOOTER,
+    maxLength: OMW_MAX_LENGTH,
     blocked,
     lastSentAt: log?.on_my_way_at ?? null,
     lastSentBy: by,
   };
+}
+
+/** Longest edited On my way text (before the opt-out line): three SMS segments. */
+export const OMW_MAX_LENGTH = 480;
+
+/** The sender's edited text: trimmed, not empty, capped. The opt-out line is added on send, so a pasted copy is dropped. */
+export function customOmwBody(value: unknown): string {
+  if (typeof value !== "string") throw new ApiError(400, "BAD_MESSAGE", "The text must be words.");
+  const text = value.split(SMS_OPT_OUT_FOOTER).join("").trim();
+  if (!text) throw new ApiError(400, "EMPTY_MESSAGE", "Write the On my way text before sending.");
+  if (text.length > OMW_MAX_LENGTH) throw new ApiError(400, "TOO_LONG", `Keep the text under ${OMW_MAX_LENGTH} characters.`);
+  return text;
 }
 
 export async function sendOnMyWay(deps: AppDeps, user: SessionUser, kind: Kind, refId: string, input: Record<string, unknown>) {
@@ -534,7 +550,7 @@ export async function sendOnMyWay(deps: AppDeps, user: SessionUser, kind: Kind, 
   if (kind === "job" && (appt.status === "complete" || appt.status === "canceled")) throw new ApiError(409, "JOB_CLOSED", "This job is already finished.");
   const customer = loadCustomer(deps.db, appt.customerId);
   const now = deps.now().toISOString();
-  const body = omwBody(deps.db, user, appt, customer);
+  const body = input.body === undefined || input.body === null ? omwBody(deps.db, user, appt, customer) : customOmwBody(input.body);
   const reminderId = claim(deps.db, { companyId: appt.companyId, kind, refId: appt.id, key: "on_my_way", day: null, start: appt.start, channel: "text", now, senderId: user.id })!;
   const result = await sendText(deps, appt, customer, body, { automated: false, actor: user, templateKey: kind === "estimate" ? "estimate_omw" : "on_my_way" });
   finish(deps.db, reminderId, { status: result.status, body: result.body, to: customer.phone, error: result.error, messageId: result.messageId });

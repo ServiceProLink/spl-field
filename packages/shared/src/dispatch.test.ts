@@ -37,3 +37,28 @@ test("movedTimes keeps the visit length and uses the company time zone", () => {
   assert.equal(DISPATCH_TIMES[0]!.label, "7:00 AM");
   assert.equal(DISPATCH_TIMES[DISPATCH_TIMES.length - 1]!.label, "6:00 PM");
 });
+
+test("week, month grid, month shifting and per-day counts", async () => {
+  const { weekKeys, monthGrid, shiftMonth, visitCounts, monthLabel, isDispatchView } = await import("./dispatch");
+  assert.deepEqual(weekKeys("2026-12-09"), ["2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12"]);
+  assert.deepEqual(weekKeys("2026-12-06")[0], "2026-12-06");
+  const grid = monthGrid("2026-12-15");
+  assert.equal(grid.length % 7, 0);
+  assert.equal(grid[0]!.key, "2026-11-29");
+  assert.equal(grid.at(-1)!.key, "2027-01-02");
+  assert.equal(grid.filter((cell) => cell.inMonth).length, 31);
+  assert.equal(shiftMonth("2027-01-31", 1), "2027-02-28");
+  assert.equal(shiftMonth("2026-12-06", -1), "2026-11-06");
+  assert.equal(shiftMonth("2026-12-06", 1), "2027-01-06");
+  assert.equal(monthLabel("2026-12-06"), "December 2026");
+  const counts = visitCounts([
+    item({ id: "a", scheduledStart: "2026-12-07T14:00:00.000Z", scheduledEnd: "2026-12-07T18:00:00.000Z" }),
+    item({ id: "b", kind: "estimate", scheduledStart: "2026-12-07T23:30:00.000Z", scheduledEnd: "2026-12-08T00:30:00.000Z" }),
+    item({ id: "c", status: "canceled", scheduledStart: "2026-12-07T15:00:00.000Z", scheduledEnd: "2026-12-07T16:00:00.000Z" }),
+    item({ id: "d" }),
+  ], ["2026-12-07", "2026-12-08"], TZ);
+  assert.deepEqual(counts["2026-12-07"], { jobs: 1, estimates: 1, total: 2 });
+  assert.deepEqual(counts["2026-12-08"], { jobs: 0, estimates: 0, total: 0 });
+  assert.equal(isDispatchView("week"), true);
+  assert.equal(isDispatchView("year"), false);
+});

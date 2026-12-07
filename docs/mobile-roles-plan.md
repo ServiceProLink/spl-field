@@ -79,3 +79,14 @@ an office user with see_prices off can still edit line items (values scrubbed).
 - Gaps closed: GET /jobs/:id 404s for a future job when "Show the full schedule" is off; the selected Pipeline stage chip
   scrolls into view; with prices off, PUT /jobs/:id/lines and PATCH /estimates/:id price fields return 403 and the phone
   shows line items view-only.
+
+## Step 3b (Dec 6 2026, Michael t2708u / t2709u)
+
+- On my way text is editable: the box starts with the server's suggested text (`draft`, without the opt-out line), the
+  confirm shows exactly what will go out (edited text + "Reply STOP to opt out"), and POST .../on-my-way takes `body`
+  (trimmed, empty refused, 480-character cap, opt-out line added once). It still only goes to the job/estimate
+  customer's number, still needs "Chat with customers", and the number stays hidden without contact access.
+- Office Schedule tab has a Day / Week / Month switch (remembered on the phone). Week: Sunday–Saturday, each day's visits
+  grouped by person with counts. Month: calendar grid with a count and job/estimate dots per day. Tapping a day opens the
+  Day board (reassign/move, route, On my way). "Needs scheduling" is on the Day board and linked from Week and Month.
+  Data comes from the same GET /calendar (already role-filtered); installers keep their own schedule.

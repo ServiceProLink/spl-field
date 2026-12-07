@@ -258,3 +258,43 @@ test("older unedited On my way and reminder wording is upgraded; edited wording 
   assert.match(body("estimate_omw"), /is on the way for your estimate/);
   assert.equal(body("job_reminder"), "Our own words");
 });
+
+test("On my way: the sender can edit the text; edited, empty, too long and unedited bodies", async () => {
+  const ctx = createContext();
+  ensureNotifications(ctx.db, IDS.company);
+  const { jobId } = await createAssignedJob(ctx);
+  run(ctx.db, `INSERT INTO crew_members (crew_id, user_id) VALUES (?, ?)`, IDS.crew, IDS.justin);
+  const justin = await login(ctx.app, "concrete0079@gmail.com");
+  ctx.now.value = new Date("2026-11-04T13:45:00.000Z");
+  const preview = await json<{ onMyWay: { body: string; draft: string; footer: string; maxLength: number } }>(await ctx.app.request(`/jobs/${jobId}/on-my-way`, { headers: auth(justin.token) }));
+  assert.equal(preview.onMyWay.body, `${preview.onMyWay.draft}\n\n${preview.onMyWay.footer}`, "draft is the suggested text without the opt-out line");
+  ctx.ghl.messages.length = 0;
+  const post = (body: unknown) => ctx.app.request(`/jobs/${jobId}/on-my-way`, { method: "POST", headers: auth(justin.token), body: JSON.stringify(body) });
+
+  // Empty, whitespace-only, opt-out-line-only and too long are refused; nothing goes out.
+  for (const body of ["", "   \n ", preview.onMyWay.footer, "x".repeat(preview.onMyWay.maxLength + 1)]) {
+    assert.equal((await post({ confirm: true, body })).status, 400, JSON.stringify(body).slice(0, 30));
+  }
+  assert.equal((await post({ confirm: true, body: 42 })).status, 400);
+  assert.equal(ctx.ghl.messages.length, 0);
+
+  // Edited text: trimmed, sent to the job's customer only (a "to" in the request is ignored), opt-out line added once.
+  const edited = "  Hi Sam, Justin here. Running about 15 minutes late, see you soon!  ";
+  const sent = await post({ confirm: true, body: edited, to: "+15555550123" });
+  assert.equal(sent.status, 201);
+  assert.equal(ctx.ghl.messages.length, 1);
+  assert.equal(ctx.ghl.messages[0]?.message, `${edited.trim()}\n\n${preview.onMyWay.footer}`);
+  assert.ok(!JSON.stringify(ctx.ghl.messages[0]).includes("+15555550123"));
+
+  // Unedited default (the phone sends the draft back as-is) matches the suggested text exactly.
+  const ctx2 = createContext();
+  ensureNotifications(ctx2.db, IDS.company);
+  const second = await createAssignedJob(ctx2);
+  run(ctx2.db, `INSERT INTO crew_members (crew_id, user_id) VALUES (?, ?)`, IDS.crew, IDS.justin);
+  const justin2 = await login(ctx2.app, "concrete0079@gmail.com");
+  ctx2.now.value = new Date("2026-11-04T13:45:00.000Z");
+  const p2 = await json<{ onMyWay: { body: string; draft: string } }>(await ctx2.app.request(`/jobs/${second.jobId}/on-my-way`, { headers: auth(justin2.token) }));
+  ctx2.ghl.messages.length = 0;
+  assert.equal((await ctx2.app.request(`/jobs/${second.jobId}/on-my-way`, { method: "POST", headers: auth(justin2.token), body: JSON.stringify({ confirm: true, body: p2.onMyWay.draft }) })).status, 201);
+  assert.equal(ctx2.ghl.messages[0]?.message, p2.onMyWay.body);
+});
