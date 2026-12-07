@@ -1380,7 +1380,11 @@ export function createApp(deps: AppDeps) {
     return c.json({ automations: setAutomation(deps.db, c.get("user"), c.req.param("id"), Boolean(body.enabled)) });
   });
 
-  authed.post("/automations/run", async (c) => c.json({ queued: await runDueAutomations(deps, c.get("user").companyId) }));
+  authed.post("/automations/run", async (c) => {
+    // Sends texts to leads, so office only (was open to any signed-in user).
+    requireDispatch(c.get("user"));
+    return c.json({ queued: await runDueAutomations(deps, c.get("user").companyId) });
+  });
 
   authed.get("/integrations", (c) => {
     requireDispatch(c.get("user"));
@@ -1390,6 +1394,8 @@ export function createApp(deps: AppDeps) {
   authed.patch("/integrations/:kind", async (c) => c.json({ connectors: setConnector(deps.db, c.get("user"), c.req.param("kind"), await readJson(c)) }));
 
   authed.post("/integrations/:kind/test", async (c) => {
+    // Creates a sample lead, so office only (was open to any signed-in user).
+    requireDispatch(c.get("user"));
     const kind = c.req.param("kind");
     listConnectors(deps.db, c.get("user").companyId);
     const result = ingestLead(deps, c.get("user").companyId, {

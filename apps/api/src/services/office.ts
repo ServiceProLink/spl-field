@@ -1478,6 +1478,14 @@ export function calendarPayload(db: DB, user: SessionUser) {
   );
   const areas = many<{ id: string; name: string; color: string }>(db, `SELECT id, name, color FROM areas WHERE company_id = ? ORDER BY name`, user.companyId);
   const company = presentCompany(db, loadCompany(db, user.companyId));
+  // Field roles (HCP "Field Tech") only see their own work on the calendar: jobs for their crew or assigned to them,
+  // estimates and events assigned to them. The office sees the whole company schedule.
+  if (!canDispatch(user.role)) {
+    const mineJob = (job: { crew_id: string | null; assignee_user_id: string | null }) => job.assignee_user_id === user.id || (job.crew_id !== null && user.crewIds.includes(job.crew_id));
+    jobs.splice(0, jobs.length, ...jobs.filter(mineJob));
+    estimates.splice(0, estimates.length, ...estimates.filter((estimate) => estimate.assignee_user_id === user.id));
+    events.splice(0, events.length, ...events.filter((event) => event.assignee_user_id === user.id));
+  }
   return {
     timezone: company.timezone,
     businessHours: company.businessHours,

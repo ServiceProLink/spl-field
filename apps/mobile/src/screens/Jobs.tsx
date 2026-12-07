@@ -21,7 +21,10 @@ export type CrewJob = {
   checklist: { total: number; complete: number };
 };
 
-export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
+/** `everyone` (office roles only): the whole company's jobs, like HCP office staff. Crew always get their own (`mine=1`). */
+export function JobListScreen({ onOpen, everyone = false }: { onOpen: (jobId: string) => void; everyone?: boolean }) {
+  const mine = everyone ? "" : "mine=1";
+  const cacheKey = everyone ? `${CACHE}.office` : CACHE;
   const [jobs, setJobs] = useState<CrewJob[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -33,15 +36,15 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
     const tz = await companyTimeZone();
     setZone(tz);
     const today = dateKeyInZone(new Date(), tz);
-    const path = scope === "today" ? `/jobs?mine=1&date=${today}` : "/jobs?mine=1";
+    const path = scope === "today" ? `/jobs?${[mine, `date=${today}`].filter(Boolean).join("&")}` : `/jobs${mine ? `?${mine}` : ""}`;
     try {
       const data = await api<{ jobs: CrewJob[] }>(path);
       const visible = scope === "open" ? data.jobs.filter((job) => job.status !== "complete") : data.jobs;
       setJobs(visible);
-      await AsyncStorage.setItem(CACHE, JSON.stringify(visible));
+      await AsyncStorage.setItem(cacheKey, JSON.stringify(visible));
       setError("");
     } catch (err) {
-      const cached = await AsyncStorage.getItem(CACHE);
+      const cached = await AsyncStorage.getItem(cacheKey);
       if (cached) setJobs(JSON.parse(cached) as CrewJob[]);
       setError(err instanceof ApiError && err.status === 0 ? "Offline. Showing the last jobs saved on this phone." : err instanceof Error ? err.message : "Jobs didn't load.");
     } finally {
@@ -62,7 +65,7 @@ export function JobListScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
     <View style={styles.wrap}>
       <View style={styles.hero}>
         <View style={[styles.inner, { maxWidth }]}>
-          <Text style={styles.brand}>SPL Field</Text>
+          <Text style={styles.brand}>{everyone ? "SPL Field · All crews" : "SPL Field"}</Text>
           <Text style={styles.title}>{scope === "today" ? "Today" : "Open jobs"}</Text>
           <Text style={styles.date}>{dateLine}</Text>
           <View style={styles.row}>

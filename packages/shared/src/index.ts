@@ -9,3 +9,4 @@ export * from "./bookingChannel";
 export * from "./ghlFields";
 export * from "./measure";
 export * from "./armorcoatFlakeColors";
+export * from "./mobileAccess";

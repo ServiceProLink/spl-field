@@ -1,0 +1,269 @@
+import { ESTIMATE_STATUS_LABEL, formatMoney, linesSubtotal } from "@serviceprolink/shared";
+import { useEffect, useState } from "react";
+import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { api, ApiError } from "../api";
+import { addressLine, customerName, type Estimate, type EstimateLine, type PriceItem, type SendPreview } from "../office/types";
+import { confirmAction, ui } from "../office/ui";
+
+/**
+ * Estimate detail (office only). Every action here is also office-only on the server:
+ * PATCH /estimates/:id, GET send-preview, POST send, POST won all 403 for crew.
+ * Unit cost / profit are never shown on the phone (the API scrubs them for roles without see_margins anyway).
+ */
+export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates" }: { estimateId: string; onBack: () => void; backLabel?: string }) {
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
+  const [optionIndex, setOptionIndex] = useState(0);
+  const [lines, setLines] = useState<EstimateLine[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [picker, setPicker] = useState(false);
+  const [book, setBook] = useState<PriceItem[]>([]);
+  const [bookQ, setBookQ] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  function adopt(next: Estimate, index = optionIndex) {
+    setEstimate(next);
+    const option = next.options[index] ?? next.options[0];
+    setLines((option?.lines ?? []).map((line) => ({ ...line })));
+    setDirty(false);
+  }
+
+  async function load() {
+    try {
+      const data = await api<{ estimate: Estimate }>(`/estimates/${estimateId}`);
+      adopt(data.estimate);
+      setError("");
+    } catch (err) {
+      setError(err instanceof ApiError && err.status === 0 ? "Offline. Estimates need a connection." : err instanceof Error ? err.message : "The estimate didn't load.");
+    }
+  }
+
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [estimateId]);
+
+  async function openPicker() {
+    setPicker(true);
+    if (book.length) return;
+    try {
+      const data = await api<{ services: PriceItem[]; materials: PriceItem[] }>("/price-book");
+      setBook([...data.services, ...data.materials]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The price book didn't load.");
+    }
+  }
+
+  function addItem(item: PriceItem) {
+    setLines((current) => [...current, { itemId: item.id, name: item.name, kind: item.kind, unit: item.unit, description: item.description, qty: 1, unitPrice: item.unitPrice }]);
+    setDirty(true);
+    setPicker(false);
+    setBookQ("");
+  }
+
+  function updateLine(index: number, patch: Partial<EstimateLine>) {
+    setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
+    setDirty(true);
+  }
+
+  async function save(): Promise<boolean> {
+    if (!estimate) return false;
+    const option = estimate.options[optionIndex] ?? estimate.options[0];
+    setBusy("save");
+    setError("");
+    try {
+      const data = await api<{ estimate: Estimate }>(`/estimates/${estimate.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          optionId: option?.id,
+          lines: lines.map((line) => ({ id: line.id, itemId: line.itemId ?? null, name: line.name, kind: line.kind, unit: line.unit ?? null, description: line.description ?? null, color: line.color ?? null, qty: Number(line.qty) || 0, unitPrice: Number(line.unitPrice) || 0 })),
+        }),
+      });
+      adopt(data.estimate);
+      setNotice("Saved.");
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Didn't save.");
+      return false;
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function send() {
+    if (!estimate) return;
+    if (dirty && !(await save())) return;
+    setBusy("send");
+    setError("");
+    setNotice("");
+    try {
+      const preview = await api<SendPreview>(`/estimates/${estimate.id}/send-preview`);
+      const parts = [
+        preview.email.enabled ? `Email to ${preview.email.to || "(no email on file)"}: "${preview.email.subject}"` : "Email: off in Settings",
+        preview.text.enabled ? `Text to ${preview.textTo || "(no phone on file)"}:\n${preview.text.body}` : "Text: off in Settings",
+      ];
+      if (preview.outbound !== "open") parts.push("Outbound messages are switched off on this server, so this will be logged but not delivered.");
+      const ok = await confirmAction(`Send ${estimate.number} to ${customerName(estimate.customer)}?`, parts.join("\n\n"), "Send");
+      if (!ok) return;
+      const result = await api<{ estimate: Estimate; messages: { status: string; reason?: string | null }[]; outbound: string }>(`/estimates/${estimate.id}/send`, { method: "POST", body: JSON.stringify({ email: true, text: true }) });
+      adopt(result.estimate);
+      const reasons = result.messages.map((m) => m.reason).filter(Boolean);
+      setNotice(
+        result.outbound !== "open"
+          ? "Marked as sent. Messages were logged but not delivered (outbound is off on this server)."
+          : result.messages.length
+            ? `Sent.${reasons.length ? ` Not sent: ${reasons.join(" ")}` : ""}`
+            : "Marked as sent. Email and text are both off in Settings.",
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Didn't send.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function markWon() {
+    if (!estimate) return;
+    if (dirty && !(await save())) return;
+    const ok = await confirmAction("Mark as won?", `This approves ${estimate.number}, creates the job and moves it to Won on the pipeline. You can undo it from the web app.`, "Mark won");
+    if (!ok) return;
+    setBusy("won");
+    setError("");
+    try {
+      await api(`/estimates/${estimate.id}/won`, { method: "POST" });
+      await load();
+      setNotice("Won. The job was created.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Didn't mark it won.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  if (!estimate) {
+    return (
+      <ScrollView contentContainerStyle={ui.pad}>
+        <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
+        <Text style={error ? ui.error : ui.meta}>{error || "Loading…"}</Text>
+      </ScrollView>
+    );
+  }
+
+  const customer = estimate.customer;
+  const won = Boolean(estimate.jobId);
+  const filtered = book.filter((item) => !bookQ.trim() || item.name.toLowerCase().includes(bookQ.trim().toLowerCase()));
+
+  return (
+    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+      <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
+      <Text style={ui.meta}>{estimate.number}</Text>
+      <Text style={ui.title}>{customerName(customer)}</Text>
+      <View style={ui.pill}><Text style={ui.pillText}>{won ? "Won · job created" : ESTIMATE_STATUS_LABEL[estimate.status] ?? estimate.status}</Text></View>
+      {estimate.summary ? <Text style={[ui.body, { marginTop: 8 }]}>{estimate.summary}</Text> : null}
+
+      {customer && (addressLine(customer) || customer.phone || customer.email) ? (
+        <View style={ui.card}>
+          {addressLine(customer) ? (
+            <Pressable onPress={() => void Linking.openURL(`https://maps.apple.com/?q=${encodeURIComponent(addressLine(customer))}`)}>
+              <Text style={ui.body}>{addressLine(customer)}</Text>
+            </Pressable>
+          ) : null}
+          <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]}>
+            {customer.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${customer.phone}`)}><Text style={ui.link}>Call</Text></Pressable> : null}
+            {customer.phone && !customer.smsOptedOut ? <Pressable onPress={() => void Linking.openURL(`sms:${customer.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}
+            {customer.email ? <Pressable onPress={() => void Linking.openURL(`mailto:${customer.email}`)}><Text style={ui.link}>  Email</Text></Pressable> : null}
+          </View>
+        </View>
+      ) : null}
+
+      {estimate.options.length > 1 ? (
+        <View style={[ui.row, { marginTop: 14, flexWrap: "wrap" }]}>
+          {estimate.options.map((option, index) => (
+            <Pressable key={option.id} onPress={() => { setOptionIndex(index); adopt(estimate, index); }} style={[ui.secondary, { flex: 0, paddingHorizontal: 14 }, index === optionIndex && { borderColor: "#ff7a1a" }]}>
+              <Text style={ui.secondaryText}>{option.name}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      <Text style={ui.section}>Line items</Text>
+      {lines.length === 0 ? <Text style={ui.meta}>No line items yet.</Text> : null}
+      {lines.map((line, index) => (
+        <View key={`${line.id ?? "new"}-${index}`} style={ui.card}>
+          <View style={ui.between}>
+            <Text style={[ui.cardTitle, { flex: 1 }]}>{line.name}</Text>
+            {!won ? <Pressable onPress={() => { setLines((current) => current.filter((_, i) => i !== index)); setDirty(true); }}><Text style={ui.link}>Remove</Text></Pressable> : null}
+          </View>
+          <View style={[ui.row, { marginTop: 6 }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={ui.hint}>Qty{line.unit ? ` (${line.unit})` : ""}</Text>
+              <TextInput style={ui.input} editable={!won} keyboardType="decimal-pad" value={String(line.qty)} onChangeText={(text) => updateLine(index, { qty: Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={ui.hint}>Price each</Text>
+              <TextInput style={ui.input} editable={!won} keyboardType="decimal-pad" value={String(line.unitPrice)} onChangeText={(text) => updateLine(index, { unitPrice: Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
+            </View>
+            <View style={{ flex: 1, alignItems: "flex-end" }}>
+              <Text style={ui.hint}>Total</Text>
+              <Text style={[ui.money, { marginTop: 16 }]}>{formatMoney((Number(line.qty) || 0) * (Number(line.unitPrice) || 0))}</Text>
+            </View>
+          </View>
+        </View>
+      ))}
+
+      {!won ? (
+        picker ? (
+          <View style={ui.card}>
+            <View style={ui.between}>
+              <Text style={ui.cardTitle}>Price book</Text>
+              <Pressable onPress={() => setPicker(false)}><Text style={ui.link}>Close</Text></Pressable>
+            </View>
+            <TextInput style={ui.input} placeholder="Search services and materials" value={bookQ} onChangeText={setBookQ} autoCapitalize="none" />
+            {filtered.slice(0, 40).map((item) => (
+              <Pressable key={item.id} onPress={() => addItem(item)} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#d5dce6" }}>
+                <View style={ui.between}>
+                  <Text style={[ui.body, { flex: 1 }]}>{item.name}</Text>
+                  <Text style={ui.money}>{formatMoney(item.unitPrice)}{item.unit ? ` / ${item.unit}` : ""}</Text>
+                </View>
+              </Pressable>
+            ))}
+            {book.length && !filtered.length ? <Text style={ui.meta}>Nothing matches.</Text> : null}
+          </View>
+        ) : (
+          <Pressable style={ui.secondary} onPress={() => void openPicker()} testID="add-line">
+            <Text style={ui.secondaryText}>+ Add from price book</Text>
+          </Pressable>
+        )
+      ) : null}
+
+      <View style={ui.card}>
+        <View style={ui.between}><Text style={ui.body}>Subtotal</Text><Text style={ui.body}>{formatMoney(dirty ? linesSubtotal(lines) : estimate.subtotal)}</Text></View>
+        {!dirty && estimate.discountAmount ? <View style={ui.between}><Text style={ui.body}>Discount</Text><Text style={ui.body}>-{formatMoney(estimate.discountAmount)}</Text></View> : null}
+        {!dirty && estimate.tax ? <View style={ui.between}><Text style={ui.body}>Tax</Text><Text style={ui.body}>{formatMoney(estimate.tax)}</Text></View> : null}
+        <View style={[ui.between, { marginTop: 6 }]}><Text style={ui.cardTitle}>Total</Text><Text style={ui.money}>{dirty ? "Save to update" : formatMoney(estimate.total)}</Text></View>
+        {!dirty && estimate.depositAmount ? <Text style={ui.hint}>Deposit due on approval: {formatMoney(estimate.depositAmount)}</Text> : null}
+      </View>
+
+      {error ? <Text style={ui.error}>{error}</Text> : null}
+      {notice ? <Text style={ui.notice}>{notice}</Text> : null}
+
+      {!won ? (
+        <>
+          {dirty ? (
+            <Pressable style={[ui.primary, busy && ui.disabled]} disabled={Boolean(busy)} onPress={() => void save()} testID="save-estimate">
+              <Text style={ui.primaryText}>{busy === "save" ? "Saving…" : "Save line items"}</Text>
+            </Pressable>
+          ) : null}
+          <Pressable style={[ui.primary, (busy || lines.length === 0) && ui.disabled]} disabled={Boolean(busy) || lines.length === 0} onPress={() => void send()} testID="send-estimate">
+            <Text style={ui.primaryText}>{busy === "send" ? "Sending…" : estimate.status === "awaiting_approval" ? "Send again" : "Send to customer"}</Text>
+          </Pressable>
+          <Pressable style={[ui.secondary, (busy || lines.length === 0) && ui.disabled]} disabled={Boolean(busy) || lines.length === 0} onPress={() => void markWon()} testID="mark-won">
+            <Text style={ui.secondaryText}>{busy === "won" ? "Working…" : "Mark as won job"}</Text>
+          </Pressable>
+          <Text style={ui.hint}>Discounts, deposits, options and terms are edited on the web app for now.</Text>
+        </>
+      ) : null}
+    </ScrollView>
+  );
+}

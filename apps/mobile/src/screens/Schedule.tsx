@@ -10,7 +10,9 @@ import type { CrewJob } from "./Jobs";
 const CACHE = "spl.cache.schedule";
 const WEEKS_AHEAD = 3;
 
-export function ScheduleScreen({ onOpen }: { onOpen: (jobId: string) => void }) {
+/** `everyone` (office roles only): every crew's jobs. Crew always get their own (`mine=1`). */
+export function ScheduleScreen({ onOpen, everyone = false }: { onOpen: (jobId: string) => void; everyone?: boolean }) {
+  const cacheKey = everyone ? `${CACHE}.office` : CACHE;
   const [jobs, setJobs] = useState<CrewJob[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -26,12 +28,12 @@ export function ScheduleScreen({ onOpen }: { onOpen: (jobId: string) => void }) 
     const tz = await companyTimeZone();
     setZone(tz);
     try {
-      const data = await api<{ jobs: CrewJob[] }>("/jobs?mine=1");
+      const data = await api<{ jobs: CrewJob[] }>(everyone ? "/jobs" : "/jobs?mine=1");
       setJobs(data.jobs);
-      await AsyncStorage.setItem(CACHE, JSON.stringify(data.jobs));
+      await AsyncStorage.setItem(cacheKey, JSON.stringify(data.jobs));
       setError("");
     } catch (err) {
-      const cached = await AsyncStorage.getItem(CACHE);
+      const cached = await AsyncStorage.getItem(cacheKey);
       if (cached) setJobs(JSON.parse(cached) as CrewJob[]);
       setError(err instanceof ApiError && err.status === 0 ? "Offline. Showing the schedule saved on this phone." : err instanceof Error ? err.message : "The schedule didn't load.");
     } finally {
@@ -73,7 +75,7 @@ export function ScheduleScreen({ onOpen }: { onOpen: (jobId: string) => void }) 
     <View style={styles.wrap}>
       <View style={styles.hero}>
         <View style={[styles.inner, { maxWidth }]}>
-          <Text style={styles.brand}>SPL Field</Text>
+          <Text style={styles.brand}>{everyone ? "SPL Field · All crews" : "SPL Field"}</Text>
           <View style={styles.titleRow}>
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>{title}</Text>
