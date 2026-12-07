@@ -2,7 +2,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { ui } from "../office/ui";
 
 /** Office "More" tab: Customers, Team (admins) and Account (the bottom bar holds five tabs). */
-export function MoreScreen({ onCustomers, onAccount, onTeam, onInvoices, roleLabel }: { onCustomers: () => void; onAccount: () => void; onTeam?: () => void; onInvoices?: () => void; roleLabel: string }) {
+export function MoreScreen({ onCustomers, onAccount, onTeam, onInvoices, onPriceBook, onSettings, roleLabel }: { onCustomers: () => void; onAccount: () => void; onTeam?: () => void; onInvoices?: () => void; onPriceBook?: () => void; onSettings?: () => void; roleLabel: string }) {
   return (
     <ScrollView contentContainerStyle={ui.pad}>
       <Text style={ui.title}>More</Text>
@@ -17,6 +17,18 @@ export function MoreScreen({ onCustomers, onAccount, onTeam, onInvoices, roleLab
           <Text style={ui.meta}>Create, send, and record payments</Text>
         </Pressable>
       ) : null}
+      {onPriceBook ? (
+        <Pressable style={ui.card} onPress={onPriceBook} testID="more-pricebook" accessibilityRole="button">
+          <Text style={ui.cardTitle}>Price book</Text>
+          <Text style={ui.meta}>Services, materials and prices</Text>
+        </Pressable>
+      ) : null}
+      {onSettings ? (
+        <Pressable style={ui.card} onPress={onSettings} testID="more-settings" accessibilityRole="button">
+          <Text style={ui.cardTitle}>Company settings</Text>
+          <Text style={ui.meta}>Business info, default deposit, discount types</Text>
+        </Pressable>
+      ) : null}
       {onTeam ? (
         <Pressable style={ui.card} onPress={onTeam} testID="more-team" accessibilityRole="button">
           <Text style={ui.cardTitle}>Team</Text>
@@ -28,7 +40,7 @@ export function MoreScreen({ onCustomers, onAccount, onTeam, onInvoices, roleLab
         <Text style={ui.meta}>Privacy, terms, sign out, delete account</Text>
       </Pressable>
       <View style={{ marginTop: 16 }}>
-        <Text style={ui.hint}>Price book, company settings and reports are on the web app for now.</Text>
+        <Text style={ui.hint}>Reports, logo, terms and texting setup are on the web app.</Text>
       </View>
     </ScrollView>
   );

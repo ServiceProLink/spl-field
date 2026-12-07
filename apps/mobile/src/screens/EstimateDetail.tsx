@@ -4,13 +4,17 @@ import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-nat
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Estimate, type EstimateLine, type PriceItem, type SendPreview } from "../office/types";
 import { confirmAction, ui } from "../office/ui";
+import { EstimatePricing } from "./EstimatePricing";
+import { MeasureScreen } from "./Measure";
 
 /**
  * Estimate detail (office only). Every action here is also office-only on the server:
  * PATCH /estimates/:id, GET send-preview, POST send, POST won all 403 for crew.
- * Unit cost / profit are never shown on the phone (the API scrubs them for roles without see_margins anyway).
+ * Cost and profit show only for people who see costs (the API scrubs them for everyone else anyway).
  */
-export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true }: { estimateId: string; onBack: () => void; backLabel?: string; canSeePrices?: boolean }) {
+export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false }: { estimateId: string; onBack: () => void; backLabel?: string; canSeePrices?: boolean; canSeeCosts?: boolean }) {
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [measuring, setMeasuring] = useState(false);
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [optionIndex, setOptionIndex] = useState(0);
   const [lines, setLines] = useState<EstimateLine[]>([]);
@@ -141,6 +145,24 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
     }
   }
 
+  async function optionChange(body: Record<string, unknown>, message: string, nextIndex: number) {
+    if (!estimate) return;
+    if (dirty && !(await save())) return;
+    setBusy("option");
+    setError("");
+    try {
+      const data = await api<{ estimate: Estimate }>(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify(body) });
+      const index = Math.min(nextIndex, data.estimate.options.length - 1);
+      setOptionIndex(index);
+      adopt(data.estimate, index);
+      setNotice(message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Didn't save.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   if (!estimate) {
     return (
       <ScrollView contentContainerStyle={ui.pad}>
@@ -152,6 +174,23 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
 
   const customer = estimate.customer;
   const won = Boolean(estimate.jobId);
+  const approved = estimate.status === "customer_approved" || estimate.status === "pro_approved";
+  const option = estimate.options[optionIndex] ?? estimate.options[0];
+  if (measuring) {
+    return (
+      <MeasureScreen
+        estimateId={estimate.id}
+        address={customer ? addressLine(customer) : ""}
+        optionId={option?.id ?? null}
+        lines={lines}
+        onBack={() => setMeasuring(false)}
+        onApplied={(message) => { setMeasuring(false); void load().then(() => setNotice(message)); }}
+      />
+    );
+  }
+  const viewed = option?.totals
+    ? { subtotal: option.subtotal, discount: option.totals.discount, tax: option.totals.tax, total: option.totals.total, deposit: option.totals.deposit ?? estimate.depositAmount ?? 0 }
+    : { subtotal: estimate.subtotal, discount: estimate.discountAmount ?? 0, tax: estimate.tax, total: estimate.total, deposit: estimate.depositAmount ?? 0 };
   // Prices hidden for this person: line items are read-only (the API refuses price edits too).
   const editLines = !won && canSeePrices;
   const filtered = book.filter((item) => !bookQ.trim() || item.name.toLowerCase().includes(bookQ.trim().toLowerCase()));
@@ -179,14 +218,39 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         </View>
       ) : null}
 
-      {estimate.options.length > 1 ? (
-        <View style={[ui.row, { marginTop: 14, flexWrap: "wrap" }]}>
-          {estimate.options.map((option, index) => (
-            <Pressable key={option.id} onPress={() => { setOptionIndex(index); adopt(estimate, index); }} style={[ui.secondary, { flex: 0, paddingHorizontal: 14 }, index === optionIndex && { borderColor: "#ff7a1a" }]}>
-              <Text style={ui.secondaryText}>{option.name}</Text>
-            </Pressable>
-          ))}
-        </View>
+      {estimate.options.length > 1 || (canSeePrices && !won) ? (
+        <>
+          <Text style={ui.section}>Options</Text>
+          <View style={[ui.row, { marginTop: 6, flexWrap: "wrap" }]}>
+            {estimate.options.map((option, index) => (
+              <Pressable key={option.id} testID={`option-${index}`} onPress={() => { if (dirty) { setError("Save line items before switching options."); return; } setOptionIndex(index); adopt(estimate, index); }} style={[ui.secondary, { flex: 0, paddingHorizontal: 14 }, index === optionIndex && { borderColor: "#ff7a1a" }]}>
+                <Text style={ui.secondaryText}>{option.name}{canSeePrices && option.totals ? ` · ${formatMoney(option.totals.total)}` : ""}{estimate.chosenOptionId === option.id && estimate.options.length > 1 && (estimate.status === "customer_approved" || won) ? " ✓" : ""}</Text>
+              </Pressable>
+            ))}
+            {canSeePrices && !won && !approved ? (
+              <Pressable testID="option-add" disabled={Boolean(busy)} onPress={() => void optionChange({ addOption: true }, "Option added.", estimate.options.length)} style={[ui.secondary, { flex: 0, paddingHorizontal: 14 }]}>
+                <Text style={ui.secondaryText}>+ Option</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {canSeePrices && !won && !approved && estimate.options[optionIndex] ? (
+            renaming !== null ? (
+              <View style={[ui.row, { marginTop: 6 }]}>
+                <TextInput testID="option-name" style={[ui.input, { flex: 1, marginTop: 0 }]} value={renaming} onChangeText={setRenaming} />
+                <Pressable testID="option-rename-save" onPress={() => void optionChange({ renameOption: { id: estimate.options[optionIndex]!.id, name: renaming } }, "Option renamed.", optionIndex).then(() => setRenaming(null))}><Text style={ui.link}>Save</Text></Pressable>
+                <Pressable onPress={() => setRenaming(null)}><Text style={ui.link}>  Cancel</Text></Pressable>
+              </View>
+            ) : (
+              <View style={[ui.row, { marginTop: 6 }]}>
+                <Pressable testID="option-rename" onPress={() => setRenaming(estimate.options[optionIndex]!.name)}><Text style={ui.link}>Rename option</Text></Pressable>
+                {estimate.options.length > 1 ? (
+                  <Pressable testID="option-remove" onPress={() => void (async () => { if (await confirmAction("Remove option?", `${estimate.options[optionIndex]!.name} and its line items come off this estimate.`, "Remove")) await optionChange({ removeOptionId: estimate.options[optionIndex]!.id }, "Option removed.", 0); })()}><Text style={ui.link}>   Remove option</Text></Pressable>
+                ) : null}
+              </View>
+            )
+          ) : null}
+          {estimate.options.length > 1 ? <Text style={ui.hint}>The customer picks one option when they approve. Totals below are for the option you're viewing.</Text> : null}
+        </>
       ) : null}
 
       <Text style={ui.section}>Line items</Text>
@@ -234,19 +298,35 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
             {book.length && !filtered.length ? <Text style={ui.meta}>Nothing matches.</Text> : null}
           </View>
         ) : (
-          <Pressable style={ui.secondary} onPress={() => void openPicker()} testID="add-line">
-            <Text style={ui.secondaryText}>+ Add from price book</Text>
-          </Pressable>
+          <>
+            <Pressable style={ui.secondary} onPress={() => void openPicker()} testID="add-line">
+              <Text style={ui.secondaryText}>+ Add from price book</Text>
+            </Pressable>
+            {!approved ? (
+              <Pressable style={ui.secondary} onPress={() => { if (dirty) { setError("Save line items before measuring."); return; } setMeasuring(true); }} testID="open-measure">
+                <Text style={ui.secondaryText}>Measure from satellite</Text>
+              </Pressable>
+            ) : null}
+          </>
         )
       ) : null}
 
-      {canSeePrices ? <View style={ui.card}>
-        <View style={ui.between}><Text style={ui.body}>Subtotal</Text><Text style={ui.body}>{formatMoney(dirty ? linesSubtotal(lines) : estimate.subtotal)}</Text></View>
-        {!dirty && estimate.discountAmount ? <View style={ui.between}><Text style={ui.body}>Discount</Text><Text style={ui.body}>-{formatMoney(estimate.discountAmount)}</Text></View> : null}
-        {!dirty && estimate.tax ? <View style={ui.between}><Text style={ui.body}>Tax</Text><Text style={ui.body}>{formatMoney(estimate.tax)}</Text></View> : null}
-        <View style={[ui.between, { marginTop: 6 }]}><Text style={ui.cardTitle}>Total</Text><Text style={ui.money}>{dirty ? "Save to update" : formatMoney(estimate.total)}</Text></View>
-        {!dirty && estimate.depositAmount ? <Text style={ui.hint}>Deposit due on approval: {formatMoney(estimate.depositAmount)}</Text> : null}
+      {canSeePrices ? <View style={ui.card} testID="estimate-totals">
+        <View style={ui.between}><Text style={ui.body}>Subtotal</Text><Text style={ui.body}>{formatMoney(dirty ? linesSubtotal(lines) : viewed.subtotal)}</Text></View>
+        {!dirty && viewed.discount ? <View style={ui.between}><Text style={ui.body}>{estimate.discountName || "Discount"}</Text><Text style={ui.body}>-{formatMoney(viewed.discount)}</Text></View> : null}
+        {!dirty && viewed.tax ? <View style={ui.between}><Text style={ui.body}>Tax</Text><Text style={ui.body}>{formatMoney(viewed.tax)}</Text></View> : null}
+        <View style={[ui.between, { marginTop: 6 }]}><Text style={ui.cardTitle}>Total</Text><Text style={ui.money}>{dirty ? "Save to update" : formatMoney(viewed.total)}</Text></View>
+        {!dirty && viewed.deposit ? <Text style={ui.hint}>Deposit due on approval: {formatMoney(viewed.deposit)}</Text> : null}
       </View> : null}
+      {canSeePrices ? (
+        <EstimatePricing
+          estimate={estimate}
+          locked={won || approved}
+          canSeeCosts={canSeeCosts}
+          onChanged={(next, message) => { adopt(next); setNotice(message); setError(""); }}
+          onError={(message) => { setError(message); setNotice(""); }}
+        />
+      ) : null}
 
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {notice ? <Text style={ui.notice}>{notice}</Text> : null}
@@ -264,7 +344,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
           <Pressable style={[ui.secondary, (busy || lines.length === 0) && ui.disabled]} disabled={Boolean(busy) || lines.length === 0} onPress={() => void markWon()} testID="mark-won">
             <Text style={ui.secondaryText}>{busy === "won" ? "Working…" : "Mark as won job"}</Text>
           </Pressable>
-          <Text style={ui.hint}>Discounts, deposits, options and terms are edited on the web app for now.</Text>
+          <Text style={ui.hint}>Terms and conditions are edited on the web app.</Text>
         </>
       ) : null}
     </ScrollView>

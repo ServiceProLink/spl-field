@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction } from "../office/ui";
+import { JobProfitCard } from "./JobProfit";
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 
@@ -37,6 +38,7 @@ export function JobDetailScreen({
   onChecklist,
   onMessages,
   onInvoice,
+  canSeeCosts = false,
   canSeeContact = true,
   canText = true,
   onQueued,
@@ -49,6 +51,8 @@ export function JobDetailScreen({
   onMessages?: () => void;
   /** Invoice & payment: office with prices on, or a field tech on their own job with "Take payments and see prices". */
   onInvoice?: () => void;
+  /** Job profit card: people who see costs (owner always). */
+  canSeeCosts?: boolean;
   canSeeContact?: boolean;
   /** "Chat with customers": the On my way text needs it; marking on my way without a text doesn't. */
   canText?: boolean;
@@ -201,6 +205,7 @@ export function JobDetailScreen({
           Checklist {job.checklist.complete}/{job.checklist.total}
         </Text>
       </Pressable>
+      {canSeeCosts ? <JobProfitCard jobId={jobId} /> : null}
       {onInvoice ? (
         <Pressable style={styles.secondary} onPress={onInvoice} testID="job-invoice" accessibilityRole="button">
           <Text style={styles.secondaryText}>Invoice & payment</Text>
