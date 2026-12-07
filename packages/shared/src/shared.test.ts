@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_CHECKLIST } from "./checklist.js";
 import { OfflineQueue, memoryStore } from "./offlineQueue.js";
+import { badgeText } from "./mobileAccess.js";
 import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL } from "./types.js";
 import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, renderTemplate } from "./templates.js";
 import {
@@ -185,4 +186,18 @@ test("offline queue keeps several photos with captions, job and estimate, in the
   });
   assert.deepEqual(sent, ["job:issue:Peeling at the door", "job:after:null", "estimate:measurement:Back wall"]);
   assert.equal(result.kept.length, 0);
+});
+
+test("tab badges show only real counts, capped at 99+", () => {
+  assert.equal(badgeText(0), null);
+  assert.equal(badgeText(null), null);
+  assert.equal(badgeText(undefined), null);
+  assert.equal(badgeText(-3), null);
+  assert.equal(badgeText(Number.NaN), null);
+  assert.equal(badgeText(1), "1");
+  assert.equal(badgeText(64), "64");
+  assert.equal(badgeText(99), "99");
+  assert.equal(badgeText(100), "99+");
+  assert.equal(badgeText(2500), "99+");
+  assert.equal(badgeText(3.9), "3");
 });

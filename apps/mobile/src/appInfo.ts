@@ -1,0 +1,42 @@
+import Constants from "expo-constants";
+import { Platform } from "react-native";
+
+/** App details shown in More → About and the footer. Nothing here is invented: version and build come from app.json at build time. */
+export const APP_NAME = "SPL Field";
+export const COMPANY_LEGAL_NAME = "Service Pro Link LLC";
+export const PRIVACY_URL = "https://serviceprolink.io/app-privacy";
+export const TERMS_URL = "https://serviceprolink.io/app-terms";
+
+type Extra = { supportEmail?: string; supportPhone?: string };
+const extra = (Constants.expoConfig?.extra ?? {}) as Extra;
+
+/** The support email already used on the web app. */
+export const SUPPORT_EMAIL = extra.supportEmail || "support@serviceprolink.io";
+/** Empty until Michael confirms a support phone number. While it's empty, the app shows "Email support" instead of "Call support". */
+export const SUPPORT_PHONE = (extra.supportPhone || "").trim();
+
+export const DEMO_BUILD = process.env.EXPO_PUBLIC_DEMO_MODE === "1";
+
+export function appVersion(): string {
+  return Constants.expoConfig?.version || "1.0.0";
+}
+
+export function buildNumber(): string {
+  const cfg = Constants.expoConfig;
+  if (Platform.OS === "ios") return String(cfg?.ios?.buildNumber ?? "");
+  if (Platform.OS === "android") return String(cfg?.android?.versionCode ?? "");
+  return "";
+}
+
+const ANDROID_RELEASE: Record<number, string> = { 29: "10", 30: "11", 31: "12", 32: "12L", 33: "13", 34: "14", 35: "15", 36: "16" };
+
+export function osLabel(): string {
+  if (Platform.OS === "ios") return `iOS ${String(Platform.Version)}`;
+  if (Platform.OS === "android") {
+    const api = Number(Platform.Version);
+    return ANDROID_RELEASE[api] ? `Android ${ANDROID_RELEASE[api]}` : `Android (API ${api})`;
+  }
+  return "Web";
+}
+
+export const footerLine = () => `${APP_NAME} v${appVersion()} | ${osLabel()}`;

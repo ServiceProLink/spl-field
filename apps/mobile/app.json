@@ -56,7 +56,8 @@
         }
       ],
       "expo-font",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "splash": {
       "image": "./assets/splash-icon.png",
@@ -67,7 +68,9 @@
     "extra": {
       "eas": {
         "projectId": "3d817471-1561-444f-ae45-a7c40116dca7"
-      }
+      },
+      "supportEmail": "support@serviceprolink.io",
+      "supportPhone": ""
     }
   }
 }

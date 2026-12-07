@@ -254,3 +254,9 @@ export function roleForChoice(choice: TeamRoleChoice, currentRole: string): Role
   if (choice === "field") return currentRole === "crew_lead" ? "crew_lead" : "crew_member";
   return choice;
 }
+
+/** Red badge text for a tab or row: only real counts. Zero, missing or invalid shows nothing; 100 and up shows "99+". */
+export function badgeText(count: number | null | undefined): string | null {
+  if (typeof count !== "number" || !Number.isFinite(count) || count < 1) return null;
+  return count > 99 ? "99+" : String(Math.floor(count));
+}

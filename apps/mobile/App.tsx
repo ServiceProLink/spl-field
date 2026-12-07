@@ -8,8 +8,8 @@ import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
-import { api, clearDeviceData, getToken, rememberCompanyTimeZone, setToken } from "./src/api";
-import { MOBILE_TAB_LABEL, mobileAccess, type MobileAccess, type MobileAccessInput, type MobileTab } from "@serviceprolink/shared";
+import { api, clearDeviceData, companyTimeZone, getToken, rememberCompanyTimeZone, setToken } from "./src/api";
+import { dateKeyInZone, MOBILE_TAB_LABEL, mobileAccess, type MobileAccess, type MobileAccessInput, type MobileTab } from "@serviceprolink/shared";
 import { flushQueue, queue } from "./src/offline";
 import { AccountScreen } from "./src/screens/Account";
 import { AiDraftEstimateScreen } from "./src/screens/AiDraftEstimate";
@@ -22,6 +22,8 @@ import { EstimateDetailScreen } from "./src/screens/EstimateDetail";
 import { EstimatesScreen } from "./src/screens/Estimates";
 import { NewEstimateScreen } from "./src/screens/NewEstimate";
 import { MoreScreen } from "./src/screens/More";
+import { AboutScreen, CaPrivacyScreen, LegalScreen, LicensesScreen } from "./src/screens/Legal";
+import type { RowSpec } from "./src/office/ListRows";
 import { PipelineScreen } from "./src/screens/Pipeline";
 import { JobDetailScreen } from "./src/screens/Detail";
 import { JobListScreen } from "./src/screens/Jobs";
@@ -35,6 +37,7 @@ import { InvoiceScreen, InvoicesScreen } from "./src/screens/Invoices";
 import { PriceBookScreen } from "./src/screens/PriceBook";
 import { CompanySettingsScreen } from "./src/screens/CompanySettings";
 import { colors, fonts, MAX_CONTENT_WIDTH } from "./src/theme";
+import { TabIcon } from "./src/TabIcon";
 
 type Tab = MobileTab;
 /** Which list a job was opened from, so "back" returns there. */
@@ -46,6 +49,10 @@ type Route =
   | { name: "checklist"; jobId: string; from: From }
   | { name: "messages"; jobId: string; from: From }
   | { name: "account" }
+  | { name: "accountDetails" }
+  | { name: "about" }
+  | { name: "legal" }
+  | { name: "legalDoc"; doc: "ca" | "licenses" }
   // Ask SPL: every role (the API scopes the answers). Office reaches it from More, field techs from Account.
   | { name: "ask"; from: "more" | "account" }
   | { name: "aiDraft"; customerId?: string }
@@ -100,6 +107,9 @@ export default function App() {
   const [roleLabel, setRoleLabel] = useState("");
   const [me, setMe] = useState<{ id: string | null; role: string | null }>({ id: null, role: null });
   const [issueCount, setIssueCount] = useState(0);
+  // Real counts for the tab bar. Nothing is shown when a count is zero or couldn't be loaded.
+  const [todayJobs, setTodayJobs] = useState(0);
+  const [newLeads, setNewLeads] = useState(0);
 
   function adoptMe(me: Me) {
     rememberCompanyTimeZone(me.company?.timezone);
@@ -146,6 +156,20 @@ export default function App() {
     api<{ count: number }>("/photo-issues").then((data) => setIssueCount(data.count)).catch(() => undefined);
   }, [signedIn, access.view, route.name]);
 
+  // Field techs: today's jobs that aren't finished. Office: leads still in New Lead on the pipeline.
+  useEffect(() => {
+    if (!signedIn) return;
+    let live = true;
+    if (access.view === "office") {
+      setTodayJobs(0);
+      if (access.canUsePipeline) api<{ leads: { status: string }[] }>("/pipeline").then((data) => live && setNewLeads(data.leads.filter((lead) => lead.status === "New Lead").length)).catch(() => undefined);
+    } else {
+      setNewLeads(0);
+      void companyTimeZone().then((zone) => api<{ jobs: { status: string }[] }>(`/jobs?mine=1&date=${dateKeyInZone(new Date(), zone)}`)).then((data) => live && setTodayJobs(data.jobs.filter((job) => job.status !== "complete").length)).catch(() => undefined);
+    }
+    return () => { live = false; };
+  }, [signedIn, access.view, access.canUsePipeline, route.name, pending]);
+
   async function syncNow() {
     setSyncNote("Syncing…");
     const result = await flushQueue();
@@ -164,6 +188,8 @@ export default function App() {
     setMustChangePassword(false);
     setAccess(FIELD_ACCESS);
     setIssueCount(0);
+    setTodayJobs(0);
+    setNewLeads(0);
     setRoute({ name: "jobs" });
   }
 
@@ -207,7 +233,7 @@ export default function App() {
   const office = access.view === "office";
   const fromOf = "from" in safeRoute ? safeRoute.from : null;
   const activeTab: Tab =
-    safeRoute.name === "account" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate"
+    safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate"
       ? office ? "more" : "account"
       : safeRoute.name === "more" || safeRoute.name === "issues" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
         ? "more"
@@ -223,6 +249,19 @@ export default function App() {
   const onListHome = safeRoute.name === "invoices" || safeRoute.name === "jobs" || safeRoute.name === "schedule" || safeRoute.name === "estimates" || safeRoute.name === "customers" || safeRoute.name === "pipeline";
   const backLabelFor = (from: From) => (from === "schedule" ? "Schedule" : from === "customers" ? "Customers" : from === "pipeline" ? "Pipeline" : "Jobs");
 
+  /** BUSINESS rows on More / Account. Each exists only for roles allowed to use it (the API enforces the same rules). */
+  const businessRows: RowSpec[] = office
+    ? [
+        ...(access.canManageInvoices ? [{ key: "invoices", icon: "cash-outline" as const, label: "Invoices & payments", sub: "Create, send, and record payments", onPress: () => setRoute({ name: "invoices" }), testID: "more-invoices" }] : []),
+        ...(access.canEditPriceBook && access.canSeePrices ? [{ key: "pricebook", icon: "pricetags-outline" as const, label: "Price book", sub: "Services, materials and prices", onPress: () => setRoute({ name: "priceBook" }), testID: "more-pricebook" }] : []),
+        ...(access.canUsePipeline ? [{ key: "pipeline", icon: "funnel-outline" as const, label: "Pipeline", sub: "Leads, estimates and jobs", badge: newLeads, onPress: () => setRoute({ name: "pipeline" }), testID: "more-pipeline" }] : []),
+        { key: "customers", icon: "people-outline" as const, label: "Customers", sub: "Search, call, text, and start an estimate", onPress: () => setRoute({ name: "customers" }), testID: "more-customers" },
+        { key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Issue photos flagged by the field and estimators", badge: issueCount, onPress: () => setRoute({ name: "issues" }), testID: "more-issues" },
+        ...(access.canEditSettings ? [{ key: "settings", icon: "settings-outline" as const, label: "Company settings", sub: "Business info, default deposit, discount types", onPress: () => setRoute({ name: "companySettings" }), testID: "more-settings" }] : []),
+        ...(access.canEditTeam ? [{ key: "team", icon: "people-circle-outline" as const, label: "Team", sub: "Change roles and what each person can see", onPress: () => setRoute({ name: "team" }), testID: "more-team" }] : []),
+      ]
+    : [{ key: "myEstimates", icon: "document-text-outline" as const, label: "My estimates", sub: "Estimates assigned to you. Add site photos and measurements", onPress: () => setRoute({ name: "myEstimates" }), testID: "account-estimates" }];
+
   /** Where an Ask link goes on the phone. Null means it only exists on the web app, so the button is hidden. */
   const resolveHref = (href: string): (() => void) | null => {
     const go = (next: Route) => () => setRoute(next);
@@ -230,7 +269,7 @@ export default function App() {
     const job = path.match(/^\/jobs\/([^/]+)$/);
     if (job) return go({ name: "job", jobId: job[1], from: "jobs" });
     if (path === "/schedule") return go({ name: "schedule" });
-    if (path === "/account") return go({ name: "account" });
+    if (path === "/account") return go({ name: "accountDetails" });
     if (!office) return null;
     const estimate = path.match(/^\/estimates\/([^/]+)$/);
     if (estimate) return go({ name: "estimate", estimateId: estimate[1], from: "estimates" });
@@ -284,17 +323,31 @@ export default function App() {
           {safeRoute.name === "checklist" ? (
             <ChecklistScreen jobId={safeRoute.jobId} onBack={() => setRoute({ name: "job", jobId: safeRoute.jobId, from: safeRoute.from })} onQueued={() => void refreshPending()} />
           ) : null}
-          {safeRoute.name === "account" ? (
+          {safeRoute.name === "account" && !office ? (
+            <MoreScreen
+              roleLabel={roleLabel}
+              business={businessRows}
+              unsynced={pending}
+              onHelp={() => setRoute({ name: "ask", from: "account" })}
+              onAbout={() => setRoute({ name: "about" })}
+              onLegal={() => setRoute({ name: "legal" })}
+              onAccount={() => setRoute({ name: "accountDetails" })}
+              onLogout={() => void signOut()}
+            />
+          ) : null}
+          {safeRoute.name === "accountDetails" ? (
             <AccountScreen
               unsynced={pending}
-              backLabel={office ? "More" : "Jobs"}
-              onBack={() => setRoute(office ? { name: "more" } : { name: "jobs" })}
-              onAsk={office ? undefined : () => setRoute({ name: "ask", from: "account" })}
-              onMyEstimates={office ? undefined : () => setRoute({ name: "myEstimates" })}
+              backLabel={office ? "More" : "Account"}
+              onBack={() => setRoute(office ? { name: "more" } : { name: "account" })}
               onDeleted={() => void signOut()}
               onSignOut={() => void signOut()}
             />
           ) : null}
+          {safeRoute.name === "about" ? <AboutScreen onBack={() => setRoute(office ? { name: "more" } : { name: "account" })} /> : null}
+          {safeRoute.name === "legal" ? <LegalScreen onBack={() => setRoute(office ? { name: "more" } : { name: "account" })} onOpenDoc={(doc) => setRoute({ name: "legalDoc", doc })} /> : null}
+          {safeRoute.name === "legalDoc" && safeRoute.doc === "ca" ? <CaPrivacyScreen onBack={() => setRoute({ name: "legal" })} /> : null}
+          {safeRoute.name === "legalDoc" && safeRoute.doc === "licenses" ? <LicensesScreen onBack={() => setRoute({ name: "legal" })} /> : null}
           {safeRoute.name === "ask" ? (
             <AskScreen
               backLabel={safeRoute.from === "more" ? "More" : "Account"}
@@ -347,7 +400,18 @@ export default function App() {
               onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "pipeline" })}
             />
           ) : null}
-          {safeRoute.name === "more" ? <MoreScreen roleLabel={roleLabel} onCustomers={() => setRoute({ name: "customers" })} onAccount={() => setRoute({ name: "account" })} onAsk={() => setRoute({ name: "ask", from: "more" })} onIssues={() => setRoute({ name: "issues" })} issueCount={issueCount} onTeam={access.canEditTeam ? () => setRoute({ name: "team" }) : undefined} onInvoices={access.canManageInvoices ? () => setRoute({ name: "invoices" }) : undefined} onPriceBook={access.canEditPriceBook && access.canSeePrices ? () => setRoute({ name: "priceBook" }) : undefined} onSettings={access.canEditSettings ? () => setRoute({ name: "companySettings" }) : undefined} /> : null}
+          {safeRoute.name === "more" ? (
+            <MoreScreen
+              roleLabel={roleLabel}
+              business={businessRows}
+              unsynced={pending}
+              onHelp={() => setRoute({ name: "ask", from: "more" })}
+              onAbout={() => setRoute({ name: "about" })}
+              onLegal={() => setRoute({ name: "legal" })}
+              onAccount={() => setRoute({ name: "accountDetails" })}
+              onLogout={() => void signOut()}
+            />
+          ) : null}
           {safeRoute.name === "priceBook" && access.canEditPriceBook && access.canSeePrices ? <PriceBookScreen canSeeCosts={access.canSeeCosts} onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "companySettings" && access.canEditSettings ? <CompanySettingsScreen onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "invoices" && access.canManageInvoices ? (
@@ -398,8 +462,8 @@ export default function App() {
               onPress={() => setRoute({ name: tab.key } as Route)}
               testID={`tab-${tab.key}`}
             >
-              <View style={[styles.tabMark, on && styles.tabMarkOn]} />
-              <Text style={[styles.tabText, on && styles.tabTextOn]}>{tab.label}{office && issueCount > 0 && (tab.key === "jobs" || tab.key === "more") ? `  ●${tab.key === "jobs" ? issueCount : ""}` : ""}</Text>
+              <TabIcon tab={key} active={on} badge={key === "jobs" ? todayJobs : key === "pipeline" ? newLeads : key === "more" ? issueCount : null} />
+              <Text style={[styles.tabText, on && styles.tabTextOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{tab.label}</Text>
             </Pressable>
           );
         })}
@@ -420,9 +484,9 @@ const styles = StyleSheet.create({
   bannerText: { color: colors.onAccent, fontFamily: fonts.bold, textAlign: "center" },
   tabBar: { backgroundColor: colors.navy, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.12)" },
   tabRow: { flexDirection: "row", width: "100%", maxWidth: 520, alignSelf: "center" },
-  tab: { flex: 1, alignItems: "center", paddingTop: 0, paddingBottom: 12, minHeight: 56 },
+  tab: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 8, paddingBottom: 8, minHeight: 62, gap: 3 },
   tabMark: { height: 3, width: 36, borderRadius: 2, backgroundColor: "transparent", marginBottom: 9 },
   tabMarkOn: { backgroundColor: colors.accent },
-  tabText: { color: colors.navyMuted, fontFamily: fonts.semibold, fontSize: 15 },
+  tabText: { color: colors.navyMuted, fontFamily: fonts.semibold, fontSize: 12, maxWidth: "100%", paddingHorizontal: 2 },
   tabTextOn: { color: colors.white, fontFamily: fonts.bold },
 });
