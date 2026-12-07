@@ -31,6 +31,16 @@
         "EXPO_PUBLIC_DEMO_HINT": "0",
         "EXPO_PUBLIC_WEB_URL": "https://serviceprolink-web.fly.dev"
       }
+    },
+    "demo-testflight": {
+      "extends": "production",
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://spl-field-demo-api.fly.dev",
+        "EXPO_PUBLIC_DEMO_HINT": "0",
+        "EXPO_PUBLIC_DEMO_MODE": "1",
+        "EXPO_PUBLIC_WEB_URL": "https://spl-field-demo-web.fly.dev"
+      }
     }
   },
   "submit": {
