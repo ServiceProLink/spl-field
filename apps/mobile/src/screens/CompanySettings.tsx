@@ -7,9 +7,20 @@ import { colors } from "../theme";
 /**
  * Company settings on the phone (step 5), for people with "Update company settings" (dispatchers by default).
  * GET/PATCH /settings/company. Covers the everyday fields plus estimate defaults: deposit percent and discount types.
- * Logo, terms, business hours and GoHighLevel stay on the web.
+ * Logo, terms and GoHighLevel stay on the web. Business hours and service area are on this screen too.
  */
 type DiscountType = { id: string; name: string; kind: "percent" | "amount"; value: number; cap: number | null; enabled: boolean };
+type HoursDay = { open: string; close: string; closed: boolean };
+type Hours = { mon: HoursDay; tue: HoursDay; wed: HoursDay; thu: HoursDay; fri: HoursDay; sat: HoursDay; sun: HoursDay };
+const WEEKDAYS: { key: keyof Hours; label: string }[] = [
+  { key: "mon", label: "Monday" },
+  { key: "tue", label: "Tuesday" },
+  { key: "wed", label: "Wednesday" },
+  { key: "thu", label: "Thursday" },
+  { key: "fri", label: "Friday" },
+  { key: "sat", label: "Saturday" },
+  { key: "sun", label: "Sunday" },
+];
 type Company = {
   name: string;
   phone: string | null;
@@ -25,6 +36,8 @@ type Company = {
   estimatePaymentTerms: string | null;
   discountTypes: DiscountType[];
   autoSendReceipts?: boolean;
+  businessHours?: Hours;
+  serviceArea?: string[];
 };
 const FIELDS: { key: keyof Company; label: string; keyboard?: "phone-pad" | "email-address" | "url" | "number-pad" }[] = [
   { key: "name", label: "Company name" },
@@ -44,6 +57,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [serviceAreaText, setServiceAreaText] = useState("");
 
   useEffect(() => {
     void (async () => {
@@ -51,6 +65,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
         const data = await api<{ company: Company }>("/settings/company");
         setSaved(data.company);
         setForm(data.company);
+        setServiceAreaText((data.company.serviceArea ?? []).join("\n"));
       } catch (err) {
         setError(err instanceof ApiError && err.status === 0 ? "Offline. Settings need a connection." : err instanceof Error ? err.message : "Settings didn't load.");
       }
@@ -68,7 +83,8 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
   }
 
   const setType = (index: number, change: Partial<DiscountType>) => setForm({ ...form, discountTypes: form.discountTypes.map((t, i) => (i === index ? { ...t, ...change } : t)) });
-  const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+  const parsedArea = serviceAreaText.split(/[\n,]/).map((item) => item.trim()).filter(Boolean);
+  const dirty = JSON.stringify(form) !== JSON.stringify(saved) || JSON.stringify(parsedArea) !== JSON.stringify(saved.serviceArea ?? []);
 
   async function save() {
     if (!form) return;
@@ -78,6 +94,8 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
     if (form.estimatePaymentTerms !== saved!.estimatePaymentTerms) changes.push("Payment terms text");
     if (JSON.stringify(form.discountTypes) !== JSON.stringify(saved!.discountTypes)) changes.push("Discount types");
     if (Boolean(form.autoSendReceipts) !== Boolean(saved!.autoSendReceipts)) changes.push(`Automatic receipts after online payments: ${form.autoSendReceipts ? "on" : "off"}`);
+    if (JSON.stringify(form.businessHours) !== JSON.stringify(saved!.businessHours)) changes.push("Business hours");
+    if (JSON.stringify(parsedArea) !== JSON.stringify(saved!.serviceArea ?? [])) changes.push("Service area");
     if (!(await confirmAction("Save company settings?", `${changes.join("\n")}\n\nThis changes every new estimate and invoice for the company.`, "Save"))) return;
     setBusy(true);
     setError("");
@@ -88,9 +106,12 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       body.estimatePaymentTerms = form.estimatePaymentTerms ?? "";
       body.discountTypes = form.discountTypes.map(({ id, name, kind, value, cap, enabled }) => ({ id, name, kind, value, cap, enabled }));
       body.autoSendReceipts = Boolean(form.autoSendReceipts);
+      if (form.businessHours) body.businessHours = form.businessHours;
+      body.serviceArea = parsedArea;
       const data = await api<{ company: Company }>("/settings/company", { method: "PATCH", body: JSON.stringify(body) });
       setSaved(data.company);
       setForm(data.company);
+      setServiceAreaText((data.company.serviceArea ?? []).join("\n"));
       setNotice("Saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save didn't work.");
@@ -113,6 +134,48 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
         </View>
       ))}
       <Text style={ui.hint}>Time zone: {form.timezone} (change on the web).</Text>
+
+      <Text style={ui.section}>Business hours</Text>
+      <Text style={ui.hint}>When the office is open. The schedule can hide hours outside this window.</Text>
+      {(form.businessHours ? WEEKDAYS : []).map((day) => {
+        const hours = form.businessHours![day.key];
+        const setDay = (change: Partial<HoursDay>) => setForm({ ...form, businessHours: { ...form.businessHours!, [day.key]: { ...hours, ...change } } });
+        return (
+          <View key={day.key} style={ui.card} testID={`co-hours-${day.key}`}>
+            <View style={ui.between}>
+              <Text style={ui.cardTitle}>{day.label}</Text>
+              <View style={ui.row}>
+                <Text style={ui.hint}>{hours.closed ? "Closed" : "Open"}</Text>
+                <Switch value={!hours.closed} onValueChange={(open) => setDay({ closed: !open })} />
+              </View>
+            </View>
+            {hours.closed ? null : (
+              <View style={[ui.row, { marginTop: 8, alignItems: "flex-end" }]}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={ui.hint}>Opens</Text>
+                  <TextInput testID={`co-hours-${day.key}-open`} style={ui.input} value={hours.open} placeholder="07:00" placeholderTextColor={colors.muted} autoCapitalize="none" onChangeText={(open) => setDay({ open })} />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={ui.hint}>Closes</Text>
+                  <TextInput testID={`co-hours-${day.key}-close`} style={ui.input} value={hours.close} placeholder="17:00" placeholderTextColor={colors.muted} autoCapitalize="none" onChangeText={(close) => setDay({ close })} />
+                </View>
+              </View>
+            )}
+          </View>
+        );
+      })}
+
+      <Text style={ui.section}>Service area</Text>
+      <Text style={ui.hint}>Cities and ZIP codes you cover, one per line or separated by commas.</Text>
+      <TextInput
+        testID="co-service-area"
+        style={[ui.input, { minHeight: 90, textAlignVertical: "top" }]}
+        multiline
+        value={serviceAreaText}
+        placeholder={"Pensacola\n32507\nGulf Breeze"}
+        placeholderTextColor={colors.muted}
+        onChangeText={setServiceAreaText}
+      />
 
       <Text style={ui.section}>Estimates</Text>
       <Text style={ui.label}>Default deposit (% of the estimate total)</Text>
@@ -165,7 +228,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       <Pressable testID="co-save" style={[ui.primary, (!dirty || busy) && ui.disabled]} disabled={!dirty || busy} onPress={() => void save()}>
         <Text style={ui.primaryText}>{busy ? "Saving…" : "Save settings"}</Text>
       </Pressable>
-      <Text style={ui.hint}>Logo, terms and conditions, business hours and texting setup are on the web app.</Text>
+      <Text style={ui.hint}>Logo, terms and conditions, and texting setup are on the web app.</Text>
     </ScrollView>
   );
 }

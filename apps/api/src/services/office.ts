@@ -60,6 +60,23 @@ const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 
 export type Hours = Record<(typeof WEEKDAYS)[number], { open: string; close: string; closed: boolean }>;
 
+
+function parseServiceArea(input: unknown): string[] {
+  const raw = Array.isArray(input) ? input : typeof input === "string" ? input.split(/[\n,]/) : null;
+  if (!raw) throw new ApiError(400, "BAD_SERVICE_AREA", "Service area must be a list of cities or ZIP codes.");
+  const seen = new Set<string>();
+  const area: string[] = [];
+  for (const item of raw) {
+    const value = String(item ?? "").trim();
+    if (!value) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    area.push(value.slice(0, 80));
+    if (area.length >= 80) break;
+  }
+  return area;
+}
 export function defaultHours(): Hours {
   const day = { open: "07:00", close: "17:00", closed: false };
   const off = { open: "07:00", close: "17:00", closed: true };
@@ -145,6 +162,7 @@ type CompanyRow = {
   estimate_care_note?: string | null;
   estimate_deposit_percent?: number | null;
   default_tax_rate?: number | null;
+  service_area_json?: string | null;
   estimate_discount_enabled?: number | null;
   estimate_discount_label?: string | null;
   estimate_discount_percent?: number | null;
@@ -201,6 +219,7 @@ export function presentCompany(db: DB, row: CompanyRow) {
     autoSendReceipts: Boolean(row.auto_send_receipts),
     /** Starting tax percent on new estimates. Null or 0 means no tax unless the office adds it on the estimate. */
     defaultTaxRate: row.default_tax_rate ?? null,
+    serviceArea: row.service_area_json ? (JSON.parse(row.service_area_json) as string[]) : [],
   };
 }
 
@@ -245,6 +264,9 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
   }
   if (input.defaultTaxRate !== undefined) {
     run(db, `UPDATE companies SET default_tax_rate = ? WHERE id = ?`, optionalPercent(input.defaultTaxRate, "Default tax rate (%)", 25), user.companyId);
+  }
+  if (input.serviceArea !== undefined) {
+    run(db, `UPDATE companies SET service_area_json = ? WHERE id = ?`, JSON.stringify(parseServiceArea(input.serviceArea)), user.companyId);
   }
   if (input.discountTypes !== undefined) {
     replaceDiscountTypes(db, user.companyId, input.discountTypes);
