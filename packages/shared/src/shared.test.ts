@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_CHECKLIST } from "./checklist.js";
 import { OfflineQueue, memoryStore } from "./offlineQueue.js";
-import { badgeText } from "./mobileAccess.js";
+import { badgeText, invoiceIsPastDue, JOB_LIST_TABS, jobMatchesTab, jobProgressSteps } from "./mobileAccess.js";
 import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL } from "./types.js";
 import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, renderTemplate } from "./templates.js";
 import {
@@ -200,4 +200,26 @@ test("tab badges show only real counts, capped at 99+", () => {
   assert.equal(badgeText(100), "99+");
   assert.equal(badgeText(2500), "99+");
   assert.equal(badgeText(3.9), "3");
+});
+
+test("HCP-style job tabs and progress stepper", () => {
+  assert.deepEqual(JOB_LIST_TABS.map((t) => t.label), ["Today", "All open", "All", "Scheduled", "Not scheduled", "In progress", "Completed"]);
+  const sched = { status: "scheduled", scheduledStart: "2026-12-08T15:00:00Z" };
+  const unsched = { status: "scheduled", scheduledStart: null };
+  const done = { status: "complete", scheduledStart: "2026-12-01T15:00:00Z" };
+  assert.equal(jobMatchesTab(sched, "scheduled"), true);
+  assert.equal(jobMatchesTab(unsched, "scheduled"), false);
+  assert.equal(jobMatchesTab(unsched, "unscheduled"), true);
+  assert.equal(jobMatchesTab(done, "unscheduled"), false);
+  assert.equal(jobMatchesTab(done, "open"), false);
+  assert.equal(jobMatchesTab(done, "completed"), true);
+  assert.equal(jobMatchesTab({ status: "en_route", scheduledStart: "x" }, "in_progress"), true);
+  assert.deepEqual(jobProgressSteps(sched).map((s) => `${s.key}:${s.done}`), ["schedule:true", "omw:false", "start:false", "finish:false", "invoice:false", "pay:false"]);
+  assert.deepEqual(jobProgressSteps(done, { status: "paid", sentAt: null }).map((s) => s.done), [true, true, true, true, true, true]);
+  assert.deepEqual(jobProgressSteps(done, { status: "unpaid", sentAt: "2026-12-02" }).map((s) => s.done), [true, true, true, true, true, false]);
+  assert.equal(jobProgressSteps(sched, null, false).length, 4);
+  assert.equal(invoiceIsPastDue({ status: "unpaid", dueDate: "2026-12-01" }, "2026-12-07"), true);
+  assert.equal(invoiceIsPastDue({ status: "paid", dueDate: "2026-12-01" }, "2026-12-07"), false);
+  assert.equal(invoiceIsPastDue({ status: "unpaid", dueDate: null }, "2026-12-07"), false);
+  assert.equal(invoiceIsPastDue({ status: "partial", dueDate: "2026-12-07T00:00:00Z" }, "2026-12-07"), false);
 });

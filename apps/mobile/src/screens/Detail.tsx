@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { PhotoSection } from "../office/Photos";
-import { formatTimeInZone, JOB_STATUS_LABEL, type JobStatus, displayPhone } from "@serviceprolink/shared";
+import { formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
+import { JobProgress } from "../office/JobProgress";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
@@ -60,6 +61,7 @@ export function JobDetailScreen({
   onQueued: () => void;
 }) {
   const [job, setJob] = useState<DetailJob | null>(null);
+  const [invoiceState, setInvoiceState] = useState<{ status: string; sentAt?: string | null } | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [omw, setOmw] = useState<OnMyWayPreview | null>(null);
@@ -73,6 +75,7 @@ export function JobDetailScreen({
     try {
       const data = await api<{ job: DetailJob }>(`/jobs/${jobId}`);
       setJob(data.job);
+      if (onInvoice) void api<{ invoice: { status: string; sentAt?: string | null } | null }>(`/jobs/${jobId}/invoice`).then((r) => setInvoiceState(r.invoice)).catch(() => undefined);
       await AsyncStorage.setItem(`spl.cache.job.${jobId}`, JSON.stringify(data.job));
       setError("");
     } catch (err) {
@@ -167,6 +170,7 @@ export function JobDetailScreen({
         {job.customer.firstName} {job.customer.lastName}
       </Text>
       <Text style={styles.meta}>{job.number}</Text>
+      <JobProgress steps={jobProgressSteps(job, invoiceState, Boolean(onInvoice))} />
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
       <Text style={styles.address}>{address || "No address yet"}</Text>

@@ -260,3 +260,55 @@ export function badgeText(count: number | null | undefined): string | null {
   if (typeof count !== "number" || !Number.isFinite(count) || count < 1) return null;
   return count > 99 ? "99+" : String(Math.floor(count));
 }
+
+/** HCP-style job list tabs (All / Scheduled / Not scheduled / In progress / Completed) plus our own Today and All open. */
+export type JobListTab = "today" | "open" | "all" | "scheduled" | "unscheduled" | "in_progress" | "completed";
+export const JOB_LIST_TABS: { key: JobListTab; label: string }[] = [
+  { key: "today", label: "Today" },
+  { key: "open", label: "All open" },
+  { key: "all", label: "All" },
+  { key: "scheduled", label: "Scheduled" },
+  { key: "unscheduled", label: "Not scheduled" },
+  { key: "in_progress", label: "In progress" },
+  { key: "completed", label: "Completed" },
+];
+export function jobMatchesTab(job: { status: string; scheduledStart?: string | null }, tab: JobListTab): boolean {
+  switch (tab) {
+    case "today":
+    case "all":
+      return true;
+    case "open":
+      return job.status !== "complete";
+    case "scheduled":
+      return job.status === "scheduled" && Boolean(job.scheduledStart);
+    case "unscheduled":
+      return !job.scheduledStart && job.status !== "complete";
+    case "in_progress":
+      return job.status === "in_progress" || job.status === "en_route";
+    case "completed":
+      return job.status === "complete";
+  }
+}
+
+/** The job progress stepper (SCHEDULE, OMW, START, FINISH, INVOICE, PAY). Steps are done from the job's status and its invoice, never guessed. */
+export type JobStep = { key: "schedule" | "omw" | "start" | "finish" | "invoice" | "pay"; label: string; done: boolean };
+export function jobProgressSteps(job: { status: string; scheduledStart?: string | null }, invoice?: { status: string; sentAt?: string | null } | null, showMoney = true): JobStep[] {
+  const started = job.status === "in_progress" || job.status === "complete";
+  const steps: JobStep[] = [
+    { key: "schedule", label: "Schedule", done: Boolean(job.scheduledStart) },
+    { key: "omw", label: "OMW", done: job.status === "en_route" || started },
+    { key: "start", label: "Start", done: started },
+    { key: "finish", label: "Finish", done: job.status === "complete" },
+  ];
+  if (showMoney) {
+    steps.push({ key: "invoice", label: "Invoice", done: Boolean(invoice && (invoice.sentAt || invoice.status === "paid" || invoice.status === "partial")) });
+    steps.push({ key: "pay", label: "Pay", done: invoice?.status === "paid" });
+  }
+  return steps;
+}
+
+/** Invoice list tab "Past due": unpaid or partly paid with a due date before today (dates are YYYY-MM-DD or ISO). */
+export function invoiceIsPastDue(invoice: { status: string; dueDate?: string | null }, todayKey: string): boolean {
+  if (invoice.status === "paid" || !invoice.dueDate) return false;
+  return invoice.dueDate.slice(0, 10) < todayKey;
+}

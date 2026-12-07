@@ -7,10 +7,11 @@ import { ui } from "../office/ui";
 import { listLayout } from "../theme";
 
 const FILTERS: { key: EstimateFilter; label: string }[] = [
+  { key: "all", label: "All" },
   { key: "open", label: "Open" },
   { key: "sent", label: "Sent" },
   { key: "approved", label: "Approved" },
-  { key: "all", label: "All" },
+  { key: "closed", label: "Declined" },
 ];
 
 /** Office only (owner / dispatcher). GET /estimates is already scoped by the API: crew would only get their own. */

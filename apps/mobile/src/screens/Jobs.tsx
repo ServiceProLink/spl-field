@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { dateKeyInZone, formatTimeInZone, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
+import { dateKeyInZone, formatTimeInZone, JOB_LIST_TABS, JOB_STATUS_LABEL, jobMatchesTab, type JobListTab, type JobStatus } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout, MAX_CONTENT_WIDTH } from "../theme";
 
@@ -28,7 +28,8 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
   const [jobs, setJobs] = useState<CrewJob[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [scope, setScope] = useState<"today" | "open">("today");
+  const [scope, setScope] = useState<JobListTab>("today");
+  const [q, setQ] = useState("");
   const [zone, setZone] = useState("America/Chicago");
 
   async function load() {
@@ -39,7 +40,7 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
     const path = scope === "today" ? `/jobs?${[mine, `date=${today}`].filter(Boolean).join("&")}` : `/jobs${mine ? `?${mine}` : ""}`;
     try {
       const data = await api<{ jobs: CrewJob[] }>(path);
-      const visible = scope === "open" ? data.jobs.filter((job) => job.status !== "complete") : data.jobs;
+      const visible = data.jobs.filter((job) => jobMatchesTab(job, scope));
       setJobs(visible);
       await AsyncStorage.setItem(cacheKey, JSON.stringify(visible));
       setError("");
@@ -59,6 +60,8 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
 
   const { width } = useWindowDimensions();
   const { maxWidth, columns } = listLayout(width);
+  const needle = q.trim().toLowerCase();
+  const shownJobs = needle ? jobs.filter((job) => [job.number, job.title, job.customer.firstName, job.customer.lastName, job.address1, job.city].filter(Boolean).join(" ").toLowerCase().includes(needle)) : jobs;
   const dateLine = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: zone }).format(new Date());
 
   return (
@@ -66,16 +69,18 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
       <View style={styles.hero}>
         <View style={[styles.inner, { maxWidth }]}>
           <Text style={styles.brand}>{everyone ? "SPL Field · All crews" : "SPL Field"}</Text>
-          <Text style={styles.title}>{scope === "today" ? "Today" : "Open jobs"}</Text>
+          <Text style={styles.title}>{scope === "today" ? "Today" : scope === "open" ? "Open jobs" : "Jobs"}</Text>
           <Text style={styles.date}>{dateLine}</Text>
-          <View style={styles.row}>
-            <Pressable accessibilityRole="button" accessibilityState={{ selected: scope === "today" }} onPress={() => setScope("today")} style={[styles.chip, scope === "today" && styles.chipOn]}>
-              <Text style={scope === "today" ? styles.chipOnText : styles.chipText}>Today</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" accessibilityState={{ selected: scope === "open" }} onPress={() => setScope("open")} style={[styles.chip, scope === "open" && styles.chipOn]}>
-              <Text style={scope === "open" ? styles.chipOnText : styles.chipText}>All open</Text>
-            </Pressable>
-          </View>
+          <TextInput testID="jobs-search" style={styles.search} placeholder="Search jobs" placeholderTextColor="rgba(255,255,255,0.55)" value={q} onChangeText={setQ} autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing" />
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} style={{ marginHorizontal: -16 }}>
+            <View style={{ width: 8 }} />
+            {JOB_LIST_TABS.map((tab) => (
+              <Pressable key={tab.key} testID={`jobs-tab-${tab.key}`} accessibilityRole="button" accessibilityState={{ selected: scope === tab.key }} onPress={() => setScope(tab.key)} style={[styles.chip, scope === tab.key && styles.chipOn]}>
+                <Text style={scope === tab.key ? styles.chipOnText : styles.chipText}>{tab.label}</Text>
+              </Pressable>
+            ))}
+            <View style={{ width: 8 }} />
+          </ScrollView>
         </View>
       </View>
       <View style={[styles.inner, styles.listArea, { maxWidth }]}>
@@ -87,13 +92,13 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
         {error ? <Text style={styles.error}>{error}</Text> : null}
         <FlatList
           key={`cols-${columns}`}
-          data={jobs}
+          data={shownJobs}
           numColumns={columns}
           columnWrapperStyle={columns > 1 ? styles.columns : undefined}
           keyExtractor={(job) => job.id}
           contentContainerStyle={styles.list}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
-          ListEmptyComponent={loading ? undefined : <Text style={styles.empty}>Nothing assigned to your crew for this view. Jobs show up here once the office assigns them. Pull down to refresh.</Text>}
+          ListEmptyComponent={loading ? undefined : <Text style={styles.empty}>{needle ? "No jobs match that search." : "Nothing here for this view. Jobs show up once the office assigns them. Pull down to refresh."}</Text>}
           renderItem={({ item }) => {
             const active = item.status === "in_progress" || item.status === "en_route";
             return (
@@ -106,8 +111,9 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
                   {item.customer.firstName} {item.customer.lastName}
                 </Text>
                 <Text style={styles.meta}>
-                  {item.city || "No city"} · {item.areaType?.replaceAll("_", " ") || "Floor"}
+                  {item.number} · {item.areaType?.replaceAll("_", " ") || "Floor"}
                 </Text>
+                <Text style={styles.meta}>{[item.address1, item.city].filter(Boolean).join(", ") || "No address yet"}</Text>
                 <Text style={styles.meta}>
                   Checklist {item.checklist.complete}/{item.checklist.total}
                 </Text>
@@ -128,6 +134,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 40, fontFamily: fonts.display, color: colors.white, marginTop: 2 },
   date: { fontSize: 14, fontFamily: fonts.semibold, color: colors.navyMuted },
   row: { flexDirection: "row", gap: 8, marginTop: 12 },
+  search: { marginTop: 10, borderRadius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.25)", color: colors.white, paddingHorizontal: 12, paddingVertical: 9, fontFamily: fonts.body, fontSize: 15 },
   chip: { borderRadius: 99, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.3)", paddingHorizontal: 16, paddingVertical: 8 },
   chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { color: colors.white, fontFamily: fonts.bold, fontSize: 15 },

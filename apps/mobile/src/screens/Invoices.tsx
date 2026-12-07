@@ -1,7 +1,7 @@
-import { formatMoney, displayPhone, formatDayKey } from "@serviceprolink/shared";
+import { dateKeyInZone, formatMoney, displayPhone, formatDayKey, invoiceIsPastDue } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
-import { api, ApiError } from "../api";
+import { api, ApiError, companyTimeZone } from "../api";
 import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { confirmAction, ui } from "../office/ui";
 import { colors } from "../theme";
@@ -55,11 +55,12 @@ function feeRates(invoice: Invoice): FeeRates | undefined {
 }
 
 type Uninvoiced = { id: string; number: string; title: string; amount: number; customerName: string };
-type Filter = "all" | "draft" | "unpaid" | "partial" | "paid";
+type Filter = "all" | "draft" | "unpaid" | "pastDue" | "partial" | "paid";
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "all", label: "All" },
   { key: "draft", label: "Draft" },
   { key: "unpaid", label: "Unpaid" },
+  { key: "pastDue", label: "Past due" },
   { key: "partial", label: "Partial" },
   { key: "paid", label: "Paid" },
 ];
@@ -77,6 +78,7 @@ export function InvoicesScreen({ onOpen, onOpenJobInvoice, onBack }: { onOpen: (
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [ready, setReady] = useState<Uninvoiced[]>([]);
   const [filter, setFilter] = useState<Filter>("all");
+  const [zone, setZone] = useState("America/Chicago");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -95,9 +97,10 @@ export function InvoicesScreen({ onOpen, onOpenJobInvoice, onBack }: { onOpen: (
   }
   useEffect(() => {
     void load();
+    void companyTimeZone().then(setZone);
   }, []);
 
-  const shown = invoices.filter((invoice) => (filter === "all" ? true : filter === "draft" ? isDraft(invoice) : filter === "unpaid" ? invoice.status === "unpaid" && !isDraft(invoice) : invoice.status === filter));
+  const shown = invoices.filter((invoice) => (filter === "all" ? true : filter === "draft" ? isDraft(invoice) : filter === "unpaid" ? invoice.status === "unpaid" && !isDraft(invoice) : filter === "pastDue" ? !isDraft(invoice) && invoiceIsPastDue(invoice, dateKeyInZone(new Date(), zone)) : invoice.status === filter));
   const due = invoices.reduce((sum, invoice) => sum + (invoice.balance || 0), 0);
 
   return (

@@ -107,7 +107,7 @@ test("issue photos land in the office's issue list (not for field techs), can be
   const { ensureShareLink } = await import("../src/services/stageSync");
   const link = ensureShareLink(ctx.db, IDS.company, jobId, ctx.now.value, "https://example.test");
   const token = link.split("/").pop()!.split("?")[0];
-  const page = renderSharePage(ctx.db, token);
+  const page = renderSharePage(ctx.db, token) as { status: number; html: string };
   assert.ok(page.html.includes(normal.data.photo.id));
   assert.ok(!page.html.includes(issue.data.photo.id), "issue photo is internal");
   assert.equal(sharePhoto(ctx.db, token, issue.data.photo.id), null);

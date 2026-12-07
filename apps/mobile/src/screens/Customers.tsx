@@ -4,7 +4,7 @@ import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, TextInp
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer } from "../office/types";
 import { ui } from "../office/ui";
-import { listLayout } from "../theme";
+import { colors, listLayout } from "../theme";
 import { useAskStatus } from "../office/aiStatus";
 
 /** Office only. GET /customers is scoped by the API (crew would only get customers on their own jobs). */
@@ -54,7 +54,7 @@ export function CustomersScreen({ onOpen }: { onOpen: (customerId: string) => vo
           ListEmptyComponent={loading ? undefined : <Text style={ui.empty}>{q ? "No customers match that search." : "No customers yet."}</Text>}
           contentContainerStyle={{ paddingBottom: 32 }}
           renderItem={({ item }) => (
-            <Pressable accessibilityRole="button" onPress={() => onOpen(item.id)} style={ui.card}>
+            <Pressable accessibilityRole="button" onPress={() => onOpen(item.id)} style={ui.card} testID="customer-card">
               <Text style={ui.cardTitle}>{customerName(item)}</Text>
               {addressLine(item) ? <Text style={ui.meta}>{addressLine(item)}</Text> : null}
               {item.phone ? <Text style={ui.meta}>{displayPhone(item.phone)}</Text> : null}
@@ -80,6 +80,7 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
   const ask = useAskStatus();
   const [data, setData] = useState<{ customer: Customer; jobs: CustomerJob[]; estimates: CustomerEstimate[] } | null>(null);
   const [error, setError] = useState("");
+  const [tab, setTab] = useState<"profile" | "estimates" | "jobs">("profile");
 
   useEffect(() => {
     api<{ customer: Customer; jobs: CustomerJob[]; estimates: CustomerEstimate[] }>(`/customers/${customerId}`)
@@ -101,6 +102,15 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
     <ScrollView contentContainerStyle={ui.pad}>
       <Pressable onPress={onBack}><Text style={ui.back}>‹ Customers</Text></Pressable>
       <Text style={ui.title}>{customerName(customer)}</Text>
+      <View style={[ui.row, { marginTop: 12, flexWrap: "wrap" }]} testID="customer-tabs">
+        {([["profile", "Profile"], ["estimates", `Estimates (${estimates.length})`], ["jobs", `Jobs (${jobs.length})`]] as const).map(([key, label]) => (
+          <Pressable key={key} testID={`customer-tab-${key}`} accessibilityRole="button" accessibilityState={{ selected: tab === key }} onPress={() => setTab(key)} style={{ borderWidth: 1.5, borderColor: tab === key ? colors.accent : colors.line, backgroundColor: tab === key ? colors.tint : colors.panel, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 }}>
+            <Text style={ui.secondaryText}>{label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {tab === "profile" ? (
+        <>
       <View style={ui.card}>
         {addressLine(customer) ? (
           <Pressable onPress={() => void Linking.openURL(`https://maps.apple.com/?q=${encodeURIComponent(addressLine(customer))}`)}>
@@ -124,7 +134,10 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
         </Pressable>
       ) : null}
 
-      <Text style={ui.section}>Estimates</Text>
+        </>
+      ) : null}
+      {tab === "estimates" ? (
+        <>
       {estimates.length === 0 ? <Text style={ui.meta}>None yet.</Text> : null}
       {estimates.map((estimate) => (
         <Pressable key={estimate.id} style={ui.card} onPress={() => onOpenEstimate(estimate.id)}>
@@ -136,7 +149,10 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
         </Pressable>
       ))}
 
-      <Text style={ui.section}>Jobs</Text>
+        </>
+      ) : null}
+      {tab === "jobs" ? (
+        <>
       {jobs.length === 0 ? <Text style={ui.meta}>None yet.</Text> : null}
       {jobs.map((job) => (
         <Pressable key={job.id} style={ui.card} onPress={() => onOpenJob(job.id)}>
@@ -144,6 +160,8 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
           <Text style={ui.meta}>{JOB_STATUS_LABEL[job.status] ?? job.status}{job.scheduledStart ? ` · ${new Date(job.scheduledStart).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}</Text>
         </Pressable>
       ))}
+        </>
+      ) : null}
     </ScrollView>
   );
 }
