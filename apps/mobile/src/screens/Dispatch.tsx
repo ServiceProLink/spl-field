@@ -1,20 +1,24 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, DISPATCH_VIEWS, dispatchDay, formatDayKey, formatTimeInZone, isDispatchView, monthGrid, monthLabel, movedTimes, routeUrl, shiftMonth, stopAddress, visitClock, visitCounts, weekKeys, type DispatchItem, type DispatchView, displayPhone } from "@serviceprolink/shared";
+import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, DISPATCH_VIEWS, dispatchDay, formatDayKey, formatTimeInZone, isDispatchView, isTimelineColorBy, monthGrid, monthLabel, movedTimes, routeUrl, shiftMonth, stopAddress, timelineDateKeys, visitClock, visitCounts, weekKeys, type DispatchItem, type DispatchView, type TimelineBlock, type TimelineColorBy, type TimelineHours, displayPhone } from "@serviceprolink/shared";
 import { useEffect, useMemo, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
+import { DispatchTimeline } from "../office/DispatchTimeline";
 import { confirmAction, ui } from "../office/ui";
 import { colors, listLayout } from "../theme";
 
 /**
- * Dispatch (owner / office staff): the day by person, a route per person, and reassign / reschedule.
- * Same endpoints as the web: GET /calendar, POST /calendar/move (person + time, like the web schedule drag),
- * PATCH /jobs/:id { crewId } (like the web board), and the On my way preview + confirm for estimate visits.
+ * Dispatch (owner / office staff): hourly timeline (one row per person, drag to move or reassign),
+ * plus week and month boards. Same endpoints as the web: GET /calendar, POST /calendar/move,
+ * PATCH /jobs/:id { crewId }, and the On my way preview + confirm for estimate visits.
  */
 type Calendar = {
-  people: { id: string; name: string; role: string }[];
+  people: { id: string; name: string; role: string; color?: string | null }[];
   jobs: (Omit<DispatchItem, "kind"> & { title?: string })[];
   estimates: Omit<DispatchItem, "kind">[];
+  events?: { id: string; name: string; assigneeUserId: string | null; startsAt: string; endsAt: string }[];
+  businessHours?: TimelineHours;
+  settings?: { colorBy?: string };
 };
 type Crew = { id: string; name: string };
 const VIEW_KEY = "spl.dispatch.view";
@@ -33,6 +37,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
   const [omw, setOmw] = useState<{ key: string; preview: OnMyWay } | null>(null);
   const [omwText, setOmwText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [colorBy, setColorBy] = useState<TimelineColorBy>("employee");
   const { width } = useWindowDimensions();
   const { maxWidth } = listLayout(width);
 
@@ -45,6 +50,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
       const [cal, crewList] = await Promise.all([api<Calendar>("/calendar"), api<{ crews: Crew[] }>("/crews").catch(() => ({ crews: [] as Crew[] }))]);
       setData(cal);
       setCrews(crewList.crews);
+      if (isTimelineColorBy(cal.settings?.colorBy)) setColorBy(cal.settings.colorBy);
       setError("");
     } catch (err) {
       setError(err instanceof ApiError && err.status === 0 ? "Offline. Dispatch needs a connection." : err instanceof Error ? err.message : "The schedule didn't load.");
@@ -104,6 +110,39 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     } finally {
       setBusy(false);
     }
+  }
+
+  async function moveFromTimeline(block: TimelineBlock, personId: string | null, startsAt: string, endsAt: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const moved = await api<{ conflicts?: { name: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: block.kind, id: block.id, assigneeUserId: personId, startsAt, endsAt }) });
+      const when = formatTimeInZone(new Date(startsAt), zone);
+      const clash = moved.conflicts?.length ? ` Heads up: ${personName(personId)} also has ${moved.conflicts.map((c) => c.name).join(", ")} then.` : "";
+      setNotice(`Moved ${block.name} to ${personName(personId)}, ${when}.${clash}`);
+      setDateKey(dateKeyInZone(new Date(startsAt), zone));
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That change didn't save.");
+      throw err;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveColorBy(value: TimelineColorBy) {
+    setColorBy(value);
+    try {
+      await api("/calendar/settings", { method: "PATCH", body: JSON.stringify({ colorBy: value }) });
+    } catch {
+      // Keep the local choice even if the save didn't go through.
+    }
+  }
+
+  function openTimelineBlock(block: TimelineBlock) {
+    if (block.kind === "job") onOpenJob(block.id);
+    else if (block.kind === "estimate") onOpenEstimate(block.id);
+    else setNotice(`${block.name} is a calendar event.`);
   }
 
   async function openOmw(item: DispatchItem) {
@@ -228,9 +267,11 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
 
   const nav = view === "day"
     ? { prev: () => dateKey && setDateKey(addDaysKey(dateKey, -1)), next: () => dateKey && setDateKey(addDaysKey(dateKey, 1)), current: today, currentLabel: "Today", isCurrent: dateKey === today }
-    : view === "week"
-      ? { prev: () => dateKey && setDateKey(addDaysKey(dateKey, -7)), next: () => dateKey && setDateKey(addDaysKey(dateKey, 7)), current: today, currentLabel: "This week", isCurrent: Boolean(dateKey && weekKeys(dateKey).includes(today)) }
-      : { prev: () => dateKey && setDateKey(shiftMonth(dateKey, -1)), next: () => dateKey && setDateKey(shiftMonth(dateKey, 1)), current: today, currentLabel: "This month", isCurrent: Boolean(dateKey && dateKey.slice(0, 7) === today.slice(0, 7)) };
+    : view === "threeday"
+      ? { prev: () => dateKey && setDateKey(addDaysKey(dateKey, -3)), next: () => dateKey && setDateKey(addDaysKey(dateKey, 3)), current: today, currentLabel: "These 3 days", isCurrent: Boolean(dateKey && timelineDateKeys("threeday", dateKey).includes(today)) }
+      : view === "week"
+        ? { prev: () => dateKey && setDateKey(addDaysKey(dateKey, -7)), next: () => dateKey && setDateKey(addDaysKey(dateKey, 7)), current: today, currentLabel: "This week", isCurrent: Boolean(dateKey && weekKeys(dateKey).includes(today)) }
+        : { prev: () => dateKey && setDateKey(shiftMonth(dateKey, -1)), next: () => dateKey && setDateKey(shiftMonth(dateKey, 1)), current: today, currentLabel: "This month", isCurrent: Boolean(dateKey && dateKey.slice(0, 7) === today.slice(0, 7)) };
   const week = dateKey ? weekKeys(dateKey) : [];
   const grid = dateKey ? monthGrid(dateKey) : [];
   const counts = useMemo(() => visitCounts(items, view === "month" ? grid.map((cell) => cell.key) : week, zone), [items, view, dateKey, zone]);
@@ -238,9 +279,11 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     ? "Schedule"
     : view === "day"
       ? dateKey === today ? "Today" : formatDayKey(dateKey)
-      : view === "week"
-        ? `${formatDayKey(week[0]!)} – ${formatDayKey(week[6]!)}`
-        : monthLabel(dateKey);
+      : view === "threeday"
+        ? `${formatDayKey(dateKey)} – ${formatDayKey(addDaysKey(dateKey, 2))}`
+        : view === "week"
+          ? `${formatDayKey(week[0]!)} – ${formatDayKey(week[6]!)}`
+          : monthLabel(dateKey);
   const openDay = (key: string) => {
     setDateKey(key);
     chooseView("day");
@@ -258,9 +301,9 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
         <View style={{ width: "100%", maxWidth, alignSelf: "center" }}>
           <Text style={ui.brand}>SPL Field · Dispatch</Text>
           <Text style={ui.heroTitle} numberOfLines={1}>{title}</Text>
-          <View style={[ui.row, { marginTop: 10, backgroundColor: colors.navySoft, borderRadius: 999, padding: 3, alignSelf: "flex-start" }]} accessibilityRole="tablist">
+          <View style={[ui.row, { marginTop: 10, backgroundColor: colors.navySoft, borderRadius: 999, padding: 3, alignSelf: "flex-start", flexWrap: "wrap" }]} accessibilityRole="tablist">
             {DISPATCH_VIEWS.map((option) => (
-              <Pressable key={option.key} testID={`view-${option.key}`} accessibilityRole="tab" accessibilityState={{ selected: view === option.key }} onPress={() => chooseView(option.key)} style={{ paddingHorizontal: 16, paddingVertical: 6, borderRadius: 999, backgroundColor: view === option.key ? colors.accent : "transparent" }}>
+              <Pressable key={option.key} testID={`view-${option.key}`} accessibilityRole="tab" accessibilityState={{ selected: view === option.key }} onPress={() => chooseView(option.key)} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: view === option.key ? colors.accent : "transparent" }}>
                 <Text style={view === option.key ? ui.chipOnText : ui.chipText}>{option.label}</Text>
               </Pressable>
             ))}
@@ -272,34 +315,33 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
           </View>
         </View>
       </View>
+      {view === "day" || view === "threeday" ? (
+        <View style={{ flex: 1 }}>
+          <View style={{ width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16 }}>
+            {error ? <Text style={ui.error}>{error}</Text> : null}
+            {notice ? <Text style={ui.notice}>{notice}</Text> : null}
+          </View>
+          {data && dateKey ? (
+            <DispatchTimeline
+              people={data.people.map((person) => ({ id: person.id, name: person.name, color: person.color ?? null }))}
+              jobs={data.jobs}
+              estimates={data.estimates}
+              events={data.events}
+              days={timelineDateKeys(view, dateKey)}
+              zone={zone}
+              hours={data.businessHours ?? null}
+              colorBy={colorBy}
+              busy={busy}
+              onColorBy={(value) => void saveColorBy(value)}
+              onOpen={openTimelineBlock}
+              onMove={moveFromTimeline}
+            />
+          ) : null}
+        </View>
+      ) : (
       <ScrollView contentContainerStyle={[ui.pad, { width: "100%", maxWidth, alignSelf: "center" }]} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}>
         {error ? <Text style={ui.error}>{error}</Text> : null}
         {notice ? <Text style={ui.notice}>{notice}</Text> : null}
-        {view === "day" ? (
-          <>
-            {!loading && day.groups.length === 0 ? <Text style={ui.empty}>Nothing scheduled this day.</Text> : null}
-            {day.groups.map((group) => {
-              const url = routeUrl(group.items);
-              return (
-                <View key={group.personId ?? "none"} style={{ marginTop: 14 }} testID={`group-${group.personId ?? "none"}`}>
-                  <View style={ui.between}>
-                    <Text style={ui.cardTitle}>{group.name} · {group.items.length}</Text>
-                    {url && group.personId ? (
-                      <Pressable onPress={() => void Linking.openURL(url)} testID={`route-${group.personId}`}><Text style={ui.link}>Route ({group.items.length} stop{group.items.length === 1 ? "" : "s"})</Text></Pressable>
-                    ) : null}
-                  </View>
-                  {group.items.map(card)}
-                </View>
-              );
-            })}
-            {day.unscheduled.length ? (
-              <View style={{ marginTop: 18 }} testID="needs-scheduling">
-                <Text style={ui.cardTitle}>Needs scheduling · {day.unscheduled.length}</Text>
-                {day.unscheduled.slice(0, 20).map(card)}
-              </View>
-            ) : null}
-          </>
-        ) : null}
         {view === "week" && data ? (
           <>
             {week.map((key) => {
@@ -370,6 +412,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
           </>
         ) : null}
       </ScrollView>
+      )}
     </View>
   );
 }
