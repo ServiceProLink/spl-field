@@ -91,7 +91,7 @@ export function EstimatePricing({ estimate, locked, canSeeCosts, onChanged, onEr
   }
 
   const chip = (on: boolean) => [ui.chip, on && ui.chipOn];
-  const chipText = (on: boolean) => (on ? ui.chipOnText : ui.chipText);
+  const chipText = (on: boolean) => (on ? ui.chipOnText : ui.secondaryText);
 
   return (
     <View testID="estimate-pricing">

@@ -100,9 +100,15 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
   };
   const pts = (list: GeoPoint[]) => list.map((p) => { const s = toScreen(p); return `${s.x.toFixed(1)},${s.y.toFixed(1)}`; }).join(" ");
 
-  function tap(locationX: number, locationY: number) {
+  function tap(event: { nativeEvent: unknown }) {
     if (!drawing) return;
-    setDrawing([...drawing, fromWorldPx(left + locationX, top + locationY, zoom)]);
+    const e = event.nativeEvent as { locationX?: number; locationY?: number; offsetX?: number; offsetY?: number };
+    const x = Number.isFinite(e.locationX) ? (e.locationX as number) : e.offsetX;
+    const y = Number.isFinite(e.locationY) ? (e.locationY as number) : e.offsetY;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const point = fromWorldPx(left + (x as number), top + (y as number), zoom);
+    if (!Number.isFinite(point.lat) || !Number.isFinite(point.lng)) return;
+    setDrawing([...drawing, point]);
   }
   function pan(dx: number, dy: number) {
     setCenter(fromWorldPx(c.x + dx * (size / 3), c.y + dy * (size / 3), zoom));
@@ -165,7 +171,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
       {locateNote ? <Text style={ui.hint}>{locateNote}</Text> : null}
       <Pressable
         testID="measure-map"
-        onPress={(event) => tap(event.nativeEvent.locationX, event.nativeEvent.locationY)}
+        onPress={tap}
         style={{ width: size, height: size, overflow: "hidden", borderRadius: 10, backgroundColor: "#1c2733", marginTop: 10, alignSelf: "center" }}
       >
         <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: size, height: size }}>
@@ -181,12 +187,12 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
       </Pressable>
       <Text style={[ui.hint, { alignSelf: "center" }]}>Imagery © Esri, Maxar, Earthstar Geographics</Text>
       <View style={[ui.row, { justifyContent: "center", marginTop: 6, flexWrap: "wrap" }]}>
-        <Pressable style={ui.chip} onPress={() => pan(-1, 0)} testID="pan-left"><Text style={ui.chipText}>◀</Text></Pressable>
-        <Pressable style={ui.chip} onPress={() => pan(0, -1)} testID="pan-up"><Text style={ui.chipText}>▲</Text></Pressable>
-        <Pressable style={ui.chip} onPress={() => pan(0, 1)} testID="pan-down"><Text style={ui.chipText}>▼</Text></Pressable>
-        <Pressable style={ui.chip} onPress={() => pan(1, 0)} testID="pan-right"><Text style={ui.chipText}>▶</Text></Pressable>
-        <Pressable style={ui.chip} onPress={() => setZoom(Math.max(MIN_ZOOM, zoom - 1))} testID="zoom-out"><Text style={ui.chipText}>－</Text></Pressable>
-        <Pressable style={ui.chip} onPress={() => setZoom(Math.min(MAX_ZOOM, zoom + 1))} testID="zoom-in"><Text style={ui.chipText}>＋</Text></Pressable>
+        <Pressable style={ui.chip} onPress={() => pan(-1, 0)} testID="pan-left"><Text style={ui.secondaryText}>◀</Text></Pressable>
+        <Pressable style={ui.chip} onPress={() => pan(0, -1)} testID="pan-up"><Text style={ui.secondaryText}>▲</Text></Pressable>
+        <Pressable style={ui.chip} onPress={() => pan(0, 1)} testID="pan-down"><Text style={ui.secondaryText}>▼</Text></Pressable>
+        <Pressable style={ui.chip} onPress={() => pan(1, 0)} testID="pan-right"><Text style={ui.secondaryText}>▶</Text></Pressable>
+        <Pressable style={ui.chip} onPress={() => setZoom(Math.max(MIN_ZOOM, zoom - 1))} testID="zoom-out"><Text style={ui.secondaryText}>－</Text></Pressable>
+        <Pressable style={ui.chip} onPress={() => setZoom(Math.min(MAX_ZOOM, zoom + 1))} testID="zoom-in"><Text style={ui.secondaryText}>＋</Text></Pressable>
       </View>
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {notice && saved ? <Text style={ui.notice}>{notice}</Text> : null}
@@ -204,7 +210,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
         <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 8 }}>
             {MEASURE_KINDS.map((k) => (
-              <Pressable key={k.value} onPress={() => setKind(k.value)} style={[ui.chip, kind === k.value && ui.chipOn]}><Text style={kind === k.value ? ui.chipOnText : ui.chipText}>{k.label}</Text></Pressable>
+              <Pressable key={k.value} onPress={() => setKind(k.value)} style={[ui.chip, kind === k.value && ui.chipOn]}><Text style={kind === k.value ? ui.chipOnText : ui.secondaryText}>{k.label}</Text></Pressable>
             ))}
           </ScrollView>
           <Pressable style={ui.primary} onPress={() => { setDrawing([]); setNotice(""); }} testID="measure-trace"><Text style={ui.primaryText}>+ Trace area</Text></Pressable>

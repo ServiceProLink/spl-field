@@ -127,7 +127,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
           <View style={[ui.row, { marginTop: 6 }]}>
             {(["percent", "amount"] as const).map((kind) => (
               <Pressable key={kind} onPress={() => setType(index, { kind, cap: kind === "amount" ? null : type.cap })} style={[ui.chip, type.kind === kind && ui.chipOn]}>
-                <Text style={type.kind === kind ? ui.chipOnText : ui.chipText}>{kind === "percent" ? "Percent" : "Dollar amount"}</Text>
+                <Text style={type.kind === kind ? ui.chipOnText : ui.secondaryText}>{kind === "percent" ? "Percent" : "Dollar amount"}</Text>
               </Pressable>
             ))}
           </View>

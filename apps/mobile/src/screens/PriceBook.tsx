@@ -103,7 +103,7 @@ export function PriceBookScreen({ onBack, canSeeCosts }: { onBack: () => void; c
         <View style={[ui.row, { marginTop: 8 }]}>
           {(["service", "material"] as const).map((kind) => (
             <Pressable key={kind} onPress={() => setDraft({ ...draft, kind })} style={[ui.chip, draft.kind === kind && ui.chipOn]}>
-              <Text style={draft.kind === kind ? ui.chipOnText : ui.chipText}>{kind === "service" ? "Service" : "Material"}</Text>
+              <Text style={draft.kind === kind ? ui.chipOnText : ui.secondaryText}>{kind === "service" ? "Service" : "Material"}</Text>
             </Pressable>
           ))}
         </View>
@@ -115,7 +115,7 @@ export function PriceBookScreen({ onBack, canSeeCosts }: { onBack: () => void; c
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
           {(book?.categories ?? []).map((cat) => (
             <Pressable key={cat.key} onPress={() => setDraft({ ...draft, category: cat.key })} style={[ui.chip, draft.category === cat.key && ui.chipOn]}>
-              <Text style={draft.category === cat.key ? ui.chipOnText : ui.chipText}>{cat.label}</Text>
+              <Text style={draft.category === cat.key ? ui.chipOnText : ui.secondaryText}>{cat.label}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -123,7 +123,7 @@ export function PriceBookScreen({ onBack, canSeeCosts }: { onBack: () => void; c
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
           {(book?.units ?? []).map((unit) => (
             <Pressable key={unit} onPress={() => setDraft({ ...draft, unit })} style={[ui.chip, draft.unit === unit && ui.chipOn]}>
-              <Text style={draft.unit === unit ? ui.chipOnText : ui.chipText}>{unit}</Text>
+              <Text style={draft.unit === unit ? ui.chipOnText : ui.secondaryText}>{unit}</Text>
             </Pressable>
           ))}
         </ScrollView>
