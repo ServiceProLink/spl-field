@@ -4,53 +4,99 @@ import { canDispatch, type Role } from "./types";
  * What the SPL Field phone app shows each role (Dec 2026, modeled on Housecall Pro's Admin / Office Staff / Field Tech).
  * This only decides what the app *shows*. The API enforces every rule on its own; hiding a tab is never the guard.
  *
- * - owner (HCP Admin): everything.
- * - dispatcher (HCP Office Staff): everything office-side except costs/margins unless the owner grants see_margins.
- * - crew_lead / crew_member (HCP Field Tech): their own jobs and schedule only. Unchanged from build 6.
+ * Defaults (Michael, Dec 6, 2026); each can be changed per person on the web Team page:
+ * - owner (HCP Admin): everything, always, including job cost/profit.
+ * - dispatcher (HCP Office Staff): everything office-side, including price book and company settings, sending
+ *   estimates and marking won. Job cost/profit only if turned on for that person (see_margins).
+ * - crew_lead / crew_member (HCP Field Tech): their own jobs and schedule, prices, signatures, customer contact
+ *   info and texting. Unchanged screens from build 6.
  * Unknown roles, or a server that says "not office", fall back to the field view (fail closed).
  */
-export type MobileTab = "jobs" | "schedule" | "estimates" | "customers" | "account";
+export type MobileTab = "jobs" | "schedule" | "pipeline" | "estimates" | "customers" | "more" | "account";
+
+export type MobilePermissionKey =
+  | "add_edit_jobs"
+  | "delete_jobs"
+  | "see_prices"
+  | "see_contact"
+  | "chat_customers"
+  | "edit_customers"
+  | "update_company"
+  | "see_full_schedule"
+  | "edit_footer"
+  | "see_margins"
+  | "manage_price_book"
+  | "see_all_estimates";
 
 export type MobileAccessInput = {
   role: Role | string | null | undefined;
   /** From GET /auth/me `features`. `office` and `finance` are computed by the server. */
   features?: { office?: boolean; finance?: boolean } | null;
+  /** From GET /auth/me `permissions` (the person's effective Team-page switches). Missing keys fall back to role defaults. */
+  permissions?: Partial<Record<MobilePermissionKey, boolean>> | null;
 };
 
 export type MobileAccess = {
   view: "office" | "field";
   tabs: MobileTab[];
   canSeeCustomers: boolean;
+  canEditCustomers: boolean;
   canCreateEstimates: boolean;
   canEditEstimates: boolean;
   canSendEstimates: boolean;
   canMarkWon: boolean;
-  /** Line prices and totals on estimates. */
+  canUsePipeline: boolean;
+  /** Line prices and totals; also taking payments and signatures (one switch, like HCP). */
   canSeePrices: boolean;
-  /** Unit cost, job cost and profit. Owner-only by default (see_margins); the API scrubs these anyway. */
+  canSign: boolean;
+  canSeeContact: boolean;
+  canChat: boolean;
+  canEditPriceBook: boolean;
+  canEditSettings: boolean;
+  /** Unit cost, job cost and profit. Owner always; others only when turned on per person. */
   canSeeCosts: boolean;
 };
 
 export const FIELD_TABS: readonly MobileTab[] = ["jobs", "schedule", "account"];
-export const OFFICE_TABS: readonly MobileTab[] = ["jobs", "schedule", "estimates", "customers", "account"];
+/** Five tabs fit a phone; Customers and Account live under More. */
+export const OFFICE_TABS: readonly MobileTab[] = ["jobs", "schedule", "pipeline", "estimates", "more"];
 
 const KNOWN_ROLES: readonly Role[] = ["owner", "dispatcher", "crew_lead", "crew_member"];
 
+/** Same defaults as the API's defaultPermissions (apps/api/src/services/office.ts). */
+export function defaultMobilePermissions(role: Role | null): Record<MobilePermissionKey, boolean> {
+  const keys: MobilePermissionKey[] = ["add_edit_jobs", "delete_jobs", "see_prices", "see_contact", "chat_customers", "edit_customers", "update_company", "see_full_schedule", "edit_footer", "see_margins", "manage_price_book", "see_all_estimates"];
+  const all = Object.fromEntries(keys.map((key) => [key, role === "owner"])) as Record<MobilePermissionKey, boolean>;
+  if (role === "owner") return all;
+  if (role === "dispatcher") return { ...all, add_edit_jobs: true, delete_jobs: true, see_prices: true, see_contact: true, chat_customers: true, edit_customers: true, update_company: true, see_full_schedule: true, edit_footer: true, manage_price_book: true, see_all_estimates: true };
+  if (role === "crew_lead" || role === "crew_member") return { ...all, add_edit_jobs: true, see_prices: true, see_contact: true, chat_customers: true, see_full_schedule: true };
+  return all;
+}
+
 export function mobileAccess(input: MobileAccessInput): MobileAccess {
   const role = KNOWN_ROLES.includes(input.role as Role) ? (input.role as Role) : null;
+  const p = { ...defaultMobilePermissions(role), ...(role === "owner" ? {} : input.permissions ?? {}) };
   // Both the role and the server's own `office` flag must agree before the office tools show.
   const serverSaysOffice = input.features?.office !== false;
   const office = Boolean(role && canDispatch(role) && serverSaysOffice);
+  const owner = role === "owner";
   if (!office) {
     return {
       view: "field",
       tabs: [...FIELD_TABS],
       canSeeCustomers: false,
+      canEditCustomers: false,
       canCreateEstimates: false,
       canEditEstimates: false,
       canSendEstimates: false,
       canMarkWon: false,
-      canSeePrices: false,
+      canUsePipeline: false,
+      canSeePrices: Boolean(role) && p.see_prices,
+      canSign: Boolean(role) && p.see_prices,
+      canSeeContact: Boolean(role) && p.see_contact,
+      canChat: Boolean(role) && p.chat_customers,
+      canEditPriceBook: false,
+      canEditSettings: false,
       canSeeCosts: false,
     };
   }
@@ -58,22 +104,63 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
     view: "office",
     tabs: [...OFFICE_TABS],
     canSeeCustomers: true,
-    canCreateEstimates: true,
-    canEditEstimates: true,
+    canEditCustomers: p.edit_customers,
+    canCreateEstimates: p.add_edit_jobs,
+    canEditEstimates: p.add_edit_jobs,
     canSendEstimates: true,
     canMarkWon: true,
-    canSeePrices: true,
-    canSeeCosts: Boolean(input.features?.finance),
+    canUsePipeline: true,
+    canSeePrices: p.see_prices,
+    canSign: p.see_prices,
+    canSeeContact: p.see_contact,
+    canChat: p.chat_customers,
+    canEditPriceBook: p.manage_price_book,
+    canEditSettings: p.update_company,
+    canSeeCosts: owner || Boolean(input.features?.finance),
   };
 }
 
 export const MOBILE_TAB_LABEL: Record<MobileTab, string> = {
   jobs: "Jobs",
   schedule: "Schedule",
+  pipeline: "Pipeline",
   estimates: "Estimates",
   customers: "Customers",
+  more: "More",
   account: "Account",
 };
+
+/** Pipeline boards and columns: the same names and order as the web board and the API (services/pipelineStages.ts). */
+export const PIPELINE_STAGES = {
+  leads: ["New Lead", "First Contact", "Second Contact", "Third Contact", "On Hold", "Won", "Lost"],
+  estimates: ["Unscheduled", "Scheduled", "In Progress", "Completed", "Sent", "Awaiting approval", "Customer approved", "Pro approved", "Won Job", "Lost"],
+  jobs: ["Unscheduled", "Scheduled", "On my way", "In Progress", "Completed", "Invoice Sent", "Paid", "On Hold", "Canceled"],
+} as const;
+export type PipelineBoard = keyof typeof PIPELINE_STAGES;
+export const WON_JOB_STAGE = "Won Job";
+
+/** The column an estimate card sits in (same rules as the web pipeline). */
+export function estimateBoardStage(item: { jobId?: string | null; status: string; scheduledStart?: string | null; pipelineStage?: string | null }): string {
+  if (item.jobId) return WON_JOB_STAGE;
+  if (item.pipelineStage && (PIPELINE_STAGES.estimates as readonly string[]).includes(item.pipelineStage)) return item.pipelineStage;
+  if (item.status === "declined") return "Lost";
+  if (item.status === "pro_approved") return "Pro approved";
+  if (item.status === "awaiting_approval") return "Awaiting approval";
+  if (item.status === "customer_approved") return "Customer approved";
+  if (item.status === "unscheduled") return "Unscheduled";
+  if (item.scheduledStart) return "Scheduled";
+  return "Unscheduled";
+}
+
+/** The column a job card sits in (same rules as the web pipeline). */
+export function jobBoardStage(job: { pipelineStage?: string | null; scheduledStart?: string | null; status: string }): string {
+  if (job.pipelineStage && (PIPELINE_STAGES.jobs as readonly string[]).includes(job.pipelineStage)) return job.pipelineStage;
+  if (!job.scheduledStart && job.status !== "complete") return "Unscheduled";
+  if (job.status === "en_route") return "On my way";
+  if (job.status === "in_progress") return "In Progress";
+  if (job.status === "complete") return "Completed";
+  return "Scheduled";
+}
 
 /** Estimate statuses grouped the way the phone list filters them. */
 export const ESTIMATE_FILTERS = {

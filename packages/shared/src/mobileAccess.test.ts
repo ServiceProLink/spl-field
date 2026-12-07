@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { estimateMatchesFilter, FIELD_TABS, formatMoney, linesSubtotal, mobileAccess, OFFICE_TABS } from "./mobileAccess";
+import { estimateBoardStage, estimateMatchesFilter, FIELD_TABS, formatMoney, jobBoardStage, linesSubtotal, mobileAccess, OFFICE_TABS, PIPELINE_STAGES } from "./mobileAccess";
 
 test("installers (crew lead / crew member) keep the build 6 tabs and no office tools", () => {
   for (const role of ["crew_lead", "crew_member"]) {
@@ -9,8 +9,13 @@ test("installers (crew lead / crew member) keep the build 6 tabs and no office t
     assert.deepEqual(access.tabs, ["jobs", "schedule", "account"]);
     assert.equal(access.canCreateEstimates, false);
     assert.equal(access.canSeeCustomers, false);
-    assert.equal(access.canSeePrices, false);
+    // Michael (Dec 6): installers see prices, take signatures, see contact info and text customers.
+    assert.equal(access.canSeePrices, true);
+    assert.equal(access.canSign, true);
+    assert.equal(access.canSeeContact, true);
+    assert.equal(access.canChat, true);
     assert.equal(access.canSeeCosts, false);
+    assert.equal(access.canUsePipeline, false);
   }
   assert.deepEqual([...FIELD_TABS], ["jobs", "schedule", "account"]);
 });
@@ -46,4 +51,41 @@ test("estimate filters and money helpers", () => {
   assert.equal(formatMoney(2450), "$2,450");
   assert.equal(formatMoney(2450.5), "$2,450.50");
   assert.equal(linesSubtotal([{ qty: 500, unitPrice: 6.5 }, { qty: 1, unitPrice: 125.255 }]), 3375.26);
+});
+
+test("dispatcher defaults: price book + settings + send + won, no costs; per-person switches override", () => {
+  const dawn = mobileAccess({ role: "dispatcher", features: { office: true, finance: false } });
+  assert.deepEqual(dawn.tabs, ["jobs", "schedule", "pipeline", "estimates", "more"]);
+  assert.equal(dawn.canEditPriceBook, true);
+  assert.equal(dawn.canEditSettings, true);
+  assert.equal(dawn.canSendEstimates, true);
+  assert.equal(dawn.canMarkWon, true);
+  assert.equal(dawn.canSeeCosts, false);
+  const limited = mobileAccess({ role: "dispatcher", features: { office: true }, permissions: { see_contact: false, add_edit_jobs: false } });
+  assert.equal(limited.canSeeContact, false);
+  assert.equal(limited.canCreateEstimates, false);
+});
+
+test("installer switches turned off on the Team page hide chat and signatures", () => {
+  const tech = mobileAccess({ role: "crew_member", features: { office: false }, permissions: { chat_customers: false, see_prices: false } });
+  assert.equal(tech.canChat, false);
+  assert.equal(tech.canSign, false);
+  assert.deepEqual(tech.tabs, ["jobs", "schedule", "account"]);
+});
+
+test("owner can't be switched off", () => {
+  const owner = mobileAccess({ role: "owner", features: { office: true, finance: false }, permissions: { see_margins: false, see_prices: false } });
+  assert.equal(owner.canSeeCosts, true);
+  assert.equal(owner.canSeePrices, true);
+});
+
+test("pipeline columns match the web board", () => {
+  assert.equal(estimateBoardStage({ jobId: "job_1", status: "pro_approved" }), "Won Job");
+  assert.equal(estimateBoardStage({ status: "awaiting_approval", pipelineStage: "Sent" }), "Sent");
+  assert.equal(estimateBoardStage({ status: "scheduled", scheduledStart: "2026-12-07T14:00:00Z" }), "Scheduled");
+  assert.equal(estimateBoardStage({ status: "declined" }), "Lost");
+  assert.equal(jobBoardStage({ status: "scheduled", scheduledStart: null }), "Unscheduled");
+  assert.equal(jobBoardStage({ status: "in_progress", scheduledStart: "x" }), "In Progress");
+  assert.equal(jobBoardStage({ status: "complete", pipelineStage: "Paid" }), "Paid");
+  assert.ok((PIPELINE_STAGES.estimates as readonly string[]).includes("Won Job"));
 });

@@ -35,13 +35,19 @@ export function JobDetailScreen({
   backLabel = "Jobs",
   onChecklist,
   onMessages,
+  canSign = true,
+  canSeeContact = true,
   onQueued,
 }: {
   jobId: string;
   onBack: () => void;
   backLabel?: string;
   onChecklist: () => void;
-  onMessages: () => void;
+  /** Omitted when "Chat with customers" is off for this person. */
+  onMessages?: () => void;
+  /** False when "Take payments and see prices" is off (signatures go with it, like HCP). */
+  canSign?: boolean;
+  canSeeContact?: boolean;
   onQueued: () => void;
 }) {
   const [job, setJob] = useState<DetailJob | null>(null);
@@ -108,7 +114,7 @@ export function JobDetailScreen({
         <Text style={styles.primaryText}>Navigate</Text>
       </Pressable>
       <View style={styles.row}>
-        <Pressable
+        {canSeeContact ? (<Pressable
           style={styles.secondary}
           onPress={() =>
             Alert.alert(
@@ -118,10 +124,12 @@ export function JobDetailScreen({
           }
         >
           <Text style={styles.secondaryText}>Call</Text>
-        </Pressable>
-        <Pressable style={styles.secondary} onPress={onMessages}>
-          <Text style={styles.secondaryText}>{job.customer.smsOptedOut ? "Opted out" : "Text"}</Text>
-        </Pressable>
+        </Pressable>) : null}
+        {onMessages ? (
+          <Pressable style={styles.secondary} onPress={onMessages}>
+            <Text style={styles.secondaryText}>{job.customer.smsOptedOut ? "Opted out" : "Text"}</Text>
+          </Pressable>
+        ) : null}
       </View>
       <View style={styles.card}>
         <Text style={styles.cardLabel}>Gate code</Text>
@@ -159,6 +167,7 @@ export function JobDetailScreen({
       >
         <Text style={styles.secondaryText}>{openClock ? "Clock out" : "Clock in"}</Text>
       </Pressable>
+      {canSign ? (<>
       <Text style={styles.cardLabel}>Customer signature</Text>
       <TextInput style={styles.input} placeholder="Customer name" value={signer} onChangeText={setSigner} />
       <SignaturePad onChange={setStrokes} />
@@ -179,6 +188,7 @@ export function JobDetailScreen({
       >
         <Text style={styles.secondaryText}>{job.signature ? `Signed by ${job.signature.signerName}` : "Save signature"}</Text>
       </Pressable>
+      </>) : null}
       <TextInput style={styles.input} placeholder="Note for the office" value={note} onChangeText={setNote} />
       <Pressable style={styles.secondary} onPress={() => void act("Note", { kind: "note", jobId, body: note }, () => api(`/jobs/${jobId}/notes`, { method: "POST", body: JSON.stringify({ body: note }) }).then(() => setNote("")))}>
         <Text style={styles.secondaryText}>Save note</Text>

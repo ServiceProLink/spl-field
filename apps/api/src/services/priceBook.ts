@@ -1,7 +1,7 @@
 import { ARMORCOAT_FLAKE_COLORS, canDispatch } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
-import { permissionsFor } from "./office";
+import { effectivePermissions } from "./office";
 import type { SessionUser } from "./types";
 
 /**
@@ -80,14 +80,13 @@ export const DEFAULT_PRICE_BOOK: SeedItem[] = [
 ];
 
 export function canSeeCosts(db: DB, user: SessionUser): boolean {
-  const row = one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, user.id);
-  return permissionsFor(user.role, row?.permissions_json ?? null).see_margins;
+  // Owners always; everyone else only when turned on for them (Team page). Off by default for dispatchers.
+  return effectivePermissions(db, user).see_margins;
 }
 
 export function canManage(db: DB, user: SessionUser): boolean {
   if (!canDispatch(user.role)) return false;
-  const row = one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, user.id);
-  return permissionsFor(user.role, row?.permissions_json ?? null).manage_price_book;
+  return effectivePermissions(db, user).manage_price_book;
 }
 
 export function seedPriceBook(db: DB, companyId: string, items: SeedItem[], now = new Date().toISOString()): void {

@@ -122,7 +122,7 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
         <Pressable key={estimate.id} style={ui.card} onPress={() => onOpenEstimate(estimate.id)}>
           <View style={ui.between}>
             <Text style={ui.cardTitle}>{estimate.number}</Text>
-            <Text style={ui.money}>{formatMoney(estimate.total)}</Text>
+            {typeof estimate.total === "number" ? <Text style={ui.money}>{formatMoney(estimate.total)}</Text> : null}
           </View>
           <Text style={ui.meta}>{estimate.jobId ? "Won · job created" : ESTIMATE_STATUS_LABEL[estimate.status] ?? estimate.status}{estimate.summary ? ` · ${estimate.summary}` : ""}</Text>
         </Pressable>

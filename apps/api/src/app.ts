@@ -205,6 +205,7 @@ import {
   updateNotification,
   loadCompany,
 } from "./services/office";
+import { effectivePermissions, hasPermission, assertPermission as assertUserPermission, fieldScheduleFilter } from "./services/office";
 import type { SignatureStroke } from "@serviceprolink/shared";
 import { applyMeasurements, jobMeasurements, listMeasurements, saveMeasurements } from "./services/measure";
 
@@ -626,6 +627,15 @@ export function createApp(deps: AppDeps) {
       const data = await c.res.clone().json().catch(() => undefined);
       if (data !== undefined) c.res = new Response(JSON.stringify(scrubCosts(data)), { status: c.res.status, headers: c.res.headers });
     }
+    // Per-person switches (Team page): "Take payments and see prices" and "See customer phone and email".
+    // Owners always see both. Applied to every response that can carry a price or a customer's contact info.
+    if (COST_SCRUB_PATHS.test(path) && c.res.headers.get("content-type")?.includes("application/json")) {
+      const perms = effectivePermissions(deps.db, user);
+      if (!perms.see_prices || !perms.see_contact) {
+        const data = await c.res.clone().json().catch(() => undefined);
+        if (data !== undefined) c.res = new Response(JSON.stringify(scrubFields(data, { prices: !perms.see_prices, contact: !perms.see_contact })), { status: c.res.status, headers: c.res.headers });
+      }
+    }
   });
 
   // Phase 2 (GB-7/8/9) stays hidden unless DEMO_MODE=1 or FEATURE_PHASE2=1. FEATURE_PHASE2 is never set on live.
@@ -656,6 +666,8 @@ export function createApp(deps: AppDeps) {
       company,
       crews: crews.map((crew) => ({ id: crew.id, name: crew.name, leadName: crew.lead_name, officeName: crew.office_name })),
       ghlMode: deps.ghl.mode,
+      // The signed-in person's Team-page switches, so the phone can hide what the API will refuse anyway.
+      permissions: effectivePermissions(deps.db, user),
       features: { ai: aiFeaturesAvailable(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id), feedbackInbox: user.role === "owner" || isPlatformAdmin(deps.db, user.id) },
       access: companyAccess(deps.db, user.companyId, deps.now()),
       memberships: otherMemberships(deps.db, user).map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role, current: item.userId === user.id })),
@@ -690,11 +702,15 @@ export function createApp(deps: AppDeps) {
       unscheduled: c.req.query("unscheduled") === "1",
       mine: c.req.query("mine") === "1",
     });
-    const paged = pageOf(jobs, pageParams(c.req.query("limit"), c.req.query("offset")));
-    return c.json(paged.page ? { jobs: paged.items, page: paged.page } : { jobs });
+    // Field users without "Show the full schedule" only get today's jobs (and any job they're on right now).
+    const onlyToday = fieldScheduleFilter(deps.db, user, deps.now());
+    const visibleJobs = onlyToday ? jobs.filter((job) => onlyToday({ scheduledStart: job.scheduledStart, status: job.status })) : jobs;
+    const paged = pageOf(visibleJobs, pageParams(c.req.query("limit"), c.req.query("offset")));
+    return c.json(paged.page ? { jobs: paged.items, page: paged.page } : { jobs: visibleJobs });
   });
 
   authed.post("/jobs", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
     const job = await createManualJob(deps, c.get("user"), await readJson(c));
     return c.json({ job }, 201);
   });
@@ -702,6 +718,7 @@ export function createApp(deps: AppDeps) {
   authed.get("/jobs/:id", (c) => c.json({ job: getJobDetail(deps.db, c.get("user"), c.req.param("id")) }));
 
   authed.patch("/jobs/:id", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
     const job = await updateJobPlan(deps, c.get("user"), c.req.param("id"), await readJson(c));
     return c.json({ job });
   });
@@ -748,6 +765,7 @@ export function createApp(deps: AppDeps) {
   });
 
   authed.put("/jobs/:id/lines", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
     const body = await readJson(c);
     const lines = replaceJobLines(deps.db, c.get("user"), c.req.param("id"), body.lines);
     return c.json({ lines, job: getJobDetail(deps.db, c.get("user"), c.req.param("id")) });
@@ -796,6 +814,8 @@ export function createApp(deps: AppDeps) {
   });
 
   authed.post("/jobs/:id/signature", async (c) => {
+    // HCP: approving and taking signatures goes with "Take payments and see prices" (on by default).
+    assertUserPermission(c.get("user"), deps.db, "see_prices");
     const body = await readJson(c);
     const strokes = Array.isArray(body.strokes) ? (body.strokes as SignatureStroke[]) : [];
     const signature = saveSignature(deps, c.get("user"), c.req.param("id"), String(body.signerName ?? ""), strokes);
@@ -811,6 +831,8 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/jobs/:id/messages", (c) => {
     const user = c.get("user");
+    // "Chat with customers" switch (on by default for everyone).
+    assertUserPermission(user, deps.db, "chat_customers");
     const job = getJobDetail(deps.db, user, c.req.param("id"));
     const messages = many<Record<string, unknown>>(
       deps.db,
@@ -838,6 +860,7 @@ export function createApp(deps: AppDeps) {
   });
 
   authed.post("/jobs/:id/messages", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
     const user = c.get("user");
     const detail = getJobDetail(deps.db, user, c.req.param("id"));
     const body = await readJson(c);
@@ -871,7 +894,8 @@ export function createApp(deps: AppDeps) {
     const q = normalizeSearch(c.req.query("q"));
     const params: (string | number)[] = [user.companyId];
     let crewSql = "";
-    if (!canDispatch(user.role)) {
+    // Field users see customers on their own jobs, unless "See and edit the customer list" is on for them.
+    if (!canDispatch(user.role) && !hasPermission(deps.db, user, "edit_customers")) {
       crewSql = ` AND c.id IN (SELECT customer_id FROM jobs WHERE company_id = ? AND (${user.crewIds.length ? `crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ` : ""}assignee_user_id = ?))`;
       params.push(user.companyId, ...user.crewIds, user.id);
     }
@@ -910,7 +934,7 @@ export function createApp(deps: AppDeps) {
     const customer = one<Record<string, unknown>>(deps.db, `SELECT * FROM customers WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
     if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
     const jobs = listJobs(deps.db, user, {}).filter((job) => job.customer.id === customer.id);
-    if (!canDispatch(user.role) && jobs.length === 0) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+    if (!canDispatch(user.role) && jobs.length === 0 && !hasPermission(deps.db, user, "edit_customers")) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
     return c.json({
       customer: {
         id: String(customer.id),
@@ -1109,6 +1133,8 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/settings", (c) => {
     const user = c.get("user");
+    // GoHighLevel setup: office only (was readable by any signed-in user).
+    requireDispatch(user);
     const connection = loadConnection(deps.db, user.companyId);
     return c.json(settingsBody(deps, connection));
   });
@@ -1419,7 +1445,8 @@ export function createApp(deps: AppDeps) {
 
   authed.patch("/customers/:id", async (c) => {
     const user = c.get("user");
-    requireDispatch(user);
+    // "See and edit the customer list" switch (on for office by default, off for installers).
+    assertUserPermission(user, deps.db, "edit_customers");
     const body = await readJson(c);
     const customer = one(deps.db, `SELECT id FROM customers WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
     if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
@@ -1495,7 +1522,7 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/outbox", (c) => c.json({ messages: listOutbox(deps.db, c.get("user")) }));
 
-  authed.get("/calendar", (c) => c.json(calendarPayload(deps.db, c.get("user"))));
+  authed.get("/calendar", (c) => c.json(calendarPayload(deps.db, c.get("user"), deps.now())));
 
   authed.patch("/calendar/settings", async (c) => c.json({ settings: updateCalendarSettings(deps.db, c.get("user"), await readJson(c)) }));
 
@@ -1511,7 +1538,10 @@ export function createApp(deps: AppDeps) {
     return c.json(paged.page ? { estimates: paged.items, query: q || null, page: paged.page } : { estimates: paged.items, query: q || null });
   });
 
-  authed.post("/estimates", async (c) => c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201));
+  authed.post("/estimates", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
+    return c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201);
+  });
 
   authed.get("/estimates/:id", (c) => {
     const estimate = getEstimate(deps.db, c.get("user"), c.req.param("id"));
@@ -1521,6 +1551,7 @@ export function createApp(deps: AppDeps) {
   });
 
   authed.patch("/estimates/:id", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
     const body = await readJson(c);
     // Dropping a card into "Won Job" runs the same action as the "Mark as won job" buttons.
     if (body.pipelineStage === WON_STAGE) {
@@ -1550,7 +1581,11 @@ export function createApp(deps: AppDeps) {
   authed.get("/jobs/:id/measurements", (c) => c.json(jobMeasurements(deps.db, c.get("user"), c.req.param("id"))));
   authed.post("/estimates/:id/copy", (c) => c.json(copyEstimateToJob(deps, c.get("user"), c.req.param("id"))));
 
-  authed.get("/price-book", (c) => c.json(listPriceBook(deps.db, c.get("user"), c.req.query("archived") === "1")));
+  authed.get("/price-book", (c) => {
+    // Prices are behind "Take payments and see prices" (on by default for everyone).
+    assertUserPermission(c.get("user"), deps.db, "see_prices");
+    return c.json(listPriceBook(deps.db, c.get("user"), c.req.query("archived") === "1"));
+  });
 
   authed.post("/price-book/items", async (c) => c.json({ item: createPriceBookItem(deps.db, c.get("user"), await readJson(c)) }, 201));
 
@@ -1585,7 +1620,10 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/jobs/:id/invoice", (c) => c.json({ invoice: createInvoiceForJob(deps, c.get("user"), c.req.param("id")) }, 201));
 
-  authed.get("/settings/payments", (c) => c.json({ settings: presentPaymentSettings(deps.db, c.get("user")) }));
+  authed.get("/settings/payments", (c) => {
+    requireDispatch(c.get("user")); // office only (was readable by any signed-in user)
+    return c.json({ settings: presentPaymentSettings(deps.db, c.get("user")) });
+  });
 
   authed.patch("/settings/payments", async (c) => c.json({ settings: updatePaymentSettings(deps, c.get("user"), await readJson(c)) }));
 
@@ -1593,7 +1631,10 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/settings/payments/refresh", async (c) => c.json({ settings: await refreshPaymentAccount(deps, c.get("user")) }));
 
-  authed.get("/team", (c) => c.json({ members: listTeam(deps.db, c.get("user")) }));
+  authed.get("/team", (c) => {
+    requireDispatch(c.get("user")); // names, emails, phones and permissions: office only (was readable by any signed-in user)
+    return c.json({ members: listTeam(deps.db, c.get("user")) });
+  });
 
   authed.patch("/team/:id", async (c) => c.json({ member: updateMemberAccess(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
 
@@ -1744,6 +1785,32 @@ function findOverlong(value: unknown, key: string, depth = 0): string | null {
 const COST_SCRUB_PATHS = /^\/(estimates|pipeline|leads|calendar|ai|ask|customers|jobs|estimate-requests)(\/|$)/;
 const COST_KEYS = new Set(["unitCost", "unit_cost"]);
 /** Removes line unit costs everywhere, and cost/profit/margin from estimate-shaped objects. */
+const PRICE_KEYS = new Set(["unitPrice", "unit_price", "monetaryValue", "monetary_value", "subtotal", "tax", "totals", "discountAmount", "discountFlatAmount", "depositAmount", "amount", "price", "balance", "amountDue", "amountPaid"]);
+/**
+ * Removes prices (lines, estimates, job values, calendar amounts, lead values) and/or customer phone + email
+ * for people whose Team-page switches are off. `total` / `value` go only on price-shaped objects, so counts
+ * like a checklist's `total` stay.
+ */
+export function scrubFields(value: unknown, hide: { prices: boolean; contact: boolean }, depth = 0): unknown {
+  if (depth > 12) return value;
+  if (Array.isArray(value)) return value.map((item) => scrubFields(item, hide, depth + 1));
+  if (!value || typeof value !== "object") return value;
+  const record = value as Record<string, unknown>;
+  const priceShaped = "unitPrice" in record || "options" in record || "subtotal" in record || "qty" in record || "monetaryValue" in record;
+  const personShaped = "firstName" in record || "customerName" in record || "first_name" in record;
+  const leadShaped = "firstName" in record && "status" in record && "value" in record;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(record)) {
+    if (hide.prices && (PRICE_KEYS.has(key) || (key === "total" && priceShaped) || (key === "value" && leadShaped))) continue;
+    if (hide.contact && personShaped && (key === "phone" || key === "email")) {
+      out[key] = null;
+      continue;
+    }
+    out[key] = scrubFields(item, hide, depth + 1);
+  }
+  return out;
+}
+
 export function scrubCosts(value: unknown, depth = 0): unknown {
   if (depth > 12) return value;
   if (Array.isArray(value)) return value.map((item) => scrubCosts(item, depth + 1));

@@ -1,5 +1,5 @@
 import { matchesCustomerSearch } from "./search";
-import { canDispatch, isValidTimeZone, type Role } from "@serviceprolink/shared";
+import { canDispatch, dateKeyInZone, isValidTimeZone, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
 import { decodePngDataUrl } from "./png";
 import { id, many, one, run, tx, type DB } from "../db";
@@ -50,6 +50,7 @@ export const PERMISSIONS = [
   "edit_footer",
   "see_margins",
   "manage_price_book",
+  "see_all_estimates",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -70,6 +71,8 @@ export function defaultPermissions(role: Role): Record<Permission, boolean> {
     for (const key of PERMISSIONS) all[key] = true;
     return all;
   }
+  // Dec 6, 2026 (Michael, HCP model): dispatchers ("Office staff") get everything except job cost/profit,
+  // which is per person (see_margins, off by default). They can edit the price book and company settings.
   if (role === "dispatcher") {
     return {
       ...all,
@@ -79,12 +82,16 @@ export function defaultPermissions(role: Role): Record<Permission, boolean> {
       see_contact: true,
       chat_customers: true,
       edit_customers: true,
+      update_company: true,
       see_full_schedule: true,
       edit_footer: true,
       manage_price_book: true,
+      see_all_estimates: true,
     };
   }
-  return { ...all, add_edit_jobs: true, see_contact: true, chat_customers: true };
+  // Installers ("Field tech"): see prices / take payments / signatures, see customer contact info and text them,
+  // and see their own full schedule. Everything else is off unless turned on per person on the Team page.
+  return { ...all, add_edit_jobs: true, see_prices: true, see_contact: true, chat_customers: true, see_full_schedule: true };
 }
 
 export function permissionsFor(role: Role, json: string | null): Record<Permission, boolean> {
@@ -99,10 +106,19 @@ export function permissionsFor(role: Role, json: string | null): Record<Permissi
   return base;
 }
 
-export function assertPermission(user: SessionUser, db: DB, key: Permission): void {
+/** The signed-in person's switches: their role's defaults plus anything set on the Team page. Owners always have every switch. */
+export function effectivePermissions(db: DB, user: Pick<SessionUser, "id" | "role">): Record<Permission, boolean> {
+  if (user.role === "owner") return defaultPermissions("owner");
   const row = one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, user.id);
-  const permissions = permissionsFor(user.role, row?.permissions_json ?? null);
-  if (!permissions[key]) throw new ApiError(403, "FORBIDDEN", "Your role does not include that permission.");
+  return permissionsFor(user.role, row?.permissions_json ?? null);
+}
+
+export function hasPermission(db: DB, user: Pick<SessionUser, "id" | "role">, key: Permission): boolean {
+  return effectivePermissions(db, user)[key];
+}
+
+export function assertPermission(user: SessionUser, db: DB, key: Permission): void {
+  if (!hasPermission(db, user, key)) throw new ApiError(403, "FORBIDDEN", "Your role does not include that permission.");
 }
 
 type CompanyRow = {
@@ -653,7 +669,8 @@ function loadEstimate(db: DB, companyId: string, estimateId: string): EstimateRo
 
 export function listEstimates(db: DB, user: SessionUser, options: { q?: string } = {}) {
   // Crew only see estimates assigned to them; the office sees all.
-  const rows = canDispatch(user.role)
+  // Field users with "See all estimates" (sales estimators) see every estimate too.
+  const rows = canDispatch(user.role) || hasPermission(db, user, "see_all_estimates")
     ? many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? ORDER BY created_at DESC`, user.companyId)
     : many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? AND assignee_user_id = ? ORDER BY created_at DESC`, user.companyId, user.id);
   const q = options.q?.trim() ?? "";
@@ -673,7 +690,7 @@ export function listEstimates(db: DB, user: SessionUser, options: { q?: string }
 
 export function getEstimate(db: DB, user: SessionUser, estimateId: string) {
   const row = loadEstimate(db, user.companyId, estimateId);
-  if (!canDispatch(user.role) && row.assignee_user_id !== user.id) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
+  if (!canDispatch(user.role) && row.assignee_user_id !== user.id && !hasPermission(db, user, "see_all_estimates")) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   return presentEstimate(db, row);
 }
 
@@ -1447,7 +1464,18 @@ export function listOutbox(db: DB, user: SessionUser) {
   }));
 }
 
-export function calendarPayload(db: DB, user: SessionUser) {
+/**
+ * Field users without "Show the full schedule": a predicate that keeps only today's jobs (company time zone)
+ * and anything they're on right now. Null when the person sees their full schedule (and always for the office).
+ */
+export function fieldScheduleFilter(db: DB, user: SessionUser, now: Date): ((job: { scheduledStart: string | null; status: string }) => boolean) | null {
+  if (canDispatch(user.role) || hasPermission(db, user, "see_full_schedule")) return null;
+  const zone = one<{ timezone: string | null }>(db, `SELECT timezone FROM companies WHERE id = ?`, user.companyId)?.timezone || "America/Chicago";
+  const today = dateKeyInZone(now, zone);
+  return (job) => job.status === "en_route" || job.status === "in_progress" || (Boolean(job.scheduledStart) && dateKeyInZone(new Date(String(job.scheduledStart)), zone) === today);
+}
+
+export function calendarPayload(db: DB, user: SessionUser, now: Date = new Date()) {
   const people = many<{ id: string; name: string; role: string; color: string | null }>(
     db,
     `SELECT id, name, role, color FROM users WHERE company_id = ? AND active = 1 ORDER BY name`,
@@ -1485,6 +1513,11 @@ export function calendarPayload(db: DB, user: SessionUser) {
     jobs.splice(0, jobs.length, ...jobs.filter(mineJob));
     estimates.splice(0, estimates.length, ...estimates.filter((estimate) => estimate.assignee_user_id === user.id));
     events.splice(0, events.length, ...events.filter((event) => event.assignee_user_id === user.id));
+    const onlyToday = fieldScheduleFilter(db, user, now);
+    if (onlyToday) {
+      jobs.splice(0, jobs.length, ...jobs.filter((job) => onlyToday({ scheduledStart: job.scheduled_start, status: job.status })));
+      estimates.splice(0, estimates.length, ...estimates.filter((estimate) => onlyToday({ scheduledStart: estimate.scheduled_start, status: estimate.status })));
+    }
   }
   return {
     timezone: company.timezone,

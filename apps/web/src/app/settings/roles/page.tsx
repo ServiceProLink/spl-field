@@ -17,6 +17,7 @@ const KEYS = [
   ["edit_footer", "Edit the message on an invoice"],
   ["see_margins", "See job costing margins"],
   ["manage_price_book", "View and manage the price book"],
+  ["see_all_estimates", "See all estimates (sales estimators)"],
 ] as const;
 
 type Member = { id: string; name: string; email: string; role: string; color: string | null; permissions: Record<string, boolean> };
@@ -70,7 +71,7 @@ export default function RolesPage() {
             <label className="mt-3 block text-[11px]">Color <input name="color" defaultValue={current.color ?? "#0057FF"} className="ml-2 h-8 rounded-full border border-line px-2" /></label>
             <div className="mt-3 flex flex-wrap gap-3 text-[12px]">
               {ROLE.map(([value, text]) => (
-                <label key={value}><input type="radio" name="role" value={value} defaultChecked={current.role === value || (value === "crew_member" && current.role === "crew_lead")} /> {text}</label>
+                <label key={value}><input type="radio" name="role" value={value === "crew_member" && current.role === "crew_lead" ? "crew_lead" : value} defaultChecked={current.role === value || (value === "crew_member" && current.role === "crew_lead")} /> {text}</label>
               ))}
             </div>
             <div className="mt-4 grid gap-1 sm:grid-cols-2">

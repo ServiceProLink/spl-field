@@ -33,3 +33,31 @@ SPL already stores HCP-like per-person toggles (`PERMISSIONS` in `apps/api/src/s
 - Crew: unchanged tabs and the same `/jobs?mine=1` calls.
 - API fixes: `/automations/run` and `/integrations/:kind/test` now office-only; `/calendar` returns only the field user's own jobs/estimates/events.
 - Tests: `packages/shared/src/mobileAccess.test.ts`, `apps/api/test/mobileRoles.test.ts`.
+
+## Step 2 (Michael's answers, Dec 6 2026)
+
+Defaults (role defaults; a saved Team-page value for a person always wins):
+
+| Switch | Owner | Dispatcher | Installer (crew lead / member) |
+|---|---|---|---|
+| see_margins (job cost / profit) | always | off | off |
+| see_prices (prices, payments, signatures) | always | on | on |
+| see_contact (customer phone / email) | always | on | on |
+| chat_customers (text customers) | always | on | on |
+| see_full_schedule | always | n/a (office sees all) | on (off = today + active jobs only) |
+| add_edit_jobs | always | on | on (role still blocks field edits until step 4) |
+| edit_customers | always | on | off |
+| manage_price_book / update_company | always | on | off |
+| see_all_estimates (new, "sales estimator") | always | on | off |
+
+Enforced server-side: price + contact scrub on jobs/estimates/customers/pipeline/leads/calendar, chat on
+/jobs/:id/messages, see_prices on /price-book and signatures, full schedule on /jobs and /calendar,
+add_edit_jobs on job/estimate writes, edit_customers on customer list/edit. /team, /settings and
+/settings/payments reads are office-only. /auth/me returns effective permissions for the phone.
+
+Phone: office tabs are Jobs, Schedule, Pipeline, Estimates, More (Customers + Account). Pipeline board has
+Leads / Estimates / Jobs, stage chips with counts, and "Move to" (Won Job confirms and marks won; moving out
+of Won confirms and undoes). Job detail hides Text, Call and Signature when those switches are off.
+
+Known gaps: GET /jobs/:id still opens a future job for a schedule-limited installer if they have the id;
+an office user with see_prices off can still edit line items (values scrubbed).

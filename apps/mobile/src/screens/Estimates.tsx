@@ -79,7 +79,7 @@ export function EstimatesScreen({ onOpen, onNew }: { onOpen: (estimateId: string
             <Pressable accessibilityRole="button" onPress={() => onOpen(item.id)} style={ui.card} testID={`estimate-${item.number}`}>
               <View style={ui.between}>
                 <Text style={ui.cardTitle}>{customerName(item.customer)}</Text>
-                <Text style={ui.money}>{formatMoney(item.total)}</Text>
+                {typeof item.total === "number" ? <Text style={ui.money}>{formatMoney(item.total)}</Text> : null}
               </View>
               <Text style={ui.meta}>{item.number}{item.summary ? ` · ${item.summary}` : ""}</Text>
               {addressLine(item.customer) ? <Text style={ui.meta}>{addressLine(item.customer)}</Text> : null}

@@ -8,7 +8,7 @@ import { colors, fonts } from "../theme";
 export const PRIVACY_URL = "https://serviceprolink.io/app-privacy";
 export const TERMS_URL = "https://serviceprolink.io/app-terms";
 
-export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0 }: { onBack: () => void; onDeleted: () => void; onSignOut: () => void; unsynced?: number }) {
+export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, backLabel = "Jobs" }: { onBack: () => void; onDeleted: () => void; onSignOut: () => void; unsynced?: number; backLabel?: string }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
@@ -29,7 +29,7 @@ export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0 }: { 
 
   return (
     <ScrollView contentContainerStyle={styles.wrap}>
-      <Pressable onPress={onBack}><Text style={styles.back}>‹ Jobs</Text></Pressable>
+      <Pressable onPress={onBack}><Text style={styles.back}>‹ {backLabel}</Text></Pressable>
       <Text style={styles.title}>Account</Text>
       <View style={styles.links}>
         <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_URL)}><Text style={styles.link}>Privacy policy</Text></Pressable>

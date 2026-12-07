@@ -1,0 +1,195 @@
+import { estimateBoardStage, formatMoney, jobBoardStage, PIPELINE_STAGES, WON_JOB_STAGE, type PipelineBoard } from "@serviceprolink/shared";
+import { useEffect, useMemo, useState } from "react";
+import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { api, ApiError } from "../api";
+import { confirmAction, ui } from "../office/ui";
+import { colors, fonts, listLayout } from "../theme";
+
+/**
+ * Pipeline board (owner / dispatcher), the phone version of the web board: Leads, Estimates and Jobs, one column
+ * at a time, and "Move to" instead of drag. Same endpoints and rules as the web:
+ * PATCH /leads/:id {status}, PATCH /estimates/:id {pipelineStage} (Won Job = mark won), PATCH /jobs/:id/stage.
+ */
+type Lead = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email: string | null; city: string | null; source: string | null; notes: string | null; status: string; value?: number; archived: boolean; assigneeName: string | null };
+type BoardEstimate = { id: string; number: string; status: string; total?: number; jobId: string | null; pipelineStage: string | null; scheduledStart: string | null; summary: string | null; customer: { firstName: string; lastName: string } | null; assignee: { name: string } | null };
+type BoardJob = { id: string; number: string; title: string; status: string; pipelineStage?: string | null; scheduledStart: string | null; monetaryValue?: number | null; customer: { firstName: string; lastName: string }; crew?: { name: string } | null; assigneeName?: string | null };
+
+type Card = { kind: PipelineBoard; id: string; stage: string; title: string; subtitle: string; value: number | null; lead?: Lead };
+
+const BOARDS: { key: PipelineBoard; label: string }[] = [
+  { key: "leads", label: "Leads" },
+  { key: "estimates", label: "Estimates" },
+  { key: "jobs", label: "Jobs" },
+];
+
+export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true }: { onOpenEstimate: (id: string) => void; onOpenJob: (id: string) => void; canSeePrices?: boolean }) {
+  const [board, setBoard] = useState<PipelineBoard>("estimates");
+  const [stage, setStage] = useState<string>("");
+  const [data, setData] = useState<{ leads: Lead[]; estimates: BoardEstimate[]; jobs: BoardJob[] } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [moving, setMoving] = useState<Card | null>(null);
+  const [openLead, setOpenLead] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const next = await api<{ leads: Lead[]; estimates: BoardEstimate[]; jobs: BoardJob[] }>("/pipeline");
+      setData(next);
+      setError("");
+    } catch (err) {
+      setError(err instanceof ApiError && err.status === 0 ? "Offline. The pipeline needs a connection." : err instanceof Error ? err.message : "The pipeline didn't load.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const cards: Card[] = useMemo(() => {
+    if (!data) return [];
+    if (board === "leads")
+      return data.leads
+        .filter((lead) => !lead.archived)
+        .map((lead) => ({ kind: "leads" as const, id: lead.id, stage: lead.status, title: `${lead.firstName} ${lead.lastName}`.trim(), subtitle: [lead.number, lead.source, lead.city].filter(Boolean).join(" · "), value: typeof lead.value === "number" && lead.value > 0 ? lead.value : null, lead }));
+    if (board === "estimates")
+      return data.estimates.map((item) => ({
+        kind: "estimates" as const,
+        id: item.id,
+        stage: estimateBoardStage(item),
+        title: item.customer ? `${item.customer.firstName} ${item.customer.lastName}`.trim() : "No customer",
+        subtitle: [item.number, item.summary, item.assignee?.name].filter(Boolean).join(" · "),
+        value: typeof item.total === "number" ? item.total : null,
+      }));
+    return data.jobs.map((job) => ({
+      kind: "jobs" as const,
+      id: job.id,
+      stage: jobBoardStage(job),
+      title: `${job.customer.firstName} ${job.customer.lastName}`.trim(),
+      subtitle: [job.number, job.title, job.crew?.name ?? job.assigneeName].filter(Boolean).join(" · "),
+      value: typeof job.monetaryValue === "number" ? job.monetaryValue : null,
+    }));
+  }, [data, board]);
+
+  const stages = PIPELINE_STAGES[board] as readonly string[];
+  const counts = useMemo(() => Object.fromEntries(stages.map((name) => [name, cards.filter((card) => card.stage === name).length])), [cards, stages]);
+  // Open on the first column that has cards.
+  useEffect(() => {
+    if (!stages.includes(stage)) setStage(stages.find((name) => counts[name]) ?? stages[0] ?? "");
+  }, [stage, stages, counts]);
+  const visible = cards.filter((card) => card.stage === stage);
+
+  async function move(card: Card, target: string) {
+    setMoving(null);
+    if (target === card.stage) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      if (card.kind === "leads") {
+        await api(`/leads/${card.id}`, { method: "PATCH", body: JSON.stringify({ status: target }) });
+      } else if (card.kind === "jobs") {
+        await api(`/jobs/${card.id}/stage`, { method: "PATCH", body: JSON.stringify({ pipelineStage: target }) });
+      } else {
+        if (target === WON_JOB_STAGE) {
+          if (!(await confirmAction("Mark as won?", `This approves the estimate for ${card.title}, creates the job and moves it to Won Job.`, "Mark won"))) return;
+        } else if (card.stage === WON_JOB_STAGE) {
+          if (!(await confirmAction("Undo won job?", `This takes the job created for ${card.title} back out (same as Undo on the web) and moves the estimate to ${target}.`, "Undo and move"))) return;
+          await api(`/estimates/${card.id}/won/undo`, { method: "POST" });
+        }
+        await api(`/estimates/${card.id}`, { method: "PATCH", body: JSON.stringify({ pipelineStage: target }) });
+      }
+      setNotice(`Moved ${card.title} to ${target}.`);
+      setStage(target);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That move didn't save.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const { width } = useWindowDimensions();
+  const { maxWidth } = listLayout(width);
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={ui.hero}>
+        <View style={{ width: "100%", maxWidth, alignSelf: "center" }}>
+          <Text style={ui.brand}>SPL Field · Office</Text>
+          <Text style={ui.heroTitle}>Pipeline</Text>
+          <View style={[ui.row, { marginTop: 10 }]}>
+            {BOARDS.map((item) => (
+              <Pressable key={item.key} testID={`board-${item.key}`} accessibilityRole="button" accessibilityState={{ selected: board === item.key }} onPress={() => { if (item.key !== board) { setBoard(item.key); setStage(""); } setMoving(null); }} style={[ui.chip, board === item.key && ui.chipOn]}>
+                <Text style={board === item.key ? ui.chipOnText : ui.chipText}>{item.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      </View>
+      <View style={{ backgroundColor: colors.navySoft }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}>
+          {stages.map((name) => (
+            <Pressable key={name} testID={`stage-${name}`} accessibilityRole="button" accessibilityState={{ selected: stage === name }} onPress={() => setStage(name)} style={[ui.chip, stage === name && ui.chipOn]}>
+              <Text style={stage === name ? ui.chipOnText : ui.chipText}>{name} · {counts[name] ?? 0}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </View>
+      <View style={{ flex: 1, width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16 }}>
+        {error ? <Text style={ui.error}>{error}</Text> : null}
+        {notice ? <Text style={ui.notice}>{notice}</Text> : null}
+        <FlatList
+          data={visible}
+          keyExtractor={(item) => `${item.kind}:${item.id}`}
+          refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
+          ListEmptyComponent={loading ? undefined : <Text style={ui.empty}>Nothing in {stage}.</Text>}
+          contentContainerStyle={{ paddingBottom: 32 }}
+          renderItem={({ item }) => (
+            <View style={ui.card}>
+              <Pressable
+                accessibilityRole="button"
+                testID={`card-${item.id}`}
+                onPress={() => (item.kind === "estimates" ? onOpenEstimate(item.id) : item.kind === "jobs" ? onOpenJob(item.id) : setOpenLead(openLead === item.id ? null : item.id))}
+              >
+                <View style={ui.between}>
+                  <Text style={[ui.cardTitle, { flex: 1 }]}>{item.title}</Text>
+                  {canSeePrices && item.value !== null ? <Text style={ui.money}>{formatMoney(item.value)}</Text> : null}
+                </View>
+                {item.subtitle ? <Text style={ui.meta}>{item.subtitle}</Text> : null}
+              </Pressable>
+              {item.lead && openLead === item.id ? (
+                <View style={{ marginTop: 8 }}>
+                  {item.lead.notes ? <Text style={ui.body}>{item.lead.notes}</Text> : null}
+                  <View style={[ui.row, { marginTop: 6 }]}>
+                    {item.lead.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${item.lead?.phone}`)}><Text style={ui.link}>Call</Text></Pressable> : null}
+                    {item.lead.phone ? <Pressable onPress={() => void Linking.openURL(`sms:${item.lead?.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}
+                    {item.lead.email ? <Pressable onPress={() => void Linking.openURL(`mailto:${item.lead?.email}`)}><Text style={ui.link}>  Email</Text></Pressable> : null}
+                  </View>
+                </View>
+              ) : null}
+              {moving?.id === item.id ? (
+                <View style={{ marginTop: 8, flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {stages.filter((name) => name !== item.stage).map((name) => (
+                    <Pressable key={name} testID={`move-to-${name}`} onPress={() => void move(item, name)} style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: name === WON_JOB_STAGE ? colors.tint : colors.panel }}>
+                      <Text style={{ fontFamily: fonts.semibold, color: colors.ink }}>{name}</Text>
+                    </Pressable>
+                  ))}
+                  <Pressable onPress={() => setMoving(null)} style={{ paddingHorizontal: 10, paddingVertical: 6 }}><Text style={ui.link}>Cancel</Text></Pressable>
+                </View>
+              ) : (
+                <Pressable testID={`move-${item.id}`} disabled={busy} onPress={() => setMoving(item)} style={{ marginTop: 8, alignSelf: "flex-start" }}>
+                  <Text style={[ui.link, busy && ui.disabled]}>Move to…</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+        />
+      </View>
+    </View>
+  );
+}
