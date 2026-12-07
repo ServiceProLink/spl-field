@@ -36,6 +36,7 @@ export function JobDetailScreen({
   backLabel = "Jobs",
   onChecklist,
   onMessages,
+  onInvoice,
   canSeeContact = true,
   canText = true,
   onQueued,
@@ -46,6 +47,8 @@ export function JobDetailScreen({
   onChecklist: () => void;
   /** Omitted when "Chat with customers" is off for this person. */
   onMessages?: () => void;
+  /** Invoice & payment: office with prices on, or a field tech on their own job with "Take payments and see prices". */
+  onInvoice?: () => void;
   canSeeContact?: boolean;
   /** "Chat with customers": the On my way text needs it; marking on my way without a text doesn't. */
   canText?: boolean;
@@ -198,6 +201,11 @@ export function JobDetailScreen({
           Checklist {job.checklist.complete}/{job.checklist.total}
         </Text>
       </Pressable>
+      {onInvoice ? (
+        <Pressable style={styles.secondary} onPress={onInvoice} testID="job-invoice" accessibilityRole="button">
+          <Text style={styles.secondaryText}>Invoice & payment</Text>
+        </Pressable>
+      ) : null}
       {job.status === "scheduled" || job.status === "needs_attention" ? (
         omw ? (
           <View style={styles.card} testID="omw-preview">

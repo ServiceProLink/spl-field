@@ -27,6 +27,7 @@ import { PasswordScreen } from "./src/screens/Password";
 import { ScheduleScreen } from "./src/screens/Schedule";
 import { DispatchScreen } from "./src/screens/Dispatch";
 import { TeamScreen } from "./src/screens/Team";
+import { InvoiceScreen, InvoicesScreen } from "./src/screens/Invoices";
 import { colors, fonts, MAX_CONTENT_WIDTH } from "./src/theme";
 
 type Tab = MobileTab;
@@ -47,9 +48,12 @@ type Route =
   | { name: "more" }
   | { name: "newEstimate"; customerId?: string }
   | { name: "customers" }
-  | { name: "customer"; customerId: string };
+  | { name: "customer"; customerId: string }
+  | { name: "invoices" }
+  // Not office-only: a field tech opens their own job's invoice (the API checks the job is theirs).
+  | { name: "invoice"; invoiceId?: string; jobId?: string; from: "invoices" | "job"; jobFrom?: From };
 
-const OFFICE_ROUTES = new Set<Route["name"]>(["estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team"]);
+const OFFICE_ROUTES = new Set<Route["name"]>(["estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices"]);
 
 /** Field view until /auth/me says otherwise (fail closed). Crew keep exactly the build 6 tabs: Jobs, Schedule, Account. */
 const FIELD_ACCESS = mobileAccess({ role: null });
@@ -179,7 +183,7 @@ export default function App() {
   const activeTab: Tab =
     safeRoute.name === "account"
       ? office ? "more" : "account"
-      : safeRoute.name === "more" || safeRoute.name === "team" || safeRoute.name === "customers" || safeRoute.name === "customer" || fromOf === "customers" || fromOf === "customer"
+      : safeRoute.name === "more" || safeRoute.name === "team" || safeRoute.name === "invoices" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || fromOf === "customers" || fromOf === "customer"
         ? "more"
         : safeRoute.name === "pipeline" || fromOf === "pipeline"
           ? "pipeline"
@@ -190,7 +194,7 @@ export default function App() {
             : safeRoute.name === "schedule" || fromOf === "schedule"
               ? "schedule"
               : "jobs";
-  const onListHome = safeRoute.name === "jobs" || safeRoute.name === "schedule" || safeRoute.name === "estimates" || safeRoute.name === "customers" || safeRoute.name === "pipeline";
+  const onListHome = safeRoute.name === "invoices" || safeRoute.name === "jobs" || safeRoute.name === "schedule" || safeRoute.name === "estimates" || safeRoute.name === "customers" || safeRoute.name === "pipeline";
   const backLabelFor = (from: From) => (from === "schedule" ? "Schedule" : from === "customers" ? "Customers" : from === "pipeline" ? "Pipeline" : "Jobs");
 
   return (
@@ -221,6 +225,7 @@ export default function App() {
               onBack={() => setRoute({ name: safeRoute.from } as Route)}
               onChecklist={() => setRoute({ name: "checklist", jobId: safeRoute.jobId, from: safeRoute.from })}
               onMessages={access.canChat ? () => setRoute({ name: "messages", jobId: safeRoute.jobId, from: safeRoute.from }) : undefined}
+              onInvoice={access.canTakePayments ? () => setRoute({ name: "invoice", jobId: safeRoute.jobId, from: "job", jobFrom: safeRoute.from }) : undefined}
               canText={access.canChat}
               canSeeContact={access.canSeeContact}
               onQueued={() => void refreshPending()}
@@ -263,7 +268,24 @@ export default function App() {
               onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "pipeline" })}
             />
           ) : null}
-          {safeRoute.name === "more" ? <MoreScreen roleLabel={roleLabel} onCustomers={() => setRoute({ name: "customers" })} onAccount={() => setRoute({ name: "account" })} onTeam={access.canEditTeam ? () => setRoute({ name: "team" }) : undefined} /> : null}
+          {safeRoute.name === "more" ? <MoreScreen roleLabel={roleLabel} onCustomers={() => setRoute({ name: "customers" })} onAccount={() => setRoute({ name: "account" })} onTeam={access.canEditTeam ? () => setRoute({ name: "team" }) : undefined} onInvoices={access.canManageInvoices ? () => setRoute({ name: "invoices" }) : undefined} /> : null}
+          {safeRoute.name === "invoices" && access.canManageInvoices ? (
+            <InvoicesScreen
+              onBack={() => setRoute({ name: "more" })}
+              onOpen={(invoiceId) => setRoute({ name: "invoice", invoiceId, from: "invoices" })}
+              onOpenJobInvoice={(jobId) => setRoute({ name: "invoice", jobId, from: "invoices" })}
+            />
+          ) : null}
+          {safeRoute.name === "invoice" && access.canTakePayments ? (
+            <InvoiceScreen
+              key={`${safeRoute.invoiceId ?? ""}:${safeRoute.jobId ?? ""}`}
+              invoiceId={safeRoute.invoiceId}
+              jobId={safeRoute.jobId}
+              canManage={access.canManageInvoices}
+              backLabel={safeRoute.from === "invoices" ? "Invoices" : "Job"}
+              onBack={() => setRoute(safeRoute.from === "invoices" || !safeRoute.jobId ? { name: "invoices" } : { name: "job", jobId: safeRoute.jobId, from: safeRoute.jobFrom ?? "jobs" })}
+            />
+          ) : null}
           {safeRoute.name === "team" && access.canEditTeam ? <TeamScreen meId={me.id} isOwner={access.canGrantOwnerOnly} onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "customers" ? <CustomersScreen onOpen={(customerId) => setRoute({ name: "customer", customerId })} /> : null}
           {safeRoute.name === "customer" ? (

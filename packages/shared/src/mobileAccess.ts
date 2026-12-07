@@ -58,6 +58,10 @@ export type MobileAccess = {
   canEditTeam: boolean;
   /** Only an owner makes owners or grants cost/profit and company settings. */
   canGrantOwnerOnly: boolean;
+  /** Invoices list / send / edit (office with prices on). */
+  canManageInvoices: boolean;
+  /** Collect a payment on a job's invoice: office, or a field tech on their own job ("Take payments and see prices"). */
+  canTakePayments: boolean;
   /** Unit cost, job cost and profit. Owner always; others only when turned on per person. */
   canSeeCosts: boolean;
 };
@@ -104,6 +108,8 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
       canDispatch: false,
       canEditTeam: false,
       canGrantOwnerOnly: false,
+      canManageInvoices: false,
+      canTakePayments: Boolean(role) && p.see_prices,
       canSeeCosts: false,
     };
   }
@@ -125,6 +131,8 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
     canDispatch: true,
     canEditTeam: p.update_company,
     canGrantOwnerOnly: owner,
+    canManageInvoices: p.see_prices,
+    canTakePayments: p.see_prices,
     canSeeCosts: owner || Boolean(input.features?.finance),
   };
 }

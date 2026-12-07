@@ -4,7 +4,7 @@ import { id, many, one, run, tx, type DB } from "../db";
 import { withStopFooter } from "./compliance";
 import { customerPaymentInfo, effectiveDepositAmount, feeRateText, processingFee, type CustomerPaymentInfo } from "./estimatePricing";
 import { ApiError } from "./errors";
-import { assertPermission, getEstimate, loadCompany, presentCompany, recordCustomerSend, listNotifications } from "./office";
+import { assertPermission, getEstimate, hasPermission, loadCompany, presentCompany, recordCustomerSend, listNotifications } from "./office";
 import type { AppDeps, SessionUser } from "./types";
 
 /**
@@ -426,13 +426,34 @@ function loadInvoice(db: DB, companyId: string, invoiceId: string): InvoiceRow {
   return row;
 }
 
-function assertOffice(user: SessionUser, what: string) {
+function assertOffice(user: SessionUser, what: string, db?: DB) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", `Only the office can ${what}.`);
+  // Invoices are all prices: office staff with "Take payments and see prices" off don't get them either.
+  if (db && !hasPermission(db, user, "see_prices")) throw new ApiError(403, "FORBIDDEN", "Prices and payments are turned off for your account.");
+}
+
+/** Field techs: only jobs on their crew or assigned to them. */
+function fieldOwnsJob(db: DB, user: SessionUser, jobId: string | null): boolean {
+  if (!jobId) return false;
+  const job = one<{ crew_id: string | null; assignee_user_id: string | null }>(db, `SELECT crew_id, assignee_user_id FROM jobs WHERE id = ? AND company_id = ?`, jobId, user.companyId);
+  return Boolean(job && (job.assignee_user_id === user.id || (job.crew_id !== null && user.crewIds.includes(job.crew_id))));
+}
+
+/**
+ * Seeing an invoice and collecting payment on it (Michael, Dec 6: installers take payments on their own jobs).
+ * Office: "Take payments and see prices" on. Field tech: same switch, and only for a job they're on.
+ */
+function assertInvoiceAccess(db: DB, user: SessionUser, jobId: string | null, what: string) {
+  if (canDispatch(user.role)) return assertOffice(user, what, db);
+  if (!hasPermission(db, user, "see_prices")) throw new ApiError(403, "FORBIDDEN", "Payments are turned off for your account.");
+  if (!fieldOwnsJob(db, user, jobId)) throw new ApiError(403, "FORBIDDEN", `You can only ${what} for your own jobs.`);
 }
 
 export function listInvoices(db: DB, user: SessionUser) {
-  assertOffice(user, "see invoices");
-  const rows = many<InvoiceRow>(db, `SELECT * FROM invoices WHERE company_id = ? ORDER BY created_at DESC`, user.companyId);
+  const office = canDispatch(user.role);
+  if (office) assertOffice(user, "see invoices", db);
+  else if (!hasPermission(db, user, "see_prices")) throw new ApiError(403, "FORBIDDEN", "Payments are turned off for your account.");
+  const rows = many<InvoiceRow>(db, `SELECT * FROM invoices WHERE company_id = ? ORDER BY created_at DESC`, user.companyId).filter((row) => office || fieldOwnsJob(db, user, row.job_id));
   const invoices = rows.map((row) => presentInvoice(db, row));
   const invoiced = new Set(rows.map((row) => row.job_id).filter(Boolean));
   const uninvoiced = many<{ id: string; number: string; title: string; monetary_value: number | null; first_name: string; last_name: string }>(
@@ -441,14 +462,24 @@ export function listInvoices(db: DB, user: SessionUser) {
      WHERE j.company_id = ? AND j.status = 'complete' ORDER BY j.updated_at DESC`,
     user.companyId,
   )
-    .filter((job) => !invoiced.has(job.id))
+    .filter((job) => !invoiced.has(job.id) && (office || fieldOwnsJob(db, user, job.id)))
     .map((job) => ({ id: job.id, number: job.number, title: job.title, amount: Number(job.monetary_value) || 0, customerName: `${job.first_name} ${job.last_name}`.trim() }));
   return { invoices, uninvoicedJobs: uninvoiced };
 }
 
 export function getInvoice(db: DB, user: SessionUser, invoiceId: string) {
-  assertOffice(user, "see invoices");
-  return presentInvoice(db, loadInvoice(db, user.companyId, invoiceId));
+  const row = loadInvoice(db, user.companyId, invoiceId);
+  assertInvoiceAccess(db, user, row.job_id, "see invoices");
+  return presentInvoice(db, row);
+}
+
+function canSeeJobInvoice(db: DB, user: SessionUser, jobId: string): boolean {
+  try {
+    assertInvoiceAccess(db, user, jobId, "see invoices");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function invoiceForJob(db: DB, user: SessionUser, jobId: string) {
@@ -456,7 +487,7 @@ export function invoiceForJob(db: DB, user: SessionUser, jobId: string) {
   const row = one<InvoiceRow>(db, `SELECT * FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
   const estimate = one<{ id: string; number: string; deposit_amount: number }>(db, `SELECT id, number, deposit_amount FROM estimates WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
   return {
-    invoice: row && canDispatch(user.role) ? presentInvoice(db, row) : null,
+    invoice: row && canSeeJobInvoice(db, user, jobId) ? presentInvoice(db, row) : null,
     invoiceStatus: row ? invoiceLedger(db, row).status : null,
     deposit: estimate ? { estimateId: estimate.id, estimateNumber: estimate.number, ...internalEstimatePayments(db, estimate.id, estimate.deposit_amount).deposit } : null,
   };
@@ -470,7 +501,7 @@ function nextInvoiceNumber(db: DB, companyId: string): string {
 }
 
 export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: string) {
-  assertOffice(user, "create invoices");
+  assertInvoiceAccess(deps.db, user, jobId, "create invoices");
   const existing = one<{ id: string }>(deps.db, `SELECT id FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
   if (existing) return getInvoice(deps.db, user, existing.id);
   const job = one<{ id: string; number: string; title: string; customer_id: string; monetary_value: number | null }>(
@@ -539,9 +570,8 @@ function fill(template: string, vars: Record<string, string>): string {
   return template.replace(/\{([^{}]+)\}/g, (_, name: string) => vars[name.trim()] ?? "");
 }
 
-export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: string, input: Record<string, unknown>) {
-  assertOffice(user, "send invoices");
-  const row = loadInvoice(deps.db, user.companyId, invoiceId);
+/** The suggested invoice email and text (before any edits on the phone). Text drafts leave off the opt-out line; it's added on send. */
+function invoiceSendDraft(deps: AppDeps, user: SessionUser, row: InvoiceRow) {
   const invoice = presentInvoice(deps.db, row);
   const company = presentCompany(deps.db, loadCompany(deps.db, user.companyId));
   const customer = customerBrief(deps.db, row.customer_id);
@@ -553,11 +583,57 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
   };
   const templates = listNotifications(deps.db, user.companyId);
   const emailTemplate = templates.find((item) => item.key === "invoice_sent" && item.channel === "email");
+  const amountLine = `Amount due: ${usd(invoice.balance)} (invoice total ${usd(invoice.total)}).`;
+  const emailBody = `${fill(emailTemplate?.body ?? "Hi {Customer First Name}, here is invoice {Invoice Number} from {Company Name}.", vars).trim()}\n\n${amountLine}\nPay now: ${url}`;
+  const subject = fill(emailTemplate?.subject ?? "Invoice {Invoice Number} from {Company Name}", vars);
+  const textBody = `Hi ${customer?.first_name ?? ""}, invoice ${invoice.number} from ${company.name} is ready. ${amountLine} Pay now: ${url}`;
+  const phoneType = customer?.phone_type ?? "mobile";
+  const textBlock = !customer?.phone
+    ? "No phone number on the customer."
+    : customer.sms_opted_out
+      ? "This number is opted out. Texting stays off until they reply START."
+      : phoneType !== "mobile"
+        ? `Text is only sent to mobile numbers. This number is a ${phoneType}.`
+        : null;
+  return { invoice, company, customer, url, subject, emailBody, textBody, textBlock, emailBlock: customer?.email ? null : "No email on the customer." };
+}
+
+export const INVOICE_TEXT_MAX = 600;
+export const INVOICE_EMAIL_MAX = 5000;
+
+/** An edited body from the phone: trimmed, not empty, capped, and it always carries the pay link. */
+function editedBody(value: unknown, fallback: string, url: string, max: number, label: string): string {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value !== "string") throw new ApiError(400, "BAD_MESSAGE", `The ${label} must be words.`);
+  const text = value.split(SMS_FOOTER_TEXT).join("").trim();
+  if (!text) throw new ApiError(400, "EMPTY_MESSAGE", `Write the ${label} before sending.`);
+  if (text.length > max) throw new ApiError(400, "TOO_LONG", `Keep the ${label} under ${max} characters.`);
+  return text.includes(url) ? text : `${text}\nPay now: ${url}`;
+}
+const SMS_FOOTER_TEXT = withStopFooter("x").slice(1).trim();
+
+/** What "Send" would send, so the phone can show it (and let the office edit it) before anything goes out. */
+export function previewInvoiceSend(deps: AppDeps, user: SessionUser, invoiceId: string) {
+  assertOffice(user, "send invoices", deps.db);
+  const row = loadInvoice(deps.db, user.companyId, invoiceId);
+  const draft = invoiceSendDraft(deps, user, row);
+  const showContact = hasPermission(deps.db, user, "see_contact");
+  return {
+    payUrl: draft.url,
+    email: { to: showContact ? draft.customer?.email ?? null : null, subject: draft.subject, body: draft.emailBody, blocked: draft.emailBlock, maxLength: INVOICE_EMAIL_MAX },
+    text: { to: showContact ? draft.customer?.phone ?? null : null, body: draft.textBody, footer: SMS_FOOTER_TEXT, blocked: draft.textBlock, maxLength: INVOICE_TEXT_MAX },
+    outbound: process.env.GHL_ALLOW_OUTBOUND === "1" ? "open" : "blocked",
+  };
+}
+
+export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: string, input: Record<string, unknown>) {
+  assertOffice(user, "send invoices", deps.db);
+  const row = loadInvoice(deps.db, user.companyId, invoiceId);
+  const { invoice, company, customer, url, subject, emailBody, textBody, textBlock: block } = invoiceSendDraft(deps, user, row);
   const results: Awaited<ReturnType<typeof recordCustomerSend>>[] = [];
   const amountLine = `Amount due: ${usd(invoice.balance)} (invoice total ${usd(invoice.total)}).`;
   if (input.email !== false) {
-    const body = `${fill(emailTemplate?.body ?? "Hi {Customer First Name}, here is invoice {Invoice Number} from {Company Name}.", vars).trim()}\n\n${amountLine}\nPay now: ${url}`;
-    const subject = fill(emailTemplate?.subject ?? "Invoice {Invoice Number} from {Company Name}", vars);
+    const body = editedBody(input.emailBody, emailBody, url, INVOICE_EMAIL_MAX, "email");
     const html = invoiceEmailHtml(company, body, url);
     const sent = await recordCustomerSend(deps, {
       companyId: user.companyId,
@@ -576,15 +652,7 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
     results.push(sent);
   }
   if (input.text !== false) {
-    const phoneType = customer?.phone_type ?? "mobile";
-    const block = !customer?.phone
-      ? "No phone number on the customer."
-      : customer.sms_opted_out
-        ? "This number is opted out. Texting stays off until they reply START."
-        : phoneType !== "mobile"
-          ? `Text is only sent to mobile numbers. This number is a ${phoneType}.`
-          : null;
-    const body = withStopFooter(`Hi ${customer?.first_name ?? ""}, invoice ${invoice.number} from ${company.name} is ready. ${amountLine} Pay now: ${url}`);
+    const body = withStopFooter(editedBody(input.textBody, textBody, url, INVOICE_TEXT_MAX, "text"));
     const sent = await recordCustomerSend(deps, {
       companyId: user.companyId,
       estimateId: null,
@@ -668,8 +736,8 @@ function manualMethod(value: unknown): string {
 }
 
 export function recordInvoicePayment(deps: AppDeps, user: SessionUser, invoiceId: string, input: Record<string, unknown>) {
-  assertOffice(user, "record payments");
   const row = loadInvoice(deps.db, user.companyId, invoiceId);
+  assertInvoiceAccess(deps.db, user, row.job_id, "record payments");
   const ledger = invoiceLedger(deps.db, row);
   const method = manualMethod(input.method);
   const amount = manualAmount(input.amount ?? ledger.balance, ledger.balance);
@@ -1120,7 +1188,7 @@ export function invoiceBalances(db: DB, companyId: string) {
 
 /** Office edits an invoice: title and due date any time; line items only while nothing has been paid on it. */
 export function editInvoice(db: DB, user: SessionUser, invoiceId: string, input: Record<string, unknown>) {
-  assertOffice(user, "edit invoices");
+  assertOffice(user, "edit invoices", db);
   const row = loadInvoice(db, user.companyId, invoiceId);
   const ledger = invoiceLedger(db, row);
   let title = row.title;

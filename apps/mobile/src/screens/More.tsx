@@ -2,7 +2,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { ui } from "../office/ui";
 
 /** Office "More" tab: Customers, Team (admins) and Account (the bottom bar holds five tabs). */
-export function MoreScreen({ onCustomers, onAccount, onTeam, roleLabel }: { onCustomers: () => void; onAccount: () => void; onTeam?: () => void; roleLabel: string }) {
+export function MoreScreen({ onCustomers, onAccount, onTeam, onInvoices, roleLabel }: { onCustomers: () => void; onAccount: () => void; onTeam?: () => void; onInvoices?: () => void; roleLabel: string }) {
   return (
     <ScrollView contentContainerStyle={ui.pad}>
       <Text style={ui.title}>More</Text>
@@ -11,6 +11,12 @@ export function MoreScreen({ onCustomers, onAccount, onTeam, roleLabel }: { onCu
         <Text style={ui.cardTitle}>Customers</Text>
         <Text style={ui.meta}>Search, call, text, and start an estimate</Text>
       </Pressable>
+      {onInvoices ? (
+        <Pressable style={ui.card} onPress={onInvoices} testID="more-invoices" accessibilityRole="button">
+          <Text style={ui.cardTitle}>Invoices</Text>
+          <Text style={ui.meta}>Create, send, and record payments</Text>
+        </Pressable>
+      ) : null}
       {onTeam ? (
         <Pressable style={ui.card} onPress={onTeam} testID="more-team" accessibilityRole="button">
           <Text style={ui.cardTitle}>Team</Text>
@@ -22,7 +28,7 @@ export function MoreScreen({ onCustomers, onAccount, onTeam, roleLabel }: { onCu
         <Text style={ui.meta}>Privacy, terms, sign out, delete account</Text>
       </Pressable>
       <View style={{ marginTop: 16 }}>
-        <Text style={ui.hint}>Price book, invoices, company settings and reports are on the web app for now.</Text>
+        <Text style={ui.hint}>Price book, company settings and reports are on the web app for now.</Text>
       </View>
     </ScrollView>
   );

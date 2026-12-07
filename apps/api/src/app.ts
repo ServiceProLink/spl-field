@@ -172,6 +172,8 @@ import {
   recordInvoicePayment,
   refreshPaymentAccount,
   sendInvoice,
+  previewInvoiceSend,
+  payLink,
   startCheckout,
   updatePaymentSettings,
   editInvoice,
@@ -1626,17 +1628,23 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/invoices", (c) => c.json(listInvoices(deps.db, c.get("user"))));
 
-  authed.get("/invoices/:id", (c) => c.json({ invoice: getInvoice(deps.db, c.get("user"), c.req.param("id")) }));
+  // The customer pay page link (card / bank with the company's fees) rides along so the phone can open it.
+  const withPayUrl = <T extends { publicToken: string } | null>(invoice: T) => (invoice ? { ...invoice, payUrl: payLink(deps, invoice.publicToken) } : invoice);
+  authed.get("/invoices/:id", (c) => c.json({ invoice: withPayUrl(getInvoice(deps.db, c.get("user"), c.req.param("id"))) }));
 
+  authed.get("/invoices/:id/send-preview", (c) => c.json(previewInvoiceSend(deps, c.get("user"), c.req.param("id"))));
   authed.post("/invoices/:id/send", async (c) => c.json(await sendInvoice(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
-  authed.post("/invoices/:id/payments", async (c) => c.json({ invoice: recordInvoicePayment(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
+  authed.post("/invoices/:id/payments", async (c) => c.json({ invoice: withPayUrl(recordInvoicePayment(deps, c.get("user"), c.req.param("id"), await readJson(c))) }, 201));
 
   authed.post("/estimates/:id/payments", async (c) => c.json({ estimate: recordDepositPayment(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
 
-  authed.get("/jobs/:id/invoice", (c) => c.json(invoiceForJob(deps.db, c.get("user"), c.req.param("id"))));
+  authed.get("/jobs/:id/invoice", (c) => {
+    const result = invoiceForJob(deps.db, c.get("user"), c.req.param("id"));
+    return c.json({ ...result, invoice: withPayUrl(result.invoice) });
+  });
 
-  authed.post("/jobs/:id/invoice", (c) => c.json({ invoice: createInvoiceForJob(deps, c.get("user"), c.req.param("id")) }, 201));
+  authed.post("/jobs/:id/invoice", (c) => c.json({ invoice: withPayUrl(createInvoiceForJob(deps, c.get("user"), c.req.param("id"))) }, 201));
 
   authed.get("/settings/payments", (c) => {
     requireDispatch(c.get("user")); // office only (was readable by any signed-in user)
@@ -1800,11 +1808,11 @@ function findOverlong(value: unknown, key: string, depth = 0): string | null {
   return null;
 }
 
-const COST_SCRUB_PATHS = /^\/(estimates|pipeline|leads|calendar|ai|ask|customers|jobs|estimate-requests)(\/|$)/;
-const COST_KEYS = new Set(["unitCost", "unit_cost"]);
-/** Removes line unit costs everywhere, and cost/profit/margin from estimate-shaped objects. */
 /** PATCH /estimates/:id fields that set prices: blocked when "Take payments and see prices" is off. */
 const ESTIMATE_PRICE_FIELDS = ["lines", "taxRate", "discount", "discountName", "discountAmount", "discountPercent", "discountCap", "applyCompanyDiscount", "applyDiscountTypeId", "depositAmount", "depositPercent"];
+const COST_SCRUB_PATHS = /^\/(estimates|pipeline|leads|calendar|ai|ask|customers|jobs|estimate-requests|invoices)(\/|$)/;
+const COST_KEYS = new Set(["unitCost", "unit_cost"]);
+/** Removes line unit costs everywhere, and cost/profit/margin from estimate-shaped objects. */
 const PRICE_KEYS = new Set(["unitPrice", "unit_price", "monetaryValue", "monetary_value", "subtotal", "tax", "totals", "discountAmount", "discountFlatAmount", "depositAmount", "amount", "price", "balance", "amountDue", "amountPaid"]);
 /**
  * Removes prices (lines, estimates, job values, calendar amounts, lead values) and/or customer phone + email

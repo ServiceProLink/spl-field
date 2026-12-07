@@ -118,3 +118,16 @@ test("team role choices: Field tech keeps a crew lead a crew lead", async () => 
   assert.equal(teamRoleChoice("crew_lead"), "field");
   assert.deepEqual(MOBILE_PERMISSION_LABELS.map(([key]) => key).sort(), Object.keys(defaultMobilePermissions("owner")).sort());
 });
+
+test("payments: installers take payments on their jobs by default; office manages invoices; prices off turns both off", () => {
+  const tech = mobileAccess({ role: "crew_member", features: { office: false } });
+  assert.equal(tech.canTakePayments, true);
+  assert.equal(tech.canManageInvoices, false);
+  assert.equal(mobileAccess({ role: "crew_lead", features: { office: false }, permissions: { see_prices: false } }).canTakePayments, false);
+  const dawn = mobileAccess({ role: "dispatcher", features: { office: true } });
+  assert.equal(dawn.canManageInvoices, true);
+  const noPrices = mobileAccess({ role: "dispatcher", features: { office: true }, permissions: { see_prices: false } });
+  assert.equal(noPrices.canManageInvoices, false);
+  assert.equal(noPrices.canTakePayments, false);
+  assert.equal(mobileAccess({ role: null }).canTakePayments, false);
+});
