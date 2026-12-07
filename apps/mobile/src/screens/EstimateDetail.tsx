@@ -1,4 +1,4 @@
-import { ESTIMATE_STATUS_LABEL, formatMoney, linesSubtotal } from "@serviceprolink/shared";
+import { ESTIMATE_STATUS_LABEL, formatMoney, linesSubtotal, displayPhone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
@@ -105,7 +105,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
       const preview = await api<SendPreview>(`/estimates/${estimate.id}/send-preview`);
       const parts = [
         preview.email.enabled ? `Email to ${preview.email.to || "(no email on file)"}: "${preview.email.subject}"` : "Email: off in Settings",
-        preview.text.enabled ? `Text to ${preview.textTo || "(no phone on file)"}:\n${preview.text.body}` : "Text: off in Settings",
+        preview.text.enabled ? `Text to ${preview.textTo ? displayPhone(preview.textTo) : "(no phone on file)"}:\n${preview.text.body}` : "Text: off in Settings",
       ];
       if (preview.outbound !== "open") parts.push("Outbound messages are switched off on this server, so this will be logged but not delivered.");
       const ok = await confirmAction(`Send ${estimate.number} to ${customerName(estimate.customer)}?`, parts.join("\n\n"), "Send");

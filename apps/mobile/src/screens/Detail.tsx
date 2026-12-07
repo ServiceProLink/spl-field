@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { formatTimeInZone, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
+import { formatTimeInZone, JOB_STATUS_LABEL, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
@@ -118,7 +118,7 @@ export function JobDetailScreen({
     }
     // The confirm shows exactly what goes out: the edited text plus the opt-out line the server adds.
     const outgoing = omw.footer ? `${text}\n\n${omw.footer}` : text;
-    if (!(await confirmAction("Text the customer?", `To ${omw.customerName}${omw.to ? ` (${omw.to})` : ""}:\n\n${outgoing}`, "Send text"))) return;
+    if (!(await confirmAction("Text the customer?", `To ${omw.customerName}${omw.to ? ` (${displayPhone(omw.to)})` : ""}:\n\n${outgoing}`, "Send text"))) return;
     setOmwBusy(true);
     try {
       await api(`/jobs/${jobId}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true, body: text }) });
@@ -223,7 +223,7 @@ export function JobDetailScreen({
             ) : (
               <Text style={styles.notes}>{omw.body}</Text>
             )}
-            <Text style={styles.hint}>{omw.to ? `To ${omw.customerName} · ${omw.to}` : `To ${omw.customerName}`}{omw.lastSentAt ? ` · last sent ${formatTimeInZone(new Date(omw.lastSentAt), zone)}${omw.lastSentBy ? ` by ${omw.lastSentBy}` : ""}` : ""}</Text>
+            <Text style={styles.hint}>{omw.to ? `To ${omw.customerName} · ${displayPhone(omw.to)}` : `To ${omw.customerName}`}{omw.lastSentAt ? ` · last sent ${formatTimeInZone(new Date(omw.lastSentAt), zone)}${omw.lastSentBy ? ` by ${omw.lastSentBy}` : ""}` : ""}</Text>
             {omw.blocked ? <Text style={styles.error}>{omw.blocked}</Text> : null}
             {canText && !omw.blocked ? (
               <Pressable style={[styles.primary, omwBusy && { opacity: 0.5 }]} disabled={omwBusy} onPress={() => void sendOnMyWay()} testID="omw-send">
