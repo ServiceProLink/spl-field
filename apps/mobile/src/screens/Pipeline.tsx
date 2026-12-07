@@ -1,6 +1,7 @@
 import { estimateBoardStage, formatMoney, jobBoardStage, PIPELINE_STAGES, WON_JOB_STAGE, type PipelineBoard } from "@serviceprolink/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { NewPipelineItemScreen, type PipelineCreateKind } from "./NewPipelineItem";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { colors, fonts, listLayout } from "../theme";
@@ -22,7 +23,7 @@ const BOARDS: { key: PipelineBoard; label: string }[] = [
   { key: "jobs", label: "Jobs" },
 ];
 
-export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true }: { onOpenEstimate: (id: string) => void; onOpenJob: (id: string) => void; canSeePrices?: boolean }) {
+export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true, canCreate = true }: { onOpenEstimate: (id: string) => void; onOpenJob: (id: string) => void; canSeePrices?: boolean; canCreate?: boolean }) {
   const [board, setBoard] = useState<PipelineBoard>("estimates");
   const [stage, setStage] = useState<string>("");
   const [data, setData] = useState<{ leads: Lead[]; estimates: BoardEstimate[]; jobs: BoardJob[] } | null>(null);
@@ -32,6 +33,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true 
   const [moving, setMoving] = useState<Card | null>(null);
   const [openLead, setOpenLead] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState<PipelineCreateKind | "pick" | null>(null);
 
   async function load() {
     setLoading(true);
@@ -123,12 +125,59 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true 
   const { width } = useWindowDimensions();
   const { maxWidth } = listLayout(width);
 
+  if (creating && creating !== "pick") {
+    return (
+      <NewPipelineItemScreen
+        kind={creating}
+        onBack={() => setCreating("pick")}
+        onCreatedLead={async (leadId, status) => {
+          setCreating(null);
+          setBoard("leads");
+          setStage(status || "New Lead");
+          setOpenLead(leadId);
+          setNotice("Lead created. Nothing was sent to the customer.");
+          await load();
+        }}
+        onCreatedEstimate={(estimateId) => {
+          setCreating(null);
+          onOpenEstimate(estimateId);
+        }}
+        onCreatedJob={(jobId) => {
+          setCreating(null);
+          onOpenJob(jobId);
+        }}
+      />
+    );
+  }
+
   return (
     <View style={{ flex: 1 }}>
       <View style={ui.hero}>
         <View style={{ width: "100%", maxWidth, alignSelf: "center" }}>
-          <Text style={ui.brand}>SPL Field · Office</Text>
-          <Text style={ui.heroTitle}>Pipeline</Text>
+          <View style={ui.between}>
+            <View style={{ flex: 1 }}>
+              <Text style={ui.brand}>SPL Field · Office</Text>
+              <Text style={ui.heroTitle}>Pipeline</Text>
+            </View>
+            {canCreate ? (
+              <Pressable testID="pipeline-new" onPress={() => setCreating(creating === "pick" ? null : "pick")} style={ui.secondary}>
+                <Text style={ui.secondaryText}>{creating === "pick" ? "Cancel" : "+ New"}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {creating === "pick" ? (
+            <View style={[ui.row, { marginTop: 10, flexWrap: "wrap" }]}>
+              {([
+                ["lead", "Lead"],
+                ["estimate", "Estimate"],
+                ["job", "Job"],
+              ] as const).map(([key, label]) => (
+                <Pressable key={key} testID={`pipeline-new-${key}`} onPress={() => setCreating(key)} style={ui.primary}>
+                  <Text style={ui.primaryText}>+ {label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           <View style={[ui.row, { marginTop: 10 }]}>
             {BOARDS.map((item) => (
               <Pressable key={item.key} testID={`board-${item.key}`} accessibilityRole="button" accessibilityState={{ selected: board === item.key }} onPress={() => { if (item.key !== board) { setBoard(item.key); setStage(""); } setMoving(null); }} style={[ui.chip, board === item.key && ui.chipOn]}>

@@ -227,6 +227,99 @@ export function connectorOrThrow(db: DB, companyId: string, kind: string) {
   return row;
 }
 
+/** Office-created lead. Does not text, email, or start the AI rep. Lands in New Lead. */
+export function createLead(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can create leads.");
+  ensureLeadSetup(deps.db, user.companyId);
+  const now = deps.now().toISOString();
+  const existingId = typeof input.customerId === "string" ? input.customerId.trim() : "";
+  const existing = existingId
+    ? one<{
+        id: string;
+        first_name: string;
+        last_name: string;
+        phone: string | null;
+        email: string | null;
+        address1: string | null;
+        city: string | null;
+        state: string | null;
+        postal_code: string | null;
+      }>(
+        deps.db,
+        `SELECT id, first_name, last_name, phone, email, address1, city, state, postal_code FROM customers WHERE id = ? AND company_id = ?`,
+        existingId,
+        user.companyId,
+      )
+    : undefined;
+  if (existingId && !existing) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+  const first = (existing?.first_name || String(input.firstName ?? "")).trim();
+  if (!first) throw new ApiError(400, "NAME_REQUIRED", "Customer first name is required.");
+  const last = (existing?.last_name || String(input.lastName ?? "")).trim();
+  const phone = existing?.phone ?? (typeof input.phone === "string" ? normalizePhone(input.phone) : null);
+  const email = existing?.email ?? (typeof input.email === "string" && input.email.trim() ? input.email.trim().toLowerCase() : null);
+  const address1 = existing?.address1 ?? (typeof input.address1 === "string" && input.address1.trim() ? input.address1.trim() : null);
+  const city = existing?.city ?? (typeof input.city === "string" && input.city.trim() ? input.city.trim() : null);
+  const state = existing?.state ?? (typeof input.state === "string" && input.state.trim() ? input.state.trim() : null);
+  const postal = existing?.postal_code ?? (typeof input.postalCode === "string" && input.postalCode.trim() ? input.postalCode.trim() : null);
+  const source = resolveSourceName(deps.db, user.companyId, input.source ?? input.leadSource) ?? "Office";
+  const notes = typeof input.notes === "string" && input.notes.trim() ? input.notes.trim().slice(0, 2000) : null;
+  const value = Number(input.value);
+  const customerId = existing?.id ?? id("cus");
+  const leadId = id("lead");
+  if (!existing) {
+    run(
+      deps.db,
+      `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, phone_type, updated_at)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'mobile', ?)`,
+      customerId,
+      user.companyId,
+      first,
+      last,
+      phone,
+      email,
+      address1,
+      city,
+      state,
+      postal,
+      now,
+    );
+  }
+  const number = nextLeadNumber(deps.db, user.companyId);
+  run(
+    deps.db,
+    `INSERT INTO leads (
+      id, company_id, number, customer_id, first_name, last_name, phone, email, address1, city, state, postal_code,
+      source, notes, status, value, assignee_user_id, archived, external_id, created_at, updated_at, last_activity_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New Lead', ?, ?, 0, NULL, ?, ?, ?)`,
+    leadId,
+    user.companyId,
+    number,
+    customerId,
+    first,
+    last,
+    phone,
+    email,
+    address1,
+    city,
+    state,
+    postal,
+    source,
+    notes,
+    Number.isFinite(value) && value > 0 ? value : 0,
+    user.id,
+    now,
+    now,
+    now,
+  );
+  rememberSource(deps.db, user.companyId, source);
+  const lead = one<Record<string, unknown>>(
+    deps.db,
+    `SELECT l.*, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.id = ?`,
+    leadId,
+  );
+  return presentLead(lead as Record<string, unknown>);
+}
+
 export function listLeads(db: DB, user: SessionUser) {
   ensureLeadSetup(db, user.companyId);
   const ai = aiStatusByLead(db, user.companyId);

@@ -2,6 +2,7 @@ import { formatMoney, displayPhone, formatDayKey } from "@serviceprolink/shared"
 import { useEffect, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
+import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { confirmAction, ui } from "../office/ui";
 import { colors } from "../theme";
 
@@ -24,7 +25,7 @@ function dueLabel(value: string): string {
 }
 
 export type InvoiceLine = { name: string; description?: string | null; qty: number; unit?: string | null; unitPrice: number; total: number };
-export type Payment = { id: string; method?: string; methodLabel?: string; amount: number; status?: string; note?: string | null; createdAt?: string; purpose?: string };
+export type Payment = { id: string; method?: string; methodLabel?: string; amount: number; status?: string; note?: string | null; createdAt?: string; purpose?: string; receiptSentAt?: string | null };
 export type Invoice = {
   id: string;
   number: string;
@@ -43,7 +44,9 @@ export type Invoice = {
   sentAt: string | null;
   payments: Payment[];
   payUrl?: string;
+  fees?: { passFees: boolean; card: { percent: number; fixed: number; text: string }; ach: { percent: number; cap: number; text: string } };
 };
+
 type Uninvoiced = { id: string; number: string; title: string; amount: number; customerName: string };
 type Filter = "all" | "draft" | "unpaid" | "partial" | "paid";
 const FILTERS: { key: Filter; label: string }[] = [
@@ -168,6 +171,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
   const [emailBody, setEmailBody] = useState("");
   const [sendText, setSendText] = useState(true);
   const [sendEmail, setSendEmail] = useState(true);
+  const [receipt, setReceipt] = useState<ReceiptPreview | null>(null);
 
   function adopt(next: Invoice | null) {
     // Keep the pay link if a response didn't carry it.
@@ -219,11 +223,12 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
     const label = METHODS.find((item) => item.key === method)?.label ?? method;
     if (!(await confirmAction("Record payment?", `${label} ${formatMoney(value)} on ${invoice.number}${method === "check" && checkNumber.trim() ? ` (check #${checkNumber.trim()})` : ""}. Balance after: ${formatMoney(Math.max(0, invoice.balance - value))}.`, "Record"))) return;
     await run("Record payment", async () => {
-      const data = await api<{ invoice: Invoice }>(`/invoices/${invoice.id}/payments`, { method: "POST", body: JSON.stringify({ method, amount: value, checkNumber: method === "check" ? checkNumber : undefined, note: note.trim() || undefined }) });
+      const data = await api<{ invoice: Invoice; receipt?: ReceiptPreview }>(`/invoices/${invoice.id}/payments`, { method: "POST", body: JSON.stringify({ method, amount: value, checkNumber: method === "check" ? checkNumber : undefined, note: note.trim() || undefined }) });
       adopt(data.invoice);
       setCheckNumber("");
       setNote("");
       setNotice(`${label} ${formatMoney(value)} recorded.`);
+      if (data.receipt) setReceipt(data.receipt);
     });
   }
 
@@ -370,8 +375,16 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
               <Text style={ui.secondaryText}>Card or bank (ACH): open the pay page</Text>
             </Pressable>
           ) : null}
-          <Text style={ui.hint}>Card and bank payments go through the customer pay page, which adds the company's processing fee and records itself when paid.</Text>
+          <Text style={ui.hint}>
+            {invoice.fees?.passFees
+              ? `Card fee ${invoice.fees.card.text}. ACH ${invoice.fees.ach.text}. Cash and check have no fee. Card and bank payments go through the customer pay page, which adds the fee and records itself when paid.`
+              : "Card and bank payments go through the customer pay page and record themselves when paid. Cash and check have no fee."}
+          </Text>
         </>
+      ) : null}
+
+      {receipt ? (
+        <SendReceiptCard preview={receipt} onClose={() => setReceipt(null)} onSent={(message) => { setNotice(message); void load(); }} onError={setError} />
       ) : null}
 
       <Text style={ui.section}>Payment history</Text>
@@ -383,6 +396,11 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
             <Text style={ui.hint}>{[payment.createdAt ? payment.createdAt.slice(0, 10) : null, payment.status && payment.status !== "succeeded" ? payment.status : null, payment.note].filter(Boolean).join(" · ")}</Text>
           </View>
           <Text style={ui.money}>{formatMoney(payment.amount)}</Text>
+          {payment.status !== "failed" ? (
+            <Pressable testID={`receipt-resend-${payment.id}`} onPress={() => void loadReceipt(payment.id).then(setReceipt).catch((err) => setError(err instanceof Error ? err.message : "The receipt didn't load."))} style={{ marginLeft: 8 }}>
+              <Text style={ui.link}>{payment.receiptSentAt ? "Resend receipt" : "Send receipt"}</Text>
+            </Pressable>
+          ) : null}
         </View>
       ))}
 

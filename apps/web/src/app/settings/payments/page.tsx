@@ -25,6 +25,7 @@ type Settings = {
   onlineReady: boolean;
   stripeConfigured: boolean;
   webhookConfigured: boolean;
+  autoSendReceipts: boolean;
 };
 
 export default function PaymentSettingsPage() {
@@ -123,6 +124,21 @@ export default function PaymentSettingsPage() {
               </p>
               <Button type="submit" className="mt-2" size="sm">Save processing fee</Button>
             </form>
+            <div className="mt-6 rounded-lg border border-line bg-white p-4">
+              <h2 className="text-sm font-medium">Payment receipts</h2>
+              <label className="mt-2 flex items-start gap-2 text-[13px]">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={settings.autoSendReceipts}
+                  onChange={(event) => void patch({ autoSendReceipts: event.target.checked })}
+                />
+                <span>
+                  Automatically send a receipt after online card/ACH payments
+                  <span className="mt-1 block text-[11px] text-muted">Off by default. When this is on, a successful card or bank payment on the customer pay page sends the default receipt text and email. Cash and check still use the Send receipt step after you record them. You can change the wording under Notifications (Payment receipt).</span>
+                </span>
+              </label>
+            </div>
             {message ? <p className="text-xs">{message}</p> : null}
           </>
         )}
