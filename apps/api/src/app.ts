@@ -1525,7 +1525,10 @@ export function createApp(deps: AppDeps) {
   authed.post("/trash/:id/restore", (c) => c.json(restoreTrash(deps.db, c.get("user"), c.req.param("id"))));
   authed.delete("/trash/:id", (c) => c.json(purgeTrash(deps.db, c.get("user"), c.req.param("id"))));
   authed.patch("/notes/:id", async (c) => c.json({ note: editNote(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
-  authed.patch("/invoices/:id", async (c) => c.json({ invoice: editInvoice(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
+  authed.patch("/invoices/:id", async (c) => {
+    const invoice = editInvoice(deps.db, c.get("user"), c.req.param("id"), await readJson(c));
+    return c.json({ invoice: { ...invoice, payUrl: payLink(deps, invoice.publicToken) } });
+  });
 
   authed.patch("/settings/company", async (c) => c.json({ company: updateCompany(deps.db, c.get("user"), await readJson(c)) }));
 

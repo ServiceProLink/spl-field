@@ -158,7 +158,8 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
   const [sendEmail, setSendEmail] = useState(true);
 
   function adopt(next: Invoice | null) {
-    setInvoice(next);
+    // Keep the pay link if a response didn't carry it.
+    setInvoice((prev) => (next && !next.payUrl && prev?.payUrl && prev.id === next.id ? { ...next, payUrl: prev.payUrl } : next));
     setMissing(!next);
     setLines(null);
     if (next) setAmount(next.balance > 0 ? String(next.balance) : "");
@@ -251,7 +252,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
         method: "POST",
         body: JSON.stringify({ text: sendText, email: sendEmail, textBody: sendText ? t : undefined, emailBody: sendEmail ? e : undefined }),
       });
-      adopt({ ...data.invoice, payUrl: invoice.payUrl });
+      adopt(data.invoice);
       setPreview(null);
       const statuses = (data.messages ?? []).map((m) => m.status).join(", ");
       setNotice(data.outbound === "blocked" ? `Saved as sent. Outbound messages are off on this server, so nothing reached the customer (${statuses}).` : `Sent (${statuses}).`);
@@ -297,11 +298,11 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
           {draft && lines ? (
             <>
               <TextInput style={ui.input} value={line.name} onChangeText={(text) => setLines(lines.map((l, i) => (i === index ? { ...l, name: text } : l)))} />
-              <View style={ui.row}>
-                <TextInput style={[ui.input, { flex: 1 }]} keyboardType="decimal-pad" value={String(line.qty)} onChangeText={(text) => setLines(lines.map((l, i) => (i === index ? { ...l, qty: Number(text.replace(/[^0-9.]/g, "")) || 0 } : l)))} />
-                <TextInput style={[ui.input, { flex: 1 }]} keyboardType="numbers-and-punctuation" value={String(line.unitPrice)} onChangeText={(text) => setLines(lines.map((l, i) => (i === index ? { ...l, unitPrice: Number(text.replace(/[^0-9.-]/g, "")) || 0 } : l)))} />
-                <Pressable onPress={() => setLines(lines.filter((_, i) => i !== index))}><Text style={ui.link}>Remove</Text></Pressable>
+              <View style={[ui.row, { alignItems: "flex-end" }]}>
+                <View style={{ flex: 1, minWidth: 0 }}><Text style={ui.hint}>Qty</Text><TextInput style={ui.input} keyboardType="decimal-pad" value={String(line.qty)} onChangeText={(text) => setLines(lines.map((l, i) => (i === index ? { ...l, qty: Number(text.replace(/[^0-9.]/g, "")) || 0 } : l)))} /></View>
+                <View style={{ flex: 1, minWidth: 0 }}><Text style={ui.hint}>Price each</Text><TextInput style={ui.input} keyboardType="numbers-and-punctuation" value={String(line.unitPrice)} onChangeText={(text) => setLines(lines.map((l, i) => (i === index ? { ...l, unitPrice: Number(text.replace(/[^0-9.-]/g, "")) || 0 } : l)))} /></View>
               </View>
+              <Pressable onPress={() => setLines(lines.filter((_, i) => i !== index))}><Text style={[ui.link, { marginTop: 6 }]}>Remove line</Text></Pressable>
             </>
           ) : (
             <View style={ui.between}>
@@ -403,7 +404,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
             <Pressable style={ui.secondary} onPress={() => setPreview(null)}><Text style={ui.secondaryText}>Cancel</Text></Pressable>
           </View>
         ) : (
-          <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy || invoice.total <= 0} onPress={() => void openSend()} testID="invoice-open-send">
+          <Pressable style={[ui.primary, (busy || invoice.total <= 0) && ui.disabled]} disabled={busy || invoice.total <= 0} onPress={() => void openSend()} testID="invoice-open-send">
             <Text style={ui.primaryText}>{invoice.sentAt ? "Send again" : "Send invoice"}</Text>
           </Pressable>
         )

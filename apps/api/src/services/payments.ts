@@ -516,8 +516,11 @@ export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: str
   let subtotal: number;
   let tax = 0;
   let total: number;
-  if (estimateRow) {
-    const estimate = getEstimate(deps.db, user, estimateRow.id);
+  // An approved estimate with no priced lines (e.g. approved before pricing) falls back to the job's amount.
+  const linkedEstimate = estimateRow ? getEstimate(deps.db, user, estimateRow.id) : null;
+  const useEstimate = linkedEstimate && (linkedEstimate.total > 0 || !(Number(job.monetary_value) > 0));
+  if (linkedEstimate && useEstimate) {
+    const estimate = linkedEstimate;
     const option = estimate.options.find((item) => item.id === estimate.chosenOptionId) ?? estimate.options[0];
     lines = (option?.lines ?? []).map((line) => ({
       name: line.name,

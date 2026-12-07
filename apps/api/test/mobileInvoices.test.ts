@@ -136,3 +136,14 @@ test("a won estimate's deposit counts toward its invoice; a zero-amount invoice 
     assert.equal((await ctx.app.request(`/invoices/${zero.id}/payments`, { method: "POST", headers: auth(dawn.token), body: JSON.stringify({ method: "cash", amount: 5 }) })).status, 400);
   }
 });
+
+test("a job whose linked estimate has no priced lines invoices the job's amount instead of $0", async () => {
+  const ctx = createContext();
+  const dawn = await login(ctx.app, DAWN);
+  const job = (await jobsFor(ctx, dawn.token)).find((j) => (j.monetaryValue ?? 0) > 0)!;
+  const est = many<{ id: string }>(ctx.db, `SELECT id FROM estimates WHERE job_id = ?`, job.id)[0];
+  if (est) run(ctx.db, `UPDATE estimates SET total = 0, subtotal = 0 WHERE id = ?`, est.id);
+  const inv = (await body<{ invoice: Inv }>(await ctx.app.request(`/jobs/${job.id}/invoice`, { method: "POST", headers: auth(dawn.token) }))).invoice;
+  assert.ok(inv.total > 0, "job amount carried");
+  assert.ok(inv.lines.length >= 1);
+});
