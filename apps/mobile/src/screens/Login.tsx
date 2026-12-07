@@ -4,6 +4,13 @@ import { API_URL, ApiError } from "../api";
 import { colors, fonts } from "../theme";
 
 const showLocalHint = process.env.EXPO_PUBLIC_DEMO_HINT !== "0";
+/** Demo builds only (EXPO_PUBLIC_DEMO_MODE=1, pointed at the demo server): sign in as a sample person, no password. The API only has /auth/demo when DEMO_MODE=1. */
+const demoBuild = process.env.EXPO_PUBLIC_DEMO_MODE === "1";
+const DEMO_ROLES: { as: "owner" | "dispatcher" | "crew"; label: string; who: string }[] = [
+  { as: "owner", label: "Admin / Owner", who: "Demo Owner" },
+  { as: "dispatcher", label: "Office staff", who: "Dana Dispatch" },
+  { as: "crew", label: "Field tech", who: "Jamie Tech" },
+];
 
 export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustChangePassword: boolean) => void }) {
   const [email, setEmail] = useState("");
@@ -30,6 +37,21 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustCh
     }
   }
 
+  async function demo(as: string) {
+    setPending(true);
+    setError("");
+    try {
+      const response = await fetch(`${API_URL}/auth/demo?as=${as}`, { method: "POST" });
+      const data = (await response.json()) as { token?: string; error?: { message?: string } };
+      if (!response.ok || !data.token) throw new ApiError(data.error?.message || "Demo sign-in failed.", response.status);
+      onSignedIn(data.token, false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Demo sign-in failed.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   return (
     <View style={styles.wrap}>
       <Text style={styles.brand}>SPL Field</Text>
@@ -42,7 +64,17 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustCh
       <Pressable style={styles.button} onPress={() => void submit()} disabled={pending}>
         <Text style={styles.buttonText}>{pending ? "Signing in…" : "Sign in"}</Text>
       </Pressable>
-      {showLocalHint ? <Text style={styles.hint}>Local test build: sign in with a seeded crew login. The first sign-in asks for a new password.</Text> : null}
+      {demoBuild ? (
+        <View style={{ marginTop: 22 }} testID="demo-roles">
+          <Text style={styles.label}>Demo: try a role (sample data, nothing is sent)</Text>
+          {DEMO_ROLES.map((role) => (
+            <Pressable key={role.as} testID={`demo-${role.as}`} style={[styles.button, { marginTop: 8 }]} onPress={() => void demo(role.as)} disabled={pending}>
+              <Text style={styles.buttonText}>{role.label} · {role.who}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+      {showLocalHint && !demoBuild ? <Text style={styles.hint}>Local test build: sign in with a seeded crew login. The first sign-in asks for a new password.</Text> : null}
     </View>
   );
 }
