@@ -44,8 +44,15 @@ export type Invoice = {
   sentAt: string | null;
   payments: Payment[];
   payUrl?: string;
-  fees?: { passFees: boolean; card: { percent: number; fixed: number; text: string }; ach: { percent: number; cap: number; text: string } };
+  fees?: FeeRates | { acceptCash?: boolean; acceptCheck?: boolean; fees?: FeeRates };
 };
+type FeeRates = { passFees: boolean; card: { percent: number; fixed: number; text: string }; ach: { percent: number; cap: number; text: string } };
+function feeRates(invoice: Invoice): FeeRates | undefined {
+  const raw = invoice.fees;
+  if (!raw) return undefined;
+  if ("passFees" in raw) return raw;
+  return raw.fees;
+}
 
 type Uninvoiced = { id: string; number: string; title: string; amount: number; customerName: string };
 type Filter = "all" | "draft" | "unpaid" | "partial" | "paid";
@@ -376,8 +383,8 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
             </Pressable>
           ) : null}
           <Text style={ui.hint}>
-            {invoice.fees?.passFees
-              ? `Card fee ${invoice.fees.card.text}. ACH ${invoice.fees.ach.text}. Cash and check have no fee. Card and bank payments go through the customer pay page, which adds the fee and records itself when paid.`
+            {feeRates(invoice)?.passFees
+              ? `Card fee ${feeRates(invoice)!.card.text}. ACH ${feeRates(invoice)!.ach.text}. Cash and check have no fee. Card and bank payments go through the customer pay page, which adds the fee and records itself when paid.`
               : "Card and bank payments go through the customer pay page and record themselves when paid. Cash and check have no fee."}
           </Text>
         </>
