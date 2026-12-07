@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
+import { useAskStatus } from "../office/aiStatus";
 import { ui } from "../office/ui";
 
 export type PipelineCreateKind = "lead" | "estimate" | "job";
@@ -22,13 +23,16 @@ export function NewPipelineItemScreen({
   onCreatedLead,
   onCreatedEstimate,
   onCreatedJob,
+  onAiDraft,
 }: {
   kind: PipelineCreateKind;
   onBack: () => void;
   onCreatedLead: (leadId: string, status: string) => void;
   onCreatedEstimate: (estimateId: string) => void;
   onCreatedJob: (jobId: string) => void;
+  onAiDraft?: () => void;
 }) {
+  const ask = useAskStatus();
   const [mode, setMode] = useState<"existing" | "new">("new");
   const [picked, setPicked] = useState<Customer | null>(null);
   const [q, setQ] = useState("");
@@ -89,6 +93,12 @@ export function NewPipelineItemScreen({
       <Pressable onPress={onBack} testID="pipeline-new-back"><Text style={ui.back}>‹ Pipeline</Text></Pressable>
       <Text style={ui.title}>{TITLES[kind]}</Text>
       <Text style={ui.hint}>This won't text or email the customer.</Text>
+      {kind === "estimate" && onAiDraft && ask.status?.ai.canDraft ? (
+        <Pressable style={[ui.secondary, { flex: 0, alignSelf: "stretch" }]} onPress={onAiDraft} testID="pipeline-ai-draft" accessibilityRole="button">
+          <Text style={ui.secondaryText}>Draft with AI instead</Text>
+          <Text style={ui.hint}>Describe the job and get a draft from your price book</Text>
+        </Pressable>
+      ) : null}
       <View style={[ui.row, { marginTop: 12 }]}>
         {(["existing", "new"] as const).map((key) => (
           <Pressable key={key} testID={`pipeline-customer-${key}`} accessibilityRole="button" accessibilityState={{ selected: mode === key }} onPress={() => setMode(key)} style={[ui.secondary, mode === key && { borderColor: "#ff7a1a" }]}>

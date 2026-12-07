@@ -8,7 +8,7 @@ import { colors, fonts } from "../theme";
 export const PRIVACY_URL = "https://serviceprolink.io/app-privacy";
 export const TERMS_URL = "https://serviceprolink.io/app-terms";
 
-export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, backLabel = "Jobs" }: { onBack: () => void; onDeleted: () => void; onSignOut: () => void; unsynced?: number; backLabel?: string }) {
+export function AccountScreen({ onBack, onDeleted, onSignOut, onAsk, unsynced = 0, backLabel = "Jobs" }: { onBack: () => void; onAsk?: () => void; onDeleted: () => void; onSignOut: () => void; unsynced?: number; backLabel?: string }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
@@ -31,6 +31,12 @@ export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, back
     <ScrollView contentContainerStyle={styles.wrap}>
       <Pressable onPress={onBack}><Text style={styles.back}>‹ {backLabel}</Text></Pressable>
       <Text style={styles.title}>Account</Text>
+      {onAsk ? (
+        <Pressable accessibilityRole="button" style={styles.askRow} onPress={onAsk} testID="account-ask">
+          <Text style={styles.askTitle}>Ask SPL</Text>
+          <Text style={styles.askMeta}>Ask about your jobs and schedule, or how the app works</Text>
+        </Pressable>
+      ) : null}
       <View style={styles.links}>
         <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_URL)}><Text style={styles.link}>Privacy policy</Text></Pressable>
         <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL)}><Text style={styles.link}>Terms</Text></Pressable>
@@ -58,6 +64,9 @@ export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, back
 }
 
 const styles = StyleSheet.create({
+  askRow: { marginTop: 12, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.white, borderRadius: 12, padding: 14 },
+  askTitle: { fontFamily: fonts.bold, fontSize: 16, color: colors.ink },
+  askMeta: { fontFamily: fonts.body, color: colors.muted, marginTop: 4 },
   wrap: { padding: 20, gap: 8, width: "100%", maxWidth: 640, alignSelf: "center" },
   back: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 16 },
   title: { fontSize: 30, fontFamily: fonts.display, color: colors.ink, marginTop: 6 },

@@ -2,7 +2,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { ui } from "../office/ui";
 
 /** Office "More" tab: Customers, Team (admins) and Account (the bottom bar holds five tabs). */
-export function MoreScreen({ onCustomers, onAccount, onTeam, onInvoices, onPriceBook, onSettings, roleLabel }: { onCustomers: () => void; onAccount: () => void; onTeam?: () => void; onInvoices?: () => void; onPriceBook?: () => void; onSettings?: () => void; roleLabel: string }) {
+export function MoreScreen({ onCustomers, onAccount, onAsk, onTeam, onInvoices, onPriceBook, onSettings, roleLabel }: { onCustomers: () => void; onAccount: () => void; onAsk?: () => void; onTeam?: () => void; onInvoices?: () => void; onPriceBook?: () => void; onSettings?: () => void; roleLabel: string }) {
   return (
     <ScrollView contentContainerStyle={ui.pad}>
       <Text style={ui.title}>More</Text>
@@ -11,6 +11,12 @@ export function MoreScreen({ onCustomers, onAccount, onTeam, onInvoices, onPrice
         <Text style={ui.cardTitle}>Customers</Text>
         <Text style={ui.meta}>Search, call, text, and start an estimate</Text>
       </Pressable>
+      {onAsk ? (
+        <Pressable style={ui.card} onPress={onAsk} testID="more-ask" accessibilityRole="button">
+          <Text style={ui.cardTitle}>Ask SPL</Text>
+          <Text style={ui.meta}>Ask about jobs, the schedule, or how to do something</Text>
+        </Pressable>
+      ) : null}
       {onInvoices ? (
         <Pressable style={ui.card} onPress={onInvoices} testID="more-invoices" accessibilityRole="button">
           <Text style={ui.cardTitle}>Invoices</Text>

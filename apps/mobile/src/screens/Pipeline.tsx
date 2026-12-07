@@ -2,6 +2,7 @@ import { estimateBoardStage, formatMoney, jobBoardStage, PIPELINE_STAGES, WON_JO
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { NewPipelineItemScreen, type PipelineCreateKind } from "./NewPipelineItem";
+import { AiDraftEstimateScreen } from "./AiDraftEstimate";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { colors, fonts, listLayout } from "../theme";
@@ -34,6 +35,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
   const [openLead, setOpenLead] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState<PipelineCreateKind | "pick" | null>(null);
+  const [aiDraft, setAiDraft] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -125,11 +127,26 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
   const { width } = useWindowDimensions();
   const { maxWidth } = listLayout(width);
 
+  if (aiDraft) {
+    return (
+      <AiDraftEstimateScreen
+        backLabel="New estimate"
+        onBack={() => setAiDraft(false)}
+        onSaved={(estimateId) => {
+          setAiDraft(false);
+          setCreating(null);
+          onOpenEstimate(estimateId);
+        }}
+      />
+    );
+  }
+
   if (creating && creating !== "pick") {
     return (
       <NewPipelineItemScreen
         kind={creating}
         onBack={() => setCreating("pick")}
+        onAiDraft={() => setAiDraft(true)}
         onCreatedLead={async (leadId, status) => {
           setCreating(null);
           setBoard("leads");

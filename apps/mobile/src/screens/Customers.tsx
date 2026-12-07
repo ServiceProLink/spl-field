@@ -5,6 +5,7 @@ import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer } from "../office/types";
 import { ui } from "../office/ui";
 import { listLayout } from "../theme";
+import { useAskStatus } from "../office/aiStatus";
 
 /** Office only. GET /customers is scoped by the API (crew would only get customers on their own jobs). */
 export function CustomersScreen({ onOpen }: { onOpen: (customerId: string) => void }) {
@@ -68,13 +69,15 @@ export function CustomersScreen({ onOpen }: { onOpen: (customerId: string) => vo
 type CustomerJob = { id: string; number: string; title: string; status: JobStatus; scheduledStart: string | null };
 type CustomerEstimate = { id: string; number: string; status: string; jobId: string | null; total: number; summary: string | null };
 
-export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpenJob, onNewEstimate }: {
+export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpenJob, onNewEstimate, onAiDraft }: {
   customerId: string;
   onBack: () => void;
   onOpenEstimate: (estimateId: string) => void;
   onOpenJob: (jobId: string) => void;
   onNewEstimate: (customerId: string) => void;
+  onAiDraft?: (customerId: string) => void;
 }) {
+  const ask = useAskStatus();
   const [data, setData] = useState<{ customer: Customer; jobs: CustomerJob[]; estimates: CustomerEstimate[] } | null>(null);
   const [error, setError] = useState("");
 
@@ -115,6 +118,11 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
       <Pressable style={ui.primary} onPress={() => onNewEstimate(customer.id)} testID="customer-new-estimate">
         <Text style={ui.primaryText}>+ New estimate for {customer.firstName}</Text>
       </Pressable>
+      {onAiDraft && ask.status?.ai.canDraft ? (
+        <Pressable style={[ui.secondary, { flex: 0, alignSelf: "stretch" }]} onPress={() => onAiDraft(customer.id)} testID="customer-ai-draft" accessibilityRole="button">
+          <Text style={ui.secondaryText}>Draft with AI</Text>
+        </Pressable>
+      ) : null}
 
       <Text style={ui.section}>Estimates</Text>
       {estimates.length === 0 ? <Text style={ui.meta}>None yet.</Text> : null}

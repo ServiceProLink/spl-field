@@ -2,13 +2,15 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
+import { useAskStatus } from "../office/aiStatus";
 import { ui } from "../office/ui";
 
 /**
  * New estimate (office only; POST /estimates is office-only on the server too).
  * Pick an existing customer or type a new one. Lines are added on the next screen.
  */
-export function NewEstimateScreen({ customerId, onBack, onCreated }: { customerId?: string | null; onBack: () => void; onCreated: (estimateId: string) => void }) {
+export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: { customerId?: string | null; onBack: () => void; onCreated: (estimateId: string) => void; onAiDraft?: (customerId?: string | null) => void }) {
+  const ask = useAskStatus();
   const [mode, setMode] = useState<"existing" | "new">(customerId ? "existing" : "new");
   const [picked, setPicked] = useState<Customer | null>(null);
   const [q, setQ] = useState("");
@@ -58,6 +60,12 @@ export function NewEstimateScreen({ customerId, onBack, onCreated }: { customerI
     <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ Back</Text></Pressable>
       <Text style={ui.title}>New estimate</Text>
+      {onAiDraft && ask.status?.ai.canDraft ? (
+        <Pressable style={[ui.secondary, { flex: 0, alignSelf: "stretch" }]} onPress={() => onAiDraft(customerId)} testID="new-estimate-ai" accessibilityRole="button">
+          <Text style={ui.secondaryText}>Draft with AI instead</Text>
+          <Text style={ui.hint}>Describe the job and get a draft from your price book</Text>
+        </Pressable>
+      ) : null}
       <View style={[ui.row, { marginTop: 12 }]}>
         {(["existing", "new"] as const).map((key) => (
           <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: mode === key }} onPress={() => setMode(key)} style={[ui.secondary, mode === key && { borderColor: "#ff7a1a" }]}>
