@@ -15,7 +15,7 @@ export type Customer = {
 
 export type EstimateLine = { id?: string; kind?: string; name: string; qty: number; unitPrice: number; unit?: string | null; itemId?: string | null; description?: string | null; color?: string | null; total?: number };
 
-export type EstimateOption = { id: string; position: number; name: string; lines: EstimateLine[]; subtotal: number; totals?: { total: number; tax: number; discount: number } };
+export type EstimateOption = { id: string; position: number; name: string; lines: EstimateLine[]; subtotal: number; totals?: { total: number; tax: number; discount: number; deposit?: number } };
 
 export type Estimate = {
   id: string;
@@ -35,6 +35,18 @@ export type Estimate = {
   discountAmount?: number;
   depositAmount?: number | null;
   total: number;
+  // Step 5: pricing extras (all optional so older servers still parse).
+  discountName?: string | null;
+  discountPercent?: number | null;
+  discountCap?: number | null;
+  discountKind?: "percent" | "amount" | null;
+  discountFlatAmount?: number | null;
+  depositPercent?: number | null;
+  chosenOptionId?: string | null;
+  /** Only for people who see costs (the API strips these for everyone else). */
+  cost?: number;
+  profit?: number;
+  payments?: { deposit: { amount: number; paid: number; balance: number; status: string }; history: { id: string; methodLabel?: string; amount: number; createdAt?: string; note?: string | null }[] };
 };
 
 export type PriceItem = { id: string; kind: string; name: string; description: string | null; unit: string | null; unitPrice: number; categoryLabel?: string };
