@@ -75,14 +75,21 @@ export const DISPATCH_TIMES: readonly { hour: number; minute: number; label: str
   return { hour, minute, label };
 });
 
-export type DispatchView = "day" | "week" | "month";
+export type DispatchView = "day" | "threeday" | "week" | "month";
 export const DISPATCH_VIEWS: readonly { key: DispatchView; label: string }[] = [
   { key: "day", label: "Day" },
+  { key: "threeday", label: "3-day" },
   { key: "week", label: "Week" },
   { key: "month", label: "Month" },
 ];
 export function isDispatchView(value: unknown): value is DispatchView {
-  return value === "day" || value === "week" || value === "month";
+  return value === "day" || value === "threeday" || value === "week" || value === "month";
+}
+
+/** Days shown on the hourly timeline: one day, or this day plus the next two. */
+export function timelineDateKeys(view: DispatchView, dateKey: string): string[] {
+  if (view === "threeday") return [dateKey, addDays(dateKey, 1), addDays(dateKey, 2)];
+  return [dateKey];
 }
 
 function weekday(key: string): number {

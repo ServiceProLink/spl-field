@@ -11,4 +11,5 @@ export * from "./measure";
 export * from "./armorcoatFlakeColors";
 export * from "./mobileAccess";
 export * from "./dispatch";
+export * from "./dispatchTimeline";
 export * from "./jobTypes";

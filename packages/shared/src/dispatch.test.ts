@@ -60,5 +60,9 @@ test("week, month grid, month shifting and per-day counts", async () => {
   assert.deepEqual(counts["2026-12-07"], { jobs: 1, estimates: 1, total: 2 });
   assert.deepEqual(counts["2026-12-08"], { jobs: 0, estimates: 0, total: 0 });
   assert.equal(isDispatchView("week"), true);
+  assert.equal(isDispatchView("threeday"), true);
   assert.equal(isDispatchView("year"), false);
+  const { timelineDateKeys } = await import("./dispatch");
+  assert.deepEqual(timelineDateKeys("threeday", "2026-12-07"), ["2026-12-07", "2026-12-08", "2026-12-09"]);
+  assert.deepEqual(timelineDateKeys("day", "2026-12-07"), ["2026-12-07"]);
 });
