@@ -304,6 +304,11 @@ function migrateTenancy(db: DB): void {
   ensureColumn(db, "customers", "tags", "TEXT");
   ensureColumn(db, "customers", "notes", "TEXT");
   ensureColumn(db, "customers", "lead_source", "TEXT");
+  // HCP-style customer form (Dec 7, 2026): Homeowner/Business, referred by, "Do not service", email preference.
+  ensureColumn(db, "customers", "customer_type", "TEXT");
+  ensureColumn(db, "customers", "referred_by", "TEXT");
+  ensureColumn(db, "customers", "do_not_service", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "customers", "email_opted_out", "INTEGER NOT NULL DEFAULT 0");
   // Imported jobs don't fire automatic reminders (HCP may still be texting the same customers during cutover).
   ensureColumn(db, "jobs", "auto_messages_off", "INTEGER NOT NULL DEFAULT 0");
 

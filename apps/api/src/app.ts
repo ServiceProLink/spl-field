@@ -1,5 +1,7 @@
 import { addCrewMember, createCrew, deleteCrew, listCrews, removeCrewMember, updateCrew } from "./services/crews";
 import { matchesCustomerSearch, normalizeSearch } from "./services/search";
+import { globalSearch, homeSummary } from "./services/home";
+import { createCustomer, customerProfileFields, customerTabs, updateCustomerColumns } from "./services/customerProfile";
 import { cancelTrial, convertDueTrial, resumeTrial, saveDemoCard, startTrialWhenTextingEnabled, trialForSession } from "./services/trial";
 import { SEAT_PRICING, billingProvider, createBillingCheckout, createBillingPortal, handleBillingWebhook } from "./services/stripeBilling";
 import {
@@ -1043,8 +1045,10 @@ export function createApp(deps: AppDeps) {
         postalCode: customer.postal_code ? String(customer.postal_code) : null,
         smsOptedOut: Boolean(customer.sms_opted_out),
         phoneType: customer.phone_type ? String(customer.phone_type) : "mobile",
+        ...customerProfileFields(customer),
       },
       jobs,
+      ...customerTabs(deps.db, user, String(customer.id), jobs.map((job) => job.id)),
       // Office only: the customer's estimates (customer-safe fields; no cost or profit) for "Mark as won job".
       estimates: canDispatch(user.role)
         ? listEstimates(deps.db, user)
@@ -1579,6 +1583,9 @@ export function createApp(deps: AppDeps) {
   authed.post("/lead-sources", async (c) => c.json({ source: createSource(deps.db, c.get("user"), await readJson(c)) }, 201));
   authed.patch("/lead-sources/:id", async (c) => c.json({ source: updateSource(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
 
+  // Full HCP-style create form (office, or anyone with "See and edit the customer list").
+  authed.post("/customers", async (c) => c.json({ customer: createCustomer(deps, c.get("user"), await readJson(c)) }, 201));
+
   authed.patch("/customers/:id", async (c) => {
     const user = c.get("user");
     // "See and edit the customer list" switch (on for office by default, off for installers).
@@ -1625,6 +1632,10 @@ export function createApp(deps: AppDeps) {
     if (fields.length) {
       run(deps.db, `UPDATE customers SET ${fields.map(([column]) => `${column} = ?`).join(", ")}, updated_at = ? WHERE id = ? AND company_id = ?`, ...fields.map(([, value]) => value ?? null), new Date().toISOString(), c.req.param("id"), user.companyId);
     }
+    // HCP-style profile fields (company, type, alt phone, tags, lead source, referred by, notes, do not service, email preference).
+    const extraKeys = ["companyName", "customerType", "altPhone", "tags", "leadSource", "referredBy", "notes", "doNotService", "emailOptedOut"];
+    const extras = Object.fromEntries(Object.entries(body).filter(([key]) => extraKeys.includes(key)));
+    if (Object.keys(extras).length) updateCustomerColumns(deps.db, user, c.req.param("id"), extras);
     return c.json({ ok: true });
   });
 
@@ -1893,6 +1904,9 @@ export function createApp(deps: AppDeps) {
   authed.patch("/time/pay/:userId", async (c) => c.json(setMemberPay(deps, c.get("user"), c.req.param("userId"), await readJson(c))));
 
   // GB-9 reporting. Office only; dollar amounts only for see_margins.
+  // HCP-style Home and global search (office Home; search is scoped per role inside globalSearch).
+  authed.get("/home", (c) => c.json(homeSummary(deps, c.get("user"))));
+  authed.get("/search", (c) => c.json(globalSearch(deps, c.get("user"), c.req.query("q"))));
   authed.get("/reports", (c) => c.json(reports(deps, c.get("user"), c.req.query("period") ?? null)));
 
   // GB-8 profit, expenses, accounting connectors. Owner/admin only except logging your own expense.

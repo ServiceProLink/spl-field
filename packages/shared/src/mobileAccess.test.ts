@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { estimateBoardStage, estimateMatchesFilter, FIELD_TABS, formatMoney, jobBoardStage, linesSubtotal, mobileAccess, OFFICE_TABS, PIPELINE_STAGES } from "./mobileAccess";
+import { estimateBoardStage, estimateMatchesFilter, isEstimateExpired, FIELD_TABS, formatMoney, jobBoardStage, linesSubtotal, mobileAccess, OFFICE_TABS, PIPELINE_STAGES } from "./mobileAccess";
 
 test("installers (crew lead / crew member) keep the build 6 tabs and no office tools", () => {
   for (const role of ["crew_lead", "crew_member"]) {
@@ -47,7 +47,13 @@ test("fails closed: unknown role, missing role, or server saying not office show
 
 test("estimate filters and money helpers", () => {
   assert.equal(estimateMatchesFilter("awaiting_approval", "sent"), true);
-  assert.equal(estimateMatchesFilter("awaiting_approval", "open"), false);
+  assert.equal(estimateMatchesFilter("awaiting_approval", "open"), true);
+  assert.equal(estimateMatchesFilter("awaiting_approval", "draft"), false);
+  assert.equal(estimateMatchesFilter("scheduled", "draft"), true);
+  assert.equal(estimateMatchesFilter("awaiting_approval", "open", true), false);
+  assert.equal(estimateMatchesFilter("awaiting_approval", "sent", true), false);
+  assert.equal(estimateMatchesFilter("awaiting_approval", "expired", true), true);
+  assert.equal(estimateMatchesFilter("scheduled", "expired", false), false);
   assert.equal(estimateMatchesFilter("pro_approved", "approved"), true);
   assert.equal(estimateMatchesFilter("lost", "all"), true);
   assert.equal(formatMoney(2450), "$2,450");
@@ -130,4 +136,11 @@ test("payments: installers take payments on their jobs by default; office manage
   assert.equal(noPrices.canManageInvoices, false);
   assert.equal(noPrices.canTakePayments, false);
   assert.equal(mobileAccess({ role: null }).canTakePayments, false);
+});
+
+test("isEstimateExpired: only sent estimates past their date", () => {
+  assert.equal(isEstimateExpired({ status: "awaiting_approval", expirationDate: "2026-12-01" }, "2026-12-07"), true);
+  assert.equal(isEstimateExpired({ status: "awaiting_approval", expirationDate: "2026-12-07T00:00:00Z" }, "2026-12-07"), false);
+  assert.equal(isEstimateExpired({ status: "scheduled", expirationDate: "2026-01-01" }, "2026-12-07"), false);
+  assert.equal(isEstimateExpired({ status: "awaiting_approval", expirationDate: null }, "2026-12-07"), false);
 });

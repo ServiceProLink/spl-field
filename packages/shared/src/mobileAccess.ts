@@ -179,18 +179,31 @@ export function jobBoardStage(job: { pipelineStage?: string | null; scheduledSta
   return "Scheduled";
 }
 
-/** Estimate statuses grouped the way the phone list filters them. */
+/**
+ * Estimate statuses grouped the way the phone list filters them (tabs modeled on HCP: All / Open / Draft / Sent /
+ * Approved / Declined / Expired). Draft = not sent to the customer yet. Open = draft or sent, and not expired.
+ * Expired = sent, still waiting, and past its expiration date (pass `expired` from isEstimateExpired).
+ */
 export const ESTIMATE_FILTERS = {
-  open: ["unscheduled", "needs_scheduling", "scheduled", "on_my_way", "finished"],
+  open: ["unscheduled", "needs_scheduling", "scheduled", "on_my_way", "finished", "awaiting_approval"],
+  draft: ["unscheduled", "needs_scheduling", "scheduled", "on_my_way", "finished"],
   sent: ["awaiting_approval"],
   approved: ["customer_approved", "pro_approved"],
   closed: ["declined", "lost", "canceled"],
+  expired: ["awaiting_approval"],
 } as const;
 
 export type EstimateFilter = "all" | keyof typeof ESTIMATE_FILTERS;
 
-export function estimateMatchesFilter(status: string, filter: EstimateFilter): boolean {
+/** Sent, still waiting on the customer, and the expiration date (YYYY-MM-DD…) is before `todayKey` (company time zone). */
+export function isEstimateExpired(estimate: { status: string; expirationDate?: string | null }, todayKey: string): boolean {
+  return estimate.status === "awaiting_approval" && Boolean(estimate.expirationDate) && String(estimate.expirationDate).slice(0, 10) < todayKey;
+}
+
+export function estimateMatchesFilter(status: string, filter: EstimateFilter, expired = false): boolean {
   if (filter === "all") return true;
+  if (filter === "expired") return expired;
+  if ((filter === "open" || filter === "sent") && expired) return false;
   return (ESTIMATE_FILTERS[filter] as readonly string[]).includes(status);
 }
 
