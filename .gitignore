@@ -17,3 +17,20 @@ tmp-web/
 tmp-mobile/
 .DS_Store
 uploads/
+
+# Secrets and keys
+.env*
+!.env.example
+*.p8
+*.p12
+*.pem
+*.key
+*.jks
+*.keystore
+*.mobileprovision
+
+# Build outputs
+build/
+out/
+web-build/
+*.tsbuildinfo
