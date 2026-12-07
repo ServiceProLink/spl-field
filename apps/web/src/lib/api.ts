@@ -173,7 +173,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** Whether public self-serve signup is open (API /public/plans). Live is invite-only; the demo is open. null while loading. */
 export const SIGNUP_CLOSED_TEXT = "ServiceProLink is invite-only right now. To get started, contact us at";
-export const SUPPORT_EMAIL = "support@serviceprolink.io";
+export const SUPPORT_EMAIL = "admin@serviceprolink.io";
 export async function fetchSignupOpen(): Promise<boolean> {
   try {
     const response = await fetch(`${API_URL}/public/plans`);

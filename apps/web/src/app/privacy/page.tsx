@@ -22,7 +22,7 @@ export default function PrivacyPage() {
       <h2 className="mt-8 text-xl font-semibold">Deleting your data</h2>
       <p className="mt-2 text-sm">In the app: <b>My account → Delete my account</b>, or <b>Close company</b> for owners. Without signing in: <a className="text-accent" href="/delete-account">request deletion here</a>. Customers of a contractor can ask that contractor, or use the same page.</p>
       <h2 className="mt-8 text-xl font-semibold">Contact</h2>
-      <p className="mt-2 text-sm">Service Pro Link LLC · privacy questions: support@serviceprolink.io</p>
+      <p className="mt-2 text-sm">Service Pro Link LLC · privacy questions: admin@serviceprolink.io</p>
       <p className="mt-8 text-xs text-muted">Last updated November 2026.</p>
     </article>
   );

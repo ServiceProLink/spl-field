@@ -1,8 +1,8 @@
-import { ESTIMATE_STATUS_LABEL, formatMoney, linesSubtotal, displayPhone } from "@serviceprolink/shared";
+import { ESTIMATE_STATUS_LABEL, dateKeyInZone, formatMoney, isEstimateExpired, linesSubtotal, displayPhone } from "@serviceprolink/shared";
 import { PhotoSection } from "../office/Photos";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { api, ApiError } from "../api";
+import { api, ApiError, companyTimeZone } from "../api";
 import { addressLine, customerName, type Estimate, type EstimateLine, type PriceItem, type SendPreview } from "../office/types";
 import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { confirmAction, ui } from "../office/ui";
@@ -31,6 +31,34 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
   const [depositAmount, setDepositAmount] = useState("");
   const [depositCheck, setDepositCheck] = useState("");
   const [receipt, setReceipt] = useState<ReceiptPreview | null>(null);
+
+  const [todayKey, setTodayKey] = useState(() => new Date().toISOString().slice(0, 10));
+  useEffect(() => {
+    void companyTimeZone().then((zone) => setTodayKey(dateKeyInZone(new Date(), zone)));
+  }, []);
+
+  /** HCP-style expiration: shown on every estimate; office can push it out or clear it. Nothing is sent. */
+  async function setExpiration(days: number | null) {
+    if (!estimate) return;
+    if (dirty && !(await save())) return;
+    setBusy("expiration");
+    setError("");
+    try {
+      let value: string | null = null;
+      if (days !== null) {
+        const base = new Date(`${todayKey}T12:00:00Z`);
+        base.setUTCDate(base.getUTCDate() + days);
+        value = base.toISOString().slice(0, 10);
+      }
+      const data = await api<{ estimate: Estimate }>(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ expirationDate: value }) });
+      adopt(data.estimate, optionIndex);
+      setNotice(value ? `Expiration set to ${new Date(`${value}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}.` : "Expiration removed.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Didn't save.");
+    } finally {
+      setBusy("");
+    }
+  }
 
   function adopt(next: Estimate, index = optionIndex) {
     setEstimate(next);
@@ -209,6 +237,19 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
       <Text style={ui.meta}>{estimate.number}</Text>
       <Text style={ui.title}>{customerName(customer)}</Text>
       <View style={ui.pill}><Text style={ui.pillText}>{won ? "Won · job created" : ESTIMATE_STATUS_LABEL[estimate.status] ?? estimate.status}</Text></View>
+      {!won ? (
+        <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]} testID="estimate-expiration">
+          {isEstimateExpired(estimate, todayKey) ? <View style={[ui.pill, { marginTop: 0, backgroundColor: "#fde8e8" }]} testID="estimate-expired"><Text style={[ui.pillText, { color: "#c81e1e" }]}>Expired</Text></View> : null}
+          <Text style={ui.meta}>
+            {estimate.expirationDate ? `Expires ${new Date(`${estimate.expirationDate.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : "No expiration"}
+          </Text>
+          {([["30 days", 30], ["90 days", 90], ["No expiration", null]] as [string, number | null][]).map(([label, days]) => (
+            <Pressable key={label} accessibilityRole="button" disabled={busy === "expiration"} onPress={() => void setExpiration(days)} testID={`estimate-expire-${days ?? "none"}`} style={{ borderWidth: 1, borderColor: "#d5dce6", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
+              <Text style={ui.hint}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       {estimate.summary ? <Text style={[ui.body, { marginTop: 8 }]}>{estimate.summary}</Text> : null}
 
       {customer && (addressLine(customer) || customer.phone || customer.email) ? (

@@ -540,7 +540,7 @@ export function createApp(deps: AppDeps) {
   };
   const intakeFile = (name: string) => readFileSync(new URL(`./intake/${name}`, import.meta.url));
   const intakeNotice = (title: string, message: string, status: 404 | 410 | 429) =>
-    new Response(`<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font-family:system-ui,sans-serif;max-width:520px;margin:12vh auto;padding:0 20px;color:#121821"><h1 style="font-size:22px">${title}</h1><p style="line-height:1.55">${message}</p><p style="color:#5a6575;font-size:14px">ServiceProLink &middot; (844) 484-3800 &middot; support@serviceprolink.io</p></body>`, { status, headers: { "content-type": "text/html; charset=utf-8", ...intakeHeaders } });
+    new Response(`<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font-family:system-ui,sans-serif;max-width:520px;margin:12vh auto;padding:0 20px;color:#121821"><h1 style="font-size:22px">${title}</h1><p style="line-height:1.55">${message}</p><p style="color:#5a6575;font-size:14px">ServiceProLink &middot; (844) 484-3800 &middot; admin@serviceprolink.io</p></body>`, { status, headers: { "content-type": "text/html; charset=utf-8", ...intakeHeaders } });
 
   app.get("/intake/:token", (c) => {
     try {
@@ -1018,11 +1018,12 @@ export function createApp(deps: AppDeps) {
         state: row.state ? String(row.state) : null,
         postalCode: row.postal_code ? String(row.postal_code) : null,
         smsOptedOut: Boolean(row.sms_opted_out),
+        companyName: row.company_name ? String(row.company_name) : null,
         jobCount: Number(row.job_count ?? 0),
         completeCount: Number(row.complete_count ?? 0),
       }))
       // Name, address (street/city/state/zip), email or phone (formatting ignored); every word must match.
-      .filter((customer) => matchesCustomerSearch(customer, q));
+      .filter((customer) => matchesCustomerSearch(customer, q, [customer.companyName ?? ""]));
     return c.json({ customers, query: q || null });
   });
 

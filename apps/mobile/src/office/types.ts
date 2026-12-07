@@ -11,6 +11,7 @@ export type Customer = {
   postalCode: string | null;
   smsOptedOut?: boolean;
   jobCount?: number;
+  companyName?: string | null;
 };
 
 export type EstimateLine = { id?: string; kind?: string; name: string; qty: number; unitPrice: number; unit?: string | null; itemId?: string | null; description?: string | null; color?: string | null; total?: number };
@@ -27,6 +28,8 @@ export type Estimate = {
   jobId: string | null;
   pipelineStage: string | null;
   canUndoWon?: boolean;
+  /** YYYY-MM-DD (or ISO). Null = never expires. */
+  expirationDate?: string | null;
   customer: Customer | null;
   assignee: { id: string; name: string } | null;
   options: EstimateOption[];

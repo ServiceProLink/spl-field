@@ -273,7 +273,7 @@ export function signupOpen(): boolean {
   return process.env.NODE_ENV === "test";
 }
 
-export const SIGNUP_CLOSED_MESSAGE = "ServiceProLink is invite-only right now. To get started, contact us at support@serviceprolink.io.";
+export const SIGNUP_CLOSED_MESSAGE = "ServiceProLink is invite-only right now. To get started, contact us at admin@serviceprolink.io.";
 
 export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string, options?: { admin?: boolean }): { companyId: string; userId: string } {
   const now = deps.now();

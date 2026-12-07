@@ -66,7 +66,7 @@ export const CA_PRIVACY_SECTIONS: { heading: string; body: string[] }[] = [
     heading: "Your California rights",
     body: [
       "You can ask to know what personal information we hold about you, to get a copy, to correct it, and to delete it. You can also ask us not to sell or share it (we don't) and to limit use of sensitive information. We will not treat you differently for using these rights.",
-      "How to ask: in the app, go to More → Account → Delete my account to delete your own account and data. You can also email support@serviceprolink.io, call (844) 484-3800, or use the delete-account request page on our web app if you cannot sign in. We may need to confirm who you are first. An authorized agent can ask for you with your written permission.",
+      "How to ask: in the app, go to More → Account → Delete my account to delete your own account and data. You can also email admin@serviceprolink.io, call (844) 484-3800, or use the delete-account request page on our web app if you cannot sign in. We may need to confirm who you are first. An authorized agent can ask for you with your written permission.",
     ],
   },
   {
@@ -75,6 +75,6 @@ export const CA_PRIVACY_SECTIONS: { heading: string; body: string[] }[] = [
   },
   {
     heading: "Changes and contact",
-    body: ["We will post changes here with a new date. Questions: Service Pro Link LLC, support@serviceprolink.io or (844) 484-3800."],
+    body: ["We will post changes here with a new date. Questions: Service Pro Link LLC, admin@serviceprolink.io or (844) 484-3800."],
   },
 ];

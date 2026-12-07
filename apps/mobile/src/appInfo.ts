@@ -11,7 +11,7 @@ type Extra = { supportEmail?: string; supportPhone?: string };
 const extra = (Constants.expoConfig?.extra ?? {}) as Extra;
 
 /** The support email already used on the web app. */
-export const SUPPORT_EMAIL = extra.supportEmail || "support@serviceprolink.io";
+export const SUPPORT_EMAIL = extra.supportEmail || "admin@serviceprolink.io";
 /** SPL support line, confirmed by Michael Dec 7, 2026. If it is ever blank, the app hides "Call support" and keeps "Email support". */
 export const SUPPORT_PHONE = (extra.supportPhone ?? "(844) 484-3800").trim();
 export const supportTel = () => `tel:${SUPPORT_PHONE.replace(/[^\d+]/g, "")}`;

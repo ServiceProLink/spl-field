@@ -7,6 +7,7 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, Text
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction } from "../office/ui";
 import { JobProfitCard } from "./JobProfit";
+import { ActivityCard, LineItemsCard, PaymentHistoryCard, type JobEvent, type JobNote } from "../office/JobSections";
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 
@@ -31,6 +32,9 @@ type DetailJob = {
   checklist: { total: number; complete: number };
   timeEntries: { id: string; clockOut: string | null; userId: string }[];
   lastSync: { warning?: string; status: string; detail?: { warning?: string } | null } | null;
+  lines?: { id: string; kind: string; name: string; description: string | null; unit: string | null; qty: number; unit_price: number }[];
+  events?: JobEvent[];
+  notes?: JobNote[];
 };
 
 export function JobDetailScreen({
@@ -41,6 +45,7 @@ export function JobDetailScreen({
   onMessages,
   onInvoice,
   canSeeCosts = false,
+  canSeePrices = false,
   canSeeContact = true,
   canText = true,
   onQueued,
@@ -55,6 +60,8 @@ export function JobDetailScreen({
   onInvoice?: () => void;
   /** Job profit card: people who see costs (owner always). */
   canSeeCosts?: boolean;
+  /** Line prices and subtotal on the job (HCP Line items). */
+  canSeePrices?: boolean;
   canSeeContact?: boolean;
   /** "Chat with customers": the On my way text needs it; marking on my way without a text doesn't. */
   canText?: boolean;
@@ -210,8 +217,10 @@ export function JobDetailScreen({
           Checklist {job.checklist.complete}/{job.checklist.total}
         </Text>
       </Pressable>
+      <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} />
       <PhotoSection target={{ kind: "job", id: jobId }} onQueued={onQueued} />
       {canSeeCosts ? <JobProfitCard jobId={jobId} /> : null}
+      {onInvoice ? <PaymentHistoryCard jobId={jobId} zone={zone} /> : null}
       {onInvoice ? (
         <Pressable style={styles.secondary} onPress={onInvoice} testID="job-invoice" accessibilityRole="button">
           <Text style={styles.secondaryText}>Invoice & payment</Text>
@@ -276,6 +285,7 @@ export function JobDetailScreen({
       <Pressable style={styles.secondary} onPress={() => void act("Note", { kind: "note", jobId, body: note }, () => api(`/jobs/${jobId}/notes`, { method: "POST", body: JSON.stringify({ body: note }) }).then(() => setNote("")))}>
         <Text style={styles.secondaryText}>Save note</Text>
       </Pressable>
+      <ActivityCard events={job.events} notes={job.notes} zone={zone} />
     </ScrollView>
   );
 }

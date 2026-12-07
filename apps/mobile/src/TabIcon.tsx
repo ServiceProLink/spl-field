@@ -5,6 +5,7 @@ import { colors, fonts } from "./theme";
 
 /** Outline icon when idle, filled when selected (like Housecall Pro's bar). One for every tab, every role. */
 const ICONS: Record<MobileTab, { idle: keyof typeof Ionicons.glyphMap; on: keyof typeof Ionicons.glyphMap }> = {
+  home: { idle: "home-outline", on: "home" },
   jobs: { idle: "speedometer-outline", on: "speedometer" },
   schedule: { idle: "calendar-outline", on: "calendar" },
   pipeline: { idle: "funnel-outline", on: "funnel" },
