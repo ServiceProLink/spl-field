@@ -483,7 +483,7 @@ export default function App() {
               onLogout={() => void signOut()}
             />
           ) : null}
-          {safeRoute.name === "priceBook" && access.canEditPriceBook && access.canSeePrices ? <PriceBookScreen canSeeCosts={access.canSeeCosts} onBack={() => setRoute({ name: "more" })} /> : null}
+          {safeRoute.name === "priceBook" && access.canEditPriceBook && access.canSeePrices ? <PriceBookScreen canSeeCosts={access.canSeeCosts} canEditSettings={access.canEditSettings} onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "companySettings" && access.canEditSettings ? <CompanySettingsScreen onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "invoices" && access.canManageInvoices ? (
             <InvoicesScreen

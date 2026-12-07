@@ -1,6 +1,6 @@
 import { formatMoney } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { colors } from "../theme";
@@ -24,13 +24,21 @@ type Item = {
 };
 type Book = { items: Item[]; categories: { key: string; label: string }[]; units: string[] };
 type Draft = { id: string | null; kind: "service" | "material"; category: string; name: string; description: string; unit: string; unitPrice: string; unitCost: string };
+type DiscountType = { id: string; name: string; kind: "percent" | "amount"; value: number; cap: number | null; enabled: boolean };
+type CompanyBits = { discountTypes: DiscountType[]; defaultTaxRate: number | null };
 
 const blank = (book: Book | null): Draft => ({ id: null, kind: "service", category: book?.categories[0]?.key ?? "other", name: "", description: "", unit: book?.units[0] ?? "each", unitPrice: "", unitCost: "" });
 
-export function PriceBookScreen({ onBack, canSeeCosts }: { onBack: () => void; canSeeCosts: boolean }) {
+export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }: { onBack: () => void; canSeeCosts: boolean; canEditSettings?: boolean }) {
   const [book, setBook] = useState<Book | null>(null);
+  const [company, setCompany] = useState<CompanyBits | null>(null);
   const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<"items" | "discounts" | "tax">("items");
+  const [kind, setKind] = useState<"all" | "service" | "material">("all");
+  const [category, setCategory] = useState<string>("all");
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [discounts, setDiscounts] = useState<DiscountType[] | null>(null);
+  const [taxRate, setTaxRate] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -39,7 +47,16 @@ export function PriceBookScreen({ onBack, canSeeCosts }: { onBack: () => void; c
   async function load() {
     setLoading(true);
     try {
-      setBook(await api<Book>("/price-book"));
+      const [nextBook, nextCompany] = await Promise.all([
+        api<Book>("/price-book"),
+        api<{ company: CompanyBits }>("/settings/company").then((data) => data.company).catch(() => null),
+      ]);
+      setBook(nextBook);
+      if (nextCompany) {
+        setCompany(nextCompany);
+        setDiscounts(nextCompany.discountTypes.map((item) => ({ ...item })));
+        setTaxRate(nextCompany.defaultTaxRate == null ? "" : String(nextCompany.defaultTaxRate));
+      }
       setError("");
     } catch (err) {
       setError(err instanceof ApiError && err.status === 0 ? "Offline. The price book needs a connection." : err instanceof Error ? err.message : "The price book didn't load.");
@@ -148,27 +165,171 @@ export function PriceBookScreen({ onBack, canSeeCosts }: { onBack: () => void; c
   }
 
   const q = search.trim().toLowerCase();
-  const items = (book?.items ?? []).filter((item) => !item.archived && (!q || `${item.name} ${item.categoryLabel} ${item.description ?? ""}`.toLowerCase().includes(q)));
+  const live = (book?.items ?? []).filter((item) => !item.archived);
+  const items = live.filter((item) => {
+    if (kind !== "all" && item.kind !== kind) return false;
+    if (category !== "all" && item.category !== category) return false;
+    if (q && !`${item.name} ${item.categoryLabel} ${item.description ?? ""}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const categoryCounts = (book?.categories ?? []).map((cat) => ({ ...cat, count: live.filter((item) => item.category === cat.key).length }));
+  const chip = (on: boolean) => [ui.chip, on && ui.chipOn];
+  const chipText = (on: boolean) => (on ? ui.chipOnText : ui.secondaryText);
+
+  function setDiscount(index: number, change: Partial<DiscountType>) {
+    setDiscounts((current) => (current ?? []).map((item, i) => (i === index ? { ...item, ...change } : item)));
+  }
+
+  async function saveDiscounts() {
+    if (!discounts) return;
+    if (!(await confirmAction("Save discount types?", "This updates the discounts the office can apply on new estimates.", "Save"))) return;
+    setBusy(true);
+    setError("");
+    try {
+      const data = await api<{ company: CompanyBits }>("/settings/company", { method: "PATCH", body: JSON.stringify({ discountTypes: discounts.map(({ id, name, kind, value, cap, enabled }) => ({ id, name, kind, value, cap, enabled })) }) });
+      setCompany(data.company);
+      setDiscounts(data.company.discountTypes.map((item) => ({ ...item })));
+      setNotice("Discount types saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Save didn't work.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveTax() {
+    const value = taxRate.trim() === "" ? null : Number(taxRate.replace(/[^0-9.]/g, ""));
+    if (value !== null && (!Number.isFinite(value) || value < 0 || value > 25)) return setError("Tax rate must be between 0 and 25 percent.");
+    if (!(await confirmAction("Save default tax rate?", value == null ? "New estimates will start with no tax." : `New estimates will start at ${value}% tax. Existing estimates stay as they are.`, "Save"))) return;
+    setBusy(true);
+    setError("");
+    try {
+      const data = await api<{ company: CompanyBits }>("/settings/company", { method: "PATCH", body: JSON.stringify({ defaultTaxRate: value }) });
+      setCompany(data.company);
+      setTaxRate(data.company.defaultTaxRate == null ? "" : String(data.company.defaultTaxRate));
+      setNotice("Default tax rate saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Save didn't work.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <ScrollView contentContainerStyle={ui.pad} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={ui.pad} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} keyboardShouldPersistTaps="handled" testID="price-book-screen">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
       <View style={ui.between}>
         <Text style={ui.title}>Price book</Text>
-        <Pressable testID="pb-new" onPress={() => { setNotice(""); setError(""); setDraft(blank(book)); }}><Text style={ui.link}>+ New item</Text></Pressable>
+        {tab === "items" ? <Pressable testID="pb-new" onPress={() => { setNotice(""); setError(""); setDraft(blank(book)); }}><Text style={ui.link}>+ New item</Text></Pressable> : null}
       </View>
-      <TextInput style={ui.search} placeholder="Search services and materials" placeholderTextColor={colors.muted} value={search} onChangeText={setSearch} />
+      <View style={[ui.row, { marginTop: 10, flexWrap: "wrap" }]}>
+        <Pressable testID="pb-tab-items" onPress={() => setTab("items")} style={chip(tab === "items")}><Text style={chipText(tab === "items")}>Items</Text></Pressable>
+        <Pressable testID="pb-tab-discounts" onPress={() => setTab("discounts")} style={chip(tab === "discounts")}><Text style={chipText(tab === "discounts")}>Discounts</Text></Pressable>
+        <Pressable testID="pb-tab-tax" onPress={() => setTab("tax")} style={chip(tab === "tax")}><Text style={chipText(tab === "tax")}>Tax rates</Text></Pressable>
+      </View>
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {notice ? <Text style={ui.notice}>{notice}</Text> : null}
-      {!loading && items.length === 0 ? <Text style={ui.empty}>Nothing matches.</Text> : null}
-      {items.map((item) => (
-        <Pressable key={item.id} style={ui.card} onPress={() => edit(item)} testID={`pb-item-${item.id}`}>
-          <View style={ui.between}>
-            <Text style={[ui.cardTitle, { flex: 1 }]} numberOfLines={1}>{item.name}</Text>
-            <Text style={ui.money}>{formatMoney(item.unitPrice)}<Text style={ui.hint}> /{item.unit}</Text></Text>
+
+      {tab === "items" ? (
+        <>
+          <TextInput style={ui.search} placeholder="Search services and materials" placeholderTextColor={colors.muted} value={search} onChangeText={setSearch} testID="pb-search" />
+          <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]}>
+            {(["all", "service", "material"] as const).map((key) => (
+              <Pressable key={key} testID={`pb-kind-${key}`} onPress={() => setKind(key)} style={chip(kind === key)}>
+                <Text style={chipText(kind === key)}>{key === "all" ? "All" : key === "service" ? "Services" : "Materials"}</Text>
+              </Pressable>
+            ))}
           </View>
-          <Text style={ui.meta}>{item.kind === "material" ? "Material" : "Service"} · {item.categoryLabel}{item.unitCost !== undefined ? ` · cost ${formatMoney(item.unitCost)}` : ""}</Text>
-        </Pressable>
-      ))}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 8 }}>
+            <Pressable testID="pb-cat-all" onPress={() => setCategory("all")} style={chip(category === "all")}>
+              <Text style={chipText(category === "all")}>All categories ({live.length})</Text>
+            </Pressable>
+            {categoryCounts.filter((cat) => cat.count > 0 || cat.key === category).map((cat) => (
+              <Pressable key={cat.key} testID={`pb-cat-${cat.key}`} onPress={() => setCategory(cat.key)} style={chip(category === cat.key)}>
+                <Text style={chipText(category === cat.key)}>{cat.label} ({cat.count})</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          {!loading && items.length === 0 ? <Text style={ui.empty}>Nothing matches.</Text> : null}
+          {items.map((item) => (
+            <Pressable key={item.id} style={ui.card} onPress={() => edit(item)} testID={`pb-item-${item.id}`}>
+              <View style={ui.between}>
+                <Text style={[ui.cardTitle, { flex: 1 }]} numberOfLines={1}>{item.name}</Text>
+                <Text style={ui.money}>{formatMoney(item.unitPrice)}<Text style={ui.hint}> /{item.unit}</Text></Text>
+              </View>
+              <Text style={ui.meta}>{item.kind === "material" ? "Material" : "Service"} · {item.categoryLabel}{item.unitCost !== undefined ? ` · cost ${formatMoney(item.unitCost)}` : ""}</Text>
+            </Pressable>
+          ))}
+        </>
+      ) : null}
+
+      {tab === "discounts" ? (
+        <>
+          <Text style={ui.meta}>These are the discounts the office can apply on an estimate (same list as Company settings).</Text>
+          {(discounts ?? company?.discountTypes ?? []).map((type, index) => (
+            <View key={type.id} style={ui.card} testID={`pb-discount-${index}`}>
+              {canEditSettings && discounts ? (
+                <>
+                  <View style={ui.between}>
+                    <TextInput style={[ui.input, { flex: 1, marginRight: 8 }]} value={type.name} onChangeText={(name) => setDiscount(index, { name })} />
+                    <Switch value={type.enabled} onValueChange={(enabled) => setDiscount(index, { enabled })} />
+                  </View>
+                  <View style={[ui.row, { marginTop: 6 }]}>
+                    {(["percent", "amount"] as const).map((itemKind) => (
+                      <Pressable key={itemKind} onPress={() => setDiscount(index, { kind: itemKind, cap: itemKind === "amount" ? null : type.cap })} style={[ui.chip, type.kind === itemKind && ui.chipOn]}>
+                        <Text style={type.kind === itemKind ? ui.chipOnText : ui.secondaryText}>{itemKind === "percent" ? "Percent" : "Dollar amount"}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <View style={[ui.row, { alignItems: "flex-end" }]}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={ui.hint}>{type.kind === "percent" ? "Percent off" : "Dollars off"}</Text>
+                      <TextInput style={ui.input} keyboardType="decimal-pad" value={String(type.value)} onChangeText={(text) => setDiscount(index, { value: Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
+                    </View>
+                    {type.kind === "percent" ? (
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={ui.hint}>Max discount ($, optional)</Text>
+                        <TextInput style={ui.input} keyboardType="decimal-pad" value={type.cap === null ? "" : String(type.cap)} placeholder="No max" placeholderTextColor={colors.muted} onChangeText={(text) => setDiscount(index, { cap: text.trim() === "" ? null : Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
+                      </View>
+                    ) : null}
+                  </View>
+                  <Pressable onPress={() => setDiscounts(discounts.filter((_, i) => i !== index))}><Text style={[ui.link, { marginTop: 6 }]}>Remove</Text></Pressable>
+                </>
+              ) : (
+                <>
+                  <Text style={ui.cardTitle}>{type.name}{type.enabled ? "" : " (off)"}</Text>
+                  <Text style={ui.meta}>{type.kind === "percent" ? `${type.value}% off` : `${formatMoney(type.value)} off`}{type.cap != null ? ` · max ${formatMoney(type.cap)}` : ""}</Text>
+                </>
+              )}
+            </View>
+          ))}
+          {canEditSettings && discounts ? (
+            <>
+              <Pressable testID="pb-discount-add" onPress={() => setDiscounts([...discounts, { id: `new_${Date.now()}`, name: "New discount", kind: "percent", value: 10, cap: null, enabled: true }])}><Text style={ui.link}>+ Add discount type</Text></Pressable>
+              <Pressable testID="pb-discount-save" style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void saveDiscounts()}>
+                <Text style={ui.primaryText}>{busy ? "Saving…" : "Save discounts"}</Text>
+              </Pressable>
+            </>
+          ) : (
+            <Text style={ui.hint}>Only people who can edit company settings can change discount types.</Text>
+          )}
+        </>
+      ) : null}
+
+      {tab === "tax" ? (
+        <>
+          <Text style={ui.meta}>The default tax percent is copied onto each new estimate. You can still change tax on the estimate itself.</Text>
+          <Text style={ui.label}>Default tax rate (%)</Text>
+          <TextInput testID="pb-tax-rate" style={ui.input} keyboardType="decimal-pad" value={taxRate} placeholder="No tax" placeholderTextColor={colors.muted} editable={canEditSettings} onChangeText={setTaxRate} />
+          {canEditSettings ? (
+            <Pressable testID="pb-tax-save" style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void saveTax()}>
+              <Text style={ui.primaryText}>{busy ? "Saving…" : "Save tax rate"}</Text>
+            </Pressable>
+          ) : (
+            <Text style={ui.hint}>Only people who can edit company settings can change the default tax rate.</Text>
+          )}
+        </>
+      ) : null}
     </ScrollView>
   );
 }

@@ -144,6 +144,7 @@ type CompanyRow = {
   estimate_payment_terms?: string | null;
   estimate_care_note?: string | null;
   estimate_deposit_percent?: number | null;
+  default_tax_rate?: number | null;
   estimate_discount_enabled?: number | null;
   estimate_discount_label?: string | null;
   estimate_discount_percent?: number | null;
@@ -198,6 +199,8 @@ export function presentCompany(db: DB, row: CompanyRow) {
     termsUrl: `/public/companies/${row.slug}/terms`,
     /** Admin setting: automatically text and email a receipt after online card/ACH payments. Off by default. */
     autoSendReceipts: Boolean(row.auto_send_receipts),
+    /** Starting tax percent on new estimates. Null or 0 means no tax unless the office adds it on the estimate. */
+    defaultTaxRate: row.default_tax_rate ?? null,
   };
 }
 
@@ -239,6 +242,9 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
   };
   if (input.estimateDepositPercent !== undefined) {
     run(db, `UPDATE companies SET estimate_deposit_percent = ? WHERE id = ?`, optionalPercent(input.estimateDepositPercent, "Deposit percent", 100), user.companyId);
+  }
+  if (input.defaultTaxRate !== undefined) {
+    run(db, `UPDATE companies SET default_tax_rate = ? WHERE id = ?`, optionalPercent(input.defaultTaxRate, "Default tax rate (%)", 25), user.companyId);
   }
   if (input.discountTypes !== undefined) {
     replaceDiscountTypes(db, user.companyId, input.discountTypes);
@@ -790,8 +796,8 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
       deps.db,
       `INSERT INTO estimates (
         id, company_id, number, customer_id, status, assignee_user_id, scheduled_start, scheduled_end, expiration_date,
-        customer_can_approve, layout, summary, lead_source, private_notes, public_token, created_at, updated_at, deposit_percent
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'one', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        customer_can_approve, layout, summary, lead_source, private_notes, public_token, created_at, updated_at, deposit_percent, tax_rate
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'one', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       estimateId,
       user.companyId,
       number,
@@ -808,8 +814,9 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
       id("pub").replace(/_/g, ""),
       now,
       now,
-      // New estimates start with the company's deposit percent from Settings (stored here so later Settings changes don't move it).
+      // New estimates start with the company's deposit percent and tax rate from Settings (stored here so later Settings changes don't move them).
       loadCompany(deps.db, user.companyId).estimate_deposit_percent ?? null,
+      loadCompany(deps.db, user.companyId).default_tax_rate ?? 0,
     );
     run(deps.db, `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES (?, ?, 1, 'Option #1', NULL)`, optionId, estimateId);
     run(
