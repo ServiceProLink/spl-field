@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, DISPATCH_VIEWS, dispatchDay, formatDayKey, formatTimeInZone, isDispatchView, monthGrid, monthLabel, movedTimes, routeUrl, shiftMonth, stopAddress, visitClock, visitCounts, weekKeys, type DispatchItem, type DispatchView } from "@serviceprolink/shared";
+import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, DISPATCH_VIEWS, dispatchDay, formatDayKey, formatTimeInZone, isDispatchView, monthGrid, monthLabel, movedTimes, routeUrl, shiftMonth, stopAddress, visitClock, visitCounts, weekKeys, type DispatchItem, type DispatchView, displayPhone } from "@serviceprolink/shared";
 import { useEffect, useMemo, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
@@ -127,7 +127,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
       return;
     }
     const outgoing = p.footer ? `${text}\n\n${p.footer}` : text;
-    if (!(await confirmAction("Text the customer?", `To ${p.customerName}${p.to ? ` (${p.to})` : ""}:\n\n${outgoing}`, "Send text"))) return;
+    if (!(await confirmAction("Text the customer?", `To ${p.customerName}${p.to ? ` (${displayPhone(p.to)})` : ""}:\n\n${outgoing}`, "Send text"))) return;
     setBusy(true);
     try {
       await api(item.kind === "job" ? `/jobs/${item.id}/on-my-way` : `/estimates/${item.id}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true, body: text }) });

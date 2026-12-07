@@ -1,4 +1,4 @@
-import { ESTIMATE_STATUS_LABEL, formatMoney, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
+import { ESTIMATE_STATUS_LABEL, formatMoney, JOB_STATUS_LABEL, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { api, ApiError } from "../api";
@@ -56,7 +56,7 @@ export function CustomersScreen({ onOpen }: { onOpen: (customerId: string) => vo
             <Pressable accessibilityRole="button" onPress={() => onOpen(item.id)} style={ui.card}>
               <Text style={ui.cardTitle}>{customerName(item)}</Text>
               {addressLine(item) ? <Text style={ui.meta}>{addressLine(item)}</Text> : null}
-              {item.phone ? <Text style={ui.meta}>{item.phone}</Text> : null}
+              {item.phone ? <Text style={ui.meta}>{displayPhone(item.phone)}</Text> : null}
             </Pressable>
           )}
         />
@@ -104,7 +104,7 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
             <Text style={ui.body}>{addressLine(customer)}</Text>
           </Pressable>
         ) : <Text style={ui.meta}>No address on file.</Text>}
-        {customer.phone ? <Text style={[ui.body, { marginTop: 6 }]}>{customer.phone}{customer.smsOptedOut ? " · texts off (opted out)" : ""}</Text> : null}
+        {customer.phone ? <Text style={[ui.body, { marginTop: 6 }]}>{displayPhone(customer.phone)}{customer.smsOptedOut ? " · texts off (opted out)" : ""}</Text> : null}
         {customer.email ? <Text style={[ui.body, { marginTop: 2 }]}>{customer.email}</Text> : null}
         <View style={[ui.row, { marginTop: 8 }]}>
           {customer.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${customer.phone}`)}><Text style={ui.link}>Call</Text></Pressable> : null}

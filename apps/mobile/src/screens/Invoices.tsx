@@ -1,4 +1,4 @@
-import { formatMoney } from "@serviceprolink/shared";
+import { formatMoney, displayPhone, formatDayKey } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
@@ -11,6 +11,18 @@ import { colors } from "../theme";
  * POST /invoices/:id/send (edited text/email, confirm first), POST /invoices/:id/payments (cash / check / other).
  * Card and bank (ACH) go through the customer pay page, which shows the company's own fees.
  */
+
+/** "2026-12-19" -> "Sat, Dec 19, 2026"; anything unexpected is shown as-is (never throws). */
+function dueLabel(value: string): string {
+  const key = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return value;
+  try {
+    return `${formatDayKey(key)}, ${key.slice(0, 4)}`;
+  } catch {
+    return value;
+  }
+}
+
 export type InvoiceLine = { name: string; description?: string | null; qty: number; unit?: string | null; unitPrice: number; total: number };
 export type Payment = { id: string; method?: string; methodLabel?: string; amount: number; status?: string; note?: string | null; createdAt?: string; purpose?: string };
 export type Invoice = {
@@ -287,7 +299,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
       <Text style={ui.meta}>{[invoice.number, invoice.jobNumber].filter(Boolean).join(" · ")}</Text>
       <Text style={ui.title}>{who(invoice)}</Text>
       <View style={ui.pill}><Text style={ui.pillText}>{invoiceLabel(invoice)}</Text></View>
-      {invoice.customer?.phone || invoice.customer?.email ? <Text style={ui.meta}>{[invoice.customer.phone, invoice.customer.email].filter(Boolean).join(" · ")}</Text> : null}
+      {invoice.customer?.phone || invoice.customer?.email ? <Text style={ui.meta}>{[displayPhone(invoice.customer.phone), invoice.customer.email].filter(Boolean).join(" · ")}</Text> : null}
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {notice ? <Text style={ui.notice}>{notice}</Text> : null}
 
@@ -333,7 +345,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
         <View style={ui.between}><Text style={ui.cardTitle}>Total</Text><Text style={ui.money}>{dirtyTotal !== null ? "Save to update" : formatMoney(invoice.total)}</Text></View>
         <View style={ui.between}><Text style={ui.body}>Paid</Text><Text style={ui.body}>{formatMoney(invoice.paid)}</Text></View>
         <View style={ui.between}><Text style={ui.cardTitle}>Balance due</Text><Text style={[ui.money, { color: invoice.balance > 0 ? colors.attention : colors.complete }]}>{formatMoney(invoice.balance)}</Text></View>
-        {invoice.dueDate ? <Text style={ui.hint}>Due {invoice.dueDate}</Text> : null}
+        {invoice.dueDate ? <Text style={ui.hint}>Due {dueLabel(invoice.dueDate)}</Text> : null}
       </View>
 
       {invoice.balance > 0 ? (
