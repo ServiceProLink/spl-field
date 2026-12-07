@@ -41,6 +41,7 @@ import { TeamScreen } from "./src/screens/Team";
 import { InvoiceScreen, InvoicesScreen } from "./src/screens/Invoices";
 import { PriceBookScreen } from "./src/screens/PriceBook";
 import { CompanySettingsScreen } from "./src/screens/CompanySettings";
+import { MarketingScreen } from "./src/screens/Marketing";
 import { colors, fonts, MAX_CONTENT_WIDTH } from "./src/theme";
 import { TabIcon } from "./src/TabIcon";
 
@@ -82,10 +83,11 @@ type Route =
   | { name: "invoices" }
   | { name: "priceBook" }
   | { name: "companySettings" }
+  | { name: "marketing" }
   // Not office-only: a field tech opens their own job's invoice (the API checks the job is theirs).
   | { name: "invoice"; invoiceId?: string; jobId?: string; from: "invoices" | "job"; jobFrom?: From };
 
-const OFFICE_ROUTES = new Set<Route["name"]>(["home", "search", "customerForm", "create", "aiDraft", "issues", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings"]);
+const OFFICE_ROUTES = new Set<Route["name"]>(["home", "search", "customerForm", "create", "aiDraft", "issues", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings", "marketing"]);
 
 /** Field view until /auth/me says otherwise (fail closed). Crew keep exactly the build 6 tabs: Jobs, Schedule, Account. */
 const FIELD_ACCESS = mobileAccess({ role: null });
@@ -258,7 +260,7 @@ export default function App() {
   const activeTab: Tab =
     safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate" || (!office && (safeRoute.name === "inbox" || fromOf === "inbox"))
       ? office ? "more" : "account"
-      : safeRoute.name === "more" || safeRoute.name === "inbox" || fromOf === "inbox" || safeRoute.name === "issues" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
+      : safeRoute.name === "more" || safeRoute.name === "inbox" || fromOf === "inbox" || safeRoute.name === "issues" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || safeRoute.name === "marketing" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
         ? "more"
         : safeRoute.name === "pipeline" || fromOf === "pipeline"
           ? "pipeline"
@@ -282,6 +284,7 @@ export default function App() {
         ...(access.canUsePipeline ? [{ key: "pipeline", icon: "funnel-outline" as const, label: "Pipeline", sub: "Leads, estimates and jobs", badge: newLeads, onPress: () => setRoute({ name: "pipeline" }), testID: "more-pipeline" }] : []),
         { key: "customers", icon: "people-outline" as const, label: "Customers", sub: "Search, call, text, and start an estimate", onPress: () => setRoute({ name: "customers" }), testID: "more-customers" },
         ...(access.canChat ? [{ key: "inbox", icon: "chatbubbles-outline" as const, label: "Inbox", sub: inboxUnread ? `${inboxUnread} unread text${inboxUnread === 1 ? "" : "s"}` : "Customer texts", badge: inboxUnread, onPress: () => setRoute({ name: "inbox" }), testID: "more-inbox" }] : []),
+        { key: "marketing", icon: "megaphone-outline" as const, label: "Marketing", sub: "Reviews, campaigns, booking, website and lead sources", onPress: () => setRoute({ name: "marketing" }), testID: "more-marketing" },
         { key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Issue photos flagged by the field and estimators", badge: issueCount, onPress: () => setRoute({ name: "issues" }), testID: "more-issues" },
         ...(access.canEditSettings ? [{ key: "settings", icon: "settings-outline" as const, label: "Company settings", sub: "Business info, default deposit, discount types", onPress: () => setRoute({ name: "companySettings" }), testID: "more-settings" }] : []),
         ...(access.canEditTeam ? [{ key: "team", icon: "people-circle-outline" as const, label: "Team", sub: "Change roles and what each person can see", onPress: () => setRoute({ name: "team" }), testID: "more-team" }] : []),
@@ -313,6 +316,7 @@ export default function App() {
     if (path === "/team") return access.canEditTeam ? go({ name: "team" }) : null;
     if (path === "/price-book") return access.canEditPriceBook && access.canSeePrices ? go({ name: "priceBook" }) : null;
     if (path === "/settings") return access.canEditSettings ? go({ name: "companySettings" }) : null;
+    if (path === "/marketing" || path === "/booking") return go({ name: "marketing" });
     return null;
   };
 
@@ -485,6 +489,7 @@ export default function App() {
           ) : null}
           {safeRoute.name === "priceBook" && access.canEditPriceBook && access.canSeePrices ? <PriceBookScreen canSeeCosts={access.canSeeCosts} canEditSettings={access.canEditSettings} onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "companySettings" && access.canEditSettings ? <CompanySettingsScreen onBack={() => setRoute({ name: "more" })} /> : null}
+          {safeRoute.name === "marketing" ? <MarketingScreen onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "invoices" && access.canManageInvoices ? (
             <InvoicesScreen
               onBack={() => setRoute({ name: "more" })}
