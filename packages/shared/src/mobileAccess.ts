@@ -12,7 +12,7 @@ import { canDispatch, type Role } from "./types";
  *   info and texting. Unchanged screens from build 6.
  * Unknown roles, or a server that says "not office", fall back to the field view (fail closed).
  */
-export type MobileTab = "jobs" | "schedule" | "pipeline" | "estimates" | "customers" | "more" | "account";
+export type MobileTab = "home" | "jobs" | "schedule" | "pipeline" | "estimates" | "customers" | "more" | "account";
 
 export type MobilePermissionKey =
   | "add_edit_jobs"
@@ -67,8 +67,11 @@ export type MobileAccess = {
 };
 
 export const FIELD_TABS: readonly MobileTab[] = ["jobs", "schedule", "account"];
-/** Five tabs fit a phone; Customers and Account live under More. */
-export const OFFICE_TABS: readonly MobileTab[] = ["jobs", "schedule", "pipeline", "estimates", "more"];
+/**
+ * Five tabs fit a phone; Customers and Account live under More. Office starts on Home (like HCP: Home first, with
+ * the Estimates / Jobs / Invoices cards and today's schedule); the full Jobs list opens from Home and from More.
+ */
+export const OFFICE_TABS: readonly MobileTab[] = ["home", "schedule", "pipeline", "estimates", "more"];
 
 const KNOWN_ROLES: readonly Role[] = ["owner", "dispatcher", "crew_lead", "crew_member"];
 
@@ -138,6 +141,7 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
 }
 
 export const MOBILE_TAB_LABEL: Record<MobileTab, string> = {
+  home: "Home",
   jobs: "Jobs",
   schedule: "Schedule",
   pipeline: "Pipeline",

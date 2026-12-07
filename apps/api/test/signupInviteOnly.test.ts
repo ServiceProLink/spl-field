@@ -15,7 +15,7 @@ test("signup is invite-only on live: public signup refused, plans say closed, SP
     assert.equal(refused.status, 403);
     const err = (await refused.json()) as { error: { code: string; message: string } };
     assert.equal(err.error.code, "SIGNUP_CLOSED");
-    assert.match(err.error.message, /invite-only.*support@serviceprolink\.io/);
+    assert.match(err.error.message, /invite-only.*admin@serviceprolink\.io/);
     const plans = (await (await ctx.app.request("/public/plans")).json()) as { signupOpen: boolean };
     assert.equal(plans.signupOpen, false);
     assert.equal(one<{ n: number }>(ctx.db, `SELECT count(*) n FROM companies WHERE name = 'Closed Test Co'`)!.n, 0);

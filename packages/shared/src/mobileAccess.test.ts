@@ -63,7 +63,7 @@ test("estimate filters and money helpers", () => {
 
 test("dispatcher defaults: price book + settings + send + won, no costs; per-person switches override", () => {
   const dawn = mobileAccess({ role: "dispatcher", features: { office: true, finance: false } });
-  assert.deepEqual(dawn.tabs, ["jobs", "schedule", "pipeline", "estimates", "more"]);
+  assert.deepEqual(dawn.tabs, ["home", "schedule", "pipeline", "estimates", "more"]);
   assert.equal(dawn.canEditPriceBook, true);
   assert.equal(dawn.canEditSettings, true);
   assert.equal(dawn.canSendEstimates, true);
