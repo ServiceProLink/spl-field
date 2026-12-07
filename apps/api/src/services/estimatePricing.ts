@@ -159,16 +159,40 @@ function cents(value: number): number {
   return Math.round((value + 1e-9) * 100) / 100;
 }
 
-/** Fee the customer pays on top of `amount` for this method. Card: amount × % + fixed. ACH: amount × %, capped. Cash/check: 0. */
-export function processingFee(method: PayMethod | string, amount: number, info: Pick<CustomerPaymentInfo, "passFees" | "cardFeePercent" | "cardFeeFixed" | "achFeePercent" | "achFeeCap">): number {
-  const base = Math.max(Number(amount) || 0, 0);
-  if (!info.passFees || base <= 0) return 0;
-  if (method === "card") return cents(base * (info.cardFeePercent / 100) + info.cardFeeFixed);
+type FeeInfo = Pick<CustomerPaymentInfo, "passFees" | "cardFeePercent" | "cardFeeFixed" | "achFeePercent" | "achFeeCap">;
+
+/** What Stripe itself takes from a charge of `total` dollars (card: % + fixed; ACH: %, capped). */
+export function stripeCost(method: PayMethod | string, total: number, info: Omit<FeeInfo, "passFees">): number {
+  if (method === "card") return cents(total * (info.cardFeePercent / 100) + info.cardFeeFixed);
   if (method === "ach") {
-    const fee = cents(base * (info.achFeePercent / 100));
+    const fee = cents(total * (info.achFeePercent / 100));
     return info.achFeeCap > 0 ? Math.min(fee, round2(info.achFeeCap)) : fee;
   }
   return 0;
+}
+
+/**
+ * Fee the customer pays on top of `amount` so the company nets the full `amount` after Stripe's cut.
+ * Stripe takes its percentage on the WHOLE charge (amount + fee), so the fee is grossed up:
+ *   card: total = (amount + fixed) / (1 - %)      ACH: total = amount / (1 - %), fee never above the cap.
+ * The fee is rounded up to the cent and nudged a cent at a time until the net is not short. Cash/check: 0.
+ */
+export function processingFee(method: PayMethod | string, amount: number, info: FeeInfo): number {
+  const base = Math.max(Number(amount) || 0, 0);
+  if (!info.passFees || base <= 0) return 0;
+  if (method !== "card" && method !== "ach") return 0;
+  const pct = (method === "card" ? info.cardFeePercent : info.achFeePercent) / 100;
+  const fixed = method === "card" ? info.cardFeeFixed : 0;
+  const cap = method === "ach" && info.achFeeCap > 0 ? round2(info.achFeeCap) : Infinity;
+  if (pct >= 0.95) return 0;
+  let fee = Math.ceil(((base + fixed) / (1 - pct) - base) * 100 - 1e-6) / 100;
+  fee = Math.min(fee, cap);
+  for (let i = 0; i < 5; i += 1) {
+    const total = round2(base + fee);
+    if (round2(total - stripeCost(method, total, info)) >= base - 1e-9 || fee >= cap) break;
+    fee = round2(fee + 0.01);
+  }
+  return round2(fee);
 }
 
 const pctText = (value: number) => `${Number(value.toFixed(3))}%`;

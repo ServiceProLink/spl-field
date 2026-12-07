@@ -28,6 +28,24 @@ type Settings = {
   autoSendReceipts: boolean;
 };
 
+const money = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Same gross-up the server uses, so the example on this page matches what customers are charged. */
+function feeExample(base: number, method: "card" | "ach", s: Settings) {
+  const pct = (method === "card" ? s.cardFeePercent : s.achFeePercent) / 100;
+  const fixed = method === "card" ? s.cardFeeFixed : 0;
+  const cap = method === "ach" && s.achFeeCap > 0 ? s.achFeeCap : Infinity;
+  const cost = (total: number) => Math.min(Math.round((total * pct + fixed) * 100) / 100, cap);
+  let fee = Math.min(Math.ceil(((base + fixed) / (1 - pct) - base) * 100 - 1e-6) / 100, cap);
+  for (let i = 0; i < 5; i += 1) {
+    const total = Math.round((base + fee) * 100) / 100;
+    if (Math.round((total - cost(total)) * 100) / 100 >= base - 1e-9 || fee >= cap) break;
+    fee = Math.round((fee + 0.01) * 100) / 100;
+  }
+  const total = Math.round((base + fee) * 100) / 100;
+  return { fee, total, net: Math.round((total - cost(total)) * 100) / 100 };
+}
+
 export default function PaymentSettingsPage() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [message, setMessage] = useState("");
@@ -119,9 +137,18 @@ export default function PaymentSettingsPage() {
                 <label className="block text-[11px] font-medium">ACH fee maximum ($)<input name="achFeeCap" inputMode="decimal" className="mt-1 h-8 w-full rounded border border-line px-2" placeholder="0 = no maximum" defaultValue={settings.achFeeCap.toFixed(2)} /></label>
               </div>
               <p className="mt-2 text-[11px] text-muted">
-                When this is on, the customer pays the fee on top of the amount: card = amount × card % + per-payment fee; ACH = amount × ACH %, up to the maximum. Cash and check never have a fee. Stripe&apos;s published US rates are 2.9% + $0.30 for cards and 0.8% (max $5.00) for ACH. Each payment keeps the fee it was charged, so changing these doesn&apos;t change payments already recorded.
+                When this is on, the customer pays the fee on top of the amount, worked out so the company nets the full amount after Stripe takes its cut: card total = (amount + per-payment fee) ÷ (1 − card %); ACH total = amount ÷ (1 − ACH %), never more than the maximum fee. Cash and check never have a fee. Stripe&apos;s published US rates are 2.9% + $0.30 for cards and 0.8% (max $5.00) for ACH. Each payment keeps the fee it was charged, so changing these doesn&apos;t change payments already recorded.
                 {" "}When this is off, Stripe&apos;s processing fees come out of each payment to this company. ServiceProLink platform fee: {settings.applicationFeePercent}% (separate from the customer&apos;s processing fee).
               </p>
+              {settings.passProcessingFees ? (
+                <p className="mt-2 rounded border border-line bg-[#f7f9fc] px-3 py-2 text-[11px]" data-testid="fee-example">
+                  {(() => {
+                    const card = feeExample(1000, "card", settings);
+                    const ach = feeExample(1000, "ach", settings);
+                    return <>Example, a {money(1000)} payment: by card the customer pays {money(card.total)} ({money(card.fee)} fee) and the company nets {money(card.net)}. By ACH the customer pays {money(ach.total)} ({money(ach.fee)} fee) and the company nets {money(ach.net)}.</>;
+                  })()}
+                </p>
+              ) : null}
               <Button type="submit" className="mt-2" size="sm">Save processing fee</Button>
             </form>
             <div className="mt-6 rounded-lg border border-line bg-white p-4">
