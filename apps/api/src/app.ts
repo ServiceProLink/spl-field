@@ -156,6 +156,9 @@ import {
   createSource,
   updateSource,
   updateLeadDetails,
+  listLeadAttachments,
+  saveLeadAttachment,
+  readLeadAttachment,
   parseLeadEmail,
   pollGhlReadonly,
   recordIntake,
@@ -1510,10 +1513,17 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/leads", async (c) => c.json({ lead: createLead(deps, c.get("user"), await readJson(c)) }, 201));
 
+  authed.get("/leads/:id/attachments", (c) => c.json({ attachments: listLeadAttachments(deps.db, c.get("user"), c.req.param("id")) }));
+  authed.post("/leads/:id/attachments", async (c) => c.json({ attachment: saveLeadAttachment(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
+  authed.get("/lead-attachments/:id/content", (c) => {
+    const photo = readLeadAttachment(deps.db, c.get("user"), c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
   authed.patch("/leads/:id", async (c) => {
     const body = await readJson(c);
     let lead = null;
-    if (["source", "assigneeUserId", "firstName", "lastName", "phone", "email", "address1", "city", "notes", "value"].some((key) => body[key] !== undefined)) lead = updateLeadDetails(deps.db, c.get("user"), c.req.param("id"), body);
+    if (["source", "assigneeUserId", "firstName", "lastName", "phone", "email", "address1", "city", "notes", "value", "tags"].some((key) => body[key] !== undefined)) lead = updateLeadDetails(deps.db, c.get("user"), c.req.param("id"), body);
     if (body.status !== undefined) {
       const stage = assertPipelineStage("leads", String(body.status));
       await pausePipelineMove();

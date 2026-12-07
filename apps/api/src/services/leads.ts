@@ -1,7 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { canDispatch, normalizePhone } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
+import { IMAGE_TYPES } from "./jobs";
 import { recordCustomerSend } from "./office";
 import { aiStatusByLead, startAiConversation } from "./ai/rep";
 import { assertPipelineStage } from "./pipelineStages";
@@ -285,12 +288,20 @@ export function createLead(deps: AppDeps, user: SessionUser, input: Record<strin
     );
   }
   const number = nextLeadNumber(deps.db, user.companyId);
+  let assignee: string | null = user.id;
+  if (input.assigneeUserId !== undefined) {
+    assignee = input.assigneeUserId ? String(input.assigneeUserId) : null;
+    if (assignee && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId)) {
+      throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
+    }
+  }
+  const tags = serializeLeadTags(input.tags);
   run(
     deps.db,
     `INSERT INTO leads (
       id, company_id, number, customer_id, first_name, last_name, phone, email, address1, city, state, postal_code,
-      source, notes, status, value, assignee_user_id, archived, external_id, created_at, updated_at, last_activity_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New Lead', ?, ?, 0, NULL, ?, ?, ?)`,
+      source, notes, status, value, assignee_user_id, tags, archived, external_id, created_at, updated_at, last_activity_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New Lead', ?, ?, ?, 0, NULL, ?, ?, ?)`,
     leadId,
     user.companyId,
     number,
@@ -306,7 +317,8 @@ export function createLead(deps: AppDeps, user: SessionUser, input: Record<strin
     source,
     notes,
     Number.isFinite(value) && value > 0 ? value : 0,
-    user.id,
+    assignee,
+    tags,
     now,
     now,
     now,
@@ -325,7 +337,10 @@ export function listLeads(db: DB, user: SessionUser) {
   const ai = aiStatusByLead(db, user.companyId);
   return many<Record<string, unknown>>(
     db,
-    `SELECT l.*, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.company_id = ?${canDispatch(user.role) ? "" : " AND l.assignee_user_id = ?"} ORDER BY l.created_at DESC`,
+    `SELECT l.*, u.name AS assignee_name,
+            (SELECT count(*) FROM lead_attachments a WHERE a.lead_id = l.id) AS attachment_count
+       FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id
+      WHERE l.company_id = ?${canDispatch(user.role) ? "" : " AND l.assignee_user_id = ?"} ORDER BY l.created_at DESC`,
     // Crew only see leads assigned to them.
     ...(canDispatch(user.role) ? [user.companyId] : [user.companyId, user.id]),
   ).map((row) => {
@@ -356,7 +371,7 @@ export function updateLeadArchive(db: DB, user: SessionUser, leadId: string, arc
   if (archived) run(db, `UPDATE leads SET archived = 1, updated_at = ? WHERE id = ?`, now, leadId);
   else if (isAutoArchived(lead.status, lead.last_activity_at)) run(db, `UPDATE leads SET archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ?`, now, now, leadId);
   else run(db, `UPDATE leads SET archived = 0, updated_at = ? WHERE id = ?`, now, leadId);
-  return presentLead(one<Record<string, unknown>>(db, `SELECT * FROM leads WHERE id = ?`, leadId) as Record<string, unknown>);
+  return loadPresentLead(db, leadId);
 }
 
 export function updateLeadStage(db: DB, user: SessionUser, leadId: string, status: string) {
@@ -367,7 +382,50 @@ export function updateLeadStage(db: DB, user: SessionUser, leadId: string, statu
   const now = new Date().toISOString();
   // Moving a card is activity and brings an archived lead back onto the board.
   run(db, `UPDATE leads SET status = ?, archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ?`, stage, now, now, leadId);
-  return presentLead(one<Record<string, unknown>>(db, `SELECT * FROM leads WHERE id = ?`, leadId) as Record<string, unknown>);
+  return loadPresentLead(db, leadId);
+}
+
+
+function parseLeadTags(value: unknown): string[] {
+  const list = (Array.isArray(value) ? value : String(value ?? "").split(","))
+    .map((tag) => String(tag).trim())
+    .filter(Boolean)
+    .map((tag) => tag.slice(0, 40));
+  return [...new Set(list)].slice(0, 20);
+}
+
+function serializeLeadTags(value: unknown): string | null {
+  const tags = parseLeadTags(value);
+  return tags.length ? tags.join(", ") : null;
+}
+
+function leadPresentQuery(leadId: string) {
+  return [
+    `SELECT l.*, u.name AS assignee_name,
+            (SELECT count(*) FROM lead_attachments a WHERE a.lead_id = l.id) AS attachment_count
+       FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.id = ?`,
+    leadId,
+  ] as const;
+}
+
+function loadPresentLead(db: DB, leadId: string) {
+  const row = one<Record<string, unknown>>(db, leadPresentQuery(leadId)[0], leadId);
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Lead not found.");
+  return presentLead(row);
+}
+
+export function getVisibleLead(db: DB, user: SessionUser, leadId: string) {
+  const row = one<Record<string, unknown>>(
+    db,
+    `SELECT l.*, u.name AS assignee_name,
+            (SELECT count(*) FROM lead_attachments a WHERE a.lead_id = l.id) AS attachment_count
+       FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.id = ? AND l.company_id = ?`,
+    leadId,
+    user.companyId,
+  );
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Lead not found.");
+  if (!canDispatch(user.role) && String(row.assignee_user_id ?? "") !== user.id) throw new ApiError(404, "NOT_FOUND", "Lead not found.");
+  return presentLead(row);
 }
 
 function presentLead(row: Record<string, unknown>) {
@@ -386,6 +444,8 @@ function presentLead(row: Record<string, unknown>) {
     value: Number(row.value ?? 0),
     assigneeUserId: row.assignee_user_id ? String(row.assignee_user_id) : null,
     assigneeName: row.assignee_name ? String(row.assignee_name) : null,
+    tags: parseLeadTags(row.tags),
+    attachmentCount: Number(row.attachment_count ?? 0),
     // archived = off the board: archived by hand, or Won/Lost with no activity for 60 days (a date rule; data stays).
     archived: Boolean(row.archived) || isAutoArchived(String(row.status), row.last_activity_at as string | null),
     archivedReason: row.archived ? "manual" : isAutoArchived(String(row.status), row.last_activity_at as string | null) ? "older_than_60_days" : null,
@@ -641,8 +701,59 @@ export function updateLeadDetails(db: DB, user: SessionUser, leadId: string, inp
     sets.push("value = ?");
     values.push(Math.round(value * 100) / 100);
   }
+  if (input.tags !== undefined) {
+    sets.push("tags = ?");
+    values.push(serializeLeadTags(input.tags));
+  }
   if (sets.length) run(db, `UPDATE leads SET ${sets.join(", ")} WHERE id = ?`, ...values, lead.id);
-  return presentLead(one<Record<string, unknown>>(db, `SELECT * FROM leads WHERE id = ?`, lead.id) as Record<string, unknown>);
+  return loadPresentLead(db, lead.id);
+}
+
+
+export function listLeadAttachments(db: DB, user: SessionUser, leadId: string) {
+  getVisibleLead(db, user, leadId);
+  return many<{ id: string; caption: string | null; content_type: string; taken_by: string | null; taken_by_name: string | null; created_at: string }>(
+    db,
+    `SELECT a.id, a.caption, a.content_type, a.taken_by, u.name AS taken_by_name, a.created_at
+       FROM lead_attachments a LEFT JOIN users u ON u.id = a.taken_by
+      WHERE a.lead_id = ? AND a.company_id = ? ORDER BY a.created_at`,
+    leadId,
+    user.companyId,
+  ).map((row) => ({
+    id: row.id,
+    caption: row.caption,
+    contentType: row.content_type,
+    takenBy: row.taken_by,
+    takenByName: row.taken_by_name,
+    createdAt: row.created_at,
+  }));
+}
+
+export function saveLeadAttachment(deps: AppDeps, user: SessionUser, leadId: string, input: { contentType?: unknown; dataBase64?: unknown; caption?: unknown }) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can add files to a lead.");
+  const lead = getVisibleLead(deps.db, user, leadId);
+  const contentType = String(input.contentType ?? "").toLowerCase();
+  const ext = IMAGE_TYPES[contentType];
+  if (!ext) throw new ApiError(400, "BAD_FILE", "Use a JPEG, PNG, WebP, or HEIC photo.");
+  const bytes = Buffer.from(String(input.dataBase64 ?? "").replace(/^data:[^;]+;base64,/, ""), "base64");
+  if (!bytes.length || bytes.length > 8_000_000) throw new ApiError(413, "FILE_TOO_LARGE", "Photos need to be under 8 MB.");
+  const caption = String(input.caption ?? "").replace(/\s+/g, " ").trim().slice(0, 300) || null;
+  const photoId = id("lphoto");
+  const dir = path.join(deps.uploadDir, user.companyId, "leads", lead.id);
+  mkdirSync(dir, { recursive: true });
+  const storagePath = path.join(dir, `${photoId}.${ext}`);
+  writeFileSync(storagePath, bytes);
+  const now = deps.now().toISOString();
+  run(deps.db, `INSERT INTO lead_attachments (id, company_id, lead_id, caption, storage_path, content_type, taken_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, photoId, user.companyId, lead.id, caption, storagePath, contentType, user.id, now);
+  run(deps.db, `UPDATE leads SET updated_at = ?, last_activity_at = ? WHERE id = ?`, now, now, lead.id);
+  return { id: photoId, caption, contentType, createdAt: now };
+}
+
+export function readLeadAttachment(db: DB, user: SessionUser, attachmentId: string): { path: string; contentType: string } {
+  const photo = one<{ storage_path: string; content_type: string; lead_id: string }>(db, `SELECT storage_path, content_type, lead_id FROM lead_attachments WHERE id = ? AND company_id = ?`, attachmentId, user.companyId);
+  if (!photo) throw new ApiError(404, "NOT_FOUND", "Attachment not found.");
+  getVisibleLead(db, user, photo.lead_id);
+  return { path: photo.storage_path, contentType: photo.content_type };
 }
 
 export async function pollGhlReadonly(deps: AppDeps, user: SessionUser): Promise<{ imported: number; note: string }> {

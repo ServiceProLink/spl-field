@@ -515,6 +515,7 @@ CREATE TABLE IF NOT EXISTS leads (
   status TEXT NOT NULL,
   value REAL NOT NULL DEFAULT 0,
   assignee_user_id TEXT,
+  tags TEXT,
   archived INTEGER NOT NULL DEFAULT 0,
   external_id TEXT,
   created_at TEXT NOT NULL,
@@ -523,6 +524,19 @@ CREATE TABLE IF NOT EXISTS leads (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS leads_external ON leads(company_id, external_id) WHERE external_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS lead_attachments (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  lead_id TEXT NOT NULL REFERENCES leads(id),
+  caption TEXT,
+  storage_path TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  taken_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lead_attachments_lead ON lead_attachments(lead_id);
+
 
 CREATE TABLE IF NOT EXISTS lead_sources (
   id TEXT PRIMARY KEY,

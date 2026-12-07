@@ -324,6 +324,20 @@ function migrateTenancy(db: DB): void {
   } catch (error) {
     console.error("Two companies share one GoHighLevel location id. Fix before going multi-company.", error instanceof Error ? error.message : error);
   }
+
+  // Lead tags (comma-separated) and photo attachments on a lead card.
+  ensureColumn(db, "leads", "tags", "TEXT");
+  db.exec(`CREATE TABLE IF NOT EXISTS lead_attachments (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    lead_id TEXT NOT NULL REFERENCES leads(id),
+    caption TEXT,
+    storage_path TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    taken_by TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS lead_attachments_lead ON lead_attachments(lead_id)`);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {
