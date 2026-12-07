@@ -193,6 +193,9 @@ import {
   previewPaymentReceipt,
   sendPaymentReceipt,
   payLink,
+  invoicePdfLink,
+  renderInvoicePdf,
+  renderInvoicePdfForUser,
   sendJobBalanceLink,
   startConnectExisting,
   startCheckout,
@@ -465,6 +468,13 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/public/invoices/:token", (c) => c.json(publicInvoice(deps.db, c.req.param("token"))));
+
+  app.get("/public/invoices/:token/document.pdf", (c) => {
+    const pdf = renderInvoicePdf(deps, c.req.param("token"));
+    const number = publicInvoice(deps.db, c.req.param("token")).invoice.number;
+    const safe = number.replace(/[^A-Za-z0-9._-]/g, "") || "invoice";
+    return c.body(Buffer.from(pdf), 200, { "content-type": "application/pdf", "content-disposition": `inline; filename="${safe}.pdf"` });
+  });
 
   app.post("/public/invoices/:token/checkout", async (c) => c.json(await startCheckout(deps, "invoice", c.req.param("token"), await readJson(c))));
 
@@ -1802,8 +1812,12 @@ export function createApp(deps: AppDeps) {
   authed.get("/invoices", (c) => c.json(listInvoices(deps.db, c.get("user"))));
 
   // The customer pay page link (card / bank with the company's fees) rides along so the phone can open it.
-  const withPayUrl = <T extends { publicToken: string } | null>(invoice: T) => (invoice ? { ...invoice, payUrl: payLink(deps, invoice.publicToken) } : invoice);
+  const withPayUrl = <T extends { publicToken: string } | null>(invoice: T) => (invoice ? { ...invoice, payUrl: payLink(deps, invoice.publicToken), pdfUrl: invoicePdfLink(deps, invoice.publicToken) } : invoice);
   authed.get("/invoices/:id", (c) => c.json({ invoice: withPayUrl(getInvoice(deps.db, c.get("user"), c.req.param("id"))) }));
+  authed.get("/invoices/:id/document.pdf", (c) => {
+    const { bytes, filename } = renderInvoicePdfForUser(deps, c.get("user"), c.req.param("id"));
+    return c.body(Buffer.from(bytes), 200, { "content-type": "application/pdf", "content-disposition": `inline; filename="${filename}"` });
+  });
 
   authed.get("/invoices/:id/send-preview", (c) => c.json(previewInvoiceSend(deps, c.get("user"), c.req.param("id"))));
   authed.post("/invoices/:id/send", async (c) => c.json(await sendInvoice(deps, c.get("user"), c.req.param("id"), await readJson(c))));

@@ -4,6 +4,8 @@ import { id, many, one, run, tx, type DB } from "../db";
 import { withStopFooter } from "./compliance";
 import { customerPaymentInfo, effectiveDepositAmount, feeRateText, processingFee, type CustomerPaymentInfo } from "./estimatePricing";
 import { ApiError } from "./errors";
+import { decodePngDataUrl } from "./png";
+import { renderInvoicePdfDocument } from "./invoiceDocument";
 import { assertPermission, estimateLink, getEstimate, hasPermission, loadCompany, presentCompany, recordCustomerSend, listNotifications } from "./office";
 import type { AppDeps, SessionUser } from "./types";
 
@@ -59,6 +61,56 @@ export function publicWebUrl(deps: AppDeps): string {
 
 export function payLink(deps: AppDeps, token: string): string {
   return `${publicWebUrl(deps)}/pay/${token}`;
+}
+
+export function invoicePdfLink(deps: AppDeps, token: string): string {
+  return `${deps.publicApiUrl.replace(/\/$/, "")}/public/invoices/${encodeURIComponent(token)}/document.pdf`;
+}
+
+/** Customer-facing invoice PDF (same token as the pay link). */
+export function renderInvoicePdf(deps: AppDeps, token: string, now = deps.now()): Uint8Array {
+  const data = publicInvoice(deps.db, token);
+  const row = loadPublicInvoice(deps.db, token);
+  const company = presentCompany(deps.db, loadCompany(deps.db, row.company_id));
+  const job = row.job_id ? one<{ number: string }>(deps.db, `SELECT number FROM jobs WHERE id = ?`, row.job_id) : null;
+  const customer = customerBrief(deps.db, row.customer_id);
+  const logo = company.logoDataUrl ? decodePngDataUrl(company.logoDataUrl) : null;
+  return renderInvoicePdfDocument(
+    { ...company, payment: publicPaymentOptions(deps.db, row.company_id) },
+    {
+      number: data.invoice.number,
+      title: data.invoice.title,
+      jobNumber: job?.number ?? null,
+      status: data.invoice.status,
+      dueDate: data.invoice.dueDate,
+      createdAt: row.created_at,
+      customer: customer
+        ? { firstName: customer.first_name, lastName: customer.last_name, address1: customer.address1, city: customer.city, state: customer.state, postalCode: customer.postal_code }
+        : null,
+      lines: data.invoice.lines,
+      subtotal: data.invoice.subtotal,
+      tax: data.invoice.tax,
+      total: data.invoice.total,
+      paid: data.invoice.paid,
+      balance: data.invoice.balance,
+      payments: data.invoice.payments.map((item) => ({
+        methodLabel: item.methodLabel ?? item.method ?? "Payment",
+        amount: item.amount,
+        createdAt: item.createdAt ?? "",
+        purposeLabel: item.purposeLabel,
+        note: item.note ?? null,
+      })),
+    },
+    { payUrl: payLink(deps, token) },
+    logo,
+    now,
+  );
+}
+
+export function renderInvoicePdfForUser(deps: AppDeps, user: SessionUser, invoiceId: string): { bytes: Uint8Array; filename: string } {
+  const invoice = getInvoice(deps.db, user, invoiceId);
+  const safe = invoice.number.replace(/[^A-Za-z0-9._-]/g, "") || "invoice";
+  return { bytes: renderInvoicePdf(deps, invoice.publicToken), filename: `${safe}.pdf` };
 }
 
 export function statusFor(total: number, paid: number): "paid" | "partial" | "unpaid" {

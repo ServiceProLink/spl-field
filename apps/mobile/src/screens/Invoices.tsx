@@ -44,6 +44,8 @@ export type Invoice = {
   sentAt: string | null;
   payments: Payment[];
   payUrl?: string;
+  pdfUrl?: string;
+  publicToken?: string;
   fees?: FeeRates | { acceptCash?: boolean; acceptCheck?: boolean; fees?: FeeRates };
 };
 type FeeRates = { passFees: boolean; card: { percent: number; fixed: number; text: string }; ach: { percent: number; cap: number; text: string } };
@@ -362,6 +364,11 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
         <View style={ui.between}><Text style={ui.cardTitle}>Balance due</Text><Text style={[ui.money, { color: invoice.balance > 0 ? colors.attention : colors.complete }]}>{formatMoney(invoice.balance)}</Text></View>
         {invoice.dueDate ? <Text style={ui.hint}>Due {dueLabel(invoice.dueDate)}</Text> : null}
       </View>
+      {invoice.pdfUrl ? (
+        <Pressable style={ui.secondary} onPress={() => void Linking.openURL(invoice.pdfUrl!)} testID="invoice-view-pdf">
+          <Text style={ui.secondaryText}>View or print PDF</Text>
+        </Pressable>
+      ) : null}
 
       {invoice.balance > 0 ? (
         <>

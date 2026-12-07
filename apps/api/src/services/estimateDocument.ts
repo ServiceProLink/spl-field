@@ -572,7 +572,7 @@ const HELV = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,55
 const HELV_B = [278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
 const WIN: Record<string, [number, number]> = { "–": [0x96, 556], "—": [0x97, 1000], "×": [0xd7, 584], "·": [0xb7, 278], "’": [0x92, 222], "‘": [0x91, 222], "“": [0x93, 333], "”": [0x94, 333], "•": [0x95, 350], "é": [0xe9, 556], "ñ": [0xf1, 556] };
 
-function pdfBytes(text: string): string {
+export function pdfBytes(text: string): string {
   let out = "";
   for (const char of text) {
     const code = char.charCodeAt(0);
@@ -593,7 +593,7 @@ export function textWidth(text: string, size: number, bold = false): number {
   return (width * size) / 1000;
 }
 
-function wrap(text: string, size: number, max: number, bold = false): string[] {
+export function wrap(text: string, size: number, max: number, bold = false): string[] {
   const out: string[] = [];
   for (const paragraph of text.split(/\n/)) {
     let line = "";
