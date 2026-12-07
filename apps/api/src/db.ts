@@ -338,6 +338,14 @@ function migrateTenancy(db: DB): void {
     created_at TEXT NOT NULL
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS lead_attachments_lead ON lead_attachments(lead_id)`);
+
+  db.exec(`CREATE TABLE IF NOT EXISTS inbox_reads (
+    user_id TEXT NOT NULL REFERENCES users(id),
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    last_read_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, job_id)
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS inbox_reads_job ON inbox_reads(job_id)`);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

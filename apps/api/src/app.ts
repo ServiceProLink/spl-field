@@ -51,7 +51,7 @@ import {
   updateJobPlan,
   editNote,
 } from "./services/jobs";
-import { listTemplates, sendJobMessage } from "./services/messages";
+import { listInbox, listTemplates, markInboxRead, sendJobMessage } from "./services/messages";
 import { hashPassword, verifyPassword } from "./password";
 import { renderSharePage, sharePhoto } from "./publicPage";
 import { runScheduledMessaging } from "./services/reminders";
@@ -939,11 +939,17 @@ export function createApp(deps: AppDeps) {
     return c.json({ job });
   });
 
+  authed.get("/inbox", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json(listInbox(deps.db, c.get("user"), { category: c.req.query("category"), filter: c.req.query("filter") }));
+  });
+
   authed.get("/jobs/:id/messages", (c) => {
     const user = c.get("user");
     // "Chat with customers" switch (on by default for everyone).
     assertUserPermission(user, deps.db, "chat_customers");
     const job = getJobDetail(deps.db, user, c.req.param("id"));
+    markInboxRead(deps.db, user, job.id, deps.now());
     const messages = many<Record<string, unknown>>(
       deps.db,
       `SELECT m.id, m.direction, m.body, m.template_key, m.automated, m.status, m.quiet_hours_warning, m.scheduled_for, m.error, m.created_at, m.sent_at, u.name AS sender_name

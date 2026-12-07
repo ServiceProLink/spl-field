@@ -232,6 +232,15 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE UNIQUE INDEX IF NOT EXISTS messages_dedupe ON messages(company_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 
+-- Per-user last-read time on a job text thread (Inbox unread counts).
+CREATE TABLE IF NOT EXISTS inbox_reads (
+  user_id TEXT NOT NULL REFERENCES users(id),
+  job_id TEXT NOT NULL REFERENCES jobs(id),
+  last_read_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, job_id)
+);
+CREATE INDEX IF NOT EXISTS inbox_reads_job ON inbox_reads(job_id);
+
 CREATE TABLE IF NOT EXISTS message_templates (
   id TEXT PRIMARY KEY,
   company_id TEXT NOT NULL REFERENCES companies(id),

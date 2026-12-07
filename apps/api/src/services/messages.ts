@@ -1,4 +1,5 @@
 import {
+  canDispatch,
   formatDateInZone,
   formatTimeInZone,
   isWithinSendWindow,
@@ -7,7 +8,7 @@ import {
   type MessageTemplateKey,
 } from "@serviceprolink/shared";
 import { ghlDelivery, withStopFooter } from "./compliance";
-import { id, one, run, type DB } from "../db";
+import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { logSync } from "./stageSync";
 import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow, SessionUser } from "./types";
@@ -305,4 +306,129 @@ export async function releaseQueuedMessages(deps: AppDeps, companyId?: string): 
     }
   }
   return released;
+}
+
+
+export function isInboundMessage(direction: string): boolean {
+  return direction === "inbound" || direction === "in";
+}
+
+export type InboxFilter = "all" | "unread" | "waiting";
+export type InboxCategory = "chats" | "calls";
+
+export type InboxConversation = {
+  jobId: string;
+  jobNumber: string;
+  jobStatus: string;
+  customer: { firstName: string; lastName: string; phone: string | null };
+  lastMessage: { body: string; direction: string; createdAt: string; status: string };
+  unread: number;
+  waitingOnUs: boolean;
+};
+
+function fieldJobSql(user: SessionUser): { sql: string; params: (string | number | null)[] } {
+  if (canDispatch(user.role)) return { sql: "", params: [] };
+  if (user.crewIds.length) {
+    return {
+      sql: ` AND (j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR j.assignee_user_id = ?)`,
+      params: [...user.crewIds, user.id],
+    };
+  }
+  return { sql: " AND j.assignee_user_id = ?", params: [user.id] };
+}
+
+/** Job text threads with a last-message preview and a per-user unread count. */
+export function listInbox(db: DB, user: SessionUser, input: { category?: string; filter?: string } = {}): {
+  category: InboxCategory;
+  filter: InboxFilter;
+  conversations: InboxConversation[];
+  unreadTotal: number;
+  note: string | null;
+} {
+  const category: InboxCategory = input.category === "calls" ? "calls" : "chats";
+  const filter: InboxFilter = input.filter === "unread" || input.filter === "waiting" ? input.filter : "all";
+  if (category === "calls") {
+    const unreadTotal = unreadInboxCount(db, user);
+    return {
+      category,
+      filter,
+      conversations: [],
+      unreadTotal,
+      note: "Call history isn't in SPL Field yet. Use the customer's number on the job, or Call support from More.",
+    };
+  }
+  const scope = fieldJobSql(user);
+  const rows = many<{
+    job_id: string;
+    job_number: string;
+    job_status: string;
+    first_name: string;
+    last_name: string;
+    phone: string | null;
+    last_body: string;
+    last_direction: string;
+    last_created_at: string;
+    last_status: string;
+    unread: number;
+  }>(
+    db,
+    `SELECT j.id AS job_id, j.number AS job_number, j.status AS job_status,
+            c.first_name, c.last_name, c.phone,
+            last.body AS last_body, last.direction AS last_direction, last.created_at AS last_created_at, last.status AS last_status,
+            (SELECT COUNT(*) FROM messages u
+              WHERE u.job_id = j.id AND u.direction IN ('inbound', 'in')
+                AND (r.last_read_at IS NULL OR u.created_at > r.last_read_at)) AS unread
+     FROM jobs j
+     JOIN customers c ON c.id = j.customer_id
+     JOIN messages last ON last.id = (
+       SELECT m.id FROM messages m WHERE m.job_id = j.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1
+     )
+     LEFT JOIN inbox_reads r ON r.user_id = ? AND r.job_id = j.id
+     WHERE j.company_id = ?${scope.sql}
+     ORDER BY last.created_at DESC
+     LIMIT 200`,
+    user.id,
+    user.companyId,
+    ...scope.params,
+  );
+  const conversations: InboxConversation[] = rows.map((row) => ({
+    jobId: row.job_id,
+    jobNumber: row.job_number,
+    jobStatus: row.job_status,
+    customer: { firstName: row.first_name, lastName: row.last_name, phone: row.phone },
+    lastMessage: { body: row.last_body, direction: row.last_direction, createdAt: row.last_created_at, status: row.last_status },
+    unread: Number(row.unread) || 0,
+    waitingOnUs: isInboundMessage(row.last_direction),
+  }));
+  const unreadTotal = conversations.reduce((sum, item) => sum + item.unread, 0);
+  const shown = filter === "unread" ? conversations.filter((item) => item.unread > 0) : filter === "waiting" ? conversations.filter((item) => item.waitingOnUs) : conversations;
+  return { category, filter, conversations: shown, unreadTotal, note: null };
+}
+
+export function unreadInboxCount(db: DB, user: SessionUser): number {
+  return listInbox(db, user, { category: "chats", filter: "all" }).unreadTotal;
+}
+
+function assertVisibleJob(db: DB, user: SessionUser, jobId: string): JobRow {
+  const job = one<JobRow & { assignee_user_id?: string | null }>(db, `SELECT * FROM jobs WHERE id = ? AND company_id = ?`, jobId, user.companyId);
+  if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+  if (canDispatch(user.role)) return job;
+  if (job.assignee_user_id === user.id) return job;
+  if (job.crew_id && user.crewIds.includes(job.crew_id)) return job;
+  throw new ApiError(404, "NOT_FOUND", "Job not found.");
+}
+
+/** Mark a job thread as read for this user (opening the thread). Watermark is the later of now and the latest message so clock skew or backdated inbound doesn't leave a phantom unread. */
+export function markInboxRead(db: DB, user: SessionUser, jobId: string, now: Date): void {
+  assertVisibleJob(db, user, jobId);
+  const latest = one<{ t: string }>(db, `SELECT created_at AS t FROM messages WHERE job_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, jobId)?.t;
+  const stamp = [now.toISOString(), latest].filter((value): value is string => Boolean(value)).sort().at(-1)!;
+  run(
+    db,
+    `INSERT INTO inbox_reads (user_id, job_id, last_read_at) VALUES (?, ?, ?)
+     ON CONFLICT(user_id, job_id) DO UPDATE SET last_read_at = excluded.last_read_at`,
+    user.id,
+    jobId,
+    stamp,
+  );
 }

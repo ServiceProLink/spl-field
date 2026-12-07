@@ -32,6 +32,7 @@ import { PipelineScreen } from "./src/screens/Pipeline";
 import { JobDetailScreen } from "./src/screens/Detail";
 import { JobListScreen } from "./src/screens/Jobs";
 import { LoginScreen } from "./src/screens/Login";
+import { InboxScreen } from "./src/screens/Inbox";
 import { MessagesScreen } from "./src/screens/Messages";
 import { PasswordScreen } from "./src/screens/Password";
 import { ScheduleScreen } from "./src/screens/Schedule";
@@ -45,7 +46,7 @@ import { TabIcon } from "./src/TabIcon";
 
 type Tab = MobileTab;
 /** Which list a job was opened from, so "back" returns there. */
-type From = "jobs" | "schedule" | "customers" | "pipeline";
+type From = "jobs" | "schedule" | "customers" | "pipeline" | "inbox";
 type Route =
   | { name: "home" }
   | { name: "search" }
@@ -56,6 +57,7 @@ type Route =
   | { name: "job"; jobId: string; from: From }
   | { name: "checklist"; jobId: string; from: From }
   | { name: "messages"; jobId: string; from: From }
+  | { name: "inbox" }
   | { name: "account" }
   | { name: "accountDetails" }
   | { name: "about" }
@@ -116,6 +118,7 @@ export default function App() {
   const [me, setMe] = useState<{ id: string | null; role: string | null }>({ id: null, role: null });
   const [firstName, setFirstName] = useState("");
   const [issueCount, setIssueCount] = useState(0);
+  const [inboxUnread, setInboxUnread] = useState(0);
   // Real counts for the tab bar. Nothing is shown when a count is zero or couldn't be loaded.
   const [todayJobs, setTodayJobs] = useState(0);
   const [newLeads, setNewLeads] = useState(0);
@@ -164,10 +167,16 @@ export default function App() {
   useEffect(() => {
     if (!signedIn || access.view !== "office") {
       setIssueCount(0);
-      return;
+      if (!signedIn) setInboxUnread(0);
+    } else {
+      api<{ count: number }>("/photo-issues").then((data) => setIssueCount(data.count)).catch(() => undefined);
     }
-    api<{ count: number }>("/photo-issues").then((data) => setIssueCount(data.count)).catch(() => undefined);
-  }, [signedIn, access.view, route.name]);
+    if (signedIn && access.canChat) {
+      api<{ unreadTotal: number }>("/inbox").then((data) => setInboxUnread(data.unreadTotal)).catch(() => undefined);
+    } else if (!signedIn) {
+      setInboxUnread(0);
+    }
+  }, [signedIn, access.view, access.canChat, route.name]);
 
   // Field techs: today's jobs that aren't finished. Office: leads still in New Lead on the pipeline.
   useEffect(() => {
@@ -201,6 +210,7 @@ export default function App() {
     setMustChangePassword(false);
     setAccess(FIELD_ACCESS);
     setIssueCount(0);
+    setInboxUnread(0);
     setTodayJobs(0);
     setNewLeads(0);
     setRoute({ name: "jobs" });
@@ -246,9 +256,9 @@ export default function App() {
   const office = access.view === "office";
   const fromOf = "from" in safeRoute ? safeRoute.from : null;
   const activeTab: Tab =
-    safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate"
+    safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate" || (!office && (safeRoute.name === "inbox" || fromOf === "inbox"))
       ? office ? "more" : "account"
-      : safeRoute.name === "more" || safeRoute.name === "issues" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
+      : safeRoute.name === "more" || safeRoute.name === "inbox" || fromOf === "inbox" || safeRoute.name === "issues" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
         ? "more"
         : safeRoute.name === "pipeline" || fromOf === "pipeline"
           ? "pipeline"
@@ -261,7 +271,7 @@ export default function App() {
               : "jobs";
   const activeTabShown: Tab = office && (activeTab === "jobs" || safeRoute.name === "home" || safeRoute.name === "search" || safeRoute.name === "create") ? "home" : office && safeRoute.name === "customerForm" ? "more" : activeTab;
   const onListHome = safeRoute.name === "home" || safeRoute.name === "invoices" || safeRoute.name === "jobs" || safeRoute.name === "schedule" || safeRoute.name === "estimates" || safeRoute.name === "customers" || safeRoute.name === "pipeline";
-  const backLabelFor = (from: From) => (from === "schedule" ? "Schedule" : from === "customers" ? "Customers" : from === "pipeline" ? "Pipeline" : "Jobs");
+  const backLabelFor = (from: From) => (from === "schedule" ? "Schedule" : from === "customers" ? "Customers" : from === "pipeline" ? "Pipeline" : from === "inbox" ? "Inbox" : "Jobs");
 
   /** BUSINESS rows on More / Account. Each exists only for roles allowed to use it (the API enforces the same rules). */
   const businessRows: RowSpec[] = office
@@ -271,11 +281,15 @@ export default function App() {
         ...(access.canEditPriceBook && access.canSeePrices ? [{ key: "pricebook", icon: "pricetags-outline" as const, label: "Price book", sub: "Services, materials and prices", onPress: () => setRoute({ name: "priceBook" }), testID: "more-pricebook" }] : []),
         ...(access.canUsePipeline ? [{ key: "pipeline", icon: "funnel-outline" as const, label: "Pipeline", sub: "Leads, estimates and jobs", badge: newLeads, onPress: () => setRoute({ name: "pipeline" }), testID: "more-pipeline" }] : []),
         { key: "customers", icon: "people-outline" as const, label: "Customers", sub: "Search, call, text, and start an estimate", onPress: () => setRoute({ name: "customers" }), testID: "more-customers" },
+        ...(access.canChat ? [{ key: "inbox", icon: "chatbubbles-outline" as const, label: "Inbox", sub: inboxUnread ? `${inboxUnread} unread text${inboxUnread === 1 ? "" : "s"}` : "Customer texts", badge: inboxUnread, onPress: () => setRoute({ name: "inbox" }), testID: "more-inbox" }] : []),
         { key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Issue photos flagged by the field and estimators", badge: issueCount, onPress: () => setRoute({ name: "issues" }), testID: "more-issues" },
         ...(access.canEditSettings ? [{ key: "settings", icon: "settings-outline" as const, label: "Company settings", sub: "Business info, default deposit, discount types", onPress: () => setRoute({ name: "companySettings" }), testID: "more-settings" }] : []),
         ...(access.canEditTeam ? [{ key: "team", icon: "people-circle-outline" as const, label: "Team", sub: "Change roles and what each person can see", onPress: () => setRoute({ name: "team" }), testID: "more-team" }] : []),
       ]
-    : [{ key: "myEstimates", icon: "document-text-outline" as const, label: "My estimates", sub: "Estimates assigned to you. Add site photos and measurements", onPress: () => setRoute({ name: "myEstimates" }), testID: "account-estimates" }];
+    : [
+        ...(access.canChat ? [{ key: "inbox", icon: "chatbubbles-outline" as const, label: "Inbox", sub: inboxUnread ? `${inboxUnread} unread text${inboxUnread === 1 ? "" : "s"}` : "Texts on your jobs", badge: inboxUnread, onPress: () => setRoute({ name: "inbox" }), testID: "account-inbox" }] : []),
+        { key: "myEstimates", icon: "document-text-outline" as const, label: "My estimates", sub: "Estimates assigned to you. Add site photos and measurements", onPress: () => setRoute({ name: "myEstimates" }), testID: "account-estimates" },
+      ];
 
   const createAccess: CreateAccess = { job: access.canCreateEstimates, estimate: access.canCreateEstimates, lead: access.canUsePipeline, customer: access.canEditCustomers };
 
@@ -503,8 +517,20 @@ export default function App() {
               onOpenInvoice={access.canManageInvoices ? (invoiceId) => setRoute({ name: "invoice", invoiceId, from: "invoices" }) : undefined}
             />
           ) : null}
+          {safeRoute.name === "inbox" && access.canChat ? (
+            <InboxScreen
+              backLabel={office ? "More" : "Account"}
+              onBack={() => setRoute(office ? { name: "more" } : { name: "account" })}
+              onOpen={(jobId) => setRoute({ name: "messages", jobId, from: "inbox" })}
+            />
+          ) : null}
           {safeRoute.name === "messages" ? (
-            <MessagesScreen jobId={safeRoute.jobId} onBack={() => setRoute({ name: "job", jobId: safeRoute.jobId, from: safeRoute.from })} onQueued={() => void refreshPending()} />
+            <MessagesScreen
+              jobId={safeRoute.jobId}
+              backLabel={safeRoute.from === "inbox" ? "Inbox" : "Job"}
+              onBack={() => setRoute(safeRoute.from === "inbox" ? { name: "inbox" } : { name: "job", jobId: safeRoute.jobId, from: safeRoute.from })}
+              onQueued={() => { void refreshPending(); api<{ unreadTotal: number }>("/inbox").then((data) => setInboxUnread(data.unreadTotal)).catch(() => undefined); }}
+            />
           ) : null}
         </View>
       </View>

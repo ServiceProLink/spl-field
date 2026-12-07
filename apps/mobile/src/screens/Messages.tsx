@@ -25,7 +25,7 @@ type JobBits = {
   };
 };
 
-export function MessagesScreen({ jobId, onBack, onQueued }: { jobId: string; onBack: () => void; onQueued: () => void }) {
+export function MessagesScreen({ jobId, onBack, onQueued, backLabel = "Job" }: { jobId: string; onBack: () => void; onQueued: () => void; backLabel?: string }) {
   const [messages, setMessages] = useState<ThreadMessage[]>([]);
   const [customer, setCustomer] = useState("");
   const [optedOut, setOptedOut] = useState(false);
@@ -92,7 +92,7 @@ export function MessagesScreen({ jobId, onBack, onQueued }: { jobId: string; onB
   return (
     <ScrollView contentContainerStyle={styles.pad}>
       <Pressable onPress={onBack}>
-        <Text style={styles.back}>‹ Job</Text>
+        <Text style={styles.back}>‹ {backLabel}</Text>
       </Pressable>
       <Text style={styles.title}>Text {customer || "customer"}</Text>
       <Text style={styles.meta}>Texts go out from your company's business number, not your cell. Review requests stay in GoHighLevel.</Text>
