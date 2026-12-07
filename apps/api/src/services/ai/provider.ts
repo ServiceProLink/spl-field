@@ -12,6 +12,8 @@
  *                      AI_PROVIDER=openai_compatible, AI_API_KEY, AI_MODEL, optional AI_BASE_URL.
  */
 
+import { emitAiUsage } from "./usage";
+
 export type ToolSpec = {
   name: string;
   description: string;
@@ -34,6 +36,8 @@ export interface AiProvider {
   readonly live: boolean;
   phraseReply(input: { draft: string; tone: string; companyName: string; history: { author: string; body: string }[] }): Promise<string>;
   answer(input: AnswerInput, fallback: (input: AnswerInput) => Promise<AnswerOutput>): Promise<AnswerOutput>;
+  /** One plain completion (no tools). Returns null when there's no model or the call fails, so callers fall back to rules. */
+  complete(input: { system: string; user: string; maxTokens?: number }): Promise<string | null>;
 }
 
 class DemoProvider implements AiProvider {
@@ -44,6 +48,9 @@ class DemoProvider implements AiProvider {
   }
   async answer(input: AnswerInput, fallback: (input: AnswerInput) => Promise<AnswerOutput>): Promise<AnswerOutput> {
     return fallback(input);
+  }
+  async complete(): Promise<string | null> {
+    return null;
   }
 }
 
@@ -61,20 +68,43 @@ class OpenAiCompatibleProvider implements AiProvider {
     private readonly baseUrl: string,
   ) {}
 
-  private async chat(messages: ChatMessage[], tools?: ToolSpec[]) {
+  async complete(input: { system: string; user: string; maxTokens?: number }): Promise<string | null> {
+    try {
+      const message = await this.chat([
+        { role: "system", content: input.system },
+        { role: "user", content: input.user },
+      ], undefined, input.maxTokens);
+      const text = (message.content ?? "").trim();
+      return text || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async chat(messages: ChatMessage[], tools?: ToolSpec[], maxTokens?: number) {
     const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
       body: JSON.stringify({
         model: this.model,
         temperature: 0.2,
+        ...(maxTokens ? { max_tokens: maxTokens } : {}),
         messages,
         ...(tools?.length ? { tools: tools.map((tool) => ({ type: "function", function: tool })), tool_choice: "auto" } : {}),
       }),
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) throw new Error(`LLM request failed (${response.status}).`);
-    const data = (await response.json()) as { choices?: { message?: ChatMessage & { tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[] };
+    const data = (await response.json()) as {
+      model?: string;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      choices?: { message?: ChatMessage & { tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[];
+    };
+    const promptTokens = Number(data.usage?.prompt_tokens) || 0;
+    const completionTokens = Number(data.usage?.completion_tokens) || 0;
+    if (promptTokens + completionTokens > 0) {
+      emitAiUsage({ promptTokens, completionTokens, model: this.model || data.model || "", provider: this.name });
+    }
     const message = data.choices?.[0]?.message;
     if (!message) throw new Error("LLM returned no message.");
     return message as Extract<ChatMessage, { role: "assistant" }>;
@@ -139,10 +169,18 @@ export function aiProviderStatus(): { provider: "demo" | "openai_compatible"; li
   };
 }
 
+/** The env vars a live model needs. Reported by name only; values are never returned. */
+export const AI_ENV_NEEDED = ["AI_PROVIDER=openai_compatible", "AI_API_KEY", "AI_MODEL", "AI_BASE_URL (optional; default OpenAI)"] as const;
+
+/**
+ * The public demo stays on the free built-in engine unless AI_LIVE_IN_DEMO=1 is also set, so a key added
+ * to the demo by mistake can't run up a bill. The per-company daily cap still applies when it's on.
+ */
 export function getAiProvider(): AiProvider {
   const kind = (process.env.AI_PROVIDER || "demo").toLowerCase();
   const key = process.env.AI_API_KEY?.trim();
   const model = process.env.AI_MODEL?.trim();
-  if (process.env.DEMO_MODE === "1" || kind === "demo" || !key || !model) return new DemoProvider();
+  const demoBlocked = process.env.DEMO_MODE === "1" && process.env.AI_LIVE_IN_DEMO !== "1";
+  if (demoBlocked || kind === "demo" || !key || !model) return new DemoProvider();
   return new OpenAiCompatibleProvider(key, model, process.env.AI_BASE_URL?.trim() || "https://api.openai.com/v1");
 }

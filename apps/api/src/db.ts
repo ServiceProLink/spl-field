@@ -131,6 +131,32 @@ export function migrate(db: DB): void {
   ensureColumn(db, "jobs", "review_requested_at", "TEXT");
   ensureColumn(db, "estimates", "booking_hold", "TEXT");
   ensureColumn(db, "estimates", "route_note", "TEXT");
+  // Satellite pin: the spot the estimator confirmed or dragged for this estimate (used instead of the address lookup).
+  ensureColumn(db, "payment_accounts", "connect_kind", "TEXT");
+  // Onboarding form answers: which Stripe path the contractor picked ("existing", "new", "unsure", "later") and the email on the Stripe account.
+  ensureColumn(db, "payment_accounts", "connect_intent", "TEXT");
+  ensureColumn(db, "payment_accounts", "stripe_email", "TEXT");
+  // EIN from the onboarding form: encrypted, plus the last 4 digits for display.
+  ensureColumn(db, "companies", "ein_enc", "TEXT");
+  ensureColumn(db, "companies", "ein_last4", "TEXT");
+  ensureColumn(db, "intake_links", "source", "TEXT NOT NULL DEFAULT 'admin'");
+  ensureColumn(db, "intake_alerts", "link_id", "TEXT");
+  ensureColumn(db, "intake_alerts", "kind", "TEXT NOT NULL DEFAULT 'staff_alert'");
+  ensureColumn(db, "intake_alerts", "from_address", "TEXT");
+  ensureColumn(db, "intake_alerts", "html_body", "TEXT");
+  ensureColumn(db, "estimates", "pin_lat", "REAL");
+  ensureColumn(db, "estimates", "pin_lng", "REAL");
+  ensureColumn(db, "estimates", "pin_status", "TEXT");
+  ensureColumn(db, "estimates", "pin_at", "TEXT");
+  ensureColumn(db, "estimates", "pin_by", "TEXT");
+  // Job / area type chosen when setting up the estimate (JSON list of keys + free text for "Other").
+  ensureColumn(db, "estimates", "job_types", "TEXT");
+  ensureColumn(db, "estimates", "job_type_other", "TEXT");
+  // One-time: address lookups saved before the street-match check could belong to a different street. They are only a cache, so drop them.
+  if (!db.prepare(`SELECT 1 FROM geocodes WHERE query = 'locate:__street_match_v2'`).get()) {
+    db.prepare(`DELETE FROM geocodes WHERE query LIKE 'locate:%' AND source LIKE 'photon:%'`).run();
+    db.prepare(`INSERT OR IGNORE INTO geocodes (query, lat, lng, source, created_at) VALUES ('locate:__street_match_v2', 0, 0, 'marker', ?)`).run(new Date().toISOString());
+  }
   ensureColumn(db, "ai_rep_settings", "routing_json", "TEXT");
   // Review requests only go out for jobs completed after the setting was on, never for old history.
   db.prepare(`UPDATE ai_rep_settings SET review_since = ? WHERE review_since IS NULL`).run(new Date().toISOString());
@@ -210,6 +236,13 @@ function migrateTenancy(db: DB): void {
     ensureColumn(db, "subscriptions", "free_note", "TEXT");
     ensureColumn(db, "subscriptions", "free_granted_by", "TEXT");
     ensureColumn(db, "subscriptions", "free_granted_at", "TEXT");
+    // 30-day free trial: card on file (brand and last four only, never the number), whether a card is required before the
+    // trial starts, and whether the owner cancelled (access runs to the end of the trial, no charge).
+    ensureColumn(db, "subscriptions", "card_brand", "TEXT");
+    ensureColumn(db, "subscriptions", "card_last4", "TEXT");
+    ensureColumn(db, "subscriptions", "card_added_at", "TEXT");
+    ensureColumn(db, "subscriptions", "card_required", "INTEGER NOT NULL DEFAULT 0");
+    ensureColumn(db, "subscriptions", "cancel_at_trial_end", "INTEGER NOT NULL DEFAULT 0");
   }
   const usersSql = (one<{ sql: string }>(db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'`)?.sql ?? "");
   if (/email\s+TEXT\s+NOT\s+NULL\s+UNIQUE/i.test(usersSql)) {

@@ -1,3 +1,4 @@
+import { FEATURE_ARTICLES } from "./helpGuideFeatures";
 /**
  * Ask's how-to guide for the ServiceProLink Field app.
  *
@@ -9,6 +10,28 @@
 
 export type Audience = "everyone" | "office" | "owner" | "platform";
 
+/**
+ * Things that are switched on or off per server. A flag-off feature still has its article, but Ask answers
+ * "that's not turned on yet" instead of giving steps, so it never describes a button the person can't see.
+ *  payments        Online card/bank payments (Stripe). Off on a server with no Stripe keys.
+ *  existingStripe  The "Connect your existing Stripe account" button (needs the Stripe Connect client id).
+ *  satellite       "Measure from satellite" on an estimate (hidden on live until the map-imagery decision).
+ *  phase2          Expenses, time clock, timesheets, profit, reporting, accounting, AI rep and route planning.
+ */
+export type Flag = "payments" | "existingStripe" | "satellite" | "phase2";
+export type CapabilitySnapshot = { payments: "off" | "demo" | "stripe"; existingStripe: boolean; satellite: boolean; phase2: boolean; outbound: boolean; signupOpen: boolean; demo: boolean };
+export const ALL_ON: CapabilitySnapshot = { payments: "stripe", existingStripe: true, satellite: true, phase2: true, outbound: true, signupOpen: true, demo: false };
+
+export function flagOn(flag: Flag, caps: CapabilitySnapshot): boolean {
+  if (flag === "payments") return caps.payments !== "off";
+  return Boolean(caps[flag]);
+}
+
+/** A step or note. An object form is only shown when its flag is on for the server Ask is running on. */
+export type HelpLine = string | { text: string; requires: Flag };
+export const lineText = (line: HelpLine): string => (typeof line === "string" ? line : line.text);
+export const visibleLines = (lines: HelpLine[] | undefined, caps: CapabilitySnapshot): string[] => (lines ?? []).filter((line) => typeof line === "string" || flagOn(line.requires, caps)).map(lineText);
+
 export type HelpArticle = {
   id: string;
   title: string;
@@ -18,11 +41,19 @@ export type HelpArticle = {
   alsoCovers?: string[];
   audience: Audience;
   keywords: string[];
-  steps: string[];
-  notes?: string[];
+  steps: HelpLine[];
+  notes?: HelpLine[];
+  /** Every flag here must be on, or Ask says it's not turned on yet. */
+  requires?: Flag[];
+  /** One sentence on what the feature does once it's on. Shown with "not turned on yet". */
+  whenOn?: string;
+  /** True when the feature texts or emails customers. If this server isn't delivering messages yet, Ask adds a note. */
+  sends?: boolean;
+  /** Article ids that usually come next, shown as "Next: ...". */
+  next?: string[];
 };
 
-export const HELP_ARTICLES: HelpArticle[] = [
+const BASE_ARTICLES: HelpArticle[] = [
   // ---------- Customers ----------
   {
     id: "customer-add",
@@ -49,16 +80,22 @@ export const HELP_ARTICLES: HelpArticle[] = [
   // ---------- Estimates & price book ----------
   {
     id: "estimate-create",
-    title: "Create and send an estimate",
+    title: "Create an estimate (lines, options, job type, flake color)",
     area: "Estimates",
     href: "/estimates/new",
-    alsoCovers: ["/estimates", "/estimates/[id]", "/estimates/[id]/present"],
+    alsoCovers: ["/estimates", "/estimates/[id]"],
     audience: "office",
-    keywords: ["estimate", "quote", "new estimate", "create estimate", "send estimate", "proposal", "line items", "option"],
-    steps: ["Click \"+ Create\" then \"Estimate\" (or \"Create estimate\" on the Estimates page).", "Enter the customer, pick the \"Estimator\" and \"Lead source\", then click \"Save estimate\".", "On the estimate, add lines with \"Add line\" (pick from the price book or type your own) and click \"Save lines\". Use \"Add option\" for a second choice, and \"Rename\" or \"Remove option\" to tidy options.", "Click \"Review & send\" to see the customer view, then \"Send\". The customer approves online."],
-    notes: ["Unit cost and profit on the estimate are owner-only and never appear on the customer view, PDF, text or email.", "In the demo, nothing is actually texted or emailed: it lands in the outbox preview."],
-  },
-  {
+    keywords: ["estimate", "estimates", "quote", "new estimate", "create estimate", "make an estimate", "proposal", "line items", "add line", "option", "options", "estimator"],
+    steps: [
+      "Click \"+ Create\" then \"Estimate\" (or \"Create estimate\" on the Estimates page).",
+      "Enter the customer's name, phone and email, a \"Summary\", the \"Job type\" (more than one is fine), the \"Lead source\" and the \"Estimator\", then click \"Save estimate\". Nothing is sent to the customer.",
+      "On the estimate, pick an item under \"Add from price book\" (or type your own name), set the quantity, and click \"Add line\". Pick the \"Color or flake option\" when the item has one.",
+      "Click \"Save lines\" to keep your changes. Use \"Add option\" for a second choice, and \"Rename\" or \"Remove option\" to tidy options.",
+      "When it's right, click \"Review & send\".",
+    ],
+    notes: ["Unit cost and profit on the estimate are owner-only and never appear on the customer view, PDF, text or email."],
+    next: ["estimate-project-type", "estimate-discount-deposit", "estimate-send"],
+  },  {
     id: "estimate-delete",
     title: "Delete an estimate",
     area: "Estimates",
@@ -85,7 +122,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     href: "/price-book",
     audience: "office",
     keywords: ["price book", "pricebook", "services", "materials", "prices", "add item", "archive item", "unit price", "unit cost"],
-    steps: ["Open \"Price book\" in the left menu.", "Switch between \"Service\" and \"Material\" with the tabs and filter with \"All categories\".", "Click \"Edit\" on a row to change the name, price or options. Click \"Archive\" to hide an item from estimate pickers (\"Show archived\" brings it back into view), or \"Delete\" to move it to Recently deleted."],
+    steps: ["Open \"Price book\" in the left menu (it's also in Settings as \"Price book and cost book\").", "Switch between \"Service\" and \"Material\" with the tabs and filter with \"All categories\".", "Click \"Edit\" on a row to change the name, price or options. Click \"Archive\" to hide an item from estimate pickers (\"Show archived\" brings it back into view), or \"Delete\" to move it to Recently deleted."],
     notes: ["Unit cost shows only to the owner. You need the \"View and manage the price book\" permission to change items."],
   },
   // ---------- Pipeline ----------
@@ -116,7 +153,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     href: "/leads",
     audience: "office",
     keywords: ["leads list", "lead list", "edit lead", "lead value", "lead source", "new lead", "take over", "delete lead"],
-    steps: ["Open the leads list at /leads (it's also the Leads tab on \"Pipeline\").", "Filter with \"All sources\" to see one source.", "Click \"Edit\" on a lead to change name, phone, email, address, notes or value, then \"Save lead\".", "If the AI rep is talking to the lead, click \"Take over\" to answer yourself."],
+    steps: ["Open \"Leads\" in the left menu (it's also the Leads tab on \"Pipeline\").", "Filter with \"All sources\" to see one source.", "Click \"Edit\" on a lead to change name, phone, email, address, notes or value, then \"Save lead\".", "If the AI rep is talking to the lead, click \"Take over\" to answer yourself."],
     notes: ["Deleting a lead asks you to confirm and it goes to \"Recently deleted\"."],
   },
   // ---------- Jobs & schedule ----------
@@ -128,7 +165,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     alsoCovers: ["/jobs", "/jobs/[id]"],
     audience: "office",
     keywords: ["job", "new job", "create job", "edit job", "delete job", "job details", "job notes", "photos"],
-    steps: ["Click \"+ Create\" then \"Job\" (or \"Create job\" on Jobs). Fill it in and click \"Save job\".", "On a job, click \"Edit job\" to change the title, amount, address, times, gate code or office notes, then \"Save job\".", "To delete, click \"Delete\" on the job and confirm. Clock-in hours and expenses are kept."],
+    steps: ["Click \"+ Create\" then \"Job\" (or \"Create job\" on \"Jobs\" in the left menu). Fill it in and click \"Save job\".", "On a job, click \"Edit job\" to change the title, amount, address, times, gate code or office notes, then \"Save job\".", "To delete, click \"Delete\" on the job and confirm. Clock-in hours and expenses are kept."],
     notes: ["Crew can add notes and photos and edit or delete their own. Jobs with a recorded payment can't be deleted."],
   },
   {
@@ -147,6 +184,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     href: "/schedule",
     alsoCovers: ["/booking"],
     audience: "office",
+    requires: ["phase2"],
+    whenOn: "Rank open visit times by who is already nearby, and see the day on a map.",
     keywords: ["route", "routing", "territory", "territories", "map", "day map", "drive time", "best times", "optimize", "estimator area", "home base", "zip"],
     steps: ["Set territories in Settings > \"AI rep\" under \"Estimators and territories (route-based scheduling)\": click \"Add estimator\", enter the home base and the towns or ZIPs they cover, then \"Save estimators\".", "On an estimate, click \"Best times & map\" to rank open times by who is already nearby that day, and book one.", "On \"Schedule\", switch to \"Map\" to see the day's stops, and use \"Optimize by drive time\" for a \"Suggested drive order\", then \"Apply order\"."],
   },
@@ -167,6 +206,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     area: "Time clock",
     href: "/time",
     audience: "everyone",
+    requires: ["phase2"],
+    whenOn: "Crew clock in and out, take breaks and request time changes.",
     keywords: ["clock in", "clock out", "time clock", "break", "lunch", "hours", "punch", "missed time", "forgot to clock"],
     steps: ["Open \"Time clock\".", "Pick the job (or \"No job (shop, travel, office)\") and click \"Clock in\". \"Stamp my location\" records where you are.", "Click \"Start break\" and \"End break\" for breaks.", "Click \"Clock out\" at the end of the day.", "Forgot? Use \"Add missed time\" or \"Request a change\". The office approves it."],
   },
@@ -176,6 +217,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     area: "Timesheets",
     href: "/timesheets",
     audience: "office",
+    requires: ["phase2"],
+    whenOn: "Approve and fix team hours.",
     keywords: ["timesheet", "timesheets", "approve hours", "payroll hours", "overtime", "edit hours", "team hours"],
     steps: ["Open \"Timesheets\". \"Team hours\" shows each person for the week.", "Click a person to see entries. Use \"Approve\", \"Unapprove\", \"Edit\" (a reason is required) or \"History\".", "Click \"Add time\" for a missed shift. Pending crew requests show at the top with \"Approve\" and \"Reject\"."],
     notes: ["Pay rates and labor cost are owner-only. A running shift can't be deleted until the person clocks out."],
@@ -187,6 +230,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     area: "Expenses",
     href: "/expenses",
     audience: "everyone",
+    requires: ["phase2"],
+    whenOn: "Log what you spend on jobs and overhead, with receipt photos.",
     keywords: ["expense", "expenses", "receipt", "log expense", "spent", "materials receipt", "fuel"],
     steps: ["Open \"Expenses\".", "Fill in date, vendor, category, amount and job (or \"Overhead (no job)\"), add a receipt photo, then click \"Save expense\".", "Click \"Edit\" on a row to change it (then \"Save changes\"), or \"Delete\" to remove it."],
     notes: ["Crew see only the expenses they logged. Owners see every expense."],
@@ -197,22 +242,33 @@ export const HELP_ARTICLES: HelpArticle[] = [
     area: "Profit (owner)",
     href: "/profit",
     audience: "owner",
+    requires: ["phase2"],
+    whenOn: "See revenue, costs and profit by job and by period.",
     keywords: ["profit", "margin", "job profit", "job costing", "how much did we make", "labor cost", "materials cost"],
     steps: ["Open \"Profit\" (owner only). Pick a period to see revenue, materials, labor, expenses and profit, with each job listed.", "On a job, the \"Job profit\" panel shows that job's numbers. Use \"Add cost\" or \"Pull material cost from estimate\".", "Click \"Export CSV\" to download, or \"Log an expense\"."],
     notes: ["Only the owner (or anyone given \"See job costing margins\") sees profit, unit cost and margins."],
   },
   {
     id: "invoices",
-    title: "Create an invoice and get paid (Stripe test mode)",
-    area: "Invoices & payments",
+    title: "Create an invoice and record or collect payment",
+    area: "Invoices",
     href: "/invoices",
-    alsoCovers: ["/invoices/[id]", "/settings/payments"],
+    alsoCovers: ["/invoices/[id]"],
     audience: "office",
-    keywords: ["invoice", "invoices", "bill", "payment", "pay", "stripe", "card", "ach", "collect", "cash", "check", "pay now"],
-    steps: ["On a finished job click \"Create invoice\" (or use \"Create invoice\" on Invoices).", "On the invoice click \"Send Pay now link\" > \"Send by text and email\". The customer pays by card or bank on the pay page.", "For cash or a check, use \"Record cash or check\", then \"Record payment\".", "Click \"Edit invoice\" to change the title, due date or lines. Lines lock once any payment is recorded."],
-    notes: ["Turn on payments in Settings > \"Payments\" > \"Stripe account\". The demo uses Stripe test mode only: no real money moves."],
-  },
-  // ---------- AI rep & reviews ----------
+    sends: true,
+    keywords: ["invoice", "invoices", "create invoice", "send invoice", "pay now", "pay now link", "record payment", "cash", "check", "collect payment", "edit invoice", "unpaid"],
+    steps: [
+      "On a finished job click \"Create invoice\" (or use \"Create invoice\" under \"Completed jobs without an invoice\" on \"Invoices\").",
+      { text: "On the invoice click \"Send Pay now link\" to text and email the customer a link to the pay page. They pay by card or bank there.", requires: "payments" },
+      "For cash or a check, use \"Record cash or check\", fill in the amount (and check number), then click \"Record payment\".",
+      "Click \"Edit invoice\" to change the title, due date or lines. Lines lock once any payment is recorded.",
+    ],
+    notes: [
+      "Paid-in-full invoices show \"Paid in full\". \"Payment history\" lists every payment.",
+      { text: "Card and bank payments only work after you connect Stripe in Settings > \"Payments\".", requires: "payments" },
+    ],
+    next: ["job-balance-link"],
+  },  // ---------- AI rep & reviews ----------
   {
     id: "ai-rep",
     title: "AI rep: auto-send vs office approves, and pending bookings",
@@ -220,6 +276,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     href: "/settings/ai-rep",
     alsoCovers: ["/ai-rep"],
     audience: "office",
+    requires: ["phase2"],
+    whenOn: "An AI assistant answers new leads by text and books visits, with office approval if you want it.",
     keywords: ["ai rep", "auto send", "auto-send", "approve replies", "office approves", "pending confirmation", "holds", "booking", "take over", "lead replies"],
     steps: ["Go to Settings > \"AI rep\". Under \"AI replies\" choose \"Auto-send\" or \"Office approves each reply\", pick the tone and hours, then \"Save rules\".", "Open \"AI rep\" in the left menu to see conversations. With office approval, drafts show \"Approve\", \"Edit\" and \"Discard\". Click \"Take over\" to reply yourself and \"Hand back to AI\" when done.", "Times the AI is holding show as Pending confirmation. Click \"Confirm\", \"Reschedule\" or \"Decline\"."],
     notes: ["Every AI message goes to the outbox. In the demo nothing reaches a real person."],
@@ -231,6 +289,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     href: "/settings/ai-rep",
     alsoCovers: ["/templates", "/settings/notifications"],
     audience: "office",
+    requires: ["phase2"],
+    whenOn: "Ask customers for a review after each completed job.",
     keywords: ["review", "reviews", "google review", "review request", "ask for review"],
     steps: ["Go to Settings > \"AI rep\" and tick \"Send a review request when a job is complete\".", "Edit the wording in \"Message templates\" (Review request template) and click \"Save\".", "One request goes out per completed job. While outbound is off it waits in the outbox."],
   },
@@ -264,16 +324,22 @@ export const HELP_ARTICLES: HelpArticle[] = [
   },
   {
     id: "users-roles",
-    title: "Users, roles and permissions",
+    title: "Add your team: users, roles and permissions",
     area: "Team",
     href: "/team",
     alsoCovers: ["/settings/roles", "/invite/[token]"],
     audience: "owner",
-    keywords: ["users", "team", "employee", "staff", "role", "roles", "permissions", "invite", "add user", "dispatcher", "technician", "crew"],
-    steps: ["\"Team\" lists everyone and their role.", "To invite someone, open the \"Setup checklist\" in Settings, add their name, email and role, and click \"Invite\". They get a link to set a password.", "To change what a role can do, go to Settings > \"Team and permissions\", tick the boxes and click \"Save permissions\"."],
-    notes: ["Roles: Admin / Owner, Office staff (dispatcher), Field tech (crew lead / crew member).", "There's no button to deactivate a user on these screens yet."],
-  },
-  // ---------- Company & billing ----------
+    keywords: ["users", "user", "team", "employee", "staff", "role", "roles", "permissions", "invite", "add user", "add employee", "add my crew", "add crew members", "add my team", "dispatcher", "office staff", "technician", "field tech", "crew"],
+    steps: [
+      "Open \"Settings\" > \"Setup checklist\" and go to the \"Invite your team\" step. Enter their \"Name\", \"Email\" and \"Role\" (\"Office\", \"Crew lead\" or \"Crew member\"), then click \"Invite\".",
+      "Each invite is a link that sets their password. Copy the link and send it to them yourself. On the link they click \"Set password and sign in\". Click \"Done with team\" when finished.",
+      "\"Team\" in the left menu lists everyone (\"Team members\") with their role and whether they're active.",
+      "To change what a role can do, go to Settings > \"Team and permissions\", tick the boxes and click \"Save permissions\".",
+      "To group field techs into crews, go to Settings > \"Crews\".",
+    ],
+    notes: ["Roles: Admin / Owner, Office staff (dispatcher), Field tech (crew lead / crew member).", "Everyone signs in with their own email and password. Crew use the same sign-in on the phone app.", "There's no button to deactivate a user on these screens yet."],
+    next: ["crews", "crew-app"],
+  },  // ---------- Company & billing ----------
   {
     id: "multi-company",
     title: "Switch between companies",
@@ -292,9 +358,9 @@ export const HELP_ARTICLES: HelpArticle[] = [
     href: "/settings/billing",
     alsoCovers: ["/platform"],
     audience: "owner",
-    keywords: ["billing", "plan", "subscription", "trial", "free access", "partner", "cancel plan", "card on file", "invoice history"],
-    steps: ["Go to Settings > \"ServiceProLink plan\".", "Use \"Manage card and invoices\" to change the card, or \"Cancel plan\" to stop.", "Free or partner access is granted by SPL admin (\"Give free access\" on the SPL admin page)."],
-    notes: ["Only an owner can change the plan."],
+    keywords: ["billing", "plan", "subscription", "trial", "free month", "free trial", "days left", "free access", "partner", "cancel plan", "cancel trial", "card on file", "add card", "invoice history"],
+    steps: ["Go to Settings > \"ServiceProLink plan\".", "The top box shows whether the free month has started. It starts when texting is turned on for the account. Once it has started, the box shows the days left, whether a card is on file, and what the first bill will be. Use \"Cancel before the first bill\" to cancel with no charge (you keep access to the end of the trial) or \"Keep my plan\" to undo it.", "Use \"Manage card and invoices\" to change the card, or \"Cancel plan\" to stop a paid plan.", "Free or partner access is granted by SPL admin (\"Give free access\" on the SPL admin page)."],
+    notes: ["Only an owner can change the plan.", "The first month is free (30 days). The clock starts when texting is turned on for the account. Billing starts the day after the trial ends unless you cancel before then. ServiceProLink helps you load your price book and crew during the trial."],
   },
   {
     id: "hcp-import",
@@ -312,6 +378,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     area: "Accounting",
     href: "/settings/accounting",
     audience: "owner",
+    requires: ["phase2"],
+    whenOn: "Sync to QuickBooks or Wave and export your ledger as CSV.",
     keywords: ["quickbooks", "wave", "accounting", "export", "csv", "ledger", "sync"],
     steps: ["Go to Settings > \"Accounting\".", "Connect QuickBooks or Wave and click \"Sync now\".", "Under \"CSV export\", pick a period and download \"Full ledger CSV\", \"Expenses CSV\" or \"Bank-style CSV\"."],
     notes: ["In the demo, QuickBooks and Wave are mock connectors: nothing reaches a real account. CSV export works for real."],
@@ -322,6 +390,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
     area: "Reporting",
     href: "/reporting",
     audience: "office",
+    requires: ["phase2"],
+    whenOn: "Lead source conversion, win rates, jobs by service type and open invoices by age.",
     keywords: ["report", "reports", "reporting", "close rate", "win rate", "lead source report", "leaderboard"],
     steps: ["Open \"Reporting\" and pick a period.", "See lead source conversion, estimate win rate by team member, jobs by service type and open invoices by age.", "Click \"Export CSV\" to download."],
     notes: ["Dollar amounts are owner-only; others see counts and rates."],
@@ -369,6 +439,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
   },
 ];
 
+export const HELP_ARTICLES: HelpArticle[] = [...FEATURE_ARTICLES, ...BASE_ARTICLES];
+
 /** Screens that aren't staff features (public or customer pages) and need no article. */
 export const NON_HELP_ROUTES = ["/", "/e/[token]", "/pay/[token]", "/privacy", "/terms", "/terms/[slug]", "/terms/[slug]/v/[version]", "/signup", "/delete-account", "/feedback"];
 
@@ -378,6 +450,7 @@ export const NOT_IN_APP: { keywords: string[]; answer: string }[] = [
   { keywords: ["payroll", "pay checks", "paycheck", "direct deposit", "run payroll"], answer: "ServiceProLink doesn't run payroll. Timesheets give approved hours you can export, but paychecks happen in your payroll tool." },
   { keywords: ["gps tracking", "track trucks", "fleet tracking", "live location"], answer: "There's no live GPS or fleet tracking. The time clock can stamp a location at clock in and out." },
   { keywords: ["email marketing", "newsletter", "text blast", "marketing campaign", "mass text"], answer: "ServiceProLink doesn't send marketing campaigns or mass texts." },
+  { keywords: ["refund", "chargeback", "dispute a payment", "issue a refund", "refund a customer"], answer: "ServiceProLink doesn't issue refunds or handle disputes. Card and bank payments go straight to your own Stripe account, so refunds and disputes are done in the Stripe Dashboard." },
   { keywords: ["financing", "consumer financing", "loan"], answer: "Customer financing isn't built into ServiceProLink." },
   { keywords: ["deactivate user", "remove employee", "fire", "disable user"], answer: "There's no deactivate button on the Team screen yet. Ask SPL support to turn off a login." },
 ];
@@ -396,22 +469,22 @@ function tokens(text: string): string[] {
 export type HelpHit = { article: HelpArticle; score: number };
 
 /** Deterministic retrieval: keyword phrases weigh most, then title words, then step words. */
-export function searchHelp(question: string, limit = 3): HelpHit[] {
+export function searchHelp(question: string, limit = 3, minScore = 3): HelpHit[] {
   const q = ` ${question.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ")} `;
   const words = new Set(tokens(question));
-  const hits = HELP_ARTICLES.map((article) => {
+  const hits = HELP_ARTICLES.filter((article) => article.id !== "app-tour").map((article) => {
     let score = 0;
     for (const phrase of article.keywords) {
       const p = ` ${phrase.toLowerCase()} `;
       if (q.includes(p)) score += phrase.includes(" ") ? 6 : 4;
-      else if (phrase.includes(" ") && tokens(phrase).every((word) => words.has(word))) score += 3;
+      else if (phrase.includes(" ") && tokens(phrase).length > 0 && tokens(phrase).every((word) => words.has(word))) score += 3;
     }
     for (const word of tokens(article.title)) if (words.has(word)) score += 2;
     const body = new Set(tokens(article.steps.join(" ")));
     for (const word of words) if (body.has(word)) score += 0.5;
     return { article, score };
   })
-    .filter((hit) => hit.score >= 3)
+    .filter((hit) => hit.score >= minScore)
     .sort((a, b) => b.score - a.score);
   return hits.slice(0, limit);
 }
@@ -425,4 +498,38 @@ export function isHowTo(question: string): boolean {
   const q = question.toLowerCase().trim();
   if (/^how (many|much)\b/.test(q)) return false;
   return /^(how|where|can i|can we|could i|is there|what does|explain|help|show me how|teach|walk me through|i (can't|cannot|don't know how)|why can't i)\b/.test(q) || /\b(how do i|how to|how can i|where do i|where can i|where is the|steps to|way to)\b/.test(q);
+}
+
+export function isTourQuestion(question: string): boolean {
+  const q = question.toLowerCase();
+  return /\b(every|all|each)\b.{0,20}\bfeatures?\b|\bwhat can (it|this app|serviceprolink|the app) do\b|\btour\b|\boverview\b|\bshow me everything\b|\bwhat is in the app\b/.test(q);
+}
+
+/** The feature tour is built from the guide itself, so it can't drift: one line per area, only what exists on this server. */
+const AREA_ORDER = ["Getting started", "Home", "Customers", "Leads", "Pipeline", "Estimates", "Estimates & pipeline", "Schedule", "Jobs", "Invoices", "Payments", "Price book", "Team", "Crew app", "Time clock", "Timesheets", "Expenses", "Profit (owner)", "Reporting", "AI rep", "Reviews", "Settings", "Accounting", "Import", "Billing", "Account", "Ask"];
+
+export function buildTour(caps: CapabilitySnapshot, canSee: (article: HelpArticle) => boolean): { area: string; title: string; id: string }[] {
+  const seen = new Set<string>();
+  const out: { area: string; title: string; id: string }[] = [];
+  for (const article of HELP_ARTICLES) {
+    if (article.id === "app-tour" || !canSee(article)) continue;
+    if ((article.requires ?? []).some((flag) => !flagOn(flag, caps))) continue;
+    if (seen.has(article.area + "|" + article.id)) continue;
+    seen.add(article.area + "|" + article.id);
+    out.push({ area: article.area, title: article.title, id: article.id });
+  }
+  const rank = (area: string) => (AREA_ORDER.indexOf(area) === -1 ? 99 : AREA_ORDER.indexOf(area));
+  return out.sort((a, b) => rank(a.area) - rank(b.area));
+}
+
+export function notOnText(flags: Flag[] | undefined, caps: CapabilitySnapshot): string | null {
+  const off = (flags ?? []).filter((flag) => !flagOn(flag, caps));
+  if (!off.length) return null;
+  const parts: Record<Flag, string> = {
+    payments: "Online card and bank payments (Stripe) aren't set up on this version of ServiceProLink yet.",
+    existingStripe: "Linking an existing Stripe account isn't set up on this version yet.",
+    satellite: "Measuring from satellite isn't available on this version of ServiceProLink yet.",
+    phase2: "That part of the app isn't available on this version of ServiceProLink yet.",
+  };
+  return parts[off[0]];
 }

@@ -18,16 +18,22 @@ export type PublicPaymentOptions = {
 type Method = "card" | "ach" | "cash" | "check";
 const METHOD_NAME: Record<Method, string> = { card: "Credit card", ach: "ACH (bank transfer)", cash: "Cash", check: "Check" };
 
-/** Preview only. The server figures the real fee from the method and amount (same formula). */
+/** Preview only. The server figures the real fee (same gross-up): the customer's total is set so the company nets the full amount after Stripe's cut. */
 export function previewFee(method: Method, amount: number, fees: PublicPaymentOptions["fees"]): number {
-  if (!fees?.passFees || !(amount > 0)) return 0;
-  const cents = (value: number) => Math.round((value + 1e-9) * 100) / 100;
-  if (method === "card") return cents(amount * (fees.card.percent / 100) + fees.card.fixed);
-  if (method === "ach") {
-    const fee = cents(amount * (fees.ach.percent / 100));
-    return fees.ach.cap > 0 ? Math.min(fee, fees.ach.cap) : fee;
+  if (!fees?.passFees || !(amount > 0) || (method !== "card" && method !== "ach")) return 0;
+  const r2 = (value: number) => Math.round((value + 1e-9) * 100) / 100;
+  const pct = (method === "card" ? fees.card.percent : fees.ach.percent) / 100;
+  const fixed = method === "card" ? fees.card.fixed : 0;
+  const cap = method === "ach" && fees.ach.cap > 0 ? fees.ach.cap : Infinity;
+  if (pct >= 0.95) return 0;
+  const cost = (total: number) => Math.min(r2(total * pct + fixed), cap);
+  let fee = Math.min(Math.ceil(((amount + fixed) / (1 - pct) - amount) * 100 - 1e-6) / 100, cap);
+  for (let i = 0; i < 5; i += 1) {
+    const total = r2(amount + fee);
+    if (r2(total - cost(total)) >= amount - 1e-9 || fee >= cap) break;
+    fee = r2(fee + 0.01);
   }
-  return 0;
+  return r2(fee);
 }
 
 /**

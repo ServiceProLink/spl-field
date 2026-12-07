@@ -1,22 +1,27 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink: #1c2430;
-  --color-muted: #5c6b7a;
-  --color-paper: #f4f6fb;
+  /* Harbor Navy (Dec 5, 2026): deep navy + safety orange, Barlow headings + Inter body. */
+  --color-ink: #0e1c33;
+  --color-muted: #4d5d73;
+  --color-paper: #f3f5f8;
   --color-panel: #ffffff;
-  --color-line: #e6eaf2;
-  --color-accent: #0057ff;
-  --color-accent-deep: #003ec4;
-  --color-tint: #e0ebff;
-  --color-search: #f1f5ff;
-  --color-scheduled: #0d47a1;
+  --color-line: #d5dce6;
+  --color-navy: #0e1c33;
+  --color-navy-soft: #1b2c48;
+  --color-accent: #ff7a1a;
+  --color-accent-deep: #e8680c;
+  --color-accent-text: #b34f00;
+  --color-on-accent: #0e1c33;
+  --color-tint: #fff1e6;
+  --color-search: #eef2f7;
+  --color-scheduled: #1b3a6b;
   --color-enroute: #8a5a00;
-  --color-progress: #0057ff;
-  --color-complete: #1b5e20;
-  --color-attention: #9b2335;
-  --font-sans: var(--font-manrope), "Segoe UI", sans-serif;
-  --font-display: var(--font-manrope), "Segoe UI", sans-serif;
+  --color-progress: #b34f00;
+  --color-complete: #0f7a4a;
+  --color-attention: #c81e1e;
+  --font-sans: var(--font-inter), "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-barlow), var(--font-inter), "Segoe UI", sans-serif;
 }
 
 html,
@@ -35,8 +40,41 @@ h1,
 h2,
 .display {
   font-family: var(--font-display);
-  font-weight: 500;
-  letter-spacing: 0;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+h1 {
+  font-weight: 800;
+}
+
+/* Harbor Navy contrast rules. These are unlayered on purpose so they win over Tailwind utilities:
+   - anything filled orange gets navy text (white on #FF7A1A is too faint outdoors),
+   - orange text on white uses the darker accent so links stay readable. */
+.bg-accent,
+.bg-accent.text-white {
+  color: var(--color-on-accent);
+}
+.text-accent {
+  color: var(--color-accent-text);
+}
+.bg-accent .text-accent,
+.bg-accent.text-accent {
+  color: var(--color-on-accent);
+}
+
+/* Visible keyboard focus everywhere. */
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Phones: 16px text in form fields stops iOS from zooming in when a field is tapped. */
+@media (max-width: 640px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 button,

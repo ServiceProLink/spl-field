@@ -102,10 +102,14 @@ export type Session = {
   user: { id: string; name: string; email: string; role: string; mustChangePassword?: boolean };
   company: { id?: string; name: string; timezone: string };
   ghlMode: "mock" | "live";
-  features?: { ai: boolean; phase2?: boolean; finance: boolean; office: boolean; platformAdmin?: boolean; feedbackInbox?: boolean };
+  features?: { ai: boolean; ask?: boolean; askMode?: "full" | "help" | "off"; phase2?: boolean; finance: boolean; office: boolean; platformAdmin?: boolean; feedbackInbox?: boolean };
   access?: Access;
+  /** Office roles only, while the company is on the free trial. */
+  trial?: { started: boolean; active: boolean; daysLeft: number; endsAt: string | null; cardRequired: boolean; cardOnFile: boolean; cancelScheduled: boolean } | null;
   memberships?: Membership[];
   onboarding?: { steps: { key: string; done: boolean; skipped: boolean; optional?: boolean }[]; done: boolean; selfServe: boolean } | null;
+  /** Owner only. show = the "Set up payments" reminder is due (Stripe not ready yet). */
+  payments?: { mode: "demo" | "stripe" | "off"; connected: boolean; ready: boolean; show: boolean; pendingVerification: boolean } | null;
 };
 
 /** Demo only: enter one of the sample companies as its owner. */

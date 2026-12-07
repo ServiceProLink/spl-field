@@ -1,5 +1,5 @@
 import { matchesCustomerSearch } from "./search";
-import { canDispatch, dateKeyInZone, isValidTimeZone, type Role } from "@serviceprolink/shared";
+import { canDispatch, cleanJobTypes, dateKeyInZone, isValidTimeZone, jobTypeLabel, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
 import { decodePngDataUrl } from "./png";
 import { id, many, one, run, tx, type DB } from "../db";
@@ -482,9 +482,36 @@ type EstimateRow = {
   terms_version_id: string | null;
   approved_terms_version_id: string | null;
   pipeline_stage: string | null;
+  job_types?: string | null;
+  job_type_other?: string | null;
+  pin_lat?: number | null;
+  pin_lng?: number | null;
+  pin_status?: string | null;
+  pin_at?: string | null;
   created_at: string;
   updated_at: string;
 };
+
+function parseJobTypes(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try { return cleanJobTypes(JSON.parse(raw)); } catch { return cleanJobTypes(raw); }
+}
+
+/** Saves the estimate's job types and the Misc / Other text (only when the request sent them). */
+function saveJobTypes(db: DB, estimateId: string, input: Record<string, unknown>) {
+  if (input.jobTypes === undefined && input.jobTypeOther === undefined) return;
+  if (input.jobTypes !== undefined && !Array.isArray(input.jobTypes) && typeof input.jobTypes !== "string" && input.jobTypes !== null) throw new ApiError(400, "BAD_JOB_TYPES", "Pick job types from the list.");
+  if (input.jobTypes !== undefined) {
+    const types = cleanJobTypes(input.jobTypes ?? []);
+    run(db, `UPDATE estimates SET job_types = ? WHERE id = ?`, types.length ? JSON.stringify(types) : null, estimateId);
+    if (!types.includes("misc")) run(db, `UPDATE estimates SET job_type_other = NULL WHERE id = ?`, estimateId);
+  }
+  if (input.jobTypeOther !== undefined) {
+    const text = String(input.jobTypeOther ?? "").trim().slice(0, 80);
+    const current = parseJobTypes(one<{ job_types: string | null }>(db, `SELECT job_types FROM estimates WHERE id = ?`, estimateId)?.job_types);
+    run(db, `UPDATE estimates SET job_type_other = ? WHERE id = ?`, current.includes("misc") && text ? text : null, estimateId);
+  }
+}
 
 function lineTotal(qty: number, price: number): number {
   return Math.round(qty * price * 100) / 100;
@@ -565,6 +592,12 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     customerCanApprove: row.customer_can_approve,
     layout: row.layout,
     summary: row.summary,
+    /** Job / area types chosen on the estimate ("garage", "patio", ...), plus the typed text for Misc / Other. */
+    jobTypes: parseJobTypes(row.job_types),
+    jobTypeOther: row.job_type_other ?? null,
+    jobTypeLabel: jobTypeLabel(parseJobTypes(row.job_types), row.job_type_other),
+    /** Satellite pin the estimator confirmed or dragged (null until they do). */
+    pin: row.pin_lat != null && row.pin_lng != null ? { lat: row.pin_lat, lng: row.pin_lng, status: row.pin_status ?? "confirmed", at: row.pin_at ?? null } : null,
     leadSource: row.lead_source,
     bookingHold: (row as { booking_hold?: string | null }).booking_hold ?? null,
     privateNotes: row.private_notes,
@@ -780,6 +813,7 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
       "Estimate created. Nothing was sent to the customer.",
       now,
     );
+    saveJobTypes(deps.db, estimateId, input);
   });
   return getEstimate(deps.db, user, estimateId);
 }
@@ -859,6 +893,7 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     row.id,
     user.companyId,
   );
+  saveJobTypes(db, row.id, input);
   // A flat deposit typed by the office replaces a percent deposit; depositPercent (0-100, or null) sets a percent one.
   if (input.depositPercent !== undefined) {
     const value = input.depositPercent === null || input.depositPercent === "" ? null : boundedNumber(input.depositPercent, "Deposit percent", 0, 100);
@@ -935,7 +970,7 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
         typeof item.unit === "string" && item.unit ? item.unit : picked?.unit ?? null,
         picked ? itemId : null,
         typeof item.description === "string" && item.description.trim() ? item.description.trim().slice(0, 400) : null,
-        typeof item.color === "string" && item.color.trim() ? item.color.trim().slice(0, 40) : null,
+        typeof item.color === "string" && item.color.trim() ? item.color.trim().slice(0, 100) : null,
       );
     });
   }
@@ -979,8 +1014,13 @@ function customerDocument(deps: AppDeps, row: EstimateRow) {
   const company = { ...profile, payment: payments };
   // Approved version, else the version pinned at send, else the company's latest (the one a send would pin).
   const pinned = estimate.approvedTermsVersion?.version ?? estimate.termsVersion?.version ?? listTermsVersions(deps.db, row.company_id).at(-1)?.version;
+  const approveUrl = estimateLink(deps, row.public_token);
+  // The deposit link is the same estimate page, opened on the deposit box. Only offered when this company can take the
+  // deposit online, the estimate has a deposit, and the link is the web page (not the API fallback page).
+  const depositOnline = Boolean(payments?.enabled) && Number(estimate.deposit?.amount) > 0 && approveUrl.includes("/e/");
   const links = {
-    approveUrl: estimateLink(deps, row.public_token),
+    approveUrl,
+    depositUrl: depositOnline ? `${approveUrl}?pay=deposit` : null,
     termsUrl: termsLink(deps, company.slug, pinned),
     pdfUrl: estimatePdfLink(deps, row.public_token),
     logoUrl: companyLogoLink(deps, company),
@@ -1206,6 +1246,7 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
     customerCanApprove: estimate.customerCanApprove,
     layout: estimate.layout,
     summary: estimate.summary,
+    jobTypeLabel: estimate.jobTypeLabel,
     createdAt: estimate.createdAt,
     taxRate: estimate.taxRate,
     discountName: estimate.discountName,

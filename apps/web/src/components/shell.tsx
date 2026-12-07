@@ -44,9 +44,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
+
+  useEffect(() => setMenuOpen(false), [path]);
 
   useEffect(() => {
     if (isPublicPath(path)) return;
@@ -100,7 +103,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     const needs = (item as { needs?: string }).needs;
     if (!needs) return true;
     if (!features) return false;
-    if (needs === "ai") return features.ai;
+    if (needs === "ai") return Boolean(features.ask ?? features.ai);
     if (needs === "aiOffice") return features.ai && features.office;
     if (needs === "finance") return features.finance;
     if (needs === "phase2Finance") return Boolean(features.phase2 ?? features.ai) && features.finance;
@@ -113,23 +116,23 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "64px 1fr" : "168px 1fr" }}>
-      <aside className="sticky top-0 hidden h-screen flex-col border-r border-line bg-white md:flex">
+      <aside className="sticky top-0 hidden h-screen flex-col border-r border-navy bg-navy text-white md:flex">
         <div className="flex items-center justify-between px-3 pt-3">
-          <span className={`text-sm font-semibold text-accent ${collapsed ? "sr-only" : ""}`}>ServiceProLink</span>
-          <button className="text-muted" type="button" onClick={() => setCollapsed((value) => !value)} aria-label="Collapse sidebar">
+          <span className={`font-display text-base font-extrabold tracking-tight text-white ${collapsed ? "sr-only" : ""}`}>ServicePro<span className="text-[#ff7a1a]">Link</span></span>
+          <button className="rounded px-1 text-white/70 hover:bg-white/10 hover:text-white" type="button" onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand menu" : "Collapse menu"}>
             {collapsed ? ">" : "<"}
           </button>
         </div>
         {!collapsed ? <CompanySwitcher session={session} /> : <div className="h-3" />}
         <div className="px-2">
-          <button className="flex h-9 w-full items-center justify-center rounded-full bg-accent text-xs font-semibold text-white" type="button" onClick={() => setCreateOpen((value) => !value)}>
+          <button className="flex h-10 w-full items-center justify-center rounded-lg bg-accent text-[13px] font-bold text-white hover:bg-accent-deep" type="button" onClick={() => setCreateOpen((value) => !value)} aria-expanded={createOpen}>
             {collapsed ? "+" : "+ Create"}
           </button>
           {createOpen && !collapsed ? (
-            <div className="mt-1 rounded-lg border border-line bg-white py-1 shadow-sm">
+            <div className="mt-1 rounded-lg border border-line bg-white py-1 text-ink shadow-sm">
               {CREATE.map((item) => (
-                <Link key={item.label} href={item.href} className="block px-3 py-1.5 text-xs hover:bg-tint" onClick={() => setCreateOpen(false)}>
-                  {item.label}
+                <Link key={item.label} href={item.href} className="block px-3 py-2 text-[13px] font-medium hover:bg-tint" onClick={() => setCreateOpen(false)}>
+                  New {item.label.toLowerCase()}
                 </Link>
               ))}
             </div>
@@ -139,18 +142,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
           {nav.map((item) => {
             const active = item.href === "/" ? path === "/" : path.startsWith(item.href);
             return (
-              <Link key={item.href} href={item.href} className={`block rounded-full px-3 py-1.5 text-[12px] ${active ? "bg-tint font-semibold text-ink" : "text-ink hover:bg-search"}`}>
+              <Link key={item.href} href={item.href} className={`block rounded-lg px-3 py-1.5 text-[13px] ${active ? "bg-accent font-bold" : "font-medium text-white/85 hover:bg-white/10 hover:text-white"}`} aria-current={active ? "page" : undefined}>
                 {collapsed ? item.label.slice(0, 1) : item.label}
               </Link>
             );
           })}
         </nav>
-        <div className="border-t border-line p-3">
+        <div className="border-t border-white/15 p-3">
           <p className="text-[12px] font-semibold">{collapsed ? initials(session?.user.name || "?") : session?.user.name || ""}</p>
-          {!collapsed ? <p className="text-[11px] text-muted">{session?.user.role || ""}</p> : null}
-          {!collapsed ? <Link href="/account" className="mt-1 block text-[11px] text-muted hover:text-ink">My account</Link> : null}
+          {!collapsed ? <p className="text-[11px] text-white/60">{roleLabel(session?.user.role)}</p> : null}
+          {!collapsed ? <Link href="/account" className="mt-1 block text-[12px] text-white/70 hover:text-white">My account</Link> : null}
           <button
-            className="mt-2 text-[11px] font-semibold text-accent"
+            className="mt-2 text-[12px] font-semibold text-[#ffa463] hover:text-white"
             type="button"
             onClick={() => {
               localStorage.removeItem("spl.token");
@@ -163,7 +166,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </aside>
       <div className="min-w-0">
         {DEMO_MODE ? (
-          <div className="bg-accent px-4 py-1 text-center text-[11px] font-semibold text-white">Demo – sample data. Every record is made up; nothing here texts, emails, or touches GoHighLevel.</div>
+          <div className="bg-navy-soft px-4 py-1 text-center text-[11px] font-semibold text-white">Demo – sample data. Every record is made up; nothing here texts, emails, or touches GoHighLevel.</div>
         ) : null}
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-white px-4 py-2">
           <form
@@ -171,7 +174,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             role="search"
             onSubmit={(event) => {
               event.preventDefault();
-              if (features?.ai && (looksLikeQuestion || recent.length === 0)) askFromBar();
+              if ((features?.ask ?? features?.ai) && (looksLikeQuestion || recent.length === 0)) askFromBar();
               else if (recent[0]) {
                 setSearchOpen(false);
                 router.push(`/jobs/${recent[0].id}`);
@@ -180,8 +183,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
           >
             <input
               className="h-9 w-full min-w-0 rounded-full bg-search px-4 text-xs outline-none"
-              placeholder={features?.ai ? "Search records or ask a question" : "Search records"}
-              aria-label={features?.ai ? "Search records or ask a question" : "Search records"}
+              placeholder={(features?.ask ?? features?.ai) ? "Search records or ask a question" : "Search records"}
+              aria-label={(features?.ask ?? features?.ai) ? "Search records or ask a question" : "Search records"}
               value={query}
               onFocus={() => setSearchOpen(true)}
               onBlur={() => window.setTimeout(() => setSearchOpen(false), 150)}
@@ -193,7 +196,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 setSearchOpen(true);
               }}
             />
-            {searchOpen && !(features?.ai && looksLikeQuestion) ? (
+            {searchOpen && !((features?.ask ?? features?.ai) && looksLikeQuestion) ? (
               <div className="absolute left-0 right-0 top-10 z-30 rounded-lg border border-line bg-white p-2 shadow-sm" data-testid="search-dropdown">
                 <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">{query.trim() ? "Matching records" : "Recently viewed"}</p>
                 {recent.map((job) => (
@@ -204,13 +207,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] text-scheduled">{JOB_STATUS_LABEL[job.status as JobStatus]}</span>
                   </Link>
                 ))}
-                {recent.length === 0 ? <p className="px-2 py-2 text-xs text-muted">No matching records.{features?.ai && query.trim() ? " Press Enter or Ask to ask it as a question." : ""}</p> : null}
-                {features?.ai && query.trim() ? (
+                {recent.length === 0 ? <p className="px-2 py-2 text-xs text-muted">No matching records.{(features?.ask ?? features?.ai) && query.trim() ? " Press Enter or Ask to ask it as a question." : ""}</p> : null}
+                {(features?.ask ?? features?.ai) && query.trim() ? (
                   <button type="submit" className="mt-1 w-full rounded-md px-2 py-1.5 text-left text-xs text-accent hover:bg-search" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.preventDefault(); askFromBar(); }}>Ask: “{query.trim()}”</button>
                 ) : null}
               </div>
             ) : null}
-            {features?.ai ? (
+            {(features?.ask ?? features?.ai) ? (
               <button type="button" onClick={askFromBar} className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-white" aria-label="Ask a question">Ask</button>
             ) : null}
           </form>
@@ -218,23 +221,89 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <span className="hidden rounded-full border border-accent px-3 py-1 text-[11px] font-semibold text-accent sm:inline">{session?.ghlMode === "live" ? "Live" : "Mock"} GoHighLevel</span>
           ) : null}
         </header>
-        <nav className="flex gap-2 overflow-x-auto border-b border-line bg-white px-3 py-2 md:hidden">
-          {nav.slice(0, 6).map((item) => (
-            <Link key={item.href} href={item.href} className="rounded-full bg-tint px-3 py-1 text-[11px] font-semibold">
-              {item.label}
-            </Link>
-          ))}
+        <nav className="border-b border-line bg-white md:hidden" aria-label="Main menu">
+          <div className="flex items-center gap-2 overflow-x-auto px-3 py-2">
+            <button type="button" className="shrink-0 rounded-lg bg-navy px-3 py-1.5 text-[13px] font-bold text-white" aria-expanded={menuOpen} onClick={() => setMenuOpen((value) => !value)} data-testid="mobile-menu-button">
+              {menuOpen ? "Close" : "☰ Menu"}
+            </button>
+            {nav.slice(0, 5).map((item) => {
+              const active = item.href === "/" ? path === "/" : path.startsWith(item.href);
+              return (
+                <Link key={item.href} href={item.href} className={`shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-semibold ${active ? "bg-accent" : "bg-search text-ink"}`} aria-current={active ? "page" : undefined}>
+                  {item.label}
+                </Link>
+              );
+            })}
+          </div>
+          {menuOpen ? (
+            <div className="border-t border-line px-3 pb-3 pt-2" data-testid="mobile-menu">
+              <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-muted">Create</p>
+              <div className="grid grid-cols-3 gap-2">
+                {CREATE.map((item) => (
+                  <Link key={item.label} href={item.href} className="rounded-lg bg-accent px-2 py-2 text-center text-[13px] font-bold" onClick={() => setMenuOpen(false)}>+ {item.label}</Link>
+                ))}
+              </div>
+              <p className="px-1 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-muted">Go to</p>
+              <div className="grid grid-cols-2 gap-2">
+                {nav.map((item) => {
+                  const active = item.href === "/" ? path === "/" : path.startsWith(item.href);
+                  return (
+                    <Link key={item.href} href={item.href} className={`rounded-lg border px-3 py-2 text-[14px] font-semibold ${active ? "border-accent bg-tint" : "border-line bg-white"}`} onClick={() => setMenuOpen(false)}>
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </div>
+              <div className="mt-3 flex items-center justify-between rounded-lg bg-paper px-3 py-2 text-[13px]">
+                <span><b>{session?.user.name || ""}</b> <span className="text-muted">{roleLabel(session?.user.role)}</span></span>
+                <span className="flex gap-3">
+                  <Link href="/account" className="font-semibold text-accent" onClick={() => setMenuOpen(false)}>My account</Link>
+                  <button type="button" className="font-semibold text-attention" onClick={() => { localStorage.removeItem("spl.token"); router.replace("/login"); }}>Sign out</button>
+                </span>
+              </div>
+            </div>
+          ) : null}
         </nav>
+        {session?.trial?.active && session.access?.mode !== "read_only" ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]" data-testid="trial-banner">
+            <span>
+              {session.trial.started ? (
+                <><b>Free trial: {session.trial.daysLeft} day{session.trial.daysLeft === 1 ? "" : "s"} left.</b>{" "}</>
+              ) : (
+                <><b>Free month not started yet.</b>{" "}</>
+              )}
+              {!session.trial.started
+                ? "Your free month starts when texting is turned on for your account."
+                : session.trial.cancelScheduled
+                  ? "Cancelled: you keep full access until the trial ends and won't be charged."
+                  : session.trial.cardOnFile
+                    ? "Billing starts the day after the trial ends unless you cancel."
+                    : session.trial.cardRequired
+                      ? "Add a card before the trial ends so there's no gap."
+                      : "We'll set up billing with you before the trial ends."}
+            </span>
+            {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">Trial and billing</Link> : null}
+          </div>
+        ) : null}
         {session?.access && session.access.mode === "read_only" ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-attention bg-[#fdecee] px-4 py-2 text-[12px] text-attention" data-testid="read-only-banner">
             <span><b>Read-only.</b> {session.access.reason}</span>
-            {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-attention px-3 py-1 text-[11px] font-semibold text-white">Fix billing</Link> : null}
+            {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-attention px-3 py-1 text-[11px] font-semibold text-white">{session.access.code === "CARD_REQUIRED" ? "Add a card" : "Fix billing"}</Link> : null}
           </div>
         ) : null}
         {session?.onboarding && !session.onboarding.done && session.onboarding.selfServe && path !== "/onboarding" ? (
           <div className="flex items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]">
             <span>Finish setting up {session.company.name}: {session.onboarding.steps.filter((step) => !step.optional && (step.done || step.skipped)).length} of {session.onboarding.steps.filter((step) => !step.optional).length} steps done.</span>
             <Link href="/onboarding" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">Continue setup</Link>
+          </div>
+        ) : null}
+        {session?.payments?.show && path !== "/onboarding" && path !== "/settings/payments" && (path === "/" || path.startsWith("/settings")) ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e0b000] bg-[#fffbea] px-4 py-2 text-[12px] text-[#5c4300]" data-testid="payments-reminder">
+            <span>
+              <b>Set up payments.</b>{" "}
+              {session.payments.pendingVerification ? "Stripe is still verifying your account. Card and bank payments turn on by themselves once it's ready." : "Let customers pay deposits and invoices online. Estimates work without it, just with no online pay button."}
+            </span>
+            <Link href="/settings/payments" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">{session.payments.pendingVerification ? "Check status" : "Set up payments"}</Link>
           </div>
         ) : null}
         <main className="px-3 py-4 md:px-5">{children}</main>
@@ -282,12 +351,12 @@ function CompanySwitcher({ session }: { session: Session | null }) {
   const multiple = DEMO_MODE || (session?.memberships?.length ?? 0) > 1;
   return (
     <div className="relative px-3 pb-3 pt-1">
-      <button type="button" className="flex w-full items-center justify-between rounded-md border border-line px-2 py-1 text-left text-[11px] hover:bg-tint" onClick={() => multiple && setOpen((value) => !value)} aria-label="Switch company" data-testid="company-switcher">
+      <button type="button" className="flex w-full items-center justify-between rounded-md border border-white/20 px-2 py-1.5 text-left text-[12px] text-white hover:bg-white/10" onClick={() => multiple && setOpen((value) => !value)} aria-label="Switch company" data-testid="company-switcher">
         <span className="truncate font-semibold">{session?.company.name || "…"}</span>
-        {multiple ? <span className="text-muted">▾</span> : null}
+        {multiple ? <span className="text-white/60">▾</span> : null}
       </button>
       {open ? (
-        <div className="absolute left-3 right-3 z-40 mt-1 rounded-lg border border-line bg-white p-1 shadow-md">
+        <div className="absolute left-3 right-3 z-40 mt-1 rounded-lg border border-line bg-white p-1 text-ink shadow-md">
           <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted">{DEMO_MODE ? "Sample companies" : "Your companies"}</p>
           {options.map((item) => {
             const current = item.companyId === session?.company.id;
@@ -312,4 +381,13 @@ function CompanySwitcher({ session }: { session: Session | null }) {
       ) : null}
     </div>
   );
+}
+
+/** Plain-English role names (the database keeps the short codes). */
+export function roleLabel(role: string | null | undefined): string {
+  if (role === "owner") return "Owner";
+  if (role === "dispatcher") return "Office";
+  if (role === "crew_lead") return "Crew lead";
+  if (role === "crew_member") return "Crew member";
+  return role || "";
 }

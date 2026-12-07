@@ -64,6 +64,10 @@ export default function JobPage() {
   const [book, setBook] = useState<BookItem[]>([]);
   const [pickId, setPickId] = useState("");
   const [lineName, setLineName] = useState("");
+  type BalancePreview = { invoice: { exists: boolean; number: string; total: number; depositPaid: number; balance: number }; email: { to: string | null; subject: string; body: string; blocked: string | null }; text: { to: string | null; body: string; blocked: string | null }; previewNote: string | null; onlineReady: boolean; warnings: string[]; outbound: "open" | "blocked" };
+  const [balance, setBalance] = useState<BalancePreview | null>(null);
+  const [balanceBusy, setBalanceBusy] = useState(false);
+  const [balanceDone, setBalanceDone] = useState("");
   const [billing, setBilling] = useState<{ invoice: { id: string; number: string; total: number; paid: number; balance: number; status: string } | null; invoiceStatus: string | null; deposit: { estimateId: string; estimateNumber: string; amount: number; paid: number; status: string } | null } | null>(null);
 
   async function load() {
@@ -307,6 +311,50 @@ export default function JobPage() {
                 <Button type="button" size="sm" variant="outline" onClick={() => void api<{ invoice: { id: string } }>(`/jobs/${job.id}/invoice`, { method: "POST" }).then((data) => { window.location.href = `/invoices/${data.invoice.id}`; }).catch((err) => setError(err instanceof Error ? err.message : "Couldn't create the invoice."))}>Create invoice</Button>
               </div>
             )}
+            {office ? (
+              <div className="mt-3 border-t border-line pt-3" data-testid="balance-link-panel">
+                {!balance ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-muted">Work finished? Send the customer a link to pay what&apos;s left.</span>
+                    <Button type="button" size="sm" data-testid="job-complete-send-balance" disabled={balanceBusy || billing?.invoiceStatus === "paid"} onClick={() => {
+                      setError("");
+                      setBalanceDone("");
+                      setBalanceBusy(true);
+                      void api<BalancePreview>(`/jobs/${job.id}/balance-link`).then(setBalance).catch((err) => setError(err instanceof Error ? err.message : "Couldn't build the preview.")).finally(() => setBalanceBusy(false));
+                    }}>Job complete: send balance link</Button>
+                  </div>
+                ) : (
+                  <div className="space-y-2" data-testid="balance-preview">
+                    <p className="font-semibold">Preview: nothing has been sent yet</p>
+                    <p>Amount due {money(balance.invoice.balance)} (job total {money(balance.invoice.total)}, deposit already paid {money(balance.invoice.depositPaid)}). {balance.invoice.exists ? `Uses invoice ${balance.invoice.number}.` : "The invoice is created when you press Send."}</p>
+                    <div className="rounded border border-line bg-[#f7f9fc] p-2">
+                      <p className="text-[11px] font-semibold uppercase text-muted">Text {balance.text.to ? `to ${balance.text.to}` : ""}</p>
+                      <pre className="mt-1 whitespace-pre-wrap font-sans" data-testid="balance-text">{balance.text.body}</pre>
+                      {balance.text.blocked ? <p className="mt-1 text-[11px] text-attention">{balance.text.blocked}</p> : null}
+                    </div>
+                    <div className="rounded border border-line bg-[#f7f9fc] p-2">
+                      <p className="text-[11px] font-semibold uppercase text-muted">Email {balance.email.to ? `to ${balance.email.to}` : ""}</p>
+                      <p className="mt-1 font-semibold">{balance.email.subject}</p>
+                      <pre className="mt-1 whitespace-pre-wrap font-sans" data-testid="balance-email">{balance.email.body}</pre>
+                      {balance.email.blocked ? <p className="mt-1 text-[11px] text-attention">{balance.email.blocked}</p> : null}
+                    </div>
+                    {balance.warnings.map((warning) => <p key={warning} className="text-[11px] text-attention">{warning}</p>)}
+                    {balance.outbound === "blocked" ? <p className="rounded border border-dashed border-[#e0b000] bg-[#fffbea] px-2 py-1 text-[11px] text-[#5c4300]">Demo / outbound off: pressing Send saves both messages to the outbox only. Nothing reaches the customer.</p> : null}
+                    <div className="flex gap-2">
+                      <Button type="button" size="sm" data-testid="balance-send-confirm" disabled={balanceBusy || balance.invoice.balance <= 0} onClick={() => {
+                        setBalanceBusy(true);
+                        void api<{ messages: { channel?: string; status: string }[] }>(`/jobs/${job.id}/balance-link/send`, { method: "POST", body: JSON.stringify({ confirm: true }) })
+                          .then((sent) => { setBalanceDone(sent.messages.every((message) => message.status === "blocked") ? "Saved to the outbox. Outbound is off, so nothing was delivered." : "Sent."); setBalance(null); return load(); })
+                          .catch((err) => setError(err instanceof Error ? err.message : "Couldn't send."))
+                          .finally(() => setBalanceBusy(false));
+                      }}>Confirm and send</Button>
+                      <Button type="button" size="sm" variant="outline" onClick={() => setBalance(null)}>Cancel</Button>
+                    </div>
+                  </div>
+                )}
+                {balanceDone ? <p className="mt-2 text-[11px] text-[#1b5e20]" data-testid="balance-done">{balanceDone}</p> : null}
+              </div>
+            ) : null}
           </section>
           <JobProfitPanel jobId={job.id} />
           <section className="rounded-lg border border-line bg-white p-3 text-xs">

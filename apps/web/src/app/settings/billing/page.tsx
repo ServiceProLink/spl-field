@@ -9,7 +9,7 @@ import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 type Plan = { key: string; name: string; monthlyCents: number | null; features: string[] };
 type Quote = { seats: number; includedSeats: number; extraSeats: number; baseCents: number; extraCents: number; totalCents: number; label: string };
 type Billing = {
-  provider: "mock" | "stripe_test";
+  provider: "mock" | "stripe_test" | "stripe_live";
   providerNote: string;
   pricing: { baseCents: number; includedSeats: number; extraSeatCents: number };
   plans: Plan[];
@@ -20,6 +20,9 @@ type Billing = {
   canManage: boolean;
   events: { id: string; kind: string; detail: string | null; amountCents: number | null; at: string }[];
   graceDays: number;
+  trialDays: number;
+  cardCollection: "stripe" | "demo" | "off";
+  trial: { started: boolean; active: boolean; daysLeft: number; endsAt: string | null; cardRequired: boolean; cardOnFile: boolean; cardLabel: string | null; cancelScheduled: boolean; firstChargeCents: number; firstChargeLabel: string } | null;
 };
 
 const STATUS: Record<string, string> = { trialing: "Free trial", active: "Active", past_due: "Payment past due", canceled: "Canceled" };
@@ -29,7 +32,10 @@ export default function BillingPage() {
   useCompanyTimeZone(); // re-render in the company's own time zone once it loads
   const [data, setData] = useState<Billing | null>(null);
   const [message, setMessage] = useState("");
+  const [card, setCard] = useState({ number: "", exp: "", cvc: "" });
+  const [welcome, setWelcome] = useState(false);
   useEffect(() => {
+    setWelcome(new URLSearchParams(window.location.search).get("welcome") === "1");
     api<Billing>("/billing").then(setData).catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't load billing."));
     const done = new URLSearchParams(window.location.search).get("checkout");
     if (done === "done") setMessage("Checkout finished. Your plan updates as soon as Stripe confirms it.");
@@ -48,6 +54,18 @@ export default function BillingPage() {
       setMessage(err instanceof Error ? err.message : "That didn't work.");
     }
   }
+  async function saveCard() {
+    setMessage("");
+    try {
+      const result = await api<Billing>("/billing/card", { method: "POST", body: JSON.stringify(card) });
+      setData(result);
+      setCard({ number: "", exp: "", cvc: "" });
+      setMessage("Card saved. You won't be charged until the day after your free month ends.");
+      if (welcome) window.location.href = "/onboarding";
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "That card didn't work.");
+    }
+  }
   const sub = data?.subscription;
   const partner = sub?.plan === "partner";
   const paid = sub?.status === "active" && !partner;
@@ -59,6 +77,55 @@ export default function BillingPage() {
         <p className="text-xs text-muted">{data?.providerNote}</p>
         {data ? (
           <>
+            {data.trial ? (
+              <section className="mt-3 rounded-lg border border-accent bg-tint p-4" data-testid="trial-panel">
+                <p className="text-sm font-semibold">
+                  {!data.trial.started
+                    ? "Free month not started yet"
+                    : data.trial.active
+                      ? `Free trial: ${data.trial.daysLeft} day${data.trial.daysLeft === 1 ? "" : "s"} left`
+                      : "Your free trial has ended"}
+                  {data.trial.endsAt ? <span className="font-normal text-muted"> · ends {new Date(data.trial.endsAt).toLocaleDateString("en-US", { timeZone: companyTz() })}</span> : null}
+                </p>
+                <p className="mt-1 text-[12px]">
+                  {welcome ? "Welcome. " : ""}Your first month is free, and ServiceProLink helps you load your price book, crew and first jobs so you&apos;re using the app in week one.{" "}
+                  {!data.trial.started
+                    ? "The free month starts when texting is turned on for your account. " + (data.trial.cancelScheduled ? "You cancelled: you keep full access until the free month ends and you won't be charged." : data.trial.cardOnFile ? `${data.trial.cardLabel} is on file. You won't be charged until the day after the free month ends.` : data.trial.cardRequired ? "Add a card now. You won't be charged until the day after the free month ends, and you can cancel before then." : "We'll set up billing with you before then. You won't be charged until the day after the free month ends, and you can cancel before then.")
+                    : data.trial.cancelScheduled
+                      ? "You cancelled: you keep full access until the trial ends and you won't be charged."
+                      : data.trial.cardOnFile
+                        ? `${data.trial.cardLabel} is on file. You'll be billed ${data.trial.firstChargeLabel} the day after the trial ends unless you cancel before then.`
+                        : data.trial.cardRequired
+                          ? "Add a card now. You won't be charged until the day after the trial ends, and you can cancel before then."
+                          : "We'll set up billing with you before the trial ends. You won't be charged until the day after it ends, and you can cancel before then."}
+                </p>
+                {data.canManage && data.trial.cardRequired && !data.trial.cardOnFile ? (
+                  data.cardCollection === "stripe" ? (
+                    <Button className="mt-2" type="button" onClick={() => void act("/billing/checkout", "")}>Add card (Stripe)</Button>
+                  ) : data.cardCollection === "demo" ? (
+                    <div className="mt-2 grid max-w-md gap-2" data-testid="demo-card-form">
+                      <p className="text-[11px] text-muted">Demo only: use the Stripe test card 4242 4242 4242 4242, any future expiry, any 3 digits. (4000 0000 0000 0002 saves, then declines at the first bill.) Nothing is charged.</p>
+                      <input aria-label="Card number" className="rounded border border-line bg-white px-2 py-1 text-[13px]" placeholder="4242 4242 4242 4242" inputMode="numeric" autoComplete="off" value={card.number} onChange={(e) => setCard({ ...card, number: e.target.value })} />
+                      <div className="grid grid-cols-2 gap-2">
+                        <input aria-label="Expiry" className="rounded border border-line bg-white px-2 py-1 text-[13px]" placeholder="MM/YY" autoComplete="off" value={card.exp} onChange={(e) => setCard({ ...card, exp: e.target.value })} />
+                        <input aria-label="Security code" className="rounded border border-line bg-white px-2 py-1 text-[13px]" placeholder="CVC" inputMode="numeric" autoComplete="off" value={card.cvc} onChange={(e) => setCard({ ...card, cvc: e.target.value })} />
+                      </div>
+                      <Button type="button" onClick={() => void saveCard()}>Save card</Button>
+                    </div>
+                  ) : <p className="mt-2 text-[12px] text-attention">Card collection isn&apos;t turned on yet. Please don&apos;t enter a card number anywhere. Call (844) 484-3800 and we&apos;ll finish setup with you.</p>
+                ) : null}
+                {data.canManage && data.trial.active ? (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {data.trial.cancelScheduled ? (
+                      <Button type="button" variant="outline" size="sm" data-testid="trial-resume" onClick={() => void act("/billing/resume", "Kept. Billing starts when the trial ends.")}>Keep my plan</Button>
+                    ) : (
+                      <Button type="button" variant="outline" size="sm" data-testid="trial-cancel" onClick={() => void act("/billing/cancel", "Cancelled. You keep full access until the trial ends and won't be charged.")}>Cancel before the first bill</Button>
+                    )}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
             <section className="mt-3 rounded-lg border border-line bg-white p-4" data-testid="billing-current">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-semibold">{sub ? `${sub.planName} · ${STATUS[sub.status] ?? sub.status}` : "No plan yet"}</p>
@@ -73,7 +140,7 @@ export default function BillingPage() {
               <table className="mt-3 w-full text-[13px]" data-testid="seat-math">
                 <tbody>
                   {partner ? (
-                    <tr><td className="py-1">Free access from ServiceProLink ({data.seats} active users, no limit){sub?.freeUntil ? ` until ${new Date(sub.freeUntil).toLocaleDateString("en-US", { timeZone: companyTz() })}, then a 14-day trial of the paid plan` : ""}</td><td className="py-1 text-right font-semibold" data-testid="billing-total">No charge</td></tr>
+                    <tr><td className="py-1">Free access from ServiceProLink ({data.seats} active users, no limit){sub?.freeUntil ? ` until ${new Date(sub.freeUntil).toLocaleDateString("en-US", { timeZone: companyTz() })} — the company becomes read-only that day if the paid plan is not started` : ", no end date"}</td><td className="py-1 text-right font-semibold" data-testid="billing-total">No charge</td></tr>
                   ) : (
                     <>
                       <tr className="border-b border-line"><td className="py-1">Base plan, includes the first {data.pricing.includedSeats} users</td><td className="py-1 text-right">{money(data.quote.baseCents)}</td></tr>
@@ -89,10 +156,10 @@ export default function BillingPage() {
             {!partner && data.canManage ? (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button type="button" disabled={paid} onClick={() => void act("/billing/checkout", "Plan started (demo checkout: nothing charged).")}>
-                  {paid ? "Plan active" : data.provider === "stripe_test" ? "Start plan (Stripe test checkout)" : "Start plan (demo checkout)"}
+                  {paid ? "Plan active" : data.trial?.active ? (data.provider === "stripe_live" ? "Start plan (Stripe checkout, keeps your free days)" : data.provider === "stripe_test" ? "Start plan now (Stripe test checkout)" : "Start plan now, skip the rest of the trial (demo)") : data.provider === "stripe_live" ? "Start plan (Stripe checkout)" : data.provider === "stripe_test" ? "Start plan (Stripe test checkout)" : "Start plan (demo checkout)"}
                 </Button>
-                {data.provider === "stripe_test" ? <Button type="button" variant="outline" onClick={() => void act("/billing/portal", "")}>Manage card and invoices</Button> : null}
-                {data.provider === "mock" ? <Button type="button" variant="ghost" size="sm" disabled={!sub || sub.status === "canceled"} onClick={() => void act("/billing/cancel", "Plan canceled. The company is read-only until the plan is restarted.")}>Cancel plan</Button> : null}
+                {data.provider === "stripe_test" || data.provider === "stripe_live" ? <Button type="button" variant="outline" onClick={() => void act("/billing/portal", "")}>Manage card and invoices</Button> : null}
+                {data.provider === "mock" && !data.trial ? <Button type="button" variant="ghost" size="sm" disabled={!sub || sub.status === "canceled"} onClick={() => void act("/billing/cancel", "Plan canceled. The company is read-only until the plan is restarted.")}>Cancel plan</Button> : null}
                 {DEMO_MODE && data.provider === "mock" ? <Button type="button" variant="outline" size="sm" disabled={!sub} onClick={() => void act("/billing/simulate-failed-payment", "Demo: simulated a failed card past the grace period.")}>Demo: simulate failed payment</Button> : null}
               </div>
             ) : null}

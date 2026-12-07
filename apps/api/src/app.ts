@@ -1,5 +1,6 @@
 import { addCrewMember, createCrew, deleteCrew, listCrews, removeCrewMember, updateCrew } from "./services/crews";
 import { matchesCustomerSearch, normalizeSearch } from "./services/search";
+import { cancelTrial, convertDueTrial, resumeTrial, saveDemoCard, startTrialWhenTextingEnabled, trialForSession } from "./services/trial";
 import { SEAT_PRICING, billingProvider, createBillingCheckout, createBillingPortal, handleBillingWebhook } from "./services/stripeBilling";
 import {
   approveShifts,
@@ -21,6 +22,7 @@ import {
 import { reports } from "./services/reports";
 import { SERVICE_TYPES } from "./services/serviceTypes";
 import { readFileSync } from "node:fs";
+import { INTAKE_MAX_BODY_BYTES, createIntakeLink, getIntakeDetail, inviteLanding, issueSignupIntakeLink, listIntakeAlerts, listIntakeLinks, openIntakeForm, readIntakeFile, refreshIntakeSession, reissueInvite, resendIntakeLink, revealEin, revokeIntakeLink, submitIntake } from "./services/intake";
 import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, normalizePhone, type Role } from "@serviceprolink/shared";
 import { listTrash, previewDelete, purgeTrash, restoreTrash, trashRecord, type TrashKind } from "./services/trash";
 import { Hono } from "hono";
@@ -60,9 +62,11 @@ import { connectionFieldIds } from "./services/types";
 import { readToken, signToken } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ask, askSuggestions } from "./services/ai/ask";
+import { askMode } from "./services/capabilities";
 import { createFeedback, listFeedback, updateFeedback } from "./services/feedback";
 import { checkFeedbackKey, createDemoFeedback, deleteDemoFeedback, demoFeedbackCsv, listDemoFeedback } from "./services/demoFeedback";
 import { aiProviderStatus } from "./services/ai/provider";
+import { assistStatus, saveEstimateDraft } from "./services/ai/assist";
 import {
   aiFeaturesAvailable,
   aiRepOverview,
@@ -105,6 +109,7 @@ import {
   closeCompany,
   companyAccess,
   deleteMyAccount,
+  grantFreeAccess,
   handleDeletionRequest,
   inviteStaff,
   isPlatformAdmin,
@@ -127,6 +132,7 @@ import {
   signupOpen,
   starterPriceBook,
   TRIAL_DAYS,
+  trialCardRequired,
 } from "./services/platform";
 import { deleteHcpKey, importOverview, inspectImportCsv, previewOrImport, rollbackImport, saveHcpKey, testStoredHcpKey } from "./services/hcp/service";
 import {
@@ -159,6 +165,7 @@ import { bulkPriceBook, createPriceBookItem, exportPriceBookCsv, listPriceBook, 
 import { importPriceBook, SAMPLE_PRICE_BOOK_CSV } from "./services/priceBookImport";
 import { googlePlaceAddress, suggestAddresses, type AddressSuggestion } from "./services/addressSuggest";
 import {
+  completeConnectExisting,
   connectPayments,
   createInvoiceForJob,
   demoPay,
@@ -170,10 +177,14 @@ import {
   publicInvoice,
   recordDepositPayment,
   recordInvoicePayment,
+  paymentsSetupState,
   refreshPaymentAccount,
+  previewJobBalanceLink,
   sendInvoice,
   previewInvoiceSend,
   payLink,
+  sendJobBalanceLink,
+  startConnectExisting,
   startCheckout,
   updatePaymentSettings,
   editInvoice,
@@ -209,7 +220,7 @@ import {
 } from "./services/office";
 import { effectivePermissions, hasPermission, assertPermission as assertUserPermission, fieldScheduleFilter } from "./services/office";
 import type { SignatureStroke } from "@serviceprolink/shared";
-import { applyMeasurements, jobMeasurements, listMeasurements, saveMeasurements } from "./services/measure";
+import { applyMeasurements, clearPin, getPin, jobMeasurements, listMeasurements, savePin, saveMeasurements } from "./services/measure";
 
 /**
  * Opt-in paging for big lists: `?limit=N&offset=M` (limit 1..1000). Without `limit` the full list comes back
@@ -480,10 +491,17 @@ export function createApp(deps: AppDeps) {
   const clientIp = (c: { req: { header: (name: string) => string | undefined } }) => c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 
   // Platform pages (no company): plans, self-serve signup, staff invites, account deletion requests.
-  app.get("/public/plans", (c) => c.json({ plans: PLANS.filter((plan) => plan.key !== "partner"), pricing: SEAT_PRICING, trialDays: TRIAL_DAYS, provider: billingProvider(), signupOpen: signupOpen() }));
+  app.get("/public/plans", (c) => c.json({ plans: PLANS.filter((plan) => plan.key !== "partner"), pricing: SEAT_PRICING, trialDays: TRIAL_DAYS, cardRequired: trialCardRequired(), provider: billingProvider(), signupOpen: signupOpen() }));
 
   app.post("/public/signup", async (c) => {
     const created = signup(deps, await readJson(c), clientIp(c));
+    const owner = one<{ name: string; email: string; phone: string | null }>(deps.db, `SELECT name, email, phone FROM users WHERE id = ?`, created.userId);
+    const company = one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, created.companyId);
+    try {
+      if (owner && company) issueSignupIntakeLink(deps, { companyId: created.companyId, userId: created.userId, companyName: company.name, ownerName: owner.name, email: owner.email, phone: owner.phone });
+    } catch {
+      // The company already exists. SPL admin can resend the form link from Customer onboarding.
+    }
     const user = loadUser(deps.db, created.userId);
     if (!user) throw new ApiError(500, "SIGNUP_FAILED", "The account was created but could not sign in.");
     const token = signToken(user.id, deps.authSecret, deps.now());
@@ -500,7 +518,58 @@ export function createApp(deps: AppDeps) {
     const accepted = acceptInvite(deps, c.req.param("token"), String(body.password ?? ""));
     const user = loadUser(deps.db, accepted.userId);
     if (!user) throw new ApiError(404, "INVITE_INVALID", "This invite is no longer valid.");
-    return c.json({ token: signToken(user.id, deps.authSecret, deps.now()), user: publicUser(user) });
+    return c.json({ token: signToken(user.id, deps.authSecret, deps.now()), user: publicUser(user), landing: inviteLanding(deps.db, user.id) });
+  });
+
+  // ---- Customer onboarding form (private link, made by SPL staff). The page is served from here so the form, the signed
+  // session key and the submit endpoint share one origin. Nothing on this page is indexable or cacheable.
+  const intakeHeaders = {
+    "Cache-Control": "no-store",
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+  };
+  const intakeFile = (name: string) => readFileSync(new URL(`./intake/${name}`, import.meta.url));
+  const intakeNotice = (title: string, message: string, status: 404 | 410 | 429) =>
+    new Response(`<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font-family:system-ui,sans-serif;max-width:520px;margin:12vh auto;padding:0 20px;color:#121821"><h1 style="font-size:22px">${title}</h1><p style="line-height:1.55">${message}</p><p style="color:#5a6575;font-size:14px">ServiceProLink &middot; (844) 484-3800 &middot; support@serviceprolink.io</p></body>`, { status, headers: { "content-type": "text/html; charset=utf-8", ...intakeHeaders } });
+
+  app.get("/intake/:token", (c) => {
+    try {
+      const opened = openIntakeForm(deps, c.req.param("token"), clientIp(c));
+      const boot = JSON.stringify({ ...opened, token: c.req.param("token") }).replace(/</g, "\\u003c");
+      const html = intakeFile("form.html").toString("utf8").replace("__SPL_BOOT__", () => boot);
+      return c.html(html, 200, intakeHeaders);
+    } catch (error) {
+      if (error instanceof ApiError) return intakeNotice(error.status === 410 ? "Already received" : error.status === 429 ? "Slow down a moment" : "This link isn't working", error.message, error.status as 404);
+      throw error;
+    }
+  });
+
+  const INTAKE_ASSETS: Record<string, string> = { "form.js": "application/javascript; charset=utf-8", "logo-horizontal.png": "image/png", "logo.png": "image/png" };
+  app.get("/intake-assets/:file", (c) => {
+    const type = INTAKE_ASSETS[c.req.param("file")];
+    if (!type) return c.text("Not found", 404);
+    return c.body(new Uint8Array(intakeFile(c.req.param("file") === "form.js" ? "form.js" : `assets/${c.req.param("file")}`)), 200, { "Content-Type": type, "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" });
+  });
+
+  app.post("/public/intake/:token/session", (c) => c.json(refreshIntakeSession(deps, c.req.param("token"), clientIp(c)), 200, { "Cache-Control": "no-store" }));
+
+  app.post("/public/intake/:token/submit", async (c) => {
+    const declared = Number(c.req.header("content-length") ?? 0);
+    if (declared > INTAKE_MAX_BODY_BYTES) throw new ApiError(413, "TOO_BIG", "That's too much to send at once. Try fewer or smaller photos.");
+    const raw = await c.req.text();
+    if (raw.length > INTAKE_MAX_BODY_BYTES) throw new ApiError(413, "TOO_BIG", "That's too much to send at once. Try fewer or smaller photos.");
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch {
+      throw new ApiError(400, "BAD_JSON", "We couldn't read that form. Reload the page and try again.");
+    }
+    const result = submitIntake(deps, c.req.param("token"), c.req.header("x-intake-session") ?? "", body, clientIp(c));
+    return c.json(result, 201, { "Cache-Control": "no-store" });
   });
 
   app.post("/public/deletion-requests", async (c) => c.json(requestDeletion(deps, await readJson(c), clientIp(c)), 201));
@@ -566,7 +635,7 @@ export function createApp(deps: AppDeps) {
     // Demo only: the sample companies the switcher can enter (names only).
     app.get("/auth/demo/companies", (c) =>
       c.json({
-        companies: many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM companies WHERE status != 'closed' AND COALESCE(created_via, '') != 'signup' ORDER BY CASE id WHEN 'co_fortress' THEN 0 ELSE 1 END, created_at`).map((row) => ({ companyId: row.id, companyName: row.name })),
+        companies: many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM companies WHERE status != 'closed' AND COALESCE(created_via, '') NOT IN ('signup', 'intake') ORDER BY CASE id WHEN 'co_fortress' THEN 0 ELSE 1 END, created_at`).map((row) => ({ companyId: row.id, companyName: row.name })),
       }),
     );
     app.post("/auth/demo", (c) => {
@@ -576,7 +645,7 @@ export function createApp(deps: AppDeps) {
       // Companies a visitor signed up in the demo are private to that visitor (normal password sign-in).
       const companyId = c.req.query("company");
       const companyOwner = companyId
-        ? one<{ id: string }>(deps.db, `SELECT u.id FROM users u JOIN companies co ON co.id = u.company_id WHERE u.company_id = ? AND u.role = 'owner' AND u.active = 1 AND co.status != 'closed' AND COALESCE(co.created_via, '') != 'signup' ORDER BY u.created_at LIMIT 1`, companyId)?.id
+        ? one<{ id: string }>(deps.db, `SELECT u.id FROM users u JOIN companies co ON co.id = u.company_id WHERE u.company_id = ? AND u.role = 'owner' AND u.active = 1 AND co.status != 'closed' AND COALESCE(co.created_via, '') NOT IN ('signup', 'intake') ORDER BY u.created_at LIMIT 1`, companyId)?.id
         : null;
       if (companyId && !companyOwner) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "That sample company isn't available." } }, 404);
       const user = loadUser(deps.db, companyOwner ?? (as === "dispatcher" ? "usr_dawn" : as === "crew" ? "usr_justin" : DEMO_USER_ID));
@@ -616,6 +685,7 @@ export function createApp(deps: AppDeps) {
       return c.json({ error: { code: "PASSWORD_CHANGE_REQUIRED", message: "Set a new password before using ServiceProLink." } }, 403);
     }
     // Closed companies sign everyone out; read-only companies (unpaid, trial over, suspended) can view but not change.
+    convertDueTrial(deps, user.companyId); // mock billing: first bill on day 31 unless cancelled
     const access = companyAccess(deps.db, user.companyId, deps.now());
     if (access.mode === "closed") return c.json({ error: { code: "COMPANY_CLOSED", message: access.reason } }, 401);
     if (access.mode === "read_only" && !allowedWhenReadOnly(c.req.method, path)) {
@@ -643,6 +713,8 @@ export function createApp(deps: AppDeps) {
   // Phase 2 (GB-7/8/9) stays hidden unless DEMO_MODE=1 or FEATURE_PHASE2=1. FEATURE_PHASE2 is never set on live.
   const PHASE2_PATHS = [/^\/profit/, /^\/expenses/, /^\/accounting/, /^\/jobs\/[^/]+\/(profit|costs)/, /^\/time\//, /^\/reports/, /^\/ai\//, /^\/ask/];
   authed.use("*", async (c, next) => {
+    // Ask can run in help-only mode (ASK_HELP=1) without the rest of Phase 2; its data tools stay off in that mode.
+    if (/^\/ask/.test(c.req.path) && askMode() !== "off") return next();
     if (!aiFeaturesAvailable() && PHASE2_PATHS.some((pattern) => pattern.test(c.req.path))) {
       return c.json({ error: { code: "NOT_AVAILABLE", message: "This feature is not turned on for this install." } }, 404);
     }
@@ -670,10 +742,12 @@ export function createApp(deps: AppDeps) {
       ghlMode: deps.ghl.mode,
       // The signed-in person's Team-page switches, so the phone can hide what the API will refuse anyway.
       permissions: effectivePermissions(deps.db, user),
-      features: { ai: aiFeaturesAvailable(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id), feedbackInbox: user.role === "owner" || isPlatformAdmin(deps.db, user.id) },
+      features: { ai: aiFeaturesAvailable(), ask: askMode() !== "off", askMode: askMode(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id), feedbackInbox: user.role === "owner" || isPlatformAdmin(deps.db, user.id) },
       access: companyAccess(deps.db, user.companyId, deps.now()),
+      trial: canDispatch(user.role) ? trialForSession(deps.db, user.companyId, deps.now()) : null,
       memberships: otherMemberships(deps.db, user).map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role, current: item.userId === user.id })),
       onboarding: canDispatch(user.role) ? onboardingStatus(deps.db, user) : null,
+      payments: user.role === "owner" ? paymentsSetupState(deps.db, user.companyId) : null,
     });
   });
 
@@ -1275,7 +1349,7 @@ export function createApp(deps: AppDeps) {
     requireDispatch(c.get("user"));
     return c.json({ connection: presentGhlConnection(deps, c.get("user")) });
   });
-  authed.put("/settings/ghl-connection", async (c) => c.json({ connection: saveGhlConnection(deps, c.get("user"), await readJson(c)) }));
+  authed.put("/settings/ghl-connection", async (c) => c.json({ connection: await saveGhlConnection(deps, c.get("user"), await readJson(c)) }));
   authed.post("/settings/ghl-connection/test", async (c) => c.json(await testGhlConnection(deps, c.get("user"))));
   authed.post("/settings/ghl-connection/webhook-secret", (c) => c.json(rotateWebhookSecret(deps, c.get("user"))));
   authed.delete("/settings/ghl-connection", (c) => c.json({ connection: disconnectGhl(deps, c.get("user")) }));
@@ -1299,7 +1373,7 @@ export function createApp(deps: AppDeps) {
     const user = c.get("user");
     if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can change billing.");
     if (billingProvider() === "mock") return c.json({ mode: "mock", ...mockSubscribe(deps, user, { plan: "standard" }) });
-    return c.json({ mode: "stripe_test", ...(await createBillingCheckout(deps, user)) });
+    return c.json({ mode: billingProvider(), ...(await createBillingCheckout(deps, user)) });
   });
   authed.post("/billing/portal", async (c) => {
     const user = c.get("user");
@@ -1307,7 +1381,23 @@ export function createApp(deps: AppDeps) {
     return c.json(await createBillingPortal(deps, user));
   });
   authed.post("/billing/subscribe", async (c) => c.json(mockSubscribe(deps, c.get("user"), await readJson(c))));
-  authed.post("/billing/cancel", (c) => c.json(mockCancel(deps, c.get("user"))));
+  authed.post("/billing/cancel", async (c) => {
+    const user = c.get("user");
+    // During the free trial, cancelling keeps access to the end of the trial and nothing is charged.
+    if (await cancelTrial(deps, user)) return c.json(billingSummary(deps.db, user, deps.now()));
+    return c.json(mockCancel(deps, user));
+  });
+  authed.post("/billing/resume", async (c) => {
+    const user = c.get("user");
+    if (!(await resumeTrial(deps, user))) throw new ApiError(409, "NOT_CANCELLED", "Nothing to undo: this trial isn't set to cancel.");
+    return c.json(billingSummary(deps.db, user, deps.now()));
+  });
+  // Mock provider only (demo and tests): Stripe test cards, brand and last four stored, never the number.
+  authed.post("/billing/card", async (c) => {
+    const user = c.get("user");
+    saveDemoCard(deps, user, await readJson(c));
+    return c.json(billingSummary(deps.db, user, deps.now()));
+  });
   authed.post("/billing/simulate-failed-payment", (c) => c.json(mockFailPayment(deps, c.get("user"))));
 
   // Data import (owner of the company, or a platform admin). Housecall Pro is only ever read.
@@ -1329,16 +1419,39 @@ export function createApp(deps: AppDeps) {
   // SPL admin: create a company + owner while public signup is invite-only (e.g. the App Review sample company).
   authed.post("/platform/companies", async (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
-    const created = signup(deps, await readJson(c), "admin", { admin: true });
-    return c.json({ companyId: created.companyId, ownerUserId: created.userId }, 201);
+    const body = await readJson(c);
+    const created = signup(deps, body, "admin", { admin: true });
+    const wantFree = body.freeAccess === true || body.giveFreeAccess === true || String(body.plan ?? "") === "partner";
+    if (wantFree) {
+      grantFreeAccess(deps, c.get("user"), created.companyId, { note: body.note ?? body.freeNote, until: body.until ?? body.freeUntil });
+    }
+    return c.json({
+      companyId: created.companyId,
+      ownerUserId: created.userId,
+      freeAccess: wantFree,
+      companies: platformCompanies(deps.db, deps.now()),
+      audit: platformAuditLog(deps.db),
+    }, 201);
   });
   authed.get("/platform/companies", (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
     return c.json({ companies: platformCompanies(deps.db, deps.now()), deletionRequests: listDeletionRequests(deps.db), audit: platformAuditLog(deps.db) });
   });
+  // SPL admin: customer onboarding links and what came back through them. Platform admins only.
+  authed.post("/platform/intake-links", async (c) => c.json(createIntakeLink(deps, c.get("user"), await readJson(c)), 201));
+  authed.get("/platform/intake-links", (c) => c.json({ links: listIntakeLinks(deps, c.get("user")), alerts: listIntakeAlerts(deps, c.get("user")) }));
+  authed.post("/platform/intake-links/:id/resend", (c) => c.json(resendIntakeLink(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/platform/intake-links/:id/revoke", (c) => c.json(revokeIntakeLink(deps, c.get("user"), c.req.param("id"))));
+  authed.get("/platform/intakes/:id", (c) => c.json(getIntakeDetail(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/platform/intakes/:id/reveal-ein", async (c) => c.json(revealEin(deps, c.get("user"), c.req.param("id"), (await readJson(c)).reason), 200, { "Cache-Control": "no-store" }));
+  authed.post("/platform/intakes/:id/users/:userId/invite", (c) => c.json(reissueInvite(deps, c.get("user"), c.req.param("id"), c.req.param("userId")), 200, { "Cache-Control": "no-store" }));
+  authed.get("/platform/intakes/:id/files/:fileId", (c) => {
+    const file = readIntakeFile(deps, c.get("user"), c.req.param("id"), c.req.param("fileId"));
+    return c.body(new Uint8Array(file.data), 200, { "Content-Type": file.contentType, "Content-Disposition": `attachment; filename="${file.filename.replace(/"/g, "")}"`, "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
+  });
   authed.post("/platform/companies/:id/:action", async (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
-    return c.json(platformAction(deps, c.get("user"), c.req.param("id"), c.req.param("action"), await readJson(c)));
+    return c.json(await platformAction(deps, c.get("user"), c.req.param("id"), c.req.param("action"), await readJson(c)));
   });
   authed.post("/platform/deletion-requests/:id", async (c) => {
     requirePlatformAdmin(deps.db, c.get("user"));
@@ -1530,7 +1643,13 @@ export function createApp(deps: AppDeps) {
     return c.json({ invoice: { ...invoice, payUrl: payLink(deps, invoice.publicToken) } });
   });
 
-  authed.patch("/settings/company", async (c) => c.json({ company: updateCompany(deps.db, c.get("user"), await readJson(c)) }));
+  authed.patch("/settings/company", async (c) => {
+    const user = c.get("user");
+    const body = await readJson(c);
+    const company = updateCompany(deps.db, user, body);
+    if (body.ghlDirectSend) await startTrialWhenTextingEnabled(deps, user.companyId, user.id);
+    return c.json({ company });
+  });
 
   authed.get("/settings/notifications", (c) => c.json({ notifications: listNotifications(deps.db, c.get("user").companyId) }));
 
@@ -1598,6 +1717,9 @@ export function createApp(deps: AppDeps) {
   authed.post("/estimates/:id/send", async (c) => c.json(await sendEstimate(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
   // Measure from satellite (and AR later): areas saved with the estimate, total applied to a line qty.
+  authed.get("/estimates/:id/pin", (c) => c.json(getPin(deps.db, c.get("user"), c.req.param("id"))));
+  authed.put("/estimates/:id/pin", async (c) => c.json(savePin(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.delete("/estimates/:id/pin", (c) => c.json(clearPin(deps.db, c.get("user"), c.req.param("id"))));
   authed.get("/estimates/:id/measurements", (c) => c.json(listMeasurements(deps.db, c.get("user"), c.req.param("id"))));
   authed.put("/estimates/:id/measurements", async (c) => c.json(saveMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/estimates/:id/measurements/apply", async (c) => c.json(applyMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
@@ -1647,6 +1769,8 @@ export function createApp(deps: AppDeps) {
     return c.json({ ...result, invoice: withPayUrl(result.invoice) });
   });
 
+  authed.get("/jobs/:id/balance-link", (c) => c.json(previewJobBalanceLink(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/balance-link/send", async (c) => c.json(await sendJobBalanceLink(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/jobs/:id/invoice", (c) => c.json({ invoice: withPayUrl(createInvoiceForJob(deps, c.get("user"), c.req.param("id"))) }, 201));
 
   authed.get("/settings/payments", (c) => {
@@ -1656,6 +1780,8 @@ export function createApp(deps: AppDeps) {
 
   authed.patch("/settings/payments", async (c) => c.json({ settings: updatePaymentSettings(deps, c.get("user"), await readJson(c)) }));
 
+  authed.post("/settings/payments/connect-existing", async (c) => c.json(await startConnectExisting(deps, c.get("user"))));
+  authed.post("/settings/payments/connect-existing/complete", async (c) => c.json(await completeConnectExisting(deps, c.get("user"), await readJson(c))));
   authed.post("/settings/payments/connect", async (c) => c.json(await connectPayments(deps, c.get("user"))));
 
   authed.post("/settings/payments/refresh", async (c) => c.json({ settings: await refreshPaymentAccount(deps, c.get("user")) }));
@@ -1696,7 +1822,12 @@ export function createApp(deps: AppDeps) {
   authed.post("/ai/holds/:estimateId/:action", async (c) => c.json(resolveHold(deps, c.get("user"), c.req.param("estimateId"), c.req.param("action"), await readJson(c))));
   authed.post("/ai/conversations/:id/simulate", async (c) => c.json({ conversation: await simulateLeadReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
 
-  authed.get("/ask", (c) => c.json({ available: aiFeaturesAvailable(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus() }));
+  authed.get("/ask", (c) => c.json({ available: askMode() !== "off", mode: askMode(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus(), ai: assistStatus(deps.db, c.get("user"), deps.now()) }));
+  // Saves an Ask estimate draft (unsent) in the signed-in user's company. Rate-limited by the daily Ask cap.
+  authed.post("/ask/estimate-draft", async (c) => {
+    const body = await readJson(c);
+    return c.json(await saveEstimateDraft(deps, c.get("user"), typeof body.notes === "string" ? body.notes : ""), 201);
+  });
 
   authed.post("/ask", async (c) => {
     const body = await readJson(c);

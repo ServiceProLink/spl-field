@@ -3,7 +3,7 @@ import test from "node:test";
 import { one, run } from "../src/db";
 import { applyDemoData } from "../src/demo";
 import { seedOfficeLayer } from "../src/seedOffice";
-import { processingFee, STRIPE_STANDARD_FEES } from "../src/services/estimatePricing";
+import { processingFee, round2, stripeCost, STRIPE_STANDARD_FEES } from "../src/services/estimatePricing";
 import { auth, createContext, login } from "./helpers";
 
 const FEES = { passFees: true, ...STRIPE_STANDARD_FEES };
@@ -28,19 +28,33 @@ async function post(ctx: ReturnType<typeof createContext>, path: string, body: u
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
-test("processing fee: card 2.9% + $0.30, ACH 0.8% capped at $5.00, cash and check free (half-up to cents, no gross-up)", () => {
-  assert.equal(processingFee("card", 1404, FEES), 41.02);
+test("processing fee: card 2.9% + $0.30, ACH 0.8% capped at $5.00, cash and check free; the fee is grossed up so the company nets the full amount after Stripe's cut", () => {
+  // $1,404 deposit by card: (1404 + 0.30) / (1 - 0.029) = $1,446.25 charged, fee $42.25, Stripe keeps 2.9% x 1446.25 + 0.30 = $42.24, company nets $1,404.01.
+  assert.equal(processingFee("card", 1404, FEES), 42.25);
+  assert.equal(stripeCost("card", 1446.25, FEES), 42.24);
+  assert.equal(round2(1446.25 - stripeCost("card", 1446.25, FEES)), 1404.01);
   assert.equal(processingFee("ach", 1404, FEES), 5);
-  assert.equal(processingFee("card", 2808, FEES), 81.73);
+  assert.equal(processingFee("card", 2808, FEES), 84.18);
   assert.equal(processingFee("ach", 2808, FEES), 5);
-  assert.equal(processingFee("ach", 500, FEES), 4);
+  assert.equal(processingFee("ach", 500, FEES), 4.04, "500 / (1 - 0.008) - 500, rounded up");
   assert.equal(processingFee("ach", 625, FEES), 5, "exactly at the cap");
-  assert.equal(processingFee("card", 100, FEES), 3.2);
-  assert.equal(processingFee("card", 0.5, FEES), 0.31, "0.0145 + 0.30 rounds half-up");
+  assert.equal(processingFee("card", 100, FEES), 3.3);
+  assert.equal(processingFee("card", 0.5, FEES), 0.33);
   assert.equal(processingFee("cash", 1404, FEES), 0);
   assert.equal(processingFee("check", 1404, FEES), 0);
   assert.equal(processingFee("card", 1404, { ...FEES, passFees: false }), 0, "off = company absorbs the fee");
-  assert.equal(processingFee("ach", 10000, { ...FEES, achFeeCap: 0 }), 80, "no cap");
+  assert.equal(processingFee("ach", 10000, { ...FEES, achFeeCap: 0 }), 80.65, "no cap: 10000 / (1 - 0.008) - 10000");
+  // Sweep: the company never nets less than the base amount (cards: and never more than a cent over).
+  for (let cents = 100; cents <= 800000; cents += 733) {
+    const base = cents / 100;
+    const fee = processingFee("card", base, FEES);
+    const total = round2(base + fee);
+    const net = round2(total - stripeCost("card", total, FEES));
+    assert.ok(net >= base - 1e-9 && net <= base + 0.011, `card ${base}: net ${net}`);
+    const ach = processingFee("ach", base, FEES);
+    const achTotal = round2(base + ach);
+    assert.ok(round2(achTotal - stripeCost("ach", achTotal, FEES)) >= base - 1e-9 || ach >= 5, `ach ${base}`);
+  }
 });
 
 test("demo EST-1205: server figures the fee from the method (client fee ignored), records amount and fee apart, deposit applies the amount only", async () => {
@@ -62,16 +76,16 @@ test("demo EST-1205: server figures the fee from the method (client fee ignored)
   // A fee sent by the browser is ignored.
   const paid = await post(ctx, "/public/estimates/pubdemo1205/deposit/demo-pay", { method: "card", cardNumber: "4242 4242 4242 4242", processingFee: 0.01, fee: 0, total: 1404.01 });
   assert.equal(paid.status, 200, JSON.stringify(paid.body));
-  assert.deepEqual([paid.body.amount, paid.body.processingFee, paid.body.total], [1404, 41.02, 1445.02]);
+  assert.deepEqual([paid.body.amount, paid.body.processingFee, paid.body.total], [1404, 42.25, 1446.25]);
   const deposit = (paid.body.estimate as { deposit: { amount: number; paid: number; balance: number; status: string } }).deposit;
   assert.deepEqual(deposit, { amount: 1404, paid: 1404, balance: 0, status: "paid" });
   const row = one<{ amount: number; processing_fee: number; fee_rate: string; method: string }>(ctx.db, `SELECT amount, processing_fee, fee_rate, method FROM payments WHERE estimate_id = 'est_demo_1205'`);
-  assert.deepEqual({ ...row }, { amount: 1404, processing_fee: 41.02, fee_rate: "2.9% + $0.30", method: "card" });
+  assert.deepEqual({ ...row }, { amount: 1404, processing_fee: 42.25, fee_rate: "2.9% + $0.30", method: "card" });
   assert.equal(COST.test(JSON.stringify(paid.body)), false);
 
   // Changing the rates later doesn't rewrite the recorded payment.
   run(ctx.db, `UPDATE companies SET card_fee_percent = 3.5 WHERE id = (SELECT company_id FROM estimates WHERE id = 'est_demo_1205')`);
-  assert.equal(one<{ processing_fee: number }>(ctx.db, `SELECT processing_fee FROM payments WHERE estimate_id = 'est_demo_1205'`)?.processing_fee, 41.02);
+  assert.equal(one<{ processing_fee: number }>(ctx.db, `SELECT processing_fee FROM payments WHERE estimate_id = 'est_demo_1205'`)?.processing_fee, 42.25);
 });
 
 test("demo EST-1205: ACH deposit pays $1,404.00 + $5.00 = $1,409.00; checkout quotes the same server fee", async () => {

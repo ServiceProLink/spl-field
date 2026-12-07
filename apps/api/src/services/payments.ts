@@ -32,6 +32,7 @@ export function paymentMode(): PaymentMode {
   // Same check as demo.ts isDemoMode(); not imported to avoid a seed/demo import cycle.
   if (process.env.DEMO_MODE === "1") return "demo";
   if (process.env.PAYMENTS_PROVIDER === "stripe" && process.env.STRIPE_SECRET_KEY?.trim()) return "stripe";
+  if (process.env.PAYMENTS_PROVIDER === "off") return "off";
   if (process.env.NODE_ENV === "test") return "demo";
   if (process.env.PAYMENTS_PROVIDER === "demo" && process.env.NODE_ENV !== "production") return "demo";
   return "off";
@@ -86,6 +87,12 @@ type AccountRow = {
   accept_card: number;
   accept_ach: number;
   application_fee_percent: number;
+  /** "new" = Connect onboarding created the account; "existing" = the contractor linked an account they already had (OAuth). */
+  connect_kind?: string | null;
+  /** From the onboarding form: "existing" | "new" | "unsure" | "later". Only used to point the contractor at the right button first. */
+  connect_intent?: string | null;
+  /** Email the contractor said they use (or will use) for Stripe. Used to prefill Stripe's own screens. */
+  stripe_email?: string | null;
   updated_at: string;
 };
 
@@ -101,6 +108,15 @@ function onlineReady(db: DB, companyId: string): boolean {
   return Boolean(row?.account_id && row.charges_enabled && row.provider === "stripe");
 }
 
+/** Drives the "Set up payments" reminder: shown until Stripe says this company can take charges. Estimates work without it. */
+export function paymentsSetupState(db: DB, companyId: string) {
+  const mode = paymentMode();
+  const row = accountRow(db, companyId);
+  const connected = Boolean(row?.account_id);
+  const ready = onlineReady(db, companyId);
+  return { mode, connected, ready, show: mode !== "off" && !ready, pendingVerification: connected && !ready };
+}
+
 export function presentPaymentSettings(db: DB, user: SessionUser) {
   const mode = paymentMode();
   const row = accountRow(db, user.companyId);
@@ -112,6 +128,11 @@ export function presentPaymentSettings(db: DB, user: SessionUser) {
     chargesEnabled: Boolean(row?.charges_enabled),
     provider: row?.provider ?? null,
     accountIdHint: accountId ? `${accountId.slice(0, 8)}…${accountId.slice(-4)}` : null,
+    connectKind: accountId ? (row?.connect_kind === "existing" ? "existing" : "new") : null,
+    /** What the contractor picked on the onboarding form (null if they never filled it in). The setup screen puts that option first. */
+    connectIntent: row?.connect_intent === "existing" || row?.connect_intent === "new" || row?.connect_intent === "unsure" || row?.connect_intent === "later" ? row.connect_intent : null,
+    stripeEmail: row?.stripe_email ?? null,
+    existingConnectAvailable: existingStripeLinkAvailable(),
     dashboard: row?.dashboard ?? "full",
     acceptCard: row ? Boolean(row.accept_card) : true,
     acceptAch: row ? Boolean(row.accept_ach) : true,
@@ -160,7 +181,7 @@ export async function connectPayments(deps: AppDeps, user: SessionUser) {
   let row = accountRow(deps.db, user.companyId);
   if (!row?.account_id) {
     const account = await stripeJson<{ id: string }>("POST", "/v2/core/accounts", {
-      contact_email: company.support_email || user.email,
+      contact_email: row?.stripe_email || company.support_email || user.email,
       display_name: company.name,
       dashboard: "full",
       identity: { country: "us", business_details: { registered_name: company.legal_name || company.name } },
@@ -177,7 +198,7 @@ export async function connectPayments(deps: AppDeps, user: SessionUser) {
       deps.db,
       `INSERT INTO payment_accounts (company_id, provider, account_id, dashboard, charges_enabled, accept_card, accept_ach, application_fee_percent, updated_at)
        VALUES (?, 'stripe', ?, 'full', 0, 1, 1, 0, ?)
-       ON CONFLICT(company_id) DO UPDATE SET provider = 'stripe', account_id = excluded.account_id, charges_enabled = 0, updated_at = excluded.updated_at`,
+       ON CONFLICT(company_id) DO UPDATE SET provider = 'stripe', account_id = excluded.account_id, charges_enabled = 0, connect_kind = 'new', updated_at = excluded.updated_at`,
       user.companyId,
       account.id,
       now,
@@ -200,10 +221,132 @@ export async function connectPayments(deps: AppDeps, user: SessionUser) {
   return { settings: presentPaymentSettings(deps.db, user), onboardingUrl: link.url, note: null };
 }
 
+// ------------------------------------------- link an EXISTING Stripe account (Connect OAuth, Standard accounts)
+//
+// Stripe's OAuth flow lets a contractor connect the Stripe account they already have to the platform. Stripe no longer
+// recommends it for NEW integrations (Connect Onboarding creates a fresh account instead), but it is the supported way to
+// keep an existing account. Limits (Stripe docs, "Using OAuth with Standard accounts" and "OAuth changes for
+// platform-controlled Standard accounts"): the platform must have Connect enabled with OAuth turned on and a redirect
+// URI listed; scope must be read_write; an account that is already controlled by ANOTHER platform cannot be linked (Stripe
+// makes the user create a separate account instead); anything the platform creates (charges, customers) shows in the
+// contractor's own Stripe dashboard. The platform stores only the account id (stripe_user_id) and charges with the
+// Stripe-Account header (direct charges), same as for accounts created by onboarding.
+
+function connectClientId(): string {
+  return process.env.STRIPE_CONNECT_CLIENT_ID?.trim() ?? "";
+}
+
+/** The "Connect your existing Stripe account" button: always in the demo, on a real install only when the Connect OAuth client id is set. */
+export function existingStripeLinkAvailable(): boolean {
+  const mode = paymentMode();
+  return mode === "demo" || (mode === "stripe" && Boolean(connectClientId()));
+}
+
+const OAUTH_STATE_TTL_SECONDS = 15 * 60;
+
+/** Signed, short-lived `state` value for the OAuth round trip (CSRF protection; ties the return to this user and company). */
+export function signOAuthState(secret: string, user: { id: string; companyId: string }, now: Date): string {
+  const body = Buffer.from(JSON.stringify({ u: user.id, c: user.companyId, exp: Math.floor(now.getTime() / 1000) + OAUTH_STATE_TTL_SECONDS, n: randomBytes(6).toString("hex") })).toString("base64url");
+  const sig = createHmac("sha256", secret).update(`stripe-oauth:${body}`).digest("base64url");
+  return `${body}.${sig}`;
+}
+
+export function verifyOAuthState(secret: string, state: string, user: { id: string; companyId: string }, now: Date): boolean {
+  const [body, sig] = String(state ?? "").split(".");
+  if (!body || !sig) return false;
+  const expected = createHmac("sha256", secret).update(`stripe-oauth:${body}`).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as { u: string; c: string; exp: number };
+    return data.u === user.id && data.c === user.companyId && data.exp >= Math.floor(now.getTime() / 1000);
+  } catch {
+    return false;
+  }
+}
+
+/** Step 1: where to send the contractor to connect an account they already have. */
+export async function startConnectExisting(deps: AppDeps, user: SessionUser) {
+  assertPermission(user, deps.db, "update_company");
+  const mode = paymentMode();
+  if (mode === "off") throw new ApiError(409, "PAYMENTS_OFF", "Online payments are not set up on this server yet.");
+  const state = signOAuthState(deps.authSecret, user, deps.now());
+  const web = publicWebUrl(deps);
+  const redirect = `${web}/settings/payments`;
+  if (mode === "demo") {
+    // DEMO: no Stripe. We send the browser straight back with a pretend authorization code, like Stripe would.
+    const code = `demo_ac_${randomBytes(6).toString("hex")}`;
+    return { authorizeUrl: `${redirect}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`, demo: true, note: "DEMO: pretending to connect an existing Stripe account. No real Stripe account is touched." };
+  }
+  const clientId = connectClientId();
+  if (!clientId) throw new ApiError(409, "CONNECT_OAUTH_OFF", "Linking an existing Stripe account isn't set up on this server yet.");
+  const company = loadCompany(deps.db, user.companyId);
+  const params = new URLSearchParams({ response_type: "code", client_id: clientId, scope: "read_write", state, redirect_uri: redirect });
+  const prefillEmail = accountRow(deps.db, user.companyId)?.stripe_email || company.support_email || user.email;
+  if (prefillEmail) params.set("stripe_user[email]", prefillEmail);
+  if (company.name) params.set("stripe_user[business_name]", company.name);
+  params.set("stripe_user[country]", "US");
+  return { authorizeUrl: `https://connect.stripe.com/oauth/authorize?${params.toString()}`, demo: false, note: null };
+}
+
+/** Step 2: Stripe sent the contractor back with ?code=...&state=... . Swap the code for the account id and store it. */
+export async function completeConnectExisting(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  assertPermission(user, deps.db, "update_company");
+  const mode = paymentMode();
+  if (mode === "off") throw new ApiError(409, "PAYMENTS_OFF", "Online payments are not set up on this server yet.");
+  if (input.error) throw new ApiError(400, "CONNECT_DENIED", "The Stripe connection was cancelled. Nothing was linked.");
+  const code = String(input.code ?? "").trim();
+  if (!code) throw new ApiError(400, "BAD_CODE", "Missing the Stripe authorization code.");
+  if (!verifyOAuthState(deps.authSecret, String(input.state ?? ""), user, deps.now())) {
+    throw new ApiError(400, "BAD_STATE", "That Stripe connection link expired or didn't start here. Please start again.");
+  }
+  const now = deps.now().toISOString();
+  let accountId: string;
+  let chargesEnabled = false;
+  if (mode === "demo") {
+    if (!code.startsWith("demo_ac_")) throw new ApiError(400, "BAD_CODE", "That isn't a demo authorization code.");
+    accountId = `acct_demo_existing_${randomBytes(5).toString("hex")}`;
+    chargesEnabled = true;
+  } else {
+    const key = process.env.STRIPE_SECRET_KEY?.trim();
+    if (!key || !connectClientId()) throw new ApiError(409, "CONNECT_OAUTH_OFF", "Linking an existing Stripe account isn't set up on this server yet.");
+    const response = await fetch("https://connect.stripe.com/oauth/token", {
+      method: "POST",
+      headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}`, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "authorization_code", code }).toString(),
+    });
+    const token = (await response.json().catch(() => ({}))) as { stripe_user_id?: string; error?: string; error_description?: string };
+    if (!response.ok || !token.stripe_user_id) throw new ApiError(502, "STRIPE_ERROR", token.error_description || "Stripe didn't accept that connection. Please start again.");
+    accountId = token.stripe_user_id;
+    const account = await stripeJson<{ charges_enabled?: boolean }>("GET", `/v1/accounts/${encodeURIComponent(accountId)}`);
+    chargesEnabled = Boolean(account.charges_enabled);
+  }
+  // One Stripe account belongs to one company here.
+  const taken = one<{ company_id: string }>(deps.db, `SELECT company_id FROM payment_accounts WHERE account_id = ? AND company_id <> ?`, accountId, user.companyId);
+  if (taken) throw new ApiError(409, "ACCOUNT_IN_USE", "That Stripe account is already connected to another company.");
+  run(
+    deps.db,
+    `INSERT INTO payment_accounts (company_id, provider, account_id, dashboard, charges_enabled, accept_card, accept_ach, application_fee_percent, connect_kind, updated_at)
+     VALUES (?, ?, ?, 'full', ?, 1, 1, 0, 'existing', ?)
+     ON CONFLICT(company_id) DO UPDATE SET provider = excluded.provider, account_id = excluded.account_id, dashboard = 'full', charges_enabled = excluded.charges_enabled, connect_kind = 'existing', updated_at = excluded.updated_at`,
+    user.companyId,
+    mode === "demo" ? "demo" : "stripe",
+    accountId,
+    chargesEnabled ? 1 : 0,
+    now,
+  );
+  return { settings: presentPaymentSettings(deps.db, user), note: mode === "demo" ? "DEMO: a pretend existing Stripe account was linked. No real Stripe account was touched." : null };
+}
+
 export async function refreshPaymentAccount(deps: AppDeps, user: SessionUser) {
   assertPermission(user, deps.db, "update_company");
   const row = accountRow(deps.db, user.companyId);
-  if (paymentMode() === "stripe" && row?.account_id) {
+  if (paymentMode() === "stripe" && row?.account_id && row.connect_kind === "existing") {
+    // A linked existing (Standard) account: Stripe's v1 account object says whether it can take charges.
+    const account = await stripeJson<{ charges_enabled?: boolean }>("GET", `/v1/accounts/${encodeURIComponent(row.account_id)}`);
+    run(deps.db, `UPDATE payment_accounts SET charges_enabled = ?, updated_at = ? WHERE company_id = ?`, account.charges_enabled ? 1 : 0, deps.now().toISOString(), user.companyId);
+  } else if (paymentMode() === "stripe" && row?.account_id) {
     const account = await stripeJson<{ configuration?: { merchant?: { capabilities?: { card_payments?: { status?: string } } } } }>(
       "GET",
       `/v2/core/accounts/${encodeURIComponent(row.account_id)}?include=configuration.merchant&include=requirements`,
@@ -230,7 +373,7 @@ export function updatePaymentSettings(deps: AppDeps, user: SessionUser, input: R
     );
   }
   if (input.disconnect === true) {
-    run(deps.db, `UPDATE payment_accounts SET account_id = NULL, charges_enabled = 0, updated_at = ? WHERE company_id = ?`, now, user.companyId);
+    run(deps.db, `UPDATE payment_accounts SET account_id = NULL, charges_enabled = 0, connect_kind = NULL, updated_at = ? WHERE company_id = ?`, now, user.companyId);
   }
   const current = accountRow(deps.db, user.companyId)!;
   const card = input.acceptCard === undefined ? current.accept_card : input.acceptCard ? 1 : 0;
@@ -493,6 +636,12 @@ export function invoiceForJob(db: DB, user: SessionUser, jobId: string) {
   };
 }
 
+/** What the next invoice will be called, without using the number up (for previews). */
+function peekInvoiceNumber(db: DB, companyId: string): string {
+  const row = one<{ value: number }>(db, `SELECT value FROM counters WHERE company_id = ? AND name = 'invoice'`, companyId);
+  return `INV-${(row?.value ?? 1000) + 1}`;
+}
+
 function nextInvoiceNumber(db: DB, companyId: string): string {
   run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'invoice', 1000) ON CONFLICT(company_id, name) DO NOTHING`, companyId);
   run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'invoice'`, companyId);
@@ -500,26 +649,25 @@ function nextInvoiceNumber(db: DB, companyId: string): string {
   return `INV-${row?.value ?? 1001}`;
 }
 
-export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: string) {
-  assertInvoiceAccess(deps.db, user, jobId, "create invoices");
-  const existing = one<{ id: string }>(deps.db, `SELECT id FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
-  if (existing) return getInvoice(deps.db, user, existing.id);
+type InvoiceDraft = { jobId: string; customerId: string; title: string; estimateId: string | null; lines: InvoiceLine[]; subtotal: number; tax: number; total: number };
+
+/** What an invoice for this job would say (from the job's estimate: chosen option plus discount, tax and total). Writes nothing. */
+function invoiceDraftForJob(db: DB, user: SessionUser, jobId: string): InvoiceDraft {
   const job = one<{ id: string; number: string; title: string; customer_id: string; monetary_value: number | null }>(
-    deps.db,
+    db,
     `SELECT id, number, title, customer_id, monetary_value FROM jobs WHERE id = ? AND company_id = ?`,
     jobId,
     user.companyId,
   );
   if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
-  const estimateRow = one<{ id: string }>(deps.db, `SELECT id FROM estimates WHERE job_id = ? AND company_id = ?`, job.id, user.companyId);
+  const estimateRow = one<{ id: string }>(db, `SELECT id FROM estimates WHERE job_id = ? AND company_id = ?`, job.id, user.companyId);
   let lines: InvoiceLine[];
   let subtotal: number;
   let tax = 0;
   let total: number;
   // An approved estimate with no priced lines (e.g. approved before pricing) falls back to the job's amount.
-  const linkedEstimate = estimateRow ? getEstimate(deps.db, user, estimateRow.id) : null;
-  const useEstimate = linkedEstimate && (linkedEstimate.total > 0 || !(Number(job.monetary_value) > 0));
-  if (linkedEstimate && useEstimate) {
+  const linkedEstimate = estimateRow ? getEstimate(db, user, estimateRow.id) : null;
+  if (linkedEstimate && (linkedEstimate.total > 0 || !(Number(job.monetary_value) > 0))) {
     const estimate = linkedEstimate;
     const option = estimate.options.find((item) => item.id === estimate.chosenOptionId) ?? estimate.options[0];
     lines = (option?.lines ?? []).map((line) => ({
@@ -540,6 +688,17 @@ export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: str
     subtotal = amount;
     total = amount;
   }
+  return { jobId: job.id, customerId: job.customer_id, title: job.title, estimateId: estimateRow?.id ?? null, lines, subtotal, tax, total };
+}
+
+export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: string) {
+  assertInvoiceAccess(deps.db, user, jobId, "create invoices");
+  const existing = one<{ id: string }>(deps.db, `SELECT id FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
+  if (existing) return getInvoice(deps.db, user, existing.id);
+  const draft = invoiceDraftForJob(deps.db, user, jobId);
+  const { lines, subtotal, tax, total } = draft;
+  const job = { id: draft.jobId, title: draft.title, customer_id: draft.customerId };
+  const estimateRow = draft.estimateId ? { id: draft.estimateId } : undefined;
   const now = deps.now();
   const due = new Date(now);
   due.setUTCDate(due.getUTCDate() + 14);
@@ -573,23 +732,25 @@ function fill(template: string, vars: Record<string, string>): string {
   return template.replace(/\{([^{}]+)\}/g, (_, name: string) => vars[name.trim()] ?? "");
 }
 
-/** The suggested invoice email and text (before any edits on the phone). Text drafts leave off the opt-out line; it's added on send. */
-function invoiceSendDraft(deps: AppDeps, user: SessionUser, row: InvoiceRow) {
-  const invoice = presentInvoice(deps.db, row);
-  const company = presentCompany(deps.db, loadCompany(deps.db, user.companyId));
-  const customer = customerBrief(deps.db, row.customer_id);
-  const url = payLink(deps, row.public_token);
+type InvoiceMessageInput = { number: string; total: number; paid: number; balance: number; url: string; customer: ReturnType<typeof customerBrief> };
+
+/** The exact email and text the customer gets for an invoice balance. Used by the send and by the preview. */
+function buildInvoiceMessages(deps: AppDeps, companyId: string, input: InvoiceMessageInput) {
+  const company = presentCompany(deps.db, loadCompany(deps.db, companyId));
+  const { customer, url } = input;
   const vars = {
     "Customer First Name": customer?.first_name ?? "",
     "Company Name": company.name,
-    "Invoice Number": invoice.number,
+    "Invoice Number": input.number,
   };
-  const templates = listNotifications(deps.db, user.companyId);
+  const templates = listNotifications(deps.db, companyId);
   const emailTemplate = templates.find((item) => item.key === "invoice_sent" && item.channel === "email");
-  const amountLine = `Amount due: ${usd(invoice.balance)} (invoice total ${usd(invoice.total)}).`;
+  const amountLine = input.paid > 0.004
+    ? `Amount due: ${usd(input.balance)} (invoice total ${usd(input.total)}, less ${usd(input.paid)} already paid).`
+    : `Amount due: ${usd(input.balance)} (invoice total ${usd(input.total)}).`;
   const emailBody = `${fill(emailTemplate?.body ?? "Hi {Customer First Name}, here is invoice {Invoice Number} from {Company Name}.", vars).trim()}\n\n${amountLine}\nPay now: ${url}`;
   const subject = fill(emailTemplate?.subject ?? "Invoice {Invoice Number} from {Company Name}", vars);
-  const textBody = `Hi ${customer?.first_name ?? ""}, invoice ${invoice.number} from ${company.name} is ready. ${amountLine} Pay now: ${url}`;
+  const textBody = withStopFooter(`Hi ${customer?.first_name ?? ""}, invoice ${input.number} from ${company.name} is ready. ${amountLine} Pay now: ${url}`);
   const phoneType = customer?.phone_type ?? "mobile";
   const textBlock = !customer?.phone
     ? "No phone number on the customer."
@@ -598,11 +759,26 @@ function invoiceSendDraft(deps: AppDeps, user: SessionUser, row: InvoiceRow) {
       : phoneType !== "mobile"
         ? `Text is only sent to mobile numbers. This number is a ${phoneType}.`
         : null;
-  return { invoice, company, customer, url, subject, emailBody, textBody, textBlock, emailBlock: customer?.email ? null : "No email on the customer." };
+  return {
+    company,
+    email: { to: customer?.email ?? null, subject, body: emailBody, html: invoiceEmailHtml(company, emailBody, url), attachmentName: `${input.number}.pdf`, blocked: customer?.email ? null : "No email on the customer." },
+    text: { to: customer?.phone ?? null, body: textBody, blocked: textBlock },
+  };
+}
+
+/** The suggested invoice email and text (before any edits on the phone). The text draft leaves off the opt-out line; it's added on send. */
+function invoiceSendDraft(deps: AppDeps, user: SessionUser, row: InvoiceRow) {
+  const invoice = presentInvoice(deps.db, row);
+  const customer = customerBrief(deps.db, row.customer_id);
+  const url = payLink(deps, row.public_token);
+  const built = buildInvoiceMessages(deps, user.companyId, { number: invoice.number, total: invoice.total, paid: invoice.paid, balance: invoice.balance, url, customer });
+  const textDraft = built.text.body.split(SMS_FOOTER_TEXT).join("").trim();
+  return { invoice, customer, url, built, textDraft };
 }
 
 export const INVOICE_TEXT_MAX = 600;
 export const INVOICE_EMAIL_MAX = 5000;
+const SMS_FOOTER_TEXT = withStopFooter("x").slice(1).trim();
 
 /** An edited body from the phone: trimmed, not empty, capped, and it always carries the pay link. */
 function editedBody(value: unknown, fallback: string, url: string, max: number, label: string): string {
@@ -613,18 +789,17 @@ function editedBody(value: unknown, fallback: string, url: string, max: number, 
   if (text.length > max) throw new ApiError(400, "TOO_LONG", `Keep the ${label} under ${max} characters.`);
   return text.includes(url) ? text : `${text}\nPay now: ${url}`;
 }
-const SMS_FOOTER_TEXT = withStopFooter("x").slice(1).trim();
 
 /** What "Send" would send, so the phone can show it (and let the office edit it) before anything goes out. */
 export function previewInvoiceSend(deps: AppDeps, user: SessionUser, invoiceId: string) {
   assertOffice(user, "send invoices", deps.db);
   const row = loadInvoice(deps.db, user.companyId, invoiceId);
-  const draft = invoiceSendDraft(deps, user, row);
+  const { url, built, textDraft } = invoiceSendDraft(deps, user, row);
   const showContact = hasPermission(deps.db, user, "see_contact");
   return {
-    payUrl: draft.url,
-    email: { to: showContact ? draft.customer?.email ?? null : null, subject: draft.subject, body: draft.emailBody, blocked: draft.emailBlock, maxLength: INVOICE_EMAIL_MAX },
-    text: { to: showContact ? draft.customer?.phone ?? null : null, body: draft.textBody, footer: SMS_FOOTER_TEXT, blocked: draft.textBlock, maxLength: INVOICE_TEXT_MAX },
+    payUrl: url,
+    email: { to: showContact ? built.email.to : null, subject: built.email.subject, body: built.email.body, blocked: built.email.blocked, maxLength: INVOICE_EMAIL_MAX },
+    text: { to: showContact ? built.text.to : null, body: textDraft, footer: SMS_FOOTER_TEXT, blocked: built.text.blocked, maxLength: INVOICE_TEXT_MAX },
     outbound: process.env.GHL_ALLOW_OUTBOUND === "1" ? "open" : "blocked",
   };
 }
@@ -632,42 +807,46 @@ export function previewInvoiceSend(deps: AppDeps, user: SessionUser, invoiceId: 
 export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: string, input: Record<string, unknown>) {
   assertOffice(user, "send invoices", deps.db);
   const row = loadInvoice(deps.db, user.companyId, invoiceId);
-  const { invoice, company, customer, url, subject, emailBody, textBody, textBlock: block } = invoiceSendDraft(deps, user, row);
+  const draft = invoiceSendDraft(deps, user, row);
+  const { invoice, url } = draft;
+  // Validate both edits before anything is queued.
+  const emailBody = input.email !== false ? editedBody(input.emailBody, draft.built.email.body, url, INVOICE_EMAIL_MAX, "email") : "";
+  const textBody = input.text !== false ? withStopFooter(editedBody(input.textBody, draft.textDraft, url, INVOICE_TEXT_MAX, "text")) : "";
+  const built = {
+    email: { ...draft.built.email, body: emailBody, html: emailBody ? invoiceEmailHtml(draft.built.company, emailBody, url) : draft.built.email.html },
+    text: { ...draft.built.text, body: textBody },
+  };
   const results: Awaited<ReturnType<typeof recordCustomerSend>>[] = [];
-  const amountLine = `Amount due: ${usd(invoice.balance)} (invoice total ${usd(invoice.total)}).`;
   if (input.email !== false) {
-    const body = editedBody(input.emailBody, emailBody, url, INVOICE_EMAIL_MAX, "email");
-    const html = invoiceEmailHtml(company, body, url);
     const sent = await recordCustomerSend(deps, {
       companyId: user.companyId,
       estimateId: null,
       channel: "email",
-      to: customer?.email ?? null,
-      subject,
-      body,
-      html,
-      attachmentName: `${invoice.number}.pdf`,
+      to: built.email.to,
+      subject: built.email.subject,
+      body: built.email.body,
+      html: built.email.html,
+      attachmentName: built.email.attachmentName,
       actorId: user.id,
-      reason: customer?.email ? undefined : "No email on the customer.",
-      forceStatus: customer?.email ? undefined : "blocked",
+      reason: built.email.blocked ?? undefined,
+      forceStatus: built.email.blocked ? "blocked" : undefined,
     });
     run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ?`, row.id, sent.id);
     results.push(sent);
   }
   if (input.text !== false) {
-    const body = withStopFooter(editedBody(input.textBody, textBody, url, INVOICE_TEXT_MAX, "text"));
     const sent = await recordCustomerSend(deps, {
       companyId: user.companyId,
       estimateId: null,
       channel: "text",
-      to: customer?.phone ?? null,
+      to: built.text.to,
       subject: null,
-      body,
+      body: built.text.body,
       html: null,
       attachmentName: null,
       actorId: user.id,
-      reason: block,
-      forceStatus: block ? "blocked" : undefined,
+      reason: built.text.blocked,
+      forceStatus: built.text.blocked ? "blocked" : undefined,
     });
     run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ?`, row.id, sent.id);
     results.push(sent);
@@ -676,6 +855,58 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
   run(deps.db, `UPDATE invoices SET sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?`, now, now, row.id);
   if (row.job_id && invoice.status !== "paid") run(deps.db, `UPDATE jobs SET pipeline_stage = 'Invoice Sent' WHERE id = ? AND company_id = ?`, row.job_id, user.companyId);
   return { invoice: getInvoice(deps.db, user, row.id), messages: results, payUrl: url, outbound: process.env.GHL_ALLOW_OUTBOUND === "1" ? "open" : "blocked" };
+}
+
+/**
+ * "Job complete: send balance link", step 1. Shows exactly what would go out and what the customer owes
+ * (invoice total minus any deposit already paid). Creates nothing and sends nothing.
+ */
+export function previewJobBalanceLink(deps: AppDeps, user: SessionUser, jobId: string) {
+  assertOffice(user, "send balance links", deps.db);
+  const existing = one<InvoiceRow>(deps.db, `SELECT * FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
+  const job = one<{ number: string; title: string; customer_id: string }>(deps.db, `SELECT number, title, customer_id FROM jobs WHERE id = ? AND company_id = ?`, jobId, user.companyId);
+  if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+  let numbers: { number: string; total: number; paid: number; balance: number };
+  let url: string;
+  if (existing) {
+    const invoice = presentInvoice(deps.db, existing);
+    numbers = { number: invoice.number, total: invoice.total, paid: invoice.paid, balance: invoice.balance };
+    url = payLink(deps, existing.public_token);
+  } else {
+    const draft = invoiceDraftForJob(deps.db, user, jobId);
+    const paid = draft.estimateId ? succeededSum(depositPayments(deps.db, draft.estimateId)) : 0;
+    numbers = { number: peekInvoiceNumber(deps.db, user.companyId), total: round2(draft.total), paid, balance: round2(Math.max(0, draft.total - paid)) };
+    url = `${publicWebUrl(deps)}/pay/(secure link is created when you send)`;
+  }
+  const customer = customerBrief(deps.db, job.customer_id);
+  const built = buildInvoiceMessages(deps, user.companyId, { ...numbers, url, customer });
+  const warnings: string[] = [];
+  if (numbers.balance <= 0.004) warnings.push("Nothing is left to collect on this job.");
+  if (!onlineReady(deps.db, user.companyId)) warnings.push("Online payments aren't turned on for this company yet. The link opens the invoice and tells the customer to call the office to pay.");
+  if (built.email.blocked) warnings.push(`Email won't go out: ${built.email.blocked}`);
+  if (built.text.blocked) warnings.push(`Text won't go out: ${built.text.blocked}`);
+  return {
+    jobId,
+    jobNumber: job.number,
+    invoice: { exists: Boolean(existing), number: numbers.number, total: numbers.total, depositPaid: numbers.paid, balance: numbers.balance },
+    email: { to: built.email.to, subject: built.email.subject, body: built.email.body, blocked: built.email.blocked },
+    text: { to: built.text.to, body: built.text.body, blocked: built.text.blocked },
+    previewNote: existing ? null : "The invoice is created when you press Send. The real link replaces the placeholder above.",
+    onlineReady: onlineReady(deps.db, user.companyId),
+    warnings,
+    outbound: process.env.GHL_ALLOW_OUTBOUND === "1" && process.env.DEMO_MODE !== "1" ? "open" : "blocked",
+  };
+}
+
+/** Step 2: the office confirmed. Create the invoice if the job has none, then send the pay link by text and email. */
+export async function sendJobBalanceLink(deps: AppDeps, user: SessionUser, jobId: string, input: Record<string, unknown>) {
+  assertOffice(user, "send balance links", deps.db);
+  const preview = previewJobBalanceLink(deps, user, jobId);
+  if (preview.invoice.balance <= 0.004) throw new ApiError(409, "NOTHING_DUE", "Nothing is left to collect on this job.");
+  if (input.confirm !== true) throw new ApiError(400, "CONFIRM_REQUIRED", "Confirm the preview first. Nothing was created or sent.");
+  const invoice = createInvoiceForJob(deps, user, jobId);
+  const sent = await sendInvoice(deps, user, invoice.id, { email: input.email, text: input.text });
+  return sent;
 }
 
 function invoiceEmailHtml(company: ReturnType<typeof presentCompany>, message: string, url: string): string {
@@ -770,7 +1001,7 @@ export function recordInvoicePayment(deps: AppDeps, user: SessionUser, invoiceId
 type EstimateBrief = { id: string; company_id: string; number: string; status: string; deposit_amount: number; job_id: string | null; public_token: string; customer_id: string };
 
 export function recordDepositPayment(deps: AppDeps, user: SessionUser, estimateId: string, input: Record<string, unknown>) {
-  assertOffice(user, "record payments");
+  assertOffice(user, "record payments", deps.db);
   const estimate = one<EstimateBrief>(deps.db, `SELECT id, company_id, number, status, deposit_amount, job_id, public_token, customer_id FROM estimates WHERE id = ? AND company_id = ?`, estimateId, user.companyId);
   if (!estimate) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   const deposit = estimateDeposit(deps.db, estimate.id, estimate.deposit_amount);
@@ -972,7 +1203,7 @@ export async function startCheckout(deps: AppDeps, kind: "invoice" | "deposit", 
     form.set("line_items[1][price_data][product_data][name]", `Processing fee (${charge.method === "card" ? "card" : "ACH"} ${charge.rate})`);
   }
   // The fee depends on the method, so Checkout offers only the method the customer chose.
-  form.set("payment_method_types[0]", charge.method === "ach" ? "us_bank_account" : "card");
+  form.set("allowed_payment_method_types[0]", charge.method === "ach" ? "us_bank_account" : "card");
   form.set("success_url", `${web}${payable.returnPath}?paid=1&session_id={CHECKOUT_SESSION_ID}`);
   form.set("cancel_url", `${web}${payable.returnPath}?cancelled=1`);
   if (payable.customerEmail) form.set("customer_email", payable.customerEmail);
@@ -1120,6 +1351,19 @@ export function handleStripeWebhook(deps: AppDeps, payload: string, signature: s
     throw new ApiError(400, "BAD_SIGNATURE", "Signature check failed.");
   }
   const event = JSON.parse(payload) as { type: string; account?: string; data: { object: CheckoutSession } };
+  if (event.type === "account.application.deauthorized") {
+    // The contractor disconnected us from their Stripe dashboard: stop charging on that account.
+    const changed = event.account ? Number(deps.db.prepare(`UPDATE payment_accounts SET account_id = NULL, charges_enabled = 0, connect_kind = NULL, updated_at = ? WHERE account_id = ?`).run(deps.now().toISOString(), event.account).changes) : 0;
+    return { received: true, recorded: false, disconnected: changed > 0 };
+  }
+  if (event.type === "account.updated") {
+    // Stripe finished (or changed) verification on a connected account: card and ACH switch on for that company only.
+    const object = event.data.object as unknown as { charges_enabled?: boolean };
+    const changed = event.account && typeof object.charges_enabled === "boolean"
+      ? Number(deps.db.prepare(`UPDATE payment_accounts SET charges_enabled = ?, updated_at = ? WHERE account_id = ?`).run(object.charges_enabled ? 1 : 0, deps.now().toISOString(), event.account).changes)
+      : 0;
+    return { received: true, recorded: false, accountUpdated: changed > 0 };
+  }
   const handled = ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed"];
   if (!handled.includes(event.type)) return { received: true, recorded: false };
   const session = event.data.object;

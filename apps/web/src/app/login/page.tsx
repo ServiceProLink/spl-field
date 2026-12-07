@@ -129,7 +129,7 @@ export default function LoginPage() {
             {signupOpen === false ? (
               <>New contractor? {SIGNUP_CLOSED_TEXT} <a className="font-semibold text-accent" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.</>
             ) : (
-              <>New contractor? <a className="font-semibold text-accent" href="/signup">Start a free trial</a></>
+              <>New contractor? <a className="font-semibold text-accent" href="/signup">Start your free month</a></>
             )}
           </p>
           <p className="mt-2 text-center text-[11px] text-muted">

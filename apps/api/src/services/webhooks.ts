@@ -8,6 +8,7 @@ import { sendJobMessage } from "./messages";
 import { logSync } from "./stageSync";
 import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow } from "./types";
 import { ghlFor } from "./ghlConnect";
+import { routeInboundToAiRep } from "./ai/rep";
 
 type Json = Record<string, unknown>;
 
@@ -325,13 +326,31 @@ async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json):
   const customer = contactId
     ? one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, connection.company_id, contactId)
     : undefined;
+  const job = customer
+    ? one<JobRow>(
+        deps.db,
+        `SELECT * FROM jobs WHERE customer_id = ? AND status != 'complete' ORDER BY created_at DESC LIMIT 1`,
+        customer.id,
+      ) ?? one<JobRow>(deps.db, `SELECT * FROM jobs WHERE customer_id = ? ORDER BY created_at DESC LIMIT 1`, customer.id)
+    : undefined;
+  if (!job) {
+    // No job for this contact: if it's a lead the AI rep is talking to, the reply goes into that conversation.
+    // Messages that match a job keep going to the job (above). Our own outbound messages are never fed back in.
+    const direction = (pick(message, ["direction"]) ?? pick(body, ["direction", "messageDirection"]) ?? "").toLowerCase();
+    const type = (pick(body, ["type", "event"]) ?? "").toLowerCase();
+    if (direction !== "outbound" && !type.includes("outbound")) {
+      const contact = contactFrom(body);
+      const routed = await routeInboundToAiRep(deps, connection.company_id, {
+        contactId,
+        phone: contact.phone ?? normalizePhone(pick(message, ["phone", "from"]) ?? pick(body, ["from"])),
+        email: contact.email ?? pick(message, ["email"]),
+        body: textBody,
+      });
+      if (routed) return { action: "inbound_ai_rep", conversationId: routed.conversationId, conversationStatus: routed.status, optedOut: isStopKeyword(textBody) };
+    }
+    return customer ? { action: "inbound_ignored", reason: "No job for that contact." } : { action: "inbound_ignored", reason: "No customer for that contact." };
+  }
   if (!customer) return { action: "inbound_ignored", reason: "No customer for that contact." };
-  const job = one<JobRow>(
-    deps.db,
-    `SELECT * FROM jobs WHERE customer_id = ? AND status != 'complete' ORDER BY created_at DESC LIMIT 1`,
-    customer.id,
-  ) ?? one<JobRow>(deps.db, `SELECT * FROM jobs WHERE customer_id = ? ORDER BY created_at DESC LIMIT 1`, customer.id);
-  if (!job) return { action: "inbound_ignored", reason: "No job for that contact." };
   run(
     deps.db,
     `INSERT INTO messages (

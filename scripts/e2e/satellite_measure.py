@@ -28,6 +28,9 @@ with sync_playwright() as p:
     pg.get_by_test_id("satellite-measure").wait_for(timeout=15000)
     pg.wait_for_function("() => document.querySelectorAll('.leaflet-tile-loaded').length > 4", timeout=30000)
     check("satellite imagery tiles load at the job address", pg.locator(".leaflet-tile-loaded").count() > 4)
+    check("tracing is locked until the pin is confirmed", pg.get_by_test_id("trace-area").is_disabled() and pg.get_by_test_id("pin-banner").count() == 1)
+    pg.get_by_test_id("confirm-pin").click(); pg.get_by_test_id("pin-confirmed").wait_for(timeout=10000)
+    check("confirming the pin unlocks tracing", pg.get_by_test_id("trace-area").is_enabled())
     check("garage note shows", "Interior garage size" in pg.get_by_test_id("garage-note").inner_text())
     box = pg.get_by_test_id("satellite-map").bounding_box(); cx = box["x"] + box["width"] / 2; cy = box["y"] + box["height"] / 2
     def trace(kind, pts):

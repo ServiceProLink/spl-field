@@ -141,3 +141,30 @@ export function jobMeasurements(db: DB, user: SessionUser, jobId: string) {
   const estimates = many<{ id: string }>(db, `SELECT id FROM estimates WHERE company_id = ? AND job_id = ?`, user.companyId, jobId);
   return measurePayload(estimates.flatMap((row) => areasFor(db, user.companyId, row.id)));
 }
+
+/**
+ * The satellite pin for an estimate: the spot the estimator confirmed ("confirmed") or dragged onto the right roof ("moved").
+ * Once saved it is used instead of the address lookup, so the same house opens every time.
+ */
+export function getPin(db: DB, user: SessionUser, estimateId: string) {
+  const estimate = getEstimate(db, user, estimateId);
+  return { pin: estimate.pin };
+}
+
+export function savePin(db: DB, user: SessionUser, estimateId: string, input: Record<string, unknown>) {
+  getEstimate(db, user, estimateId); // 404 for other companies and unassigned crew
+  const lat = Number(input.lat);
+  const lng = Number(input.lng);
+  // United States only (the app is US only): reject anything outside the US box so a bad drag can't send the map to the ocean.
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 17 || lat > 72 || lng < -180 || lng > -64) throw new ApiError(400, "BAD_PIN", "That pin isn't on a US map. Drag it back onto the property.");
+  const status = input.moved === true ? "moved" : "confirmed";
+  const now = new Date().toISOString();
+  run(db, `UPDATE estimates SET pin_lat = ?, pin_lng = ?, pin_status = ?, pin_at = ?, pin_by = ?, updated_at = ? WHERE id = ? AND company_id = ?`, Math.round(lat * 1e7) / 1e7, Math.round(lng * 1e7) / 1e7, status, now, user.id, now, estimateId, user.companyId);
+  return getPin(db, user, estimateId);
+}
+
+export function clearPin(db: DB, user: SessionUser, estimateId: string) {
+  getEstimate(db, user, estimateId);
+  run(db, `UPDATE estimates SET pin_lat = NULL, pin_lng = NULL, pin_status = NULL, pin_at = NULL, pin_by = NULL WHERE id = ? AND company_id = ?`, estimateId, user.companyId);
+  return getPin(db, user, estimateId);
+}

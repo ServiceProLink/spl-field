@@ -24,13 +24,13 @@ export default function InvitePage() {
     event.preventDefault();
     setError("");
     const response = await fetch(`${API_URL}/public/invites/${token}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
-    const data = (await response.json()) as { token?: string; error?: { message?: string } };
+    const data = (await response.json()) as { token?: string; landing?: string; error?: { message?: string } };
     if (!response.ok || !data.token) {
       setError(data.error?.message || "Couldn't accept the invite.");
       return;
     }
     localStorage.setItem("spl.token", data.token);
-    window.location.href = "/";
+    window.location.href = data.landing && data.landing.startsWith("/") ? data.landing : "/";
   }
   return (
     <div className="flex min-h-screen items-center justify-center bg-paper px-6">

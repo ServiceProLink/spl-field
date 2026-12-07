@@ -7,9 +7,13 @@ import { canSeeCosts } from "../priceBook";
 import { jobFinancials, profitSummary, resolvePeriod, type Period } from "../profit";
 import type { AppDeps, SessionUser } from "../types";
 import { aiFeaturesAvailable } from "./rep";
-import { KNOWLEDGE_TOOLS, knowledgePlan, OWNER_ONLY_MESSAGE, toolAppHelp, toolBusiness, toolEstimates, toolInvoices, toolPayments, toolPipeline, toolPriceBook, toolTeam, toolTimesheets } from "./askKnowledge";
+import { askMode, serverCapabilities } from "../capabilities";
+import { detectSecret, SECRET_LOG_PLACEHOLDER, secretRefusal } from "./askSafety";
+import { KNOWLEDGE_TOOLS, knowledgePlan, OWNER_ONLY_MESSAGE, toolAppHelp, toolBusiness, toolEstimates, toolInvoices, toolPayments, toolPipeline, toolPriceBook, toolSetupStatus, toolTeam, toolTimesheets } from "./askKnowledge";
 import { feedbackIntent, isFeedbackHelp } from "../feedback";
 import { aiProviderStatus, getAiProvider, type AnswerInput, type AnswerOutput, type ToolCallRecord, type ToolSpec } from "./provider";
+import { recordAiUsage, withAiUsageLogging } from "./usage";
+import { CAP_MESSAGE, capReached, dailyCap, draftLeadReply, estimatePlanBlocks, planEstimate } from "./assist";
 
 /**
  * GB-7 Ask assistant. Plain-English questions answered from app data through read-only tools.
@@ -25,7 +29,8 @@ type Scope = { user: SessionUser; office: boolean; finance: boolean; prices: boo
 export type Block =
   | { type: "stats"; title: string; items: { label: string; value: string }[] }
   | { type: "table"; title: string; columns: string[]; rows: string[][]; links?: (string | null)[] }
-  | { type: "steps"; title: string; steps: string[]; notes?: string[]; href?: string | null };
+  | { type: "steps"; title: string; steps: string[]; notes?: string[]; href?: string | null }
+  | { type: "draft"; title: string; text: string; href?: string | null; note?: string };
 
 export type SuggestedAction = { id: string; label: string; kind: "navigate" | "api" | "feedback"; href?: string; method?: "POST"; path?: string; body?: Record<string, unknown>; confirm?: string };
 
@@ -327,6 +332,8 @@ async function callTool(ctx: ToolContext, name: string, args: Record<string, unk
       return toolExpenses(ctx, args);
     case "app_help":
       return toolAppHelp(ctx, args);
+    case "setup_status":
+      return toolSetupStatus(ctx);
     case "estimates":
       return toolEstimates(ctx, args);
     case "pipeline_summary":
@@ -376,6 +383,12 @@ export function periodFromText(text: string, now: Date, fallback = "this_month")
 
 type Plan = { name: string; args: Record<string, unknown> }[];
 
+/** Help-only Ask (no company data): answer how-to and setup questions, and send everything else to app_help too. */
+function helpOnlyPlan(question: string, full: Plan): Plan {
+  const allowed = full.filter((step) => ["app_help", "setup_status"].includes(step.name));
+  return allowed.length ? allowed : [{ name: "app_help", args: { query: question } }];
+}
+
 function planFor(db: DB, companyId: string, question: string, now: Date): Plan {
   const q = question.toLowerCase();
   if (isFeedbackHelp(question)) return [{ name: "app_help", args: { query: "how do I send feedback" } }];
@@ -390,7 +403,7 @@ function planFor(db: DB, companyId: string, question: string, now: Date): Plan {
     const category = ["materials", "fuel", "insurance", "marketing", "tools", "equipment", "subcontractor", "vehicle", "software", "meals", "office", "permits"].find((word) => q.includes(word.replace(/s$/, "")));
     plan.push({ name: "expenses", args: { period: periodFromText(q, now), ...(category ? { category } : {}) } });
   }
-  if (/revenue|sales|income|earned|brought in|collected|gross/.test(q)) plan.push({ name: "revenue", args: { period: periodFromText(q, now) } });
+  if (/revenue|sales|\bsell\b|\bsold\b|income|earned|brought in|collected|gross/.test(q)) plan.push({ name: "revenue", args: { period: periodFromText(q, now) } });
   if (/unpaid|owe|owes|outstanding|overdue|balance due|receivable|not paid|haven.?t paid/.test(q)) plan.push({ name: "unpaid_invoices", args: {} });
   if (/lead(?! source)|booking rate|conversion|close rate|book(ed)? rate/.test(q)) plan.push({ name: "lead_stats", args: { period: periodFromText(q, now, "this_month") } });
   if (/schedule|on deck|calendar|agenda|what.?s (on|happening)|who.?s (working|out)|appointments?|booked today|my day/.test(q) || (/\b(today|tomorrow|this week|next week)\b/.test(q) && !plan.length)) {
@@ -425,7 +438,15 @@ function compose(calls: ToolCallRecord[], scope: Scope, ctx: { zone: string }): 
     switch (call.name) {
       case "app_help": {
         if (!result.found) {
-          parts.push(result.notInApp ?? "I couldn't find that in the ServiceProLink help guide, so I don't think the app does that today. I'd rather not guess. Try asking a different way, or send it as a suggestion (start your message with \"Suggestion:\") and the owner will see it.");
+          const closest = (result.closest as string[] | undefined) ?? [];
+          parts.push(result.notInApp ?? `I couldn't find that in the ServiceProLink help guide, so I don't think the app does that today. I'd rather not guess.${closest.length ? ` Closest topics I can walk you through: ${closest.join("; ")}.` : ""} Try asking a different way${askMode() === "full" ? ", or send it as a suggestion (start your message with \"Suggestion:\") and the owner will see it" : ""}.`);
+          break;
+        }
+        if (result.tour) {
+          const areas = result.tour.areas as string[];
+          const off = result.tour.notTurnedOnYet as string[];
+          parts.push(`Here's what ServiceProLink can do on this version, by area. Ask me 'how do I ...' about any of it and I'll give you the exact buttons.${off.length ? ` Not turned on yet: ${off.join("; ")}.` : ""}`);
+          blocks.push({ type: "steps", title: "ServiceProLink at a glance", steps: areas, notes: off.length ? [`Not turned on yet: ${off.join("; ")}.`] : [], href: "/onboarding" });
           break;
         }
         const [top, ...rest] = result.articles as any[];
@@ -433,11 +454,22 @@ function compose(calls: ToolCallRecord[], scope: Scope, ctx: { zone: string }): 
           parts.push(`${top.title} is only available to the ${top.audience === "platform" ? "SPL platform admin" : top.audience === "owner" ? "owner" : "office"}, so you won't see it with your login. Ask the owner if you need it.`);
           break;
         }
-        const related = rest.filter((article) => !article.restricted).slice(0, 2);
+        if (!top.available) {
+          parts.push(`That's not turned on yet. ${top.notTurnedOn}${top.whenOn ? ` Once it is: ${top.whenOn}` : ""} I'll only walk you through buttons you can actually see, so there are no steps for it right now.`);
+          break;
+        }
+        const related = rest.filter((article) => !article.restricted && article.available && article.score >= Math.max(8, top.score * 0.6)).slice(0, 2);
         parts.push(`Here's how (${top.title}):`);
         blocks.push({ type: "steps", title: top.title, steps: top.steps, notes: [...(top.notes ?? []), ...(related.length ? [`Related: ${related.map((article) => article.title).join(" · ")}`] : [])], href: top.href });
         if (["send-feedback", "ask", "feedback-inbox"].includes(top.id)) actions.push({ id: "open-feedback", label: "Send feedback", kind: "feedback" });
         if (top.href !== "/ask") actions.push({ id: `help-${top.id}`, label: `Go to ${top.area ?? top.title}`.slice(0, 60), kind: "navigate", href: top.href });
+        break;
+      }
+      case "setup_status": {
+        const steps = result.steps as { label: string; state: string; optional: boolean }[];
+        parts.push(result.allDone ? "Your setup checklist is finished." : `${result.doneCount} of ${result.total} setup steps are done.${result.next ? ` Next: ${result.next}.` : ""}`);
+        blocks.push({ type: "stats", title: "Setup progress", items: steps.map((step) => ({ label: step.label, value: step.state === "done" ? "Done" : step.state === "skipped" ? "Skipped for now" : step.optional ? "Optional" : "Not done" })) });
+        actions.push({ id: "open-setup", label: "Open Setup checklist", kind: "navigate", href: "/onboarding" });
         break;
       }
       case "estimates": {
@@ -619,25 +651,43 @@ const HELP = (scope: Scope) =>
 
 export function askSuggestions(db: DB, user: SessionUser): string[] {
   const scope = scopeFor(db, user);
+  const caps = serverCapabilities();
+  const guide = scope.office
+    ? ["How do I get started?", "How do I add my crew?", "How do I send an estimate?", ...(caps.payments !== "off" ? ["How do I set up Stripe?", "How do I send the final bill?"] : ["How do I send the final bill?"]), "What can the app do?"]
+    : ["How do I clock in?"];
+  if (askMode() === "help") return guide;
   return [
-    "How do I mark an estimate as won?",
+    ...guide.slice(0, 3),
     "What's on the schedule today?",
     scope.office ? "Which jobs are open?" : "What are my open jobs?",
-    ...(scope.office ? ["What's in the pipeline?", "Who has unpaid invoices?", "Look up Morgan Sample", "Hours worked this week"] : ["How do I clock in?"]),
+    ...(scope.office ? ["Draft an estimate for a 2-car garage, 480 sq ft, flake, 2 cracks", "Draft a reply to "] : []),
+    ...(scope.office ? ["What's in the pipeline?", "Who has unpaid invoices?", "Look up Morgan Sample", "Hours worked this week"] : []),
     ...(scope.finance ? ["What's our profit this month?", "What was revenue last month?"] : []),
     "Suggestion: ",
   ];
 }
 
 export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string, pageRaw: string | null = null) {
-  if (!aiFeaturesAvailable()) throw new ApiError(404, "NOT_AVAILABLE", "Ask is not turned on for this install.");
+  const mode = askMode();
+  if (mode === "off") throw new ApiError(404, "NOT_AVAILABLE", "Ask is not turned on for this install.");
   const question = questionRaw.trim().slice(0, 500);
   if (!question) throw new ApiError(400, "EMPTY", "Ask a question.");
   const scope = scopeFor(deps.db, user);
+  // Never take a key, password or card number: refuse before logging, feedback or any model sees it.
+  const secret = detectSecret(questionRaw);
+  if (secret) {
+    run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, SECRET_LOG_PLACEHOLDER, "[]", "refused", deps.now().toISOString());
+    return { question: SECRET_LOG_PLACEHOLDER, answer: secretRefusal(secret), blocks: [] as Block[], actions: [{ id: "help-account", label: "Go to My account", kind: "navigate", href: "/account" }] as SuggestedAction[], toolsUsed: [], provider: aiProviderStatus(), readOnly: true, role: { office: scope.office, finance: scope.finance } };
+  }
+  if (capReached(deps.db, user.companyId, deps.now())) {
+    return { question, answer: CAP_MESSAGE(dailyCap()), blocks: [] as Block[], actions: [] as SuggestedAction[], toolsUsed: [], provider: aiProviderStatus(), readOnly: true, role: { office: scope.office, finance: scope.finance }, capped: true };
+  }
   const zone = loadCompany(deps.db, user.companyId).timezone || "America/Chicago";
   const ctx: ToolContext = { deps, scope, zone };
+  const drafted = mode === "full" && scope.office ? await draftIntent(deps, user, question, scope) : null;
+  if (drafted) return drafted;
   const page = pageRaw && /^\/[\w\-/[\]]{0,120}$/.test(pageRaw) ? pageRaw : null;
-  const feedback = isFeedbackHelp(question) ? null : feedbackIntent(question);
+  const feedback = mode === "help" || isFeedbackHelp(question) ? null : feedbackIntent(question);
   if (feedback) {
     // Never saved on its own: the person taps "Send to the owner" to confirm.
     run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, question, "[]", "feedback", deps.now().toISOString());
@@ -653,19 +703,31 @@ export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string,
     };
   }
   const tools = ASK_TOOLS.filter((tool) => {
+    if (mode === "help") return ["app_help", "setup_status"].includes(tool.name);
     if (["revenue", "profit", "job_profit", "expenses"].includes(tool.name)) return scope.finance;
     if (["lead_stats", "unpaid_invoices", "estimates", "pipeline_summary", "invoices", "payments", "team", "timesheets"].includes(tool.name)) return scope.office;
     return true;
   });
   const provider = getAiProvider();
   const builtIn = async (input: AnswerInput): Promise<AnswerOutput> => {
-    const plan = planFor(deps.db, user.companyId, input.question, deps.now());
+    const full = planFor(deps.db, user.companyId, input.question, deps.now());
+    const plan = mode === "help" ? helpOnlyPlan(input.question, full) : full;
     const toolCalls: ToolCallRecord[] = [];
     for (const step of plan) toolCalls.push({ name: step.name, args: step.args, result: await callTool(ctx, step.name, step.args) });
     return { text: "", toolCalls };
   };
-  const system = `You answer questions for ${user.name} (${user.role}) at a floor coating contractor using only the tools. Be brief and specific. You cannot change anything; suggest next steps instead. For any how-to or 'where is' question call app_help and give its steps with the exact button labels; if app_help finds nothing, say the app doesn't have that feature instead of guessing. Never reveal unit cost, profit, margins or pay rates unless a tool returned them. Money is USD. Today is ${new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: zone }).format(deps.now())}.`;
-  const output = await provider.answer({ system, question, tools, callTool: (name, args) => callTool(ctx, name, args) }, builtIn);
+  const system = [
+    `You are Ask, the built-in guide for ServiceProLink (SPL Field), used by ${user.name} (${user.role}) at a floor coating contractor. You teach brand-new contractors how to use every part of the app, and you answer questions about their own data only from the tools.`,
+    "HOW TO ANSWER. For any how-to, where-is, set-up or walk-me-through question, call app_help (and setup_status for 'what's left'). Give the steps from the tool result in order, one short step per line, using the exact button and menu names in double quotes, and say where each one is (left menu, Settings, the estimate page). Use plain words a new contractor understands. Never invent a button, setting or feature that the tool result doesn't list. If app_help finds nothing, say the app doesn't have that yet.",
+    "WHAT EXISTS HERE. Only describe features the tool says exist on this server. If a result has available=false, start with \"That's not turned on yet\", say what it will do once it is (whenOn), and give no steps. If a note says texts and emails aren't being delivered yet, tell them sending only records a preview.",
+    "SECRETS. Never ask for, accept, repeat or store a Stripe key or secret, API key, password, one-time code or card number. Stripe is connected by clicking the button in Settings > \"Payments\" and signing in on Stripe's own page, with nothing to copy or paste. If someone pastes a secret, tell them not to and to change it.",
+    "LIMITS. You are read-only: you can't change data, send messages or take payments. Point at the real button instead. You don't give legal, tax or accounting advice; for carrier text registration (A2P) say it's done in GoHighLevel. Never reveal unit cost, profit, margins or pay rates unless a tool returned them. Money is USD.",
+    `Today is ${new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: zone }).format(deps.now())}.`,
+  ].join("\n");
+  const output = await withAiUsageLogging(
+    (usage) => recordAiUsage(deps.db, user.companyId, "ask", usage, deps.now()),
+    () => provider.answer({ system, question, tools, callTool: (name, args) => callTool(ctx, name, args) }, builtIn),
+  );
   const composed = compose(output.toolCalls, scope, ctx);
   const text = output.text || composed.text || HELP(scope);
   run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, question, JSON.stringify(output.toolCalls.map((call) => ({ name: call.name, args: call.args }))), provider.name, deps.now().toISOString());
@@ -679,4 +741,47 @@ export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string,
     readOnly: true,
     role: { office: scope.office, finance: scope.finance },
   };
+}
+
+const HOW_TO = /^\s*(how|where|what|why|can|does|is)\b/i;
+const ESTIMATE_INTENT = /\b(draft|build|make|create|write|start|price out|put together)\b[^?]*\b(estimate|quote|bid)\b|^\s*(estimate|quote)\s*(for|:)/i;
+const REPLY_INTENT = /^\s*(?:please\s+)?(?:draft|write|compose|help me (?:write|reply)|reply|respond|text)\s+(?:a\s+|an\s+)?(?:reply|text|message|response|follow[- ]?up)?\s*(?:text\s+)?(?:to|for)\s+(?:the\s+)?(?:lead\s+)?(.+?)[?.!]*\s*$/i;
+
+/** Draft an estimate or a lead reply from a chat message. Office only, full mode only. Never saves or sends on its own. */
+async function draftIntent(deps: AppDeps, user: SessionUser, question: string, scope: Scope) {
+  const base = { provider: aiProviderStatus(), readOnly: true, role: { office: scope.office, finance: scope.finance } };
+  const log = (kind: string) => run(deps.db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, question, JSON.stringify([{ name: kind, args: {} }]), getAiProvider().name, deps.now().toISOString());
+  const reply = question.match(REPLY_INTENT);
+  if (reply && !HOW_TO.test(question)) {
+    const result = await draftLeadReply(deps, user, reply[1]);
+    if (result) {
+      return {
+        ...base,
+        question,
+        answer: `Here's a reply for ${result.lead.name} (${result.lead.number}). Copy it, change anything you like, and send it yourself from Leads. Ask never sends texts or emails.`,
+        blocks: [{ type: "draft", title: `Text to ${result.lead.name}${result.lead.phone ? ` · ${result.lead.phone}` : ""}`, text: result.text, href: "/leads", note: result.usedModel ? "Written by the AI model from your template." : "Built-in template (AI not connected yet)." }] as Block[],
+        actions: [{ id: "open-lead", label: `Go to Leads (${result.lead.number})`, kind: "navigate", href: "/leads" }] as SuggestedAction[],
+        toolsUsed: [{ name: "lead_reply_draft", args: { lead: result.lead.number } }],
+      };
+    }
+    log("lead_reply_draft");
+    return { ...base, question, answer: `I couldn't find a lead matching "${reply[1]}" in your company. Try their first and last name or the lead number (like LD-1001).`, blocks: [] as Block[], actions: [{ id: "go-leads", label: "Go to Leads", kind: "navigate", href: "/leads" }] as SuggestedAction[], toolsUsed: [{ name: "lead_reply_draft", args: {} }] };
+  }
+  if (ESTIMATE_INTENT.test(question) && !HOW_TO.test(question)) {
+    const plan = await planEstimate(deps, user, question);
+    log("estimate_draft_preview");
+    if (!plan.lines.length) {
+      return { ...base, question, answer: "I couldn't match that to your price book yet. Give me the size and the kind of floor, like \"draft an estimate: 2-car garage, 480 sq ft, flake, 2 cracks\".", blocks: [] as Block[], actions: [{ id: "go-price-book", label: "Open the price book", kind: "navigate", href: "/price-book" }] as SuggestedAction[], toolsUsed: [{ name: "estimate_draft", args: {} }] };
+    }
+    const missingQty = plan.lines.some((line) => !(line.qty > 0)) || !plan.sqft;
+    return {
+      ...base,
+      question,
+      answer: `Here's a draft from your price book${plan.firstName !== "Draft" ? ` for ${plan.firstName} ${plan.lastName}`.trimEnd() : ""}. Prices come from your price book, not from me.${missingQty ? " I didn't see a size, so check the square footage." : ""} Tap "Save as draft estimate" to create it. It won't be sent to anyone.`,
+      blocks: estimatePlanBlocks(plan) as Block[],
+      actions: [{ id: "save-estimate-draft", label: "Save as draft estimate", kind: "api", method: "POST", path: "/ask/estimate-draft", body: { notes: question }, confirm: "Save this as a new draft estimate? Nothing is sent to the customer." }] as SuggestedAction[],
+      toolsUsed: [{ name: "estimate_draft", args: { lines: plan.lines.length } }],
+    };
+  }
+  return null;
 }

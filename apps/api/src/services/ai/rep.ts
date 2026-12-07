@@ -6,6 +6,7 @@ import { ApiError } from "../errors";
 import { createEstimate, loadCompany, presentCompany } from "../office";
 import type { AppDeps, SessionUser } from "../types";
 import { aiProviderStatus, getAiProvider } from "./provider";
+import { recordAiUsage, withAiUsageLogging } from "./usage";
 import { conflictMessage, conflictsFor, explainTime, loadRouting, locate, normalizeRouting, parseRouteNote, rankSlots, routeNoteJson, type Nearby, type RoutingSettings } from "../routing";
 
 /**
@@ -58,7 +59,9 @@ const DEFAULT_SERVICES = ["Garage floor coating", "Patio or porch coating", "Poo
 const DEFAULT_AREA = ["Gulf Breeze", "Pensacola", "Navarre", "Pace", "Milton", "Pensacola Beach", "32561", "32563", "32566", "32501", "32502", "32503", "32504", "32505", "32507", "32514", "32571"];
 
 export function aiFeaturesAvailable(): boolean {
-  return process.env.DEMO_MODE === "1" || process.env.FEATURE_PHASE2 === "1" || process.env.NODE_ENV === "test";
+  if (process.env.DEMO_MODE === "1") return true;
+  if (process.env.FEATURE_PHASE2 === "0") return false; // explicit off, so a test can run the live setup
+  return process.env.FEATURE_PHASE2 === "1" || process.env.NODE_ENV === "test";
 }
 
 function simulatorAvailable(): boolean {
@@ -109,6 +112,15 @@ function defaultAreaFor(db: DB, companyId: string): string[] {
   return [company?.city, company?.postal_code].filter((value): value is string => Boolean(value && value.trim()));
 }
 
+/**
+ * "Ask for a review" starts ON only where messages can actually go out (or on the demo / in tests). On a real server
+ * with GHL_ALLOW_OUTBOUND unset it starts OFF, so nothing piles up in the outbox before texting is live. When the owner
+ * turns it on later, review_since is reset to that moment, so older jobs are never picked up.
+ */
+export function reviewRequestsDefaultOn(): boolean {
+  return process.env.DEMO_MODE === "1" || process.env.NODE_ENV === "test" || process.env.GHL_ALLOW_OUTBOUND === "1";
+}
+
 export function ensureAiSettings(db: DB, companyId: string, now = new Date()): SettingsRow {
   const existing = one<SettingsRow>(db, `SELECT * FROM ai_rep_settings WHERE company_id = ?`, companyId);
   if (existing) return existing;
@@ -116,13 +128,14 @@ export function ensureAiSettings(db: DB, companyId: string, now = new Date()): S
   run(
     db,
     `INSERT INTO ai_rep_settings (company_id, enabled, tone, agent_name, hours_mode, service_area_json, services_json, booking_json, channels_json, min_sqft, estimator_user_id, review_after_complete, reply_mode, review_since, updated_at)
-     VALUES (?, 0, 'friendly', 'Avery', 'always', ?, ?, ?, ?, 0, ?, 1, 'approve', ?, ?)`,
+     VALUES (?, 0, 'friendly', 'Avery', 'always', ?, ?, ?, ?, 0, ?, ?, 'approve', ?, ?)`,
     companyId,
     JSON.stringify(defaultAreaFor(db, companyId)),
     JSON.stringify(DEFAULT_SERVICES),
     JSON.stringify(DEFAULT_BOOKING),
     JSON.stringify(Object.fromEntries(AI_CHANNELS.map((channel) => [channel, true]))),
     owner?.id ?? null,
+    reviewRequestsDefaultOn() ? 1 : 0,
     now.toISOString(),
     now.toISOString(),
   );
@@ -545,7 +558,10 @@ async function say(deps: AppDeps, conversation: ConversationRow, settings: AiSet
   const provider = getAiProvider();
   const history = many<{ author: string; body: string }>(deps.db, `SELECT author, body FROM ai_messages WHERE conversation_id = ? ORDER BY created_at, rowid`, conversation.id);
   const company = loadCompany(deps.db, conversation.company_id);
-  const text = await provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history });
+  const text = await withAiUsageLogging(
+    (usage) => recordAiUsage(deps.db, conversation.company_id, "ai_rep", usage, deps.now()),
+    () => provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history }),
+  );
   if (settings.replyMode === "approve") {
     // Office approves each reply: keep it as a draft in the conversation. Nothing reaches the outbox yet.
     const body = conversation.channel === "text" && first ? withStopFooter(text) : text;
@@ -727,7 +743,7 @@ function ownerOf(db: DB, companyId: string): SessionUser | null {
   return owner ? loadUser(db, owner.id) : null;
 }
 
-/** Inbound reply from the lead. Live wiring (GHL InboundMessage webhook) is not connected yet. */
+/** Inbound reply from the lead (GHL inbound webhook via routeInboundToAiRep, or the demo simulator). */
 export async function receiveLeadMessage(deps: AppDeps, companyId: string, conversationId: string, body: string): Promise<void> {
   const row = load(deps.db, companyId, conversationId);
   const text = body.trim().slice(0, 1000);
@@ -741,6 +757,64 @@ export async function receiveLeadMessage(deps: AppDeps, companyId: string, conve
     discardPendingDrafts(deps, row.id, null);
     if (row.status === "pending_confirmation" && row.estimate_id) releaseHold(deps, companyId, row.estimate_id, "Lead opted out (STOP). Hold released.");
   } else if (row.status === "booked" || row.status === "pending_confirmation") notifyOffice(deps, companyId, row.lead_id, `New reply on an AI rep conversation with an estimate. Check the inbox.`);
+  else if (row.status === "taken_over" || row.status === "handed_off") notifyOffice(deps, companyId, row.lead_id, `New reply on an AI rep conversation the office is handling. Check the inbox.`);
+}
+
+const lastTen = (value: string | null | undefined) => {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : "";
+};
+
+/**
+ * Finds the AI rep conversation an incoming GoHighLevel text or message belongs to: same GHL contact id (the lead's
+ * external id or its customer's contact id), else the same phone number (last 10 digits), else the same email.
+ * Most recently active conversation wins. Company-scoped.
+ */
+export function findAiConversationForInbound(db: DB, companyId: string, match: { contactId?: string | null; phone?: string | null; email?: string | null }): ConversationRow | undefined {
+  const rows = many<ConversationRow & { lead_external_id: string | null; lead_phone: string | null; lead_email: string | null; customer_contact_id: string | null }>(
+    db,
+    `SELECT a.*, l.external_id AS lead_external_id, l.phone AS lead_phone, l.email AS lead_email, c.ghl_contact_id AS customer_contact_id
+     FROM ai_conversations a
+     LEFT JOIN leads l ON l.id = a.lead_id AND l.company_id = a.company_id
+     LEFT JOIN customers c ON c.id = a.customer_id AND c.company_id = a.company_id
+     WHERE a.company_id = ?
+     ORDER BY a.updated_at DESC, a.rowid DESC
+     LIMIT 500`,
+    companyId,
+  );
+  const contactId = match.contactId?.trim() || "";
+  const phone = lastTen(match.phone);
+  const email = match.email?.trim().toLowerCase() || "";
+  if (contactId) {
+    const byContact = rows.find((row) => row.lead_external_id === contactId || row.customer_contact_id === contactId);
+    if (byContact) return byContact;
+  }
+  if (phone) {
+    const byPhone = rows.find((row) => lastTen(row.lead_phone) === phone);
+    if (byPhone) return byPhone;
+  }
+  if (email) return rows.find((row) => (row.lead_email ?? "").trim().toLowerCase() === email);
+  return undefined;
+}
+
+/**
+ * GHL inbound text/message -> the lead's AI rep conversation. The AI answers only while the conversation is active
+ * (a draft when the office approves each reply). STOP closes it, "talk to a person" hands it to the office, and a
+ * taken-over or handed-off conversation just logs the reply and pings the office. Returns null when Phase 2 is off,
+ * the message is empty, or no conversation matches (the caller then keeps its old behavior).
+ */
+export async function routeInboundToAiRep(
+  deps: AppDeps,
+  companyId: string,
+  input: { contactId?: string | null; phone?: string | null; email?: string | null; body: string },
+): Promise<{ conversationId: string; status: string } | null> {
+  if (!aiFeaturesAvailable()) return null;
+  if (!input.body.trim()) return null;
+  const conversation = findAiConversationForInbound(deps.db, companyId, input);
+  if (!conversation) return null;
+  await receiveLeadMessage(deps, companyId, conversation.id, input.body);
+  const after = one<{ status: string }>(deps.db, `SELECT status FROM ai_conversations WHERE id = ?`, conversation.id);
+  return { conversationId: conversation.id, status: after?.status ?? conversation.status };
 }
 
 /* ---------------- office actions ---------------- */

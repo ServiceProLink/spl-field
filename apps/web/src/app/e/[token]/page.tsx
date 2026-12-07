@@ -76,6 +76,12 @@ export default function PublicEstimatePage() {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
+  // Opened from the "pay your deposit" link: once the estimate is approved, bring the deposit box into view.
+  const approvedNow = estimate?.status === "customer_approved" || estimate?.status === "pro_approved" || Boolean(estimate?.approval);
+  useEffect(() => {
+    if (approvedNow && new URLSearchParams(window.location.search).get("pay") === "deposit") document.getElementById("deposit-box")?.scrollIntoView({ block: "center" });
+  }, [approvedNow, estimate?.deposit?.balance]);
+
   if (linkState === "missing" || linkState === "offline") {
     return (
       <div className="mx-auto max-w-3xl p-4">
@@ -87,6 +93,8 @@ export default function PublicEstimatePage() {
     );
   }
   const declined = estimate?.status === "declined" || Boolean(estimate?.decline);
+  // Opened from the "pay your deposit" link in the estimate text or email: approving comes first, then the deposit box.
+  const wantsDeposit = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("pay") === "deposit";
   const approved = !declined && (estimate?.status === "customer_approved" || estimate?.status === "pro_approved" || Boolean(estimate?.approval));
   const open = Boolean(estimate) && !declined && !approved;
   const termsName = company?.name ?? "the company";
@@ -126,7 +134,7 @@ export default function PublicEstimatePage() {
             </div>
             {estimate?.deposit && estimate.deposit.amount > 0 ? (
               estimate.deposit.balance > 0 ? (
-                <div className="rounded-xl border border-line bg-white p-4">
+                <div id="deposit-box" data-testid="deposit-box" className={`rounded-xl border bg-white p-4 ${wantsDeposit ? "border-accent ring-2 ring-accent/30" : "border-line"}`}>
                   <p className="mb-2 text-sm">{company?.name ?? "The company"} asks for a {money(estimate.deposit.amount)} deposit to hold your spot. You can pay it now, or later from this same link. <PaymentBadge status={estimate.deposit.status} /></p>
                   <PayBox
                     basePath={`/public/estimates/${params.token}/deposit`}
@@ -179,7 +187,7 @@ export default function PublicEstimatePage() {
                 <legend className="sr-only">Option</legend>
                 {options.map((option, index) => (
                   <label key={option.id} className={`flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 text-sm ${optionId === option.id ? "border-accent bg-tint/40" : "border-line"}`}>
-                    <input className="mt-1 accent-[#0057ff]" type="radio" name="option" checked={optionId === option.id} onChange={() => setOptionId(option.id)} />
+                    <input className="mt-1 accent-[#0e1c33]" type="radio" name="option" checked={optionId === option.id} onChange={() => setOptionId(option.id)} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[11px] font-semibold uppercase tracking-wide text-accent">Option {index + 1}</span>
                       <span className="block font-semibold">{option.name}</span>
@@ -195,6 +203,7 @@ export default function PublicEstimatePage() {
               <span className="text-2xl font-extrabold tabular-nums">{money(chosenTotal)}</span>
             </div>
             {chosenDeposit > 0 ? <p className="mt-1 text-right text-[13px] text-muted" data-testid="approve-deposit">Deposit due at approval{depositNote}: <strong className="text-ink">{money(chosenDeposit)}</strong>. You can pay it right away or later.</p> : null}
+            {wantsDeposit && chosenDeposit > 0 ? <p className="mt-1 text-right text-[13px] text-accent" data-testid="deposit-link-note">Approve the estimate, then you can pay your deposit right here.</p> : null}
             <button
               className="mt-4 w-full rounded-full bg-accent px-6 py-3.5 text-base font-bold text-white shadow-[0_6px_18px_rgba(0,87,255,0.28)] hover:bg-accent-deep disabled:opacity-60"
               type="submit"

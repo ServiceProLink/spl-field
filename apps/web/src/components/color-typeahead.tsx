@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ARMORCOAT_FLAKE_COLORS, filterFlakeColors } from "@serviceprolink/shared";
+import { ARMORCOAT_FLAKE_COLORS, filterFlakeColors, formatOtherFlake, OTHER_FLAKE_LABEL, parseOtherFlake } from "@serviceprolink/shared";
 
 /**
  * Color / flake picker with type-ahead. Suggestions come from the price-book
  * item's options when it has them, otherwise the ArmorCoat stock flake list.
- * A value that isn't on the list can still be typed (custom blend).
+ * A value that isn't on the list can still be typed (custom blend), and
+ * "Other (special flake)" is always the last choice: pick it and a box opens
+ * for the custom color name, saved on the line as "Other (special flake): Name".
  */
 export function ColorTypeahead({
   value,
@@ -28,7 +30,9 @@ export function ColorTypeahead({
   const [active, setActive] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const matches = useMemo(() => filterFlakeColors(value, list), [value, list]);
+  const other = parseOtherFlake(value);
+  // The catch-all entry is always last, even when nothing else matches what was typed.
+  const matches = useMemo(() => [...filterFlakeColors(other.isOther ? "" : value, list).filter((color) => color !== OTHER_FLAKE_LABEL), OTHER_FLAKE_LABEL], [value, list, other.isOther]);
 
   useEffect(() => {
     if (active >= matches.length) setActive(0);
@@ -43,7 +47,7 @@ export function ColorTypeahead({
   }, []);
 
   function pick(color: string) {
-    onChange(color);
+    onChange(color === OTHER_FLAKE_LABEL ? formatOtherFlake(other.isOther ? other.custom : "") : color);
     setOpen(false);
   }
 
@@ -75,16 +79,28 @@ export function ColorTypeahead({
         data-testid="color-typeahead"
         className="h-8 w-52 rounded-full border border-line bg-white px-3"
         placeholder={placeholder}
-        value={value}
+        value={other.isOther ? OTHER_FLAKE_LABEL : value}
         autoComplete="off"
         onChange={(event) => {
-          onChange(event.target.value);
+          onChange(other.isOther ? event.target.value.replace(OTHER_FLAKE_LABEL, "") : event.target.value);
           setOpen(true);
           setActive(0);
         }}
         onFocus={() => setOpen(true)}
         onKeyDown={onKey}
       />
+      {other.isOther ? (
+        <input
+          aria-label={`${ariaLabel}: custom flake or color name`}
+          data-testid="other-flake-name"
+          className="mt-1 h-8 w-52 rounded-full border border-accent bg-white px-3"
+          placeholder="Custom flake / color name"
+          maxLength={80}
+          value={other.custom}
+          autoComplete="off"
+          onChange={(event) => onChange(formatOtherFlake(event.target.value))}
+        />
+      ) : null}
       {open && matches.length > 0 ? (
         <ul
           id={listId}
@@ -104,7 +120,7 @@ export function ColorTypeahead({
                 pick(color);
               }}
             >
-              {color}
+              {color === OTHER_FLAKE_LABEL ? <span data-testid="other-flake-option">{color}…</span> : color}
             </li>
           ))}
         </ul>

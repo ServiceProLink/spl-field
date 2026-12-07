@@ -56,6 +56,7 @@ export default function RolesPage() {
         </div>
         {current ? (
           <form
+            key={current.id}
             className="rounded-lg border border-line bg-white p-4"
             onSubmit={(event) => {
               event.preventDefault();
@@ -66,9 +67,9 @@ export default function RolesPage() {
                 .catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't save."));
             }}
           >
-            <h1 className="text-2xl font-medium">{current.name}</h1>
+            <h1 className="text-3xl">{current.name}</h1>
             <p className="text-xs text-muted">{current.email}</p>
-            <label className="mt-3 block text-[11px]">Color <input name="color" defaultValue={current.color ?? "#0057FF"} className="ml-2 h-8 rounded-full border border-line px-2" /></label>
+            <label className="mt-3 flex items-center gap-2 text-[13px] font-semibold">Calendar color <input type="color" name="color" defaultValue={current.color ?? "#0057FF"} className="h-9 w-14 cursor-pointer rounded-lg border border-line bg-white p-1" /><span className="text-[12px] font-normal text-muted">Used for this person on the schedule.</span></label>
             <div className="mt-3 flex flex-wrap gap-3 text-[12px]">
               {ROLE.map(([value, text]) => (
                 <label key={value}><input type="radio" name="role" value={value === "crew_member" && current.role === "crew_lead" ? "crew_lead" : value} defaultChecked={current.role === value || (value === "crew_member" && current.role === "crew_lead")} /> {text}</label>
@@ -80,7 +81,7 @@ export default function RolesPage() {
               ))}
             </div>
             {message ? <p className="mt-2 text-xs">{message}</p> : null}
-            <Button className="mt-3" type="submit">Save permissions</Button>
+            <Button className="mt-4" size="lg" type="submit">Save permissions</Button>
           </form>
         ) : null}
       </div>

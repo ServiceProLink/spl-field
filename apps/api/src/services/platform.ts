@@ -6,7 +6,9 @@ import { ensureCalendar, ensureNotifications } from "../seedOffice";
 import { ApiError } from "./errors";
 import { defaultHours, defaultPermissions } from "./office";
 import { DEFAULT_PRICE_BOOK, seedPriceBook } from "./priceBook";
-import { SEAT_PRICING, activeSeats, billingConfigSummary, billingProvider, seatQuote } from "./stripeBilling";
+import { summarizeAiUsage } from "./ai/usage";
+import { convertDueTrial, startTrialWhenTextingEnabled, trialSummary } from "./trial";
+import { SEAT_PRICING, activeSeats, billingConfigSummary, billingProvider, seatQuote, stripeBillingOn } from "./stripeBilling";
 import type { AppDeps, SessionUser } from "./types";
 
 /* ------------------------------------------------------------------ plans */
@@ -19,7 +21,7 @@ import type { AppDeps, SessionUser } from "./types";
 export const PLANS = [
   {
     key: "standard",
-    name: "ServiceProLink Field",
+    name: "SPL Field Management App",
     monthlyCents: SEAT_PRICING.baseCents as number | null,
     placeholder: "$80/month includes 5 users, $20 per extra user",
     seatsIncluded: SEAT_PRICING.includedSeats,
@@ -28,8 +30,9 @@ export const PLANS = [
       "Dispatch board and crew app",
       "Estimates, invoices and online payments",
       "Your own GoHighLevel connection and number",
-      "AI rep, route-based estimator scheduling",
+      "AI rep and route-based estimator scheduling (the AI rep turns on once your business texting is approved)",
       "Time clock, timesheets, profit and reporting",
+      "First month free, with hands-on setup from ServiceProLink",
       "First 5 users included, $20/month for each extra user (no cap)",
     ],
   },
@@ -40,7 +43,7 @@ export const PLANS = [
     placeholder: "No charge: SPL-owned company",
     seatsIncluded: 999,
     extraSeatCents: 0,
-    features: ["Everything in ServiceProLink Field", "Not billed"],
+    features: ["Everything in the SPL Field Management App", "Not billed"],
   },
 ] as const;
 
@@ -50,25 +53,29 @@ export function normalizePlanKey(key: unknown): string {
 }
 
 export type PlanKey = (typeof PLANS)[number]["key"];
-/** Placeholder decisions for Michael. */
-export const TRIAL_DAYS = 14;
+/** Michael, Dec 5 2026: the first month is free (30 days). The clock starts when texting is turned on for the company, not at signup. Billing starts the day after the trial ends unless they cancel. */
+export const TRIAL_DAYS = 30;
+/** SPL_TRIAL_CARD_REQUIRED=1: a new trial company is read-only until a card is added. Off by default (see services/trial.ts). */
+export function trialCardRequired(): boolean {
+  return process.env.SPL_TRIAL_CARD_REQUIRED === "1";
+}
 export const GRACE_DAYS = 3;
 export const PURGE_AFTER_DAYS = 30;
 
 function planOrThrow(key: unknown, allowPartner = false) {
   const plan = PLANS.find((item) => item.key === normalizePlanKey(key ?? "standard"));
-  if (!plan || (plan.key === "partner" && !allowPartner)) throw new ApiError(400, "BAD_PLAN", "Pick the ServiceProLink Field plan.");
+  if (!plan || (plan.key === "partner" && !allowPartner)) throw new ApiError(400, "BAD_PLAN", "Pick the SPL Field Management App plan.");
   return plan;
 }
 
-function addDays(date: Date, days: number): string {
+export function addDays(date: Date, days: number): string {
   return new Date(date.getTime() + days * 86_400_000).toISOString();
 }
 
 /* -------------------------------------------------------------- access */
 
 type CompanyStatusRow = { id: string; name: string; status: string; suspended_reason: string | null; purge_after: string | null };
-type SubRow = { company_id: string; plan: string; status: string; trial_ends_at: string | null; current_period_end: string | null; provider: string; canceled_at: string | null; updated_at: string; free_until?: string | null; free_note?: string | null; free_granted_by?: string | null; free_granted_at?: string | null };
+type SubRow = { company_id: string; plan: string; status: string; trial_ends_at: string | null; current_period_end: string | null; provider: string; canceled_at: string | null; updated_at: string; card_added_at?: string | null; card_required?: number; cancel_at_trial_end?: number; free_until?: string | null; free_note?: string | null; free_granted_by?: string | null; free_granted_at?: string | null };
 
 export type CompanyAccess = {
   mode: "full" | "read_only" | "closed";
@@ -85,10 +92,12 @@ export function companyAccess(db: DB, companyId: string, now: Date): CompanyAcce
   const sub = one<SubRow>(db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
   if (!sub) return { mode: "full", reason: null, code: null };
   if (sub.plan === "partner") {
-    // Free access never locks a company, unless an end date passed: then it's a 14-day trial from that date.
+    // Free access never locks a company unless an optional end date has passed: then it is read-only immediately (no trial).
     if (!sub.free_until || new Date(sub.free_until) > now) return { mode: "full", reason: null, code: null };
-    if (new Date(sub.free_until).getTime() + TRIAL_DAYS * 86_400_000 > now.getTime()) return { mode: "full", reason: null, code: null };
-    return { mode: "read_only", reason: "Your free access ended and the trial that followed is over. Start the plan to keep adding and changing records.", code: "TRIAL_ENDED" };
+    return { mode: "read_only", reason: "Your free access ended. Start the plan to keep adding and changing records.", code: "FREE_ACCESS_ENDED" };
+  }
+  if (sub.status === "trialing" && sub.card_required && !sub.card_added_at && new Date(sub.trial_ends_at ?? now.getTime() + 1) > now) {
+    return { mode: "read_only", reason: `Add a card to use the app during your free month. The free month starts when texting is turned on for your account. You won't be charged until the day after it ends, and you can cancel before then.`, code: "CARD_REQUIRED" };
   }
   if (sub.status === "trialing" && sub.trial_ends_at && new Date(sub.trial_ends_at) <= now) {
     return { mode: "read_only", reason: "Your free trial ended. Pick a plan to keep adding and changing records.", code: "TRIAL_ENDED" };
@@ -99,13 +108,18 @@ export function companyAccess(db: DB, companyId: string, now: Date): CompanyAcce
       return { mode: "read_only", reason: "Your ServiceProLink payment is past due. Update billing to unlock changes.", code: "PAST_DUE" };
     }
   }
-  if (sub.status === "canceled") return { mode: "read_only", reason: "Your plan is canceled. Pick a plan to make changes again.", code: "CANCELED" };
+  if (sub.status === "canceled") {
+    return { mode: "read_only", reason: "Your plan or free access has ended. Start the plan to keep adding and changing records.", code: "CANCELED" };
+  }
   return { mode: "full", reason: null, code: null };
 }
 
 /** Requests a read-only company may still make: billing, sign-in, its own account, closing, platform admin. */
 export function allowedWhenReadOnly(method: string, path: string): boolean {
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
+  // Asking a question only reads (plus the usage log), so a company behind the card wall can still ask "how do I add a card".
+  // Saving an Ask draft (/ask/estimate-draft) is a change and stays blocked.
+  if (method === "POST" && path === "/ask") return true;
   return /^\/(billing|auth|account|company\/close|platform|onboarding\/status)/.test(path);
 }
 
@@ -115,7 +129,7 @@ function slugify(name: string): string {
   return name.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "company";
 }
 
-function uniqueSlug(db: DB, name: string): string {
+export function uniqueSlug(db: DB, name: string): string {
   const base = slugify(name);
   let slug = base;
   for (let n = 2; one(db, `SELECT id FROM companies WHERE slug = ?`, slug); n += 1) slug = `${base}-${n}`;
@@ -209,22 +223,23 @@ export function ensureCompanyBasics(db: DB, companyId: string, now = new Date())
   );
 }
 
-export function ensureSubscription(db: DB, companyId: string, plan: PlanKey, status: string, now = new Date(), trialEndsAt: string | null = null): void {
+export function ensureSubscription(db: DB, companyId: string, plan: PlanKey, status: string, now = new Date(), trialEndsAt: string | null = null, cardRequired: boolean = status === "trialing" && plan !== "partner" && trialCardRequired()): void {
   run(
     db,
-    `INSERT INTO subscriptions (company_id, plan, status, trial_ends_at, current_period_end, provider, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'mock', ?)
+    `INSERT INTO subscriptions (company_id, plan, status, trial_ends_at, current_period_end, provider, card_required, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'mock', ?, ?)
      ON CONFLICT(company_id) DO NOTHING`,
     companyId,
     plan,
     status,
     trialEndsAt,
     status === "active" ? addDays(now, 30) : null,
+    cardRequired ? 1 : 0,
     now.toISOString(),
   );
 }
 
-function audit(db: DB, companyId: string | null, actorId: string | null, action: string, detail: unknown, now: Date): void {
+export function audit(db: DB, companyId: string | null, actorId: string | null, action: string, detail: unknown, now: Date): void {
   run(db, `INSERT INTO platform_audit (id, company_id, actor_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)`, id("pa"), companyId, actorId, action, JSON.stringify(detail ?? {}), now.toISOString());
 }
 
@@ -239,11 +254,11 @@ function rateLimit(key: string, max: number, windowMs: number, now: Date): void 
   signupHits.set(key, list);
 }
 
-function cleanText(value: unknown, max = 120): string {
+export function cleanText(value: unknown, max = 120): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
-function validEmail(email: string): boolean {
+export function validEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
@@ -332,7 +347,7 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
       stamp,
       JSON.stringify(defaultPermissions("owner")),
     );
-    ensureSubscription(deps.db, companyId, plan.key, "trialing", now, addDays(now, TRIAL_DAYS));
+    ensureSubscription(deps.db, companyId, plan.key, "trialing", now, null); // 30-day clock starts when texting is turned on
     audit(deps.db, companyId, userId, options?.admin ? "admin_create_company" : "signup", { plan: plan.key }, now);
   });
   return { companyId, userId };
@@ -353,25 +368,37 @@ export function onboardingStatus(db: DB, user: SessionUser) {
   const staff = one<{ n: number }>(db, `SELECT count(*) AS n FROM users WHERE company_id = ? AND active = 1`, user.companyId)?.n ?? 0;
   const conn = one<{ location_id: string }>(db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, user.companyId);
   const items = one<{ n: number }>(db, `SELECT count(*) AS n FROM price_book_items WHERE company_id = ? AND archived = 0`, user.companyId)?.n ?? 0;
-  const payments = one<{ account_id: string | null }>(db, `SELECT account_id FROM payment_accounts WHERE company_id = ?`, user.companyId);
+  const payments = one<{ account_id: string | null; charges_enabled: number | null }>(db, `SELECT account_id, charges_enabled FROM payment_accounts WHERE company_id = ?`, user.companyId);
+  // Payments counts as done only once Stripe says the account can take charges; skipping it never blocks the rest of setup.
+  const paymentsReady = Boolean(payments?.account_id && payments.charges_enabled);
   const facts: Record<Step, boolean> = {
     company: Boolean(marks.company || (company?.shop_phone && company.city)),
     team: Boolean(marks.team || staff > 1),
     ghl: Boolean(marks.ghl || conn?.location_id),
     priceBook: Boolean(marks.priceBook || items > 0),
-    payments: Boolean(marks.payments || payments?.account_id),
+    payments: paymentsReady,
   };
+  const settled: Record<Step, boolean> = { ...facts, payments: paymentsReady || Boolean(marks.payments) };
   // Optional step: bring data over from Housecall Pro / Jobber / a spreadsheet. Never required for "done".
   const imported = Boolean(one<{ n: number }>(db, `SELECT count(*) AS n FROM import_batches WHERE company_id = ? AND status = 'imported'`, user.companyId)?.n);
   const importMark = (marks as Record<string, boolean>).import;
   return {
     steps: [
-      ...STEPS.map((key) => ({ key, done: facts[key], skipped: Boolean(marks[key]) && !facts[key], optional: false })),
+      ...STEPS.map((key) => ({ key, done: facts[key], skipped: key === "payments" ? Boolean(marks.payments) && !paymentsReady : Boolean(marks[key]) && !facts[key], optional: false, ...(key === "payments" ? { pending: Boolean(payments?.account_id) && !paymentsReady } : {}) })),
       { key: "import", done: imported, skipped: Boolean(importMark) && !imported, optional: true },
     ],
-    done: Boolean(marks.done) || STEPS.every((key) => facts[key]),
-    selfServe: company?.created_via === "signup",
+    done: Boolean(marks.done) || STEPS.every((key) => settled[key]),
+    selfServe: company?.created_via === "signup" || company?.created_via === "intake",
+    /** Set when this company was created from the onboarding form: what came in, so the screens can say so. */
+    intake: intakeSummary(db, user.companyId),
   };
+}
+
+function intakeSummary(db: DB, companyId: string) {
+  const intake = one<{ created_at: string; ein_last4: string | null }>(db, `SELECT created_at, ein_last4 FROM onboarding_intakes WHERE company_id = ?`, companyId);
+  if (!intake) return null;
+  const a2p = one<{ status: string; status_note: string | null }>(db, `SELECT status, status_note FROM a2p_registrations WHERE company_id = ?`, companyId);
+  return { submittedAt: intake.created_at, einLast4: intake.ein_last4, textingRegistration: a2p?.status ?? "collected", textingNote: a2p?.status_note ?? null };
 }
 
 export function markOnboarding(db: DB, user: SessionUser, step: string) {
@@ -392,7 +419,7 @@ export function starterPriceBook(db: DB, user: SessionUser) {
 
 /* --------------------------------------------------------------- invites */
 
-const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export function inviteStaff(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   if (user.role !== "owner" && user.role !== "dispatcher") throw new ApiError(403, "FORBIDDEN", "Only the office can invite staff.");
@@ -481,6 +508,7 @@ export function acceptInvite(deps: AppDeps, token: string, password: string): { 
 
 export function billingSummary(db: DB, user: SessionUser, now: Date) {
   expireFreeAccess(db, now);
+  convertDueTrial({ db, now: () => now } as AppDeps, user.companyId);
   const sub = one<SubRow>(db, `SELECT * FROM subscriptions WHERE company_id = ?`, user.companyId);
   const seats = activeSeats(db, user.companyId);
   const events = many<{ id: string; kind: string; amount_cents: number | null; detail: string | null; created_at: string }>(
@@ -495,7 +523,9 @@ export function billingSummary(db: DB, user: SessionUser, now: Date) {
   return {
     provider: config.provider,
     providerNote:
-      config.provider === "stripe_test"
+      config.provider === "stripe_live"
+        ? "Billing runs through Stripe. Your card is entered on Stripe's secure page; ServiceProLink never sees the full card number."
+        : config.provider === "stripe_test"
         ? "Stripe TEST mode: Checkout and the customer portal use Stripe test cards only. No real charge."
         : "Demo billing: no Stripe account, no card, no charge. Real billing uses Stripe Billing on SPL's own account once Michael approves it.",
     pricing: SEAT_PRICING,
@@ -520,6 +550,8 @@ export function billingSummary(db: DB, user: SessionUser, now: Date) {
     canManage: user.role === "owner",
     events: events.map((event) => ({ id: event.id, kind: event.kind, amountCents: event.amount_cents, detail: event.detail, at: event.created_at })),
     trialDays: TRIAL_DAYS,
+    trial: trialSummary(db, user.companyId, now),
+    cardCollection: stripeBillingOn() ? "stripe" : process.env.DEMO_MODE === "1" || process.env.NODE_ENV === "test" ? "demo" : "off",
     graceDays: GRACE_DAYS,
   };
 }
@@ -636,6 +668,7 @@ export function platformCompanies(db: DB, now: Date) {
     estimates: row.estimates,
     ghlConnected: Boolean(row.location_id),
     freeAccess: normalizePlanKey(row.plan) === "partner" ? { until: row.free_until, note: row.free_note, grantedAt: row.free_granted_at, grantedBy: row.free_granted_by_name } : null,
+    aiUsage: normalizePlanKey(row.plan) === "partner" ? summarizeAiUsage(db, row.id, now) : null,
     ...(() => {
       const seats = activeSeats(db, row.id);
       const quote = seatQuote(seats, normalizePlanKey(row.plan) === "partner");
@@ -644,7 +677,7 @@ export function platformCompanies(db: DB, now: Date) {
   }));
 }
 
-export function platformAction(deps: AppDeps, admin: SessionUser, companyId: string, action: string, input: Record<string, unknown>) {
+export async function platformAction(deps: AppDeps, admin: SessionUser, companyId: string, action: string, input: Record<string, unknown>) {
   const now = deps.now();
   const company = one<{ id: string; status: string }>(deps.db, `SELECT id, status FROM companies WHERE id = ?`, companyId);
   if (!company) throw new ApiError(404, "NOT_FOUND", "Company not found.");
@@ -663,9 +696,13 @@ export function platformAction(deps: AppDeps, admin: SessionUser, companyId: str
     const detail = revokeFreeAccess(deps, companyId, now);
     audit(deps.db, companyId, admin.id, "platform_revoke-free", detail, now);
     return { companies: platformCompanies(deps.db, now), audit: platformAuditLog(deps.db) };
+  } else if (action === "enable-texting") {
+    if (company.status === "closed") throw new ApiError(409, "CLOSED", "That company is closed.");
+    run(deps.db, `UPDATE companies SET ghl_direct_send = 1 WHERE id = ?`, companyId);
+    await startTrialWhenTextingEnabled(deps, companyId, admin.id);
   } else if (action === "extend-trial") {
-    const days = Math.max(1, Math.min(60, Number(input.days) || 14));
-    run(deps.db, `UPDATE subscriptions SET status = 'trialing', trial_ends_at = ?, updated_at = ? WHERE company_id = ? AND plan != 'partner'`, addDays(now, days), now.toISOString(), companyId);
+    const days = Math.max(1, Math.min(60, Number(input.days) || TRIAL_DAYS));
+    run(deps.db, `UPDATE subscriptions SET status = 'trialing', trial_ends_at = ?, cancel_at_trial_end = 0, canceled_at = NULL, updated_at = ? WHERE company_id = ? AND plan != 'partner'`, addDays(now, days), now.toISOString(), companyId);
   } else if (action === "purge") {
     if (company.status !== "closed") throw new ApiError(409, "NOT_CLOSED", "Only a closed company can be purged.");
     purgeCompany(deps.db, companyId);
@@ -684,8 +721,8 @@ function centralDate(iso: string): string {
 
 /**
  * SPL admin grants a company free access (the Partner plan Fortress is on).
- * Optional note and end date. No trial lockout, no grace-period lock, no seat charge.
- * With an end date, the company moves back to the paid plan on that date with a 14-day trial.
+ * Optional note and end date (omit the date and it never expires). No trial lockout, no grace-period lock,
+ * no seat charge, no user cap. When an end date passes or access is revoked, the company is read-only immediately.
  */
 export function grantFreeAccess(deps: AppDeps, admin: SessionUser, companyId: string, input: Record<string, unknown>) {
   const now = deps.now();
@@ -724,28 +761,27 @@ export function grantFreeAccess(deps: AppDeps, admin: SessionUser, companyId: st
   return { note, until, previousPlan: before ? normalizePlanKey(before.plan) : null, previousStatus: before?.status ?? null };
 }
 
-/** Back to the paid plan with a fresh 14-day trial, so the owner has time to start billing without a lockout. */
-export function revokeFreeAccess(deps: AppDeps, companyId: string, now: Date, trialFrom: Date = now) {
+/** Ends free access immediately: the company is read-only until the owner starts the paid plan on the website. */
+export function revokeFreeAccess(deps: AppDeps, companyId: string, now: Date) {
   const sub = one<SubRow>(deps.db, `SELECT * FROM subscriptions WHERE company_id = ?`, companyId);
   if (!sub || sub.plan !== "partner") throw new ApiError(409, "NOT_FREE", "That company doesn't have free access.");
-  const trialEnds = addDays(trialFrom, TRIAL_DAYS);
   run(
     deps.db,
-    `UPDATE subscriptions SET plan = 'standard', status = 'trialing', trial_ends_at = ?, current_period_end = NULL, canceled_at = NULL,
+    `UPDATE subscriptions SET plan = 'standard', status = 'canceled', trial_ends_at = NULL, current_period_end = NULL, canceled_at = ?,
        free_until = NULL, free_note = NULL, free_granted_by = NULL, free_granted_at = NULL, updated_at = ? WHERE company_id = ?`,
-    trialEnds,
+    now.toISOString(),
     now.toISOString(),
     companyId,
   );
-  billingEvent(deps.db, companyId, "free_access_ended", `Free access ended. ${TRIAL_DAYS}-day trial of the paid plan until ${centralDate(trialEnds)}.`, null, now);
-  return { trialEndsAt: trialEnds, hadNote: sub.free_note ?? null, hadUntil: sub.free_until ?? null };
+  billingEvent(deps.db, companyId, "free_access_ended", "Free access ended. The company is read-only until the paid plan is started.", null, now);
+  return { hadNote: sub.free_note ?? null, hadUntil: sub.free_until ?? null };
 }
 
-/** Free access whose end date passed becomes a trial that started on the end date. Runs on the sweep and on admin/billing reads. */
+/** Free access whose end date passed becomes read-only immediately. Runs on the sweep and on admin/billing reads. */
 export function expireFreeAccess(db: DB, now: Date): string[] {
   const due = many<{ company_id: string; free_until: string }>(db, `SELECT company_id, free_until FROM subscriptions WHERE plan = 'partner' AND free_until IS NOT NULL AND free_until <= ?`, now.toISOString());
   for (const row of due) {
-    revokeFreeAccess({ db, now: () => now } as AppDeps, row.company_id, now, new Date(row.free_until));
+    revokeFreeAccess({ db, now: () => now } as AppDeps, row.company_id, now);
     audit(db, row.company_id, null, "free_access_expired", { until: row.free_until }, now);
   }
   return due.map((row) => row.company_id);
@@ -890,6 +926,11 @@ export function purgeCompany(db: DB, companyId: string): { tables: number; rows:
   db.exec("PRAGMA foreign_keys = OFF");
   try {
     db.exec("BEGIN");
+    // intake_audit rows written before a link is tied to a company (for example "link_opened") have no company_id: find them by link.
+    if (tables.includes("intake_audit") && tables.includes("intake_links")) {
+      rows += Number(db.prepare(`DELETE FROM intake_audit WHERE link_id IN (SELECT id FROM intake_links WHERE company_id = ?)`).run(companyId).changes);
+      if (tables.includes("onboarding_intakes")) rows += Number(db.prepare(`DELETE FROM intake_audit WHERE intake_id IN (SELECT id FROM onboarding_intakes WHERE company_id = ?)`).run(companyId).changes);
+    }
     for (const table of withCompany) {
       if (table === "platform_audit") continue; // keeps who closed it and when; no customer data
       const info = db.prepare(`DELETE FROM ${table} WHERE company_id = ?`).run(companyId);
