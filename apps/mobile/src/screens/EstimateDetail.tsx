@@ -10,7 +10,7 @@ import { confirmAction, ui } from "../office/ui";
  * PATCH /estimates/:id, GET send-preview, POST send, POST won all 403 for crew.
  * Unit cost / profit are never shown on the phone (the API scrubs them for roles without see_margins anyway).
  */
-export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates" }: { estimateId: string; onBack: () => void; backLabel?: string }) {
+export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true }: { estimateId: string; onBack: () => void; backLabel?: string; canSeePrices?: boolean }) {
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [optionIndex, setOptionIndex] = useState(0);
   const [lines, setLines] = useState<EstimateLine[]>([]);
@@ -152,6 +152,8 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
 
   const customer = estimate.customer;
   const won = Boolean(estimate.jobId);
+  // Prices hidden for this person: line items are read-only (the API refuses price edits too).
+  const editLines = !won && canSeePrices;
   const filtered = book.filter((item) => !bookQ.trim() || item.name.toLowerCase().includes(bookQ.trim().toLowerCase()));
 
   return (
@@ -193,26 +195,27 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         <View key={`${line.id ?? "new"}-${index}`} style={ui.card}>
           <View style={ui.between}>
             <Text style={[ui.cardTitle, { flex: 1 }]}>{line.name}</Text>
-            {!won ? <Pressable onPress={() => { setLines((current) => current.filter((_, i) => i !== index)); setDirty(true); }}><Text style={ui.link}>Remove</Text></Pressable> : null}
+            {editLines ? <Pressable onPress={() => { setLines((current) => current.filter((_, i) => i !== index)); setDirty(true); }}><Text style={ui.link}>Remove</Text></Pressable> : null}
           </View>
           <View style={[ui.row, { marginTop: 6 }]}>
             <View style={{ flex: 1 }}>
               <Text style={ui.hint}>Qty{line.unit ? ` (${line.unit})` : ""}</Text>
-              <TextInput style={ui.input} editable={!won} keyboardType="decimal-pad" value={String(line.qty)} onChangeText={(text) => updateLine(index, { qty: Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
+              <TextInput style={ui.input} editable={editLines} keyboardType="decimal-pad" value={String(line.qty)} onChangeText={(text) => updateLine(index, { qty: Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
             </View>
-            <View style={{ flex: 1 }}>
+            {canSeePrices ? <><View style={{ flex: 1 }}>
               <Text style={ui.hint}>Price each</Text>
-              <TextInput style={ui.input} editable={!won} keyboardType="decimal-pad" value={String(line.unitPrice)} onChangeText={(text) => updateLine(index, { unitPrice: Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
+              <TextInput style={ui.input} editable={editLines} keyboardType="decimal-pad" value={String(line.unitPrice)} onChangeText={(text) => updateLine(index, { unitPrice: Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
             </View>
             <View style={{ flex: 1, alignItems: "flex-end" }}>
               <Text style={ui.hint}>Total</Text>
               <Text style={[ui.money, { marginTop: 16 }]}>{formatMoney((Number(line.qty) || 0) * (Number(line.unitPrice) || 0))}</Text>
-            </View>
+            </View></> : null}
           </View>
         </View>
       ))}
 
-      {!won ? (
+      {!canSeePrices && !won ? <Text style={ui.hint}>Prices are turned off for your account, so line items are view-only.</Text> : null}
+      {editLines ? (
         picker ? (
           <View style={ui.card}>
             <View style={ui.between}>
@@ -237,13 +240,13 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         )
       ) : null}
 
-      <View style={ui.card}>
+      {canSeePrices ? <View style={ui.card}>
         <View style={ui.between}><Text style={ui.body}>Subtotal</Text><Text style={ui.body}>{formatMoney(dirty ? linesSubtotal(lines) : estimate.subtotal)}</Text></View>
         {!dirty && estimate.discountAmount ? <View style={ui.between}><Text style={ui.body}>Discount</Text><Text style={ui.body}>-{formatMoney(estimate.discountAmount)}</Text></View> : null}
         {!dirty && estimate.tax ? <View style={ui.between}><Text style={ui.body}>Tax</Text><Text style={ui.body}>{formatMoney(estimate.tax)}</Text></View> : null}
         <View style={[ui.between, { marginTop: 6 }]}><Text style={ui.cardTitle}>Total</Text><Text style={ui.money}>{dirty ? "Save to update" : formatMoney(estimate.total)}</Text></View>
         {!dirty && estimate.depositAmount ? <Text style={ui.hint}>Deposit due on approval: {formatMoney(estimate.depositAmount)}</Text> : null}
-      </View>
+      </View> : null}
 
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {notice ? <Text style={ui.notice}>{notice}</Text> : null}

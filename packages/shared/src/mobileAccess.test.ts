@@ -9,9 +9,11 @@ test("installers (crew lead / crew member) keep the build 6 tabs and no office t
     assert.deepEqual(access.tabs, ["jobs", "schedule", "account"]);
     assert.equal(access.canCreateEstimates, false);
     assert.equal(access.canSeeCustomers, false);
-    // Michael (Dec 6): installers see prices, take signatures, see contact info and text customers.
+    // Michael (Dec 6): installers see prices, take payments, see contact info and text customers. No field signatures.
     assert.equal(access.canSeePrices, true);
-    assert.equal(access.canSign, true);
+    assert.equal("canSign" in access, false);
+    assert.equal(access.canDispatch, false);
+    assert.equal(access.canEditTeam, false);
     assert.equal(access.canSeeContact, true);
     assert.equal(access.canChat, true);
     assert.equal(access.canSeeCosts, false);
@@ -66,10 +68,10 @@ test("dispatcher defaults: price book + settings + send + won, no costs; per-per
   assert.equal(limited.canCreateEstimates, false);
 });
 
-test("installer switches turned off on the Team page hide chat and signatures", () => {
+test("installer switches turned off on the Team page hide chat and prices", () => {
   const tech = mobileAccess({ role: "crew_member", features: { office: false }, permissions: { chat_customers: false, see_prices: false } });
   assert.equal(tech.canChat, false);
-  assert.equal(tech.canSign, false);
+  assert.equal(tech.canSeePrices, false);
   assert.deepEqual(tech.tabs, ["jobs", "schedule", "account"]);
 });
 
@@ -88,4 +90,31 @@ test("pipeline columns match the web board", () => {
   assert.equal(jobBoardStage({ status: "in_progress", scheduledStart: "x" }), "In Progress");
   assert.equal(jobBoardStage({ status: "complete", pipelineStage: "Paid" }), "Paid");
   assert.ok((PIPELINE_STAGES.estimates as readonly string[]).includes("Won Job"));
+});
+
+test("dispatch and team editing: office dispatches; team edits need company settings; owner-only grants", () => {
+  const owner = mobileAccess({ role: "owner", features: { office: true } });
+  assert.equal(owner.canDispatch, true);
+  assert.equal(owner.canEditTeam, true);
+  assert.equal(owner.canGrantOwnerOnly, true);
+  const dawn = mobileAccess({ role: "dispatcher", features: { office: true } });
+  assert.equal(dawn.canDispatch, true);
+  assert.equal(dawn.canEditTeam, true);
+  assert.equal(dawn.canGrantOwnerOnly, false);
+  const noSettings = mobileAccess({ role: "dispatcher", features: { office: true }, permissions: { update_company: false } });
+  assert.equal(noSettings.canEditTeam, false);
+  assert.equal(noSettings.canDispatch, true);
+  const lead = mobileAccess({ role: "crew_lead", features: { office: false }, permissions: { update_company: true } });
+  assert.equal(lead.canEditTeam, false);
+  assert.equal(lead.canDispatch, false);
+});
+
+test("team role choices: Field tech keeps a crew lead a crew lead", async () => {
+  const { roleForChoice, teamRoleChoice, MOBILE_PERMISSION_LABELS, defaultMobilePermissions } = await import("./mobileAccess");
+  assert.equal(roleForChoice("field", "crew_lead"), "crew_lead");
+  assert.equal(roleForChoice("field", "crew_member"), "crew_member");
+  assert.equal(roleForChoice("field", "dispatcher"), "crew_member");
+  assert.equal(roleForChoice("dispatcher", "crew_lead"), "dispatcher");
+  assert.equal(teamRoleChoice("crew_lead"), "field");
+  assert.deepEqual(MOBILE_PERMISSION_LABELS.map(([key]) => key).sort(), Object.keys(defaultMobilePermissions("owner")).sort());
 });

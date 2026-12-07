@@ -25,6 +25,8 @@ import { LoginScreen } from "./src/screens/Login";
 import { MessagesScreen } from "./src/screens/Messages";
 import { PasswordScreen } from "./src/screens/Password";
 import { ScheduleScreen } from "./src/screens/Schedule";
+import { DispatchScreen } from "./src/screens/Dispatch";
+import { TeamScreen } from "./src/screens/Team";
 import { colors, fonts, MAX_CONTENT_WIDTH } from "./src/theme";
 
 type Tab = MobileTab;
@@ -39,20 +41,21 @@ type Route =
   | { name: "account" }
   // Office only (owner / dispatcher). The API enforces the same rules; these routes are just never offered to crew.
   | { name: "estimates" }
-  | { name: "estimate"; estimateId: string; from: "estimates" | "customer" | "pipeline"; customerId?: string }
+  | { name: "estimate"; estimateId: string; from: "estimates" | "customer" | "pipeline" | "schedule"; customerId?: string }
+  | { name: "team" }
   | { name: "pipeline" }
   | { name: "more" }
   | { name: "newEstimate"; customerId?: string }
   | { name: "customers" }
   | { name: "customer"; customerId: string };
 
-const OFFICE_ROUTES = new Set<Route["name"]>(["estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more"]);
+const OFFICE_ROUTES = new Set<Route["name"]>(["estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team"]);
 
 /** Field view until /auth/me says otherwise (fail closed). Crew keep exactly the build 6 tabs: Jobs, Schedule, Account. */
 const FIELD_ACCESS = mobileAccess({ role: null });
 
 type Me = {
-  user: { role?: string; mustChangePassword?: boolean };
+  user: { id?: string; role?: string; mustChangePassword?: boolean };
   company?: { timezone?: string };
   features?: { office?: boolean; finance?: boolean };
   permissions?: MobileAccessInput["permissions"];
@@ -76,11 +79,13 @@ export default function App() {
   const [syncNote, setSyncNote] = useState("");
   const [access, setAccess] = useState<MobileAccess>(FIELD_ACCESS);
   const [roleLabel, setRoleLabel] = useState("");
+  const [me, setMe] = useState<{ id: string | null; role: string | null }>({ id: null, role: null });
 
   function adoptMe(me: Me) {
     rememberCompanyTimeZone(me.company?.timezone);
     setAccess(mobileAccess({ role: me.user.role, features: me.features, permissions: me.permissions }));
     setRoleLabel(ROLE_LABEL[me.user.role ?? ""] ?? "");
+    setMe({ id: me.user.id ?? null, role: me.user.role ?? null });
   }
 
   async function refreshPending() {
@@ -174,10 +179,12 @@ export default function App() {
   const activeTab: Tab =
     safeRoute.name === "account"
       ? office ? "more" : "account"
-      : safeRoute.name === "more" || safeRoute.name === "customers" || safeRoute.name === "customer" || fromOf === "customers" || fromOf === "customer"
+      : safeRoute.name === "more" || safeRoute.name === "team" || safeRoute.name === "customers" || safeRoute.name === "customer" || fromOf === "customers" || fromOf === "customer"
         ? "more"
         : safeRoute.name === "pipeline" || fromOf === "pipeline"
           ? "pipeline"
+          : safeRoute.name === "estimate" && safeRoute.from === "schedule"
+            ? "schedule"
           : safeRoute.name === "estimates" || safeRoute.name === "estimate" || safeRoute.name === "newEstimate"
             ? "estimates"
             : safeRoute.name === "schedule" || fromOf === "schedule"
@@ -199,7 +206,14 @@ export default function App() {
       <View style={styles.body}>
         <View style={onListHome ? styles.fill : styles.content}>
           {safeRoute.name === "jobs" ? <JobListScreen everyone={access.view === "office"} onOpen={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })} /> : null}
-          {safeRoute.name === "schedule" ? <ScheduleScreen everyone={access.view === "office"} onOpen={(jobId) => setRoute({ name: "job", jobId, from: "schedule" })} /> : null}
+          {safeRoute.name === "schedule" && access.canDispatch ? (
+            <DispatchScreen
+              canText={access.canChat}
+              onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "schedule" })}
+              onOpenEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "schedule" })}
+            />
+          ) : null}
+          {safeRoute.name === "schedule" && !access.canDispatch ? <ScheduleScreen everyone={access.view === "office"} onOpen={(jobId) => setRoute({ name: "job", jobId, from: "schedule" })} /> : null}
           {safeRoute.name === "job" ? (
             <JobDetailScreen
               jobId={safeRoute.jobId}
@@ -207,7 +221,7 @@ export default function App() {
               onBack={() => setRoute({ name: safeRoute.from } as Route)}
               onChecklist={() => setRoute({ name: "checklist", jobId: safeRoute.jobId, from: safeRoute.from })}
               onMessages={access.canChat ? () => setRoute({ name: "messages", jobId: safeRoute.jobId, from: safeRoute.from }) : undefined}
-              canSign={access.canSign}
+              canText={access.canChat}
               canSeeContact={access.canSeeContact}
               onQueued={() => void refreshPending()}
             />
@@ -237,8 +251,9 @@ export default function App() {
           {safeRoute.name === "estimate" ? (
             <EstimateDetailScreen
               estimateId={safeRoute.estimateId}
-              backLabel={safeRoute.from === "customer" ? "Customer" : safeRoute.from === "pipeline" ? "Pipeline" : "Estimates"}
-              onBack={() => setRoute(safeRoute.from === "customer" && safeRoute.customerId ? { name: "customer", customerId: safeRoute.customerId } : safeRoute.from === "pipeline" ? { name: "pipeline" } : { name: "estimates" })}
+              canSeePrices={access.canSeePrices}
+              backLabel={safeRoute.from === "customer" ? "Customer" : safeRoute.from === "pipeline" ? "Pipeline" : safeRoute.from === "schedule" ? "Schedule" : "Estimates"}
+              onBack={() => setRoute(safeRoute.from === "customer" && safeRoute.customerId ? { name: "customer", customerId: safeRoute.customerId } : safeRoute.from === "pipeline" ? { name: "pipeline" } : safeRoute.from === "schedule" ? { name: "schedule" } : { name: "estimates" })}
             />
           ) : null}
           {safeRoute.name === "pipeline" ? (
@@ -248,7 +263,8 @@ export default function App() {
               onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "pipeline" })}
             />
           ) : null}
-          {safeRoute.name === "more" ? <MoreScreen roleLabel={roleLabel} onCustomers={() => setRoute({ name: "customers" })} onAccount={() => setRoute({ name: "account" })} /> : null}
+          {safeRoute.name === "more" ? <MoreScreen roleLabel={roleLabel} onCustomers={() => setRoute({ name: "customers" })} onAccount={() => setRoute({ name: "account" })} onTeam={access.canEditTeam ? () => setRoute({ name: "team" }) : undefined} /> : null}
+          {safeRoute.name === "team" && access.canEditTeam ? <TeamScreen meId={me.id} isOwner={access.canGrantOwnerOnly} onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "customers" ? <CustomersScreen onOpen={(customerId) => setRoute({ name: "customer", customerId })} /> : null}
           {safeRoute.name === "customer" ? (
             <CustomerDetailScreen

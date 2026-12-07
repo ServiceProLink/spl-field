@@ -1,12 +1,14 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { formatTimeInZone, JOB_STATUS_LABEL, type JobStatus, type SignatureStroke } from "@serviceprolink/shared";
+import { formatTimeInZone, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
-import { SignaturePad } from "../components/SignaturePad";
+import { confirmAction } from "../office/ui";
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 
+
+type OnMyWayPreview = { to: string | null; customerName: string; body: string; blocked: string | null; lastSentAt: string | null; lastSentBy: string | null };
 
 type DetailJob = {
   id: string;
@@ -24,7 +26,6 @@ type DetailJob = {
   salesNotes: string | null;
   customer: { firstName: string; lastName: string; phone: string | null; smsOptedOut: boolean };
   checklist: { total: number; complete: number };
-  signature: { signerName: string } | null;
   timeEntries: { id: string; clockOut: string | null; userId: string }[];
   lastSync: { warning?: string; status: string; detail?: { warning?: string } | null } | null;
 };
@@ -35,8 +36,8 @@ export function JobDetailScreen({
   backLabel = "Jobs",
   onChecklist,
   onMessages,
-  canSign = true,
   canSeeContact = true,
+  canText = true,
   onQueued,
 }: {
   jobId: string;
@@ -45,16 +46,16 @@ export function JobDetailScreen({
   onChecklist: () => void;
   /** Omitted when "Chat with customers" is off for this person. */
   onMessages?: () => void;
-  /** False when "Take payments and see prices" is off (signatures go with it, like HCP). */
-  canSign?: boolean;
   canSeeContact?: boolean;
+  /** "Chat with customers": the On my way text needs it; marking on my way without a text doesn't. */
+  canText?: boolean;
   onQueued: () => void;
 }) {
   const [job, setJob] = useState<DetailJob | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
-  const [signer, setSigner] = useState("");
-  const [strokes, setStrokes] = useState<SignatureStroke[]>([]);
+  const [omw, setOmw] = useState<OnMyWayPreview | null>(null);
+  const [omwBusy, setOmwBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [zone, setZone] = useState("America/Chicago");
 
@@ -84,6 +85,48 @@ export function JobDetailScreen({
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "That didn't save.");
+    }
+  }
+
+  /** "On my way": show exactly what the customer would get, then only send after an explicit yes. */
+  async function openOnMyWay() {
+    setError("");
+    setNotice("");
+    try {
+      const data = await api<{ onMyWay: OnMyWayPreview }>(`/jobs/${jobId}/on-my-way`);
+      setOmw(data.onMyWay);
+    } catch (err) {
+      setError(err instanceof ApiError && err.status === 0 ? "Offline. On my way needs a connection." : err instanceof Error ? err.message : "Couldn't load the On my way text.");
+    }
+  }
+
+  async function sendOnMyWay() {
+    if (!omw) return;
+    if (!(await confirmAction("Text the customer?", `To ${omw.customerName}${omw.to ? ` (${omw.to})` : ""}:\n\n${omw.body}`, "Send text"))) return;
+    setOmwBusy(true);
+    try {
+      await api(`/jobs/${jobId}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+      setOmw(null);
+      setNotice("On my way sent.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The text didn't go out.");
+    } finally {
+      setOmwBusy(false);
+    }
+  }
+
+  async function markOnMyWay() {
+    setOmwBusy(true);
+    try {
+      await api(`/jobs/${jobId}/en-route`, { method: "POST" });
+      setOmw(null);
+      setNotice("Marked on my way. No text sent.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That didn't save.");
+    } finally {
+      setOmwBusy(false);
     }
   }
 
@@ -146,6 +189,33 @@ export function JobDetailScreen({
           Checklist {job.checklist.complete}/{job.checklist.total}
         </Text>
       </Pressable>
+      {job.status === "scheduled" || job.status === "needs_attention" ? (
+        omw ? (
+          <View style={styles.card} testID="omw-preview">
+            <Text style={styles.cardLabel}>On my way text</Text>
+            <Text style={styles.notes}>{omw.body}</Text>
+            <Text style={styles.hint}>{omw.to ? `To ${omw.customerName} · ${omw.to}` : `To ${omw.customerName}`}{omw.lastSentAt ? ` · last sent ${formatTimeInZone(new Date(omw.lastSentAt), zone)}${omw.lastSentBy ? ` by ${omw.lastSentBy}` : ""}` : ""}</Text>
+            {omw.blocked ? <Text style={styles.error}>{omw.blocked}</Text> : null}
+            {canText && !omw.blocked ? (
+              <Pressable style={[styles.primary, omwBusy && { opacity: 0.5 }]} disabled={omwBusy} onPress={() => void sendOnMyWay()} testID="omw-send">
+                <Text style={styles.primaryText}>Send text and mark on my way</Text>
+              </Pressable>
+            ) : null}
+            <View style={styles.row}>
+              <Pressable style={[styles.secondary, omwBusy && { opacity: 0.5 }]} disabled={omwBusy} onPress={() => void markOnMyWay()} testID="omw-mark">
+                <Text style={styles.secondaryText}>Mark on my way, no text</Text>
+              </Pressable>
+              <Pressable style={styles.secondary} onPress={() => setOmw(null)}>
+                <Text style={styles.secondaryText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <Pressable style={styles.primary} onPress={() => void openOnMyWay()} testID="omw-open">
+            <Text style={styles.primaryText}>On my way</Text>
+          </Pressable>
+        )
+      ) : null}
       {job.status !== "in_progress" && job.status !== "complete" ? (
         <Pressable style={styles.primary} onPress={() => void act("Start", { kind: "start_job", jobId }, () => api(`/jobs/${jobId}/start`, { method: "POST" }).then(() => undefined))}>
           <Text style={styles.primaryText}>Start job</Text>
@@ -167,28 +237,6 @@ export function JobDetailScreen({
       >
         <Text style={styles.secondaryText}>{openClock ? "Clock out" : "Clock in"}</Text>
       </Pressable>
-      {canSign ? (<>
-      <Text style={styles.cardLabel}>Customer signature</Text>
-      <TextInput style={styles.input} placeholder="Customer name" value={signer} onChangeText={setSigner} />
-      <SignaturePad onChange={setStrokes} />
-      <Pressable
-        style={styles.secondary}
-        onPress={() => {
-          if (signer.trim().length < 2 || strokes.length === 0) {
-            setError("Have the customer sign and enter their name.");
-            return;
-          }
-          void act("Signature", { kind: "signature", jobId, signerName: signer, strokes }, () =>
-            api(`/jobs/${jobId}/signature`, {
-              method: "POST",
-              body: JSON.stringify({ signerName: signer, strokes }),
-            }).then(() => undefined),
-          );
-        }}
-      >
-        <Text style={styles.secondaryText}>{job.signature ? `Signed by ${job.signature.signerName}` : "Save signature"}</Text>
-      </Pressable>
-      </>) : null}
       <TextInput style={styles.input} placeholder="Note for the office" value={note} onChangeText={setNote} />
       <Pressable style={styles.secondary} onPress={() => void act("Note", { kind: "note", jobId, body: note }, () => api(`/jobs/${jobId}/notes`, { method: "POST", body: JSON.stringify({ body: note }) }).then(() => setNote("")))}>
         <Text style={styles.secondaryText}>Save note</Text>

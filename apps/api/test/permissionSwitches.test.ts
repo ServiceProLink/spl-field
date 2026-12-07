@@ -52,7 +52,7 @@ test("/auth/me returns the person's effective switches", async () => {
   assert.equal(me.permissions.see_margins, false);
 });
 
-test("prices switch: on by default for installers; off hides prices everywhere, the price book and signatures", async () => {
+test("prices switch: on by default for installers; off hides prices everywhere and the price book (signatures are not gated)", async () => {
   const ctx = createContext();
   const owner = await login(ctx.app, OWNER);
   const adam = await login(ctx.app, ADAM);
@@ -73,8 +73,24 @@ test("prices switch: on by default for installers; off hides prices everywhere, 
   const calendar = (await (await ctx.app.request("/calendar", { headers: auth(adam.token) })).json()) as { jobs: Record<string, unknown>[] };
   for (const job of calendar.jobs) assert.ok(!("amount" in job));
   assert.equal((await ctx.app.request("/price-book", { headers: auth(adam.token) })).status, 403);
-  const sign = await ctx.app.request(`/jobs/${jobId}/signature`, { method: "POST", headers: auth(adam.token), body: JSON.stringify({ signerName: "Sam Sample", strokes: [[{ x: 1, y: 1 }, { x: 2, y: 2 }]] }) });
-  assert.equal(sign.status, 403);
+  const sign = await ctx.app.request(`/jobs/${jobId}/signature`, { method: "POST", headers: auth(adam.token), body: JSON.stringify({ signerName: "Sam Sample", strokes: [{ points: [{ x: 1, y: 1 }, { x: 20, y: 20 }] }] }) });
+  // Dec 6: Fortress doesn't collect signatures; the old endpoint is no longer tied to the prices switch.
+  assert.equal(sign.status, 201);
+});
+
+test("prices switch off: line items and price fields can't be rewritten blind", async () => {
+  const ctx = createContext();
+  const owner = await login(ctx.app, OWNER);
+  const dawn = await login(ctx.app, DAWN);
+  const jobId = ((await (await ctx.app.request("/jobs", { headers: auth(dawn.token) })).json()) as { jobs: { id: string }[] }).jobs[0]!.id;
+  const estimateId = ((await (await ctx.app.request("/estimates", { headers: auth(dawn.token) })).json()) as { estimates: { id: string }[] }).estimates[0]!.id;
+  assert.notEqual((await ctx.app.request(`/jobs/${jobId}/lines`, { method: "PUT", headers: auth(dawn.token), body: JSON.stringify({ lines: [] }) })).status, 403);
+  await setSwitches(ctx, owner.token, dawn.user.id, { see_prices: false });
+  assert.equal((await ctx.app.request(`/jobs/${jobId}/lines`, { method: "PUT", headers: auth(dawn.token), body: JSON.stringify({ lines: [] }) })).status, 403);
+  assert.equal((await ctx.app.request(`/estimates/${estimateId}`, { method: "PATCH", headers: auth(dawn.token), body: JSON.stringify({ lines: [] }) })).status, 403);
+  assert.equal((await ctx.app.request(`/estimates/${estimateId}`, { method: "PATCH", headers: auth(dawn.token), body: JSON.stringify({ discountAmount: 50 }) })).status, 403);
+  // Non-price edits (summary, schedule) still work.
+  assert.equal((await ctx.app.request(`/estimates/${estimateId}`, { method: "PATCH", headers: auth(dawn.token), body: JSON.stringify({ summary: "Smoke test summary" }) })).status, 200);
 });
 
 test("contact switch off: customer phone and email come back empty", async () => {
@@ -118,6 +134,11 @@ test("full schedule switch off: installer only gets today's jobs (company time z
     assert.ok(job.status === "en_route" || job.status === "in_progress" || day === today, `${job.id} ${job.scheduledStart} ${job.status}`);
   }
   assert.ok(limited.jobs.length < full.jobs.length, "seed has jobs on other days");
+  // A direct link to a job outside today doesn't open either.
+  const hidden = full.jobs.find((job) => !limited.jobs.some((item) => item.id === job.id));
+  assert.ok(hidden);
+  assert.equal((await ctx.app.request(`/jobs/${hidden.id}`, { headers: auth(adam.token) })).status, 404);
+  assert.equal((await ctx.app.request(`/jobs/${limited.jobs[0]!.id}`, { headers: auth(adam.token) })).status, 200);
   // The office always sees the whole schedule.
   const dawn = await login(ctx.app, DAWN);
   await setSwitches(ctx, owner.token, dawn.user.id, { see_full_schedule: false });

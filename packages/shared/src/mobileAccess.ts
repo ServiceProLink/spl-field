@@ -46,13 +46,18 @@ export type MobileAccess = {
   canSendEstimates: boolean;
   canMarkWon: boolean;
   canUsePipeline: boolean;
-  /** Line prices and totals; also taking payments and signatures (one switch, like HCP). */
+  /** Line prices and totals; also taking payments. Fortress has no field signatures: customers approve the estimate themselves. */
   canSeePrices: boolean;
-  canSign: boolean;
   canSeeContact: boolean;
   canChat: boolean;
   canEditPriceBook: boolean;
   canEditSettings: boolean;
+  /** Dispatch from the phone: assign / reassign, move date and time, day route (office only). */
+  canDispatch: boolean;
+  /** Team screen: change roles and per-person switches (office with "Update company settings"). */
+  canEditTeam: boolean;
+  /** Only an owner makes owners or grants cost/profit and company settings. */
+  canGrantOwnerOnly: boolean;
   /** Unit cost, job cost and profit. Owner always; others only when turned on per person. */
   canSeeCosts: boolean;
 };
@@ -92,11 +97,13 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
       canMarkWon: false,
       canUsePipeline: false,
       canSeePrices: Boolean(role) && p.see_prices,
-      canSign: Boolean(role) && p.see_prices,
       canSeeContact: Boolean(role) && p.see_contact,
       canChat: Boolean(role) && p.chat_customers,
       canEditPriceBook: false,
       canEditSettings: false,
+      canDispatch: false,
+      canEditTeam: false,
+      canGrantOwnerOnly: false,
       canSeeCosts: false,
     };
   }
@@ -111,11 +118,13 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
     canMarkWon: true,
     canUsePipeline: true,
     canSeePrices: p.see_prices,
-    canSign: p.see_prices,
     canSeeContact: p.see_contact,
     canChat: p.chat_customers,
     canEditPriceBook: p.manage_price_book,
     canEditSettings: p.update_company,
+    canDispatch: true,
+    canEditTeam: p.update_company,
+    canGrantOwnerOnly: owner,
     canSeeCosts: owner || Boolean(input.features?.finance),
   };
 }
@@ -203,4 +212,37 @@ export type EditableLine = { name: string; qty: number; unitPrice: number; itemI
 /** Subtotal of a line list, rounded to cents (matches the API's line math before tax/discount). */
 export function linesSubtotal(lines: Pick<EditableLine, "qty" | "unitPrice">[]): number {
   return Math.round(lines.reduce((sum, line) => sum + (Number(line.qty) || 0) * (Number(line.unitPrice) || 0), 0) * 100) / 100;
+}
+
+/** Team screen labels, in the web Team page's order (apps/web/src/app/settings/roles/page.tsx). */
+export const MOBILE_PERMISSION_LABELS: readonly (readonly [MobilePermissionKey, string])[] = [
+  ["add_edit_jobs", "Add and edit jobs"],
+  ["delete_jobs", "Delete and cancel jobs"],
+  ["see_prices", "Take payments and see prices"],
+  ["see_contact", "See customer phone and email"],
+  ["chat_customers", "Chat with customers"],
+  ["edit_customers", "See and edit the customer list"],
+  ["update_company", "Update company account info"],
+  ["see_full_schedule", "Show the full schedule"],
+  ["edit_footer", "Edit the message on an invoice"],
+  ["see_margins", "See job costing margins"],
+  ["manage_price_book", "View and manage the price book"],
+  ["see_all_estimates", "See all estimates (sales estimators)"],
+];
+/** Only an owner can turn these on (the API enforces it). */
+export const OWNER_ONLY_PERMISSIONS: readonly MobilePermissionKey[] = ["see_margins", "update_company"];
+
+export type TeamRoleChoice = "owner" | "dispatcher" | "field";
+export const TEAM_ROLE_CHOICES: readonly { key: TeamRoleChoice; label: string }[] = [
+  { key: "owner", label: "Admin / Owner" },
+  { key: "dispatcher", label: "Office staff" },
+  { key: "field", label: "Field tech" },
+];
+export function teamRoleChoice(role: string): TeamRoleChoice {
+  return role === "owner" ? "owner" : role === "dispatcher" ? "dispatcher" : "field";
+}
+/** "Field tech" keeps a crew lead a crew lead (the web Team page bug fixed Dec 6). */
+export function roleForChoice(choice: TeamRoleChoice, currentRole: string): Role {
+  if (choice === "field") return currentRole === "crew_lead" ? "crew_lead" : "crew_member";
+  return choice;
 }

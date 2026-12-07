@@ -715,7 +715,14 @@ export function createApp(deps: AppDeps) {
     return c.json({ job }, 201);
   });
 
-  authed.get("/jobs/:id", (c) => c.json({ job: getJobDetail(deps.db, c.get("user"), c.req.param("id")) }));
+  authed.get("/jobs/:id", (c) => {
+    const user = c.get("user");
+    const job = getJobDetail(deps.db, user, c.req.param("id"));
+    // "Show the full schedule" off: a direct link to a future job doesn't open either.
+    const onlyToday = fieldScheduleFilter(deps.db, user, deps.now());
+    if (onlyToday && !onlyToday({ scheduledStart: job.scheduledStart, status: job.status })) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+    return c.json({ job });
+  });
 
   authed.patch("/jobs/:id", async (c) => {
     assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
@@ -743,14 +750,18 @@ export function createApp(deps: AppDeps) {
   authed.post("/jobs/:id/en-route", async (c) => c.json({ job: await markEnRoute(deps, c.get("user"), c.req.param("id")) }));
 
   // "On my way" button (estimate visit and job): preview, then send after the user confirms.
-  authed.get("/jobs/:id/on-my-way", (c) => c.json({ onMyWay: onMyWayStatus(deps, c.get("user"), "job", c.req.param("id")) }));
+  // The preview shows the customer's number, so it follows "See customer contact info"; sending is a customer text ("Chat with customers").
+  const omwPreview = (user: SessionUser, preview: ReturnType<typeof onMyWayStatus>) => (hasPermission(deps.db, user, "see_contact") ? preview : { ...preview, to: null });
+  authed.get("/jobs/:id/on-my-way", (c) => c.json({ onMyWay: omwPreview(c.get("user"), onMyWayStatus(deps, c.get("user"), "job", c.req.param("id"))) }));
   authed.post("/jobs/:id/on-my-way", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
     const result = await sendOnMyWay(deps, c.get("user"), "job", c.req.param("id"), await readJson(c));
     const ok = result.message.status === "sent" || result.message.status === "queued";
     return c.json(ok ? result : { ...result, error: { code: "NOT_SENT", message: result.message.error ?? "The text didn't go out." } }, (ok ? 201 : result.message.status === "failed" ? 502 : 409) as 201);
   });
-  authed.get("/estimates/:id/on-my-way", (c) => c.json({ onMyWay: onMyWayStatus(deps, c.get("user"), "estimate", c.req.param("id")) }));
+  authed.get("/estimates/:id/on-my-way", (c) => c.json({ onMyWay: omwPreview(c.get("user"), onMyWayStatus(deps, c.get("user"), "estimate", c.req.param("id"))) }));
   authed.post("/estimates/:id/on-my-way", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
     const result = await sendOnMyWay(deps, c.get("user"), "estimate", c.req.param("id"), await readJson(c));
     const ok = result.message.status === "sent" || result.message.status === "queued";
     return c.json(ok ? result : { ...result, error: { code: "NOT_SENT", message: result.message.error ?? "The text didn't go out." } }, (ok ? 201 : result.message.status === "failed" ? 502 : 409) as 201);
@@ -766,6 +777,8 @@ export function createApp(deps: AppDeps) {
 
   authed.put("/jobs/:id/lines", async (c) => {
     assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
+    // Line items are prices; someone who can't see prices can't rewrite them blind.
+    assertUserPermission(c.get("user"), deps.db, "see_prices");
     const body = await readJson(c);
     const lines = replaceJobLines(deps.db, c.get("user"), c.req.param("id"), body.lines);
     return c.json({ lines, job: getJobDetail(deps.db, c.get("user"), c.req.param("id")) });
@@ -814,8 +827,8 @@ export function createApp(deps: AppDeps) {
   });
 
   authed.post("/jobs/:id/signature", async (c) => {
-    // HCP: approving and taking signatures goes with "Take payments and see prices" (on by default).
-    assertUserPermission(c.get("user"), deps.db, "see_prices");
+    // Fortress doesn't collect field signatures (customers approve the estimate online); the phone no longer offers it.
+    // Kept for older app builds and the offline queue, with no extra switch.
     const body = await readJson(c);
     const strokes = Array.isArray(body.strokes) ? (body.strokes as SignatureStroke[]) : [];
     const signature = saveSignature(deps, c.get("user"), c.req.param("id"), String(body.signerName ?? ""), strokes);
@@ -1526,7 +1539,11 @@ export function createApp(deps: AppDeps) {
 
   authed.patch("/calendar/settings", async (c) => c.json({ settings: updateCalendarSettings(deps.db, c.get("user"), await readJson(c)) }));
 
-  authed.post("/calendar/move", async (c) => c.json(moveCalendarItem(deps.db, c.get("user"), await readJson(c))));
+  authed.post("/calendar/move", async (c) => {
+    // Reassigning or rescheduling is editing the job/estimate: same "Add and edit jobs" switch as PATCH /jobs/:id.
+    if (canDispatch(c.get("user").role)) assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
+    return c.json(moveCalendarItem(deps.db, c.get("user"), await readJson(c)));
+  });
 
   authed.post("/events", async (c) => c.json({ event: createEvent(deps, c.get("user"), await readJson(c)) }, 201));
 
@@ -1553,6 +1570,7 @@ export function createApp(deps: AppDeps) {
   authed.patch("/estimates/:id", async (c) => {
     assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
     const body = await readJson(c);
+    if (ESTIMATE_PRICE_FIELDS.some((key) => body[key] !== undefined)) assertUserPermission(c.get("user"), deps.db, "see_prices");
     // Dropping a card into "Won Job" runs the same action as the "Mark as won job" buttons.
     if (body.pipelineStage === WON_STAGE) {
       await pausePipelineMove();
@@ -1785,6 +1803,8 @@ function findOverlong(value: unknown, key: string, depth = 0): string | null {
 const COST_SCRUB_PATHS = /^\/(estimates|pipeline|leads|calendar|ai|ask|customers|jobs|estimate-requests)(\/|$)/;
 const COST_KEYS = new Set(["unitCost", "unit_cost"]);
 /** Removes line unit costs everywhere, and cost/profit/margin from estimate-shaped objects. */
+/** PATCH /estimates/:id fields that set prices: blocked when "Take payments and see prices" is off. */
+const ESTIMATE_PRICE_FIELDS = ["lines", "taxRate", "discount", "discountName", "discountAmount", "discountPercent", "discountCap", "applyCompanyDiscount", "applyDiscountTypeId", "depositAmount", "depositPercent"];
 const PRICE_KEYS = new Set(["unitPrice", "unit_price", "monetaryValue", "monetary_value", "subtotal", "tax", "totals", "discountAmount", "discountFlatAmount", "depositAmount", "amount", "price", "balance", "amountDue", "amountPaid"]);
 /**
  * Removes prices (lines, estimates, job values, calendar amounts, lead values) and/or customer phone + email

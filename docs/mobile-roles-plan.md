@@ -61,3 +61,21 @@ of Won confirms and undoes). Job detail hides Text, Call and Signature when thos
 
 Known gaps: GET /jobs/:id still opens a future job for a schedule-limited installer if they have the id;
 an office user with see_prices off can still edit line items (values scrubbed).
+
+## Step 3 (Dec 6 2026): dispatch, Team on the phone, no signatures
+
+- Signatures: Fortress doesn't collect them (customers approve the estimate online). The phone's signature pad is gone and
+  `canSign` is removed; `POST /jobs/:id/signature` stays for older builds/offline queue with no prices gate.
+- Dispatch (owner / office): the office Schedule tab is now a day view by person (GET /calendar) with Prev / Today / Next,
+  a Google Maps route per person through the day's stops in time order, and "Reassign / move" (person, crew for jobs, day,
+  start time; visit length kept) using the web's own endpoints: POST /calendar/move and PATCH /jobs/:id {crewId}.
+  /calendar/move now also needs "Add and edit jobs" for office users. Crew keep the build 6 schedule.
+- On my way: job detail (everyone) and dispatch cards (office) show the exact text and number first; sending needs a
+  second confirm. "Mark on my way, no text" uses POST /jobs/:id/en-route. Sending needs "Chat with customers"; the preview
+  hides the number when "See customer phone and email" is off.
+- Team (More → Team, office with "Update company account info"): role chips Admin / Owner, Office staff, Field tech (crew
+  lead preserved) plus the per-person switches, via PATCH /team/:id. Picking a new role starts from that role's defaults;
+  owner-only switches (margins, company settings) and the Admin / Owner role are locked for non-owners.
+- Gaps closed: GET /jobs/:id 404s for a future job when "Show the full schedule" is off; the selected Pipeline stage chip
+  scrolls into view; with prices off, PUT /jobs/:id/lines and PATCH /estimates/:id price fields return 403 and the phone
+  shows line items view-only.

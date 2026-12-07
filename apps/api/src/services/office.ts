@@ -1531,6 +1531,7 @@ export function calendarPayload(db: DB, user: SessionUser, now: Date = new Date(
       scheduledStart: job.scheduled_start,
       scheduledEnd: job.scheduled_end,
       assigneeUserId: job.assignee_user_id,
+      crewId: job.crew_id,
       areaType: job.area_type,
       address1: job.address1,
       city: job.city,

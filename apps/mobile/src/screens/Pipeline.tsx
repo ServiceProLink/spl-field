@@ -1,5 +1,5 @@
 import { estimateBoardStage, formatMoney, jobBoardStage, PIPELINE_STAGES, WON_JOB_STAGE, type PipelineBoard } from "@serviceprolink/shared";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
@@ -82,6 +82,13 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true 
     if (!stages.includes(stage)) setStage(stages.find((name) => counts[name]) ?? stages[0] ?? "");
   }, [stage, stages, counts]);
   const visible = cards.filter((card) => card.stage === stage);
+  // Keep the selected stage chip on screen (e.g. after "Move to Won Job" jumps to a column off to the right).
+  const chipRow = useRef<{ scrollTo: (options: { x: number; animated?: boolean }) => void } | null>(null);
+  const chipX = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const x = chipX.current[stage];
+    if (x !== undefined) chipRow.current?.scrollTo({ x: Math.max(0, x - 24), animated: true });
+  }, [stage, board]);
 
   async function move(card: Card, target: string) {
     setMoving(null);
@@ -132,9 +139,9 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true 
         </View>
       </View>
       <View style={{ backgroundColor: colors.navySoft }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}>
+        <ScrollView ref={chipRow as never} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}>
           {stages.map((name) => (
-            <Pressable key={name} testID={`stage-${name}`} accessibilityRole="button" accessibilityState={{ selected: stage === name }} onPress={() => setStage(name)} style={[ui.chip, stage === name && ui.chipOn]}>
+            <Pressable key={name} testID={`stage-${name}`} onLayout={(event) => { chipX.current[name] = event.nativeEvent.layout.x; }} accessibilityRole="button" accessibilityState={{ selected: stage === name }} onPress={() => setStage(name)} style={[ui.chip, stage === name && ui.chipOn]}>
               <Text style={stage === name ? ui.chipOnText : ui.chipText}>{name} · {counts[name] ?? 0}</Text>
             </Pressable>
           ))}
