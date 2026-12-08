@@ -105,29 +105,33 @@ export function bearing(a: { lat: number; lng: number }, b: { lat: number; lng: 
   return ((Math.atan2(y, x) / rad) + 360) % 360;
 }
 
-/** Satellite box centered on the house, about map zoom 20 (≈ 70 m × 45 m at 640×400), so one lot fills the frame. The app draws the marker at the center. */
-export function satelliteBox(lat: number, lng: number): string {
-  const dLat = 0.0002;
+/**
+ * Satellite box centered on the house, about map zoom 20 (≈ 107 m × 67 m at 640×400), so the lot fills the frame.
+ * The app draws the marker at the center. Esri refuses (HTTP 500) boxes finer than its imagery, so callers retry wider.
+ */
+export function satelliteBox(lat: number, lng: number, dLat = 0.0003): string {
   const dLng = (dLat * 640) / 400 / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-  return `${lng - dLng},${lat - dLat},${lng + dLng},${lat + dLat}`;
+  const f = (value: number) => value.toFixed(6);
+  return `${f(lng - dLng)},${f(lat - dLat)},${f(lng + dLng)},${f(lat + dLat)}`;
 }
 
 async function satellite(lat: number, lng: number, fetchImpl: typeof fetch): Promise<HousePhoto | null> {
-  const bbox = satelliteBox(lat, lng);
-  const url =
-    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export" +
-    `?bbox=${bbox}&bboxSR=4326&imageSR=3857&size=640,400&format=jpg&f=image`;
-  try {
-    const response = await fetchImpl(url, {
-      headers: { "user-agent": "ServiceProLink/1.0 (house photo)" },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    const parsed = await readImage(response);
-    if (!parsed) return null;
-    return { source: "satellite", contentType: parsed.contentType, bytes: parsed.bytes, attribution: "Satellite imagery © Esri" };
-  } catch {
-    return null;
+  for (const dLat of [0.0003, 0.0006]) {
+    const url =
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export" +
+      `?bbox=${satelliteBox(lat, lng, dLat)}&bboxSR=4326&imageSR=3857&size=640,400&format=jpg&f=image`;
+    try {
+      const response = await fetchImpl(url, {
+        headers: { "user-agent": "ServiceProLink/1.0 (house photo)" },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      const parsed = await readImage(response);
+      if (parsed) return { source: "satellite", contentType: parsed.contentType, bytes: parsed.bytes, attribution: "Satellite imagery © Esri" };
+    } catch {
+      // try the wider box
+    }
   }
+  return null;
 }
 
 /** Street View when Google allows it, otherwise a satellite crop of the same point. */

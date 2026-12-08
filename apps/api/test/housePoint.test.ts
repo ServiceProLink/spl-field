@@ -32,5 +32,5 @@ test("street view faces the house; satellite box is tight and centered", () => {
   assert.ok(Math.abs(bearing({ lat: 30, lng: -87 }, { lat: 30, lng: -86.999 }) - 90) < 1, "east");
   const [w, s, e, n] = satelliteBox(30.35, -87.27).split(",").map(Number) as [number, number, number, number];
   assert.ok(Math.abs((w + e) / 2 + 87.27) < 1e-9 && Math.abs((s + n) / 2 - 30.35) < 1e-9, "centered on the house");
-  assert.ok((n - s) * 111_000 < 60, "under 60 m tall");
+  assert.ok((n - s) * 111_000 < 70, "about 67 m tall");
 });
