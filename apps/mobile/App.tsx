@@ -218,7 +218,7 @@ export default function App() {
     return () => { live = false; };
   }, [signedIn, access.view, access.canUsePipeline, route.name, pending]);
 
-  async function syncNow() {
+  async function syncNow(): Promise<void> {
     setSyncNote("Syncing…");
     const result = await flushQueue();
     await refreshPending();
@@ -434,6 +434,8 @@ export default function App() {
               roleLabel={roleLabel}
               business={businessRows}
               unsynced={pending}
+              onSync={syncNow}
+              syncNote={syncNote}
               onHelp={() => setRoute({ name: "ask", from: "account" })}
               onAbout={() => setRoute({ name: "about" })}
               onLegal={() => setRoute({ name: "legal" })}
@@ -513,6 +515,8 @@ export default function App() {
               roleLabel={roleLabel}
               business={businessRows}
               unsynced={pending}
+              onSync={syncNow}
+              syncNote={syncNote}
               onHelp={() => setRoute({ name: "ask", from: "more" })}
               onAbout={() => setRoute({ name: "about" })}
               onLegal={() => setRoute({ name: "legal" })}

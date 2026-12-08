@@ -1,4 +1,6 @@
+import { useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { lastSyncedAt } from "../offline";
 import { footerLine, SUPPORT_EMAIL, SUPPORT_PHONE, supportTel } from "../appInfo";
 import { RowGroup, SectionHeader, type RowSpec } from "../office/ListRows";
 import { confirmAction, ui } from "../office/ui";
@@ -18,6 +20,8 @@ export function MoreScreen({
   onAccount,
   onLogout,
   unsynced = 0,
+  onSync,
+  syncNote = "",
 }: {
   roleLabel: string;
   business: RowSpec[];
@@ -27,13 +31,20 @@ export function MoreScreen({
   onAccount: () => void;
   onLogout: () => void;
   unsynced?: number;
+  /** Gap 31: visible sync status and a Sync now button. */
+  onSync?: () => Promise<void>;
+  syncNote?: string;
 }) {
+  const [lastSync, setLastSync] = useState<string | null>(null);
+  useEffect(() => { void lastSyncedAt().then(setLastSync); }, [unsynced, syncNote]);
+  const syncSub = `${unsynced > 0 ? `${unsynced} change${unsynced === 1 ? "" : "s"} waiting on this phone` : "Nothing waiting on this phone"} · ${lastSync ? `last synced ${new Date(lastSync).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}` : "not synced yet"}${syncNote ? ` · ${syncNote}` : ""}`;
   const support: RowSpec[] = [
     ...(SUPPORT_PHONE ? [{ key: "call", icon: "call-outline" as const, label: "Call support", sub: SUPPORT_PHONE, onPress: () => void Linking.openURL(supportTel()), testID: "more-call-support" }] : []),
     { key: "email", icon: "mail-outline", label: "Email support", sub: SUPPORT_EMAIL, onPress: () => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`), testID: "more-email-support" },
   ];
   const general: RowSpec[] = [
     { key: "help", icon: "chatbubbles-outline", label: "Chat & help center", sub: "Ask SPL: how-to answers and your jobs", onPress: onHelp, testID: "more-ask" },
+    ...(onSync ? [{ key: "sync", icon: "sync-outline" as const, label: "Sync now", sub: syncSub, onPress: () => void onSync(), testID: "more-sync" }] : []),
     ...support,
     { key: "about", icon: "information-circle-outline", label: "About", onPress: onAbout, testID: "more-about" },
     { key: "legal", icon: "document-text-outline", label: "Legal", onPress: onLegal, testID: "more-legal" },

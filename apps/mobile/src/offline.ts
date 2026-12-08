@@ -20,10 +20,17 @@ export async function runOrQueue(action: OfflineAction, attempt: () => Promise<v
   }
 }
 
+const LAST_SYNC_KEY = "spl.lastSyncAt";
+export async function lastSyncedAt(): Promise<string | null> {
+  return AsyncStorage.getItem(LAST_SYNC_KEY);
+}
+
 export async function flushQueue(): Promise<{ sent: number; kept: number; error?: string }> {
   const result = await queue.flush(async (action) => {
     await dispatch(action);
   });
+  // Gap 31: remember when the phone last reached the server with nothing left waiting (shown on More > Sync).
+  if (!result.kept.length) await AsyncStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
   return { sent: result.sent.length, kept: result.kept.length, error: result.kept[0]?.lastError };
 }
 
