@@ -5,6 +5,7 @@ import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWin
 import { api, ApiError, companyTimeZone } from "../api";
 import { DispatchTimeline } from "../office/DispatchTimeline";
 import { confirmAction, ui } from "../office/ui";
+import { EventSheet } from "../office/EventSheet";
 import { NotifyCustomerPrompt } from "../office/NotifyCustomerPrompt";
 import { colors, listLayout } from "../theme";
 
@@ -40,6 +41,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
   const [omwText, setOmwText] = useState("");
   const [busy, setBusy] = useState(false);
   const [colorBy, setColorBy] = useState<TimelineColorBy>("employee");
+  const [addingEvent, setAddingEvent] = useState(false);
   const { width } = useWindowDimensions();
   const { maxWidth } = listLayout(width);
 
@@ -299,6 +301,14 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     </Pressable>
   ) : null;
 
+  // Gap 14: every stop on the shown day, in start order, as one Google Maps route (same link the web route planner uses).
+  const dayStops = data && dateKey
+    ? [...data.jobs.map((item) => ({ ...item, kind: "job" as const })), ...data.estimates.map((item) => ({ ...item, kind: "estimate" as const }))]
+        .filter((item) => item.scheduledStart && dateKeyInZone(new Date(item.scheduledStart), zone) === dateKey)
+        .sort((a, b) => String(a.scheduledStart).localeCompare(String(b.scheduledStart)))
+    : [];
+  const dayRoute = view === "day" && dayStops.length ? routeUrl(dayStops) : null;
+
   return (
     <View style={{ flex: 1 }}>
       <View style={ui.hero}>
@@ -317,8 +327,19 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
             <Pressable testID={`${view}-today`} style={[ui.chip, nav.isCurrent && ui.chipOn]} onPress={() => setDateKey(nav.current)}><Text style={nav.isCurrent ? ui.chipOnText : ui.chipText}>{nav.currentLabel}</Text></Pressable>
             <Pressable testID={`${view}-next`} style={ui.chip} onPress={nav.next}><Text style={ui.chipText}>Next ›</Text></Pressable>
           </View>
+          <View style={[ui.row, { marginTop: 8, gap: 6, flexWrap: "wrap" }]}>
+            <Pressable testID="dispatch-add-event" style={ui.chip} onPress={() => setAddingEvent((value) => !value)}><Text style={ui.chipText}>+ Event</Text></Pressable>
+            {dayRoute ? (
+              <Pressable testID="dispatch-day-route" style={ui.chip} onPress={() => void Linking.openURL(dayRoute)}><Text style={ui.chipText}>Day route in Maps</Text></Pressable>
+            ) : null}
+          </View>
         </View>
       </View>
+      {addingEvent && data && dateKey ? (
+        <View style={{ width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16 }}>
+          <EventSheet people={data.people} zone={zone} startDay={dateKey} onCancel={() => setAddingEvent(false)} onDone={(message) => { setAddingEvent(false); setNotice(message); void load(); }} />
+        </View>
+      ) : null}
       {view === "day" || view === "threeday" ? (
         <View style={{ flex: 1 }}>
           <View style={{ width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16 }}>

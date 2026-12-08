@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { addDaysKey, coversDate, dateKeyInZone, formatDayKey, formatTimeInZone, JOB_STATUS_LABEL } from "@serviceprolink/shared";
+import { addDaysKey, coversDate, dateKeyInZone, formatDayKey, formatTimeInZone, JOB_STATUS_LABEL, routeUrl } from "@serviceprolink/shared";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout } from "../theme";
 import type { CrewJob } from "./Jobs";
@@ -125,6 +125,12 @@ export function ScheduleScreen({ onOpen, everyone = false }: { onOpen: (jobId: s
           {shown.map((key) => (
             <View key={key} style={[styles.section, wide && styles.sectionWide]}>
               <Text style={[styles.sectionTitle, key === today && styles.sectionToday]}>{dayLabel(key)}</Text>
+              {byDay[key].length > 1 && routeUrl(byDay[key]) ? (
+                // Gap 14: the whole day's stops, in order, as one route.
+                <Pressable onPress={() => void Linking.openURL(routeUrl(byDay[key])!)} accessibilityRole="link" testID={`day-route-${key}`}>
+                  <Text style={styles.showAll}>Open the day's route in Maps</Text>
+                </Pressable>
+              ) : null}
               {byDay[key].length === 0 ? (
                 <Text style={styles.none}>{loading ? "Loading…" : "Nothing scheduled"}</Text>
               ) : (

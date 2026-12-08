@@ -19,7 +19,10 @@ function zoneOf(db: DB, companyId: string): string {
 }
 
 export function pushDeliveryMode(): "expo" | "log" {
-  return process.env.PUSH_MODE === "expo" && process.env.DEMO_MODE !== "1" && process.env.NODE_ENV !== "test" ? "expo" : "log";
+  if (process.env.NODE_ENV === "test" || process.env.PUSH_MODE !== "expo") return "log";
+  // Demo: only when PUSH_DEMO_INTERNAL=1 too (TestFlight "SPL Internal" phones signed in to the demo). Never customers: alerts go to team users only.
+  if (process.env.DEMO_MODE === "1") return process.env.PUSH_DEMO_INTERNAL === "1" ? "expo" : "log";
+  return "expo";
 }
 
 /* ---------------- device tokens ---------------- */
