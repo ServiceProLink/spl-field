@@ -32,6 +32,7 @@ type Block = {
   name: string;
   number?: string;
   assigneeUserId: string | null;
+  assigneeUserIds?: string[];
   start: string | null;
   end: string | null;
   address?: string | null;
@@ -136,7 +137,7 @@ export function ScheduleBoard() {
     try {
       const data = await api<{
         people: Person[];
-        jobs: { id: string; number: string; title: string; status: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; areaType: string | null; address1?: string | null; city: string | null; state: string | null; postalCode?: string | null; phone?: string | null; amount?: number | null; description?: string | null; recurrence: string | null; customerName: string; visitLabel?: string | null; visitOf?: string | null }[];
+        jobs: { id: string; number: string; title: string; status: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; assigneeUserIds?: string[]; areaType: string | null; address1?: string | null; city: string | null; state: string | null; postalCode?: string | null; phone?: string | null; amount?: number | null; description?: string | null; recurrence: string | null; customerName: string; visitLabel?: string | null; visitOf?: string | null }[];
         estimates: { id: string; number: string; status: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; customerName: string; address1?: string | null; city: string | null; state: string | null; postalCode?: string | null; amount?: number | null; hold?: boolean }[];
         events: { id: string; name: string; startsAt: string; endsAt: string; assigneeUserId: string | null; location: string | null }[];
         settings: Settings;
@@ -148,7 +149,7 @@ export function ScheduleBoard() {
       setHours(data.businessHours);
       setAreas(data.areas);
       setBlocks([
-        ...data.jobs.map((job) => ({ id: job.id, kind: "job" as const, href: `/jobs/${job.id.split("~")[0]}`, name: job.customerName, number: job.visitLabel ? `${job.number} · ${job.visitLabel}` : job.number, assigneeUserId: job.assigneeUserId, start: job.scheduledStart, end: job.scheduledEnd, address: job.address1, city: job.city, state: job.state, postal: job.postalCode, phone: job.phone, amount: job.amount, description: job.description, area: job.areaType, recurrence: job.recurrence, status: job.status })),
+        ...data.jobs.map((job) => ({ id: job.id, kind: "job" as const, href: `/jobs/${job.id.split("~")[0]}`, name: job.customerName, number: job.visitLabel ? `${job.number} · ${job.visitLabel}` : job.number, assigneeUserId: job.assigneeUserId, assigneeUserIds: job.assigneeUserIds, start: job.scheduledStart, end: job.scheduledEnd, address: job.address1, city: job.city, state: job.state, postal: job.postalCode, phone: job.phone, amount: job.amount, description: job.description, area: job.areaType, recurrence: job.recurrence, status: job.status })),
         ...data.estimates.map((estimate) => ({ id: estimate.id, kind: "estimate" as const, href: `/estimates/${estimate.id}`, name: estimate.customerName, number: estimate.number, assigneeUserId: estimate.assigneeUserId, start: estimate.scheduledStart, end: estimate.scheduledEnd, address: estimate.address1, city: estimate.city, state: estimate.state, postal: estimate.postalCode, amount: estimate.amount, status: estimate.hold ? "Pending confirmation" : estimate.status, hold: Boolean(estimate.hold) })),
         ...data.events.map((event) => ({ id: event.id, kind: "event" as const, href: `/events/${event.id}`, name: event.name, assigneeUserId: event.assigneeUserId, start: event.startsAt, end: event.endsAt, city: event.location })),
       ]);
@@ -329,8 +330,8 @@ export function ScheduleBoard() {
               colorBy={timelineColor}
               canEdit={canPlan}
               hourWidth={compact ? (span === 1 ? 72 : 48) : span === 1 ? 120 : span === 3 ? 72 : 52}
-              onMove={async (block, personId, startsAt, endsAt) => {
-                const result = await api<{ ok: boolean; conflicts?: { name: string; start: string; end: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: block.kind, id: block.id, assigneeUserId: personId, startsAt, endsAt }) });
+              onMove={async (block, personId, startsAt, endsAt, fromPersonId) => {
+                const result = await api<{ ok: boolean; conflicts?: { name: string; start: string; end: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: block.kind, id: block.id, assigneeUserId: personId, ...(fromPersonId ? { fromAssigneeUserId: fromPersonId } : {}), startsAt, endsAt }) });
                 await load();
                 if (block.kind === "job") setNotifyJob({ id: block.id, label: block.name });
                 const who = personId ? people.find((person) => person.id === personId)?.name ?? "them" : "Unassigned";
@@ -640,8 +641,13 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
 
 function onColumn(block: Block, person: Person, day: string) {
   if (!block.start || dateKeyInZone(new Date(block.start), companyTz()) !== day) return false;
-  if (person.id === "unassigned") return !block.assigneeUserId;
-  return block.assigneeUserId === person.id;
+  if (person.id === "unassigned") return peopleOn(block).length === 0;
+  return peopleOn(block).includes(person.id);
+}
+
+/** Everyone on a block: a job with several people shows under each of them. */
+function peopleOn(block: { assigneeUserId: string | null; assigneeUserIds?: string[] }): string[] {
+  return block.assigneeUserIds?.length ? block.assigneeUserIds : block.assigneeUserId ? [block.assigneeUserId] : [];
 }
 
 function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person[]; hours: number[]; date: string; blocks: Block[]; nowHour: number | null }) {
@@ -661,7 +667,7 @@ function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person
               {hours.map((hour) => (
                 <td key={hour} className={`relative h-10 border-l border-t border-line ${hour < 7 || hour >= 17 ? "bg-paper" : ""}`}>
                   {nowHour === hour ? <span className="absolute inset-x-0 top-1/2 h-px bg-red-500" /> : null}
-                  {blocks.filter((block) => block.assigneeUserId === person.id && block.start && dateKeyInZone(new Date(block.start), companyTz()) === date && hourOf(block.start) === hour).map((block, index, list) => (
+                  {blocks.filter((block) => peopleOn(block).includes(person.id) && block.start && dateKeyInZone(new Date(block.start), companyTz()) === date && hourOf(block.start) === hour).map((block, index, list) => (
                     <Link key={block.id} href={block.href} title={block.name} className="absolute top-1 z-10 truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF", left: `calc(${(index * 100) / list.length}% + 2px)`, width: `calc(${100 / list.length}% - 4px)`, height: 28 }}>{block.name}</Link>
                   ))}
                 </td>
@@ -815,7 +821,7 @@ function Agenda({ days, blocks, people }: { days: string[]; blocks: Block[]; peo
               <span>{block.start ? formatTimeInZone(new Date(block.start), companyTz()) : ""}</span>
               <span className="truncate">{block.name}</span>
               <span className="truncate text-muted">{[block.address, block.city].filter(Boolean).join(", ") || "No address"}</span>
-              <span className="truncate">{people.find((person) => person.id === block.assigneeUserId)?.name || "Unassigned"}</span>
+              <span className="truncate">{peopleOn(block).map((id) => people.find((person) => person.id === id)?.name).filter(Boolean).join(", ") || "Unassigned"}</span>
               <span>{block.status || block.kind}</span>
               <span className="text-right">{money(block.amount)}</span>
             </Link>
@@ -838,7 +844,7 @@ function ScheduleWeek({ days, blocks, people }: { days: string[]; blocks: Block[
               <td className="p-2">{person.name}</td>
               {days.map((day) => (
                 <td key={day} className="p-1 align-top">
-                  {blocks.filter((block) => block.assigneeUserId === person.id && block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
+                  {blocks.filter((block) => peopleOn(block).includes(person.id) && block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
                     <Link key={block.id} href={block.href} className="mb-1 block truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF" }}>{block.name}</Link>
                   ))}
                 </td>
@@ -862,7 +868,7 @@ function ThreeDay({ date, blocks, people }: { date: string; blocks: Block[]; peo
             {people.map((person) => (
               <div key={person.id} className="min-h-16 rounded border border-line bg-white p-1">
                 <p className="truncate text-[10px] text-muted">{person.name}</p>
-                {blocks.filter((block) => block.assigneeUserId === person.id && block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
+                {blocks.filter((block) => peopleOn(block).includes(person.id) && block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
                   <Link key={block.id} href={block.href} className="mt-1 block truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF" }}>{block.name}</Link>
                 ))}
               </div>

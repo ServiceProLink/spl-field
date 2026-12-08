@@ -1,3 +1,4 @@
+import { assigneesByJob, moveJobAssignee, setJobAssignees } from "./assignees";
 import { matchesCustomerSearch } from "./search";
 import { carryEstimatePhotosToJob } from "./photos";
 import { autoCreateJobIfEnabled } from "./autoJob";
@@ -1259,6 +1260,7 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
       now,
     );
     copyDefaultChecklist(deps.db, jobId);
+    if (row.assignee_user_id) setJobAssignees(deps.db, jobId, [row.assignee_user_id]);
     // Gap 21: once the customer approved specific options, only those go into the job (before approval: all lines, as before).
     const approvedIds = approvedOptionIds(deps.db, row.id);
     const approvedOnly = approvedIds.length ? new Set(approvedIds) : null;
@@ -1629,6 +1631,7 @@ export function calendarPayload(db: DB, user: SessionUser, now: Date = new Date(
   const company = presentCompany(db, loadCompany(db, user.companyId));
   // HCP gap 3: each extra visit is its own calendar tile, id "<jobId>~<visitId>" (moves go to that visit only).
   const visitMap = visitsByJob(db, user.companyId);
+  const peopleByJob = assigneesByJob(db, user.companyId);
   const visitTiles = jobs.flatMap((job) =>
     (visitMap.get(job.id) ?? []).map((visit, index, list) => ({
       ...job,
@@ -1646,7 +1649,7 @@ export function calendarPayload(db: DB, user: SessionUser, now: Date = new Date(
   // Field roles (HCP "Field Tech") only see their own work on the calendar: jobs for their crew or assigned to them,
   // estimates and events assigned to them. The office sees the whole company schedule.
   if (!canDispatch(user.role)) {
-    const mineJob = (job: { crew_id: string | null; assignee_user_id: string | null }) => job.assignee_user_id === user.id || (job.crew_id !== null && user.crewIds.includes(job.crew_id));
+    const mineJob = (job: { id: string; crew_id: string | null; assignee_user_id: string | null }) => job.assignee_user_id === user.id || (peopleByJob.get(job.id.split(VISIT_SEP)[0]!) ?? []).includes(user.id) || (job.crew_id !== null && user.crewIds.includes(job.crew_id));
     jobs.splice(0, jobs.length, ...jobs.filter(mineJob));
     estimates.splice(0, estimates.length, ...estimates.filter((estimate) => estimate.assignee_user_id === user.id));
     events.splice(0, events.length, ...events.filter((event) => event.assignee_user_id === user.id));
@@ -1668,6 +1671,8 @@ export function calendarPayload(db: DB, user: SessionUser, now: Date = new Date(
       scheduledStart: job.scheduled_start,
       scheduledEnd: job.scheduled_end,
       assigneeUserId: job.assignee_user_id,
+      // Everyone on this tile: the whole list on the job's own tile, just the visit's person on an extra-visit tile.
+      assigneeUserIds: (job as { visit_of?: string }).visit_of ? (job.assignee_user_id ? [job.assignee_user_id] : []) : peopleByJob.get(job.id) ?? (job.assignee_user_id ? [job.assignee_user_id] : []),
       crewId: job.crew_id,
       areaType: job.area_type,
       address1: job.address1,
@@ -1803,6 +1808,7 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
   const start = input.startsAt ? String(input.startsAt) : null;
   const end = input.endsAt ? String(input.endsAt) : null;
   const assignee = input.assigneeUserId === null ? null : input.assigneeUserId ? String(input.assigneeUserId) : undefined;
+  const fromAssignee = typeof input.fromAssigneeUserId === "string" && input.fromAssigneeUserId ? input.fromAssigneeUserId : null;
   if ((start && !end) || (!start && end)) throw new ApiError(400, "BAD_TIME", "Send both a start and an end time.");
   if (start && end) {
     const startMs = Date.parse(start);
@@ -1827,11 +1833,13 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
       `UPDATE jobs SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, updated_at = ? WHERE id = ?`,
       start,
       end,
-      assignee === undefined ? 0 : 1,
-      assignee ?? null,
+      0,
+      null,
       new Date().toISOString(),
       itemId,
     );
+    // Several people on a job: moving to another person's row swaps just the person it was dragged from (or replaces everyone).
+    if (assignee !== undefined) moveJobAssignee(db, itemId, assignee, fromAssignee);
   } else if (kind === "estimate") {
     const estimate = one(db, `SELECT id FROM estimates WHERE id = ? AND company_id = ?`, itemId, user.companyId);
     if (!estimate) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
@@ -1864,14 +1872,14 @@ export function calendarConflicts(db: DB, companyId: string, kind: string, itemI
     db,
     `SELECT 'job' AS kind, j.id, (c.first_name || ' ' || c.last_name) AS name, j.scheduled_start AS start, j.scheduled_end AS end
        FROM jobs j JOIN customers c ON c.id = j.customer_id
-      WHERE j.company_id = ? AND j.assignee_user_id = ? AND j.scheduled_start IS NOT NULL AND j.scheduled_end IS NOT NULL AND j.status NOT IN ('canceled', 'cancelled')
+      WHERE j.company_id = ? AND (j.assignee_user_id = ? OR EXISTS (SELECT 1 FROM job_assignees ja WHERE ja.job_id = j.id AND ja.user_id = ?)) AND j.scheduled_start IS NOT NULL AND j.scheduled_end IS NOT NULL AND j.status NOT IN ('canceled', 'cancelled')
      UNION ALL
      SELECT 'estimate', e.id, (c.first_name || ' ' || c.last_name), e.scheduled_start, e.scheduled_end
        FROM estimates e JOIN customers c ON c.id = e.customer_id
       WHERE e.company_id = ? AND e.assignee_user_id = ? AND e.scheduled_start IS NOT NULL AND e.scheduled_end IS NOT NULL AND e.status NOT IN ('canceled', 'declined', 'lost')
      UNION ALL
      SELECT 'event', id, name, starts_at, ends_at FROM calendar_events WHERE company_id = ? AND assignee_user_id = ?`,
-    companyId, item.assignee, companyId, item.assignee, companyId, item.assignee,
+    companyId, item.assignee, item.assignee, companyId, item.assignee, companyId, item.assignee,
   );
   const s = Date.parse(item.s);
   const e = Date.parse(item.e);

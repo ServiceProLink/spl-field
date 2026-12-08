@@ -1,3 +1,4 @@
+import { assigneeMatchSql } from "./services/assignees";
 import QRCode from "qrcode";
 import { addCustomerAddress, companyJobTags, createAddonEstimate, customerPhotosForEstimate, deleteCustomerAddress, deleteEstimateTemplate, listCustomerAddresses, listEstimateTemplates, applyEstimateTemplate, saveEstimateTemplate, setJobTags, setPhotoCustomerVisible, useAddressOnJob } from "./services/p2extras";
 import { placeKey, rememberPlacePoint, resolveHousePoint } from "./services/housePoint";
@@ -1048,8 +1049,8 @@ export function createApp(deps: AppDeps) {
     let crewSql = "";
     // Field users see customers on their own jobs, unless "See and edit the customer list" is on for them.
     if (!canDispatch(user.role) && !hasPermission(deps.db, user, "edit_customers")) {
-      crewSql = ` AND c.id IN (SELECT customer_id FROM jobs WHERE company_id = ? AND (${user.crewIds.length ? `crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ` : ""}assignee_user_id = ?))`;
-      params.push(user.companyId, ...user.crewIds, user.id);
+      crewSql = ` AND c.id IN (SELECT customer_id FROM jobs WHERE company_id = ? AND (${user.crewIds.length ? `crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ` : ""}${assigneeMatchSql("jobs")}))`;
+      params.push(user.companyId, ...user.crewIds, user.id, user.id);
     }
     const rows = many<Record<string, unknown>>(
       deps.db,

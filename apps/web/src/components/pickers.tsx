@@ -70,3 +70,17 @@ export function MemberSelect({ value, onChange, label = "Team member", className
     </select>
   );
 }
+
+/** Pick several team members (tap to toggle). "Unassigned" clears the list. */
+export function MemberMultiSelect({ value, onChange, disabled, label = "Assigned to" }: { value: string[]; onChange: (ids: string[]) => void; disabled?: boolean; label?: string }) {
+  const members = useTeamMembers();
+  const chip = (text: string, on: boolean, onClick: () => void, key: string) => (
+    <button key={key} type="button" disabled={disabled} aria-pressed={on} onClick={onClick} className={`rounded-full border px-3 py-1 text-[12px] ${on ? "border-accent bg-accent text-white" : "border-line bg-white text-ink"}`}>{text}</button>
+  );
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+      {chip("Unassigned", value.length === 0, () => onChange([]), "none")}
+      {members.map((member) => chip(member.name, value.includes(member.id), () => onChange(value.includes(member.id) ? value.filter((id) => id !== member.id) : [...value, member.id]), member.id))}
+    </div>
+  );
+}

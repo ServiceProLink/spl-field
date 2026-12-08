@@ -37,7 +37,7 @@ const COLOR_OPTIONS: { key: TimelineColorBy; label: string }[] = [
 
 type Props = {
   people: TimelinePerson[];
-  jobs: { id: string; number?: string; customerName?: string; title?: string; status?: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null }[];
+  jobs: { id: string; number?: string; customerName?: string; title?: string; status?: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; assigneeUserIds?: string[] }[];
   estimates: { id: string; number?: string; customerName?: string; status?: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null }[];
   events?: { id: string; name: string; assigneeUserId: string | null; startsAt: string; endsAt: string }[];
   days: string[];
@@ -49,7 +49,7 @@ type Props = {
   busy?: boolean;
   onColorBy: (value: TimelineColorBy) => void;
   onOpen: (block: TimelineBlock) => void;
-  onMove: (block: TimelineBlock, personId: string | null, startsAt: string, endsAt: string) => Promise<void>;
+  onMove: (block: TimelineBlock, personId: string | null, startsAt: string, endsAt: string, fromPersonId?: string | null) => Promise<void>;
 };
 
 export function DispatchTimeline({
@@ -86,7 +86,7 @@ export function DispatchTimeline({
     });
   }
 
-  async function finishDrag(block: TimelineBlock, event: GestureResponderEvent) {
+  async function finishDrag(block: TimelineBlock, event: GestureResponderEvent, fromRowId?: string) {
     const pageX = event.nativeEvent.pageX;
     const pageY = event.nativeEvent.pageY;
     setDragging(null);
@@ -100,16 +100,16 @@ export function DispatchTimeline({
     const startMs = timeAtX(x, days, hourWidth, zone);
     const times = dropTimes(block, startMs);
     const personId = rowId === TIMELINE_UNASSIGNED_ID ? null : rowId;
-    if (block.start && Date.parse(block.start) === startMs && (block.assigneeUserId ?? null) === personId) return;
+    if (block.start && Date.parse(block.start) === startMs && (fromRowId ? fromRowId === rowId : (block.assigneeUserId ?? null) === personId)) return;
     setError("");
     try {
-      await onMove(block, personId, times.startsAt, times.endsAt);
+      await onMove(block, personId, times.startsAt, times.endsAt, fromRowId && fromRowId !== TIMELINE_UNASSIGNED_ID ? fromRowId : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "That move didn't save.");
     }
   }
 
-  function panFor(block: TimelineBlock) {
+  function panFor(block: TimelineBlock, fromRowId?: string) {
     return PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) + Math.abs(gesture.dy) > 8,
@@ -122,7 +122,7 @@ export function DispatchTimeline({
         setGhost({ block, x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
       },
       onPanResponderRelease: (event) => {
-        void finishDrag(block, event);
+        void finishDrag(block, event, fromRowId);
       },
       onPanResponderTerminate: () => {
         setDragging(null);
@@ -147,7 +147,7 @@ export function DispatchTimeline({
       <View
         key={`${block.kind}:${block.id}:${segment.lane}:${segment.x}`}
         testID={`timeline-block-${block.kind}-${block.id}`}
-        {...panFor(block).panHandlers}
+        {...panFor(block, person.id).panHandlers}
         style={{ position: "absolute", left: segment.x, top: segment.lane * TIMELINE_LANE_HEIGHT + 4, width: Math.max(36, segment.width - 4), height: TIMELINE_LANE_HEIGHT - 8, borderRadius: 8, backgroundColor: fill, paddingHorizontal: 6, paddingVertical: 4, opacity: dragging?.id === block.id && dragging.kind === block.kind ? 0.35 : 1, zIndex: 2 }}
       >
         <Pressable onPress={() => onOpen(block)} style={{ flex: 1 }} testID={`timeline-open-${block.kind}-${block.id}`}>

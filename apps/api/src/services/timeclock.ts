@@ -1,3 +1,4 @@
+import { assigneeMatchSql } from "./assignees";
 import { canDispatch, dateKeyInZone, zonedTimeToUtc } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { assertJobAccess } from "./access";
@@ -181,13 +182,13 @@ export function clockStatus(deps: AppDeps, user: SessionUser) {
 }
 
 function jobChoices(db: DB, user: SessionUser, now: Date, tz: string) {
-  const crewClause = isManager(user) ? "" : ` AND (${user.crewIds.length ? `j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ` : ""}j.assignee_user_id = ?)`;
+  const crewClause = isManager(user) ? "" : ` AND (${user.crewIds.length ? `j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ` : ""}${assigneeMatchSql("j")})`;
   const rows = many<{ id: string; number: string; title: string; scheduled_start: string | null; status: string; first_name: string; last_name: string }>(
     db,
     `SELECT j.id, j.number, j.title, j.scheduled_start, j.status, c.first_name, c.last_name FROM jobs j JOIN customers c ON c.id = j.customer_id
      WHERE j.company_id = ? AND j.status NOT IN ('complete', 'canceled')${crewClause} ORDER BY COALESCE(j.scheduled_start, '9999') LIMIT 60`,
     user.companyId,
-    ...(isManager(user) ? [] : [...user.crewIds, user.id]),
+    ...(isManager(user) ? [] : [...user.crewIds, user.id, user.id]),
   );
   const today = dateKeyInZone(now, tz);
   return rows.map((row) => ({

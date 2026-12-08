@@ -54,6 +54,8 @@ export type Job = {
   pipelineStage?: string | null;
   assigneeName?: string | null;
   assigneeUserId?: string | null;
+  assigneeUserIds?: string[];
+  assignees?: { id: string; name: string }[];
   address1: string | null;
   city: string | null;
   state: string | null;

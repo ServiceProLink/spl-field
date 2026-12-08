@@ -35,7 +35,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ personId: string | null; crewId: string | null; day: string; hour: number; minute: number } | null>(null);
+  const [draft, setDraft] = useState<{ personIds: string[]; crewId: string | null; day: string; hour: number; minute: number } | null>(null);
   const [omw, setOmw] = useState<{ key: string; preview: OnMyWay } | null>(null);
   const [notifyJob, setNotifyJob] = useState<{ id: string; label: string } | null>(null);
   const [omwText, setOmwText] = useState("");
@@ -90,20 +90,23 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     setEditing(keyOf(item));
     setOmw(null);
     setNotice("");
-    setDraft({ personId: item.assigneeUserId, crewId: item.crewId ?? null, day: item.scheduledStart ? dateKeyInZone(new Date(item.scheduledStart), zone) : dateKey ?? today, ...clock });
+    setDraft({ personIds: item.assigneeUserIds?.length ? item.assigneeUserIds : item.assigneeUserId ? [item.assigneeUserId] : [], crewId: item.crewId ?? null, day: item.scheduledStart ? dateKeyInZone(new Date(item.scheduledStart), zone) : dateKey ?? today, ...clock });
   }
 
   async function saveEdit(item: DispatchItem) {
     if (!draft) return;
     const times = movedTimes(item, draft.day, draft.hour, draft.minute, zone);
     const when = `${formatDayKey(draft.day)} at ${formatTimeInZone(new Date(times.startsAt), zone)}`;
-    if (!(await confirmAction("Save the change?", `${item.customerName} (${item.number}): ${personName(draft.personId)}, ${when}.`, "Save"))) return;
+    if (!(await confirmAction("Save the change?", `${item.customerName} (${item.number}): ${draft.personIds.length ? draft.personIds.map(personName).join(", ") : "Unassigned"}, ${when}.`, "Save"))) return;
     setBusy(true);
     setError("");
     try {
-      const moved = await api<{ conflicts?: { name: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: item.kind, id: item.id, assigneeUserId: draft.personId, ...times }) });
+      // A whole job can have several people; visits and estimates keep one.
+      const wholeJob = item.kind === "job" && !item.id.includes("~");
+      const moved = await api<{ conflicts?: { name: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: item.kind, id: item.id, ...(wholeJob ? {} : { assigneeUserId: draft.personIds[0] ?? null }), ...times }) });
+      if (wholeJob) await api(`/jobs/${item.id}`, { method: "PATCH", body: JSON.stringify({ assigneeUserIds: draft.personIds }) });
       if (item.kind === "job" && draft.crewId !== (item.crewId ?? null)) await api(item.id.includes("~") ? `/jobs/${item.id.split("~")[0]}/visits/${item.id.split("~")[1]}` : `/jobs/${item.id}`, { method: "PATCH", body: JSON.stringify({ crewId: draft.crewId }) });
-      const clash = moved.conflicts?.length ? ` Heads up: ${personName(draft.personId)} also has ${moved.conflicts.map((c) => c.name).join(", ")} then.` : "";
+      const clash = moved.conflicts?.length ? ` Heads up: ${draft.personIds.map(personName).join(", ") || "They"} also has ${moved.conflicts.map((c) => c.name).join(", ")} then.` : "";
       setNotice(`Moved ${item.customerName} to ${when}.${clash}`);
       if (item.kind === "job") setNotifyJob({ id: item.id, label: `${item.customerName} (${item.number})` });
       setEditing(null);
@@ -117,11 +120,11 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     }
   }
 
-  async function moveFromTimeline(block: TimelineBlock, personId: string | null, startsAt: string, endsAt: string) {
+  async function moveFromTimeline(block: TimelineBlock, personId: string | null, startsAt: string, endsAt: string, fromPersonId?: string | null) {
     setBusy(true);
     setError("");
     try {
-      const moved = await api<{ conflicts?: { name: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: block.kind, id: block.id, assigneeUserId: personId, startsAt, endsAt }) });
+      const moved = await api<{ conflicts?: { name: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: block.kind, id: block.id, assigneeUserId: personId, ...(fromPersonId ? { fromAssigneeUserId: fromPersonId } : {}), startsAt, endsAt }) });
       const when = formatTimeInZone(new Date(startsAt), zone);
       const clash = moved.conflicts?.length ? ` Heads up: ${personName(personId)} also has ${moved.conflicts.map((c) => c.name).join(", ")} then.` : "";
       setNotice(`Moved ${block.name} to ${personName(personId)}, ${when}.${clash}`);
@@ -220,8 +223,8 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
           <View style={{ marginTop: 8 }}>
             <Text style={ui.section}>Person</Text>
             <View style={[ui.row, { flexWrap: "wrap", marginTop: 6 }]}>
-              {chip("Unassigned", draft.personId === null, () => setDraft({ ...draft, personId: null }), "person-none")}
-              {(data?.people ?? []).map((person) => chip(person.name, draft.personId === person.id, () => setDraft({ ...draft, personId: person.id }), `person-${person.id}`))}
+              {chip("Unassigned", draft.personIds.length === 0, () => setDraft({ ...draft, personIds: [] }), "person-none")}
+              {(data?.people ?? []).map((person) => chip(person.name, draft.personIds.includes(person.id), () => setDraft({ ...draft, personIds: draft.personIds.includes(person.id) ? draft.personIds.filter((id) => id !== person.id) : [...draft.personIds, person.id] }), `person-${person.id}`))}
             </View>
             {item.kind === "job" && crews.length ? (
               <>

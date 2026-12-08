@@ -1,3 +1,4 @@
+import { userOnJob } from "./assignees";
 import { canDispatch, type Role } from "@serviceprolink/shared";
 import { many, one, type DB } from "../db";
 import { ApiError } from "./errors";
@@ -68,7 +69,7 @@ export function assertJobAccess(db: DB, user: SessionUser, jobId: string): JobRo
   if (!job || job.company_id !== user.companyId) throw new ApiError(404, "NOT_FOUND", "Job not found.");
   if (canDispatch(user.role)) return job;
   // The person the job is assigned to (same company, checked above) can open it even when it has no crew.
-  if ((job as { assignee_user_id?: string | null }).assignee_user_id === user.id) return job;
+  if ((job as { assignee_user_id?: string | null }).assignee_user_id === user.id || userOnJob(db, user.id, jobId)) return job;
   if (!job.crew_id || !user.crewIds.includes(job.crew_id)) {
     // Multi-visit jobs: someone put on just one visit can open the job too.
     if (onAVisit(db, user, jobId)) return job;

@@ -1,3 +1,4 @@
+import { jobAssigneeIds } from "./assignees";
 /**
  * HCP gap 7: push notifications to the team (never to customers).
  * The 60-second sweep watches for changes and writes one row per person per event in push_log
@@ -129,6 +130,7 @@ type JobRow = { id: string; number: string; title: string | null; status: string
 function recipients(db: DB, job: JobRow): string[] {
   const ids = new Set<string>();
   if (job.assignee_user_id) ids.add(job.assignee_user_id);
+  for (const personId of jobAssigneeIds(db, job.id)) ids.add(personId);
   if (job.crew_id) for (const row of many<{ user_id: string }>(db, `SELECT m.user_id FROM crew_members m JOIN users u ON u.id = m.user_id WHERE m.crew_id = ? AND u.active = 1`, job.crew_id)) ids.add(row.user_id);
   return [...ids].sort();
 }

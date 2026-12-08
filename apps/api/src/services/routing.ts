@@ -128,8 +128,9 @@ export function estimatorStops(db: DB, companyId: string, userId: string, exclud
     db,
     `SELECT j.id, j.number, j.scheduled_start AS s, j.scheduled_end AS e, c.first_name, c.last_name, j.address1, j.city, j.state, j.postal_code
      FROM jobs j LEFT JOIN customers c ON c.id = j.customer_id
-     WHERE j.company_id = ? AND j.assignee_user_id = ? AND j.scheduled_start IS NOT NULL AND j.status NOT IN ('complete', 'canceled')`,
+     WHERE j.company_id = ? AND (j.assignee_user_id = ? OR EXISTS (SELECT 1 FROM job_assignees ja WHERE ja.job_id = j.id AND ja.user_id = ?)) AND j.scheduled_start IS NOT NULL AND j.status NOT IN ('complete', 'canceled')`,
     companyId,
+    userId,
     userId,
   );
   const events = many<{ id: string; name: string; location: string | null; s: string; e: string }>(

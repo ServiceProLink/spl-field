@@ -30,6 +30,8 @@ type DetailJob = {
   crew?: { id: string; name: string } | null;
   assigneeUserId?: string | null;
   assigneeName?: string | null;
+  assigneeUserIds?: string[];
+  assignees?: { id: string; name: string }[];
   address1: string | null;
   city: string | null;
   state: string | null;
@@ -200,7 +202,7 @@ export function JobDetailScreen({
       {job.scheduledStart && job.scheduledEnd ? (
         <Text style={styles.meta} testID="job-schedule-range">
           {formatTimeInZone(new Date(job.scheduledStart), zone)} – {formatTimeInZone(new Date(job.scheduledEnd), zone)}
-          {job.crew?.name ? ` · Crew: ${job.crew.name}` : ""}{job.assigneeName ? ` · ${job.assigneeName}` : ""}
+          {job.crew?.name ? ` · Crew: ${job.crew.name}` : ""}{job.assignees?.length ? ` · ${job.assignees.map((person) => person.name).join(", ")}` : job.assigneeName ? ` · ${job.assigneeName}` : ""}
         </Text>
       ) : null}
       <Text style={styles.title}>
@@ -339,6 +341,7 @@ export function JobDetailScreen({
           scheduledStart={job.scheduledStart}
           scheduledEnd={job.scheduledEnd ?? null}
           assigneeUserId={job.assigneeUserId ?? null}
+          assigneeUserIds={job.assigneeUserIds ?? (job.assignees ?? []).map((person) => person.id)}
           crewId={job.crew?.id ?? null}
           onClose={() => setScheduling(false)}
           onSaved={(message) => { setScheduling(false); setNotice(message); void load(); }}

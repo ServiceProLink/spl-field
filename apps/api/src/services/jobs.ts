@@ -1,4 +1,5 @@
 import { visitsByJob } from "./visits";
+import { assigneeMatchSql, assigneesByJob, jobAssigneeIds, readAssigneeInput, setJobAssignees } from "./assignees";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { canDispatch, coversDate, normalizePhone, photoCategoryForStep, type SignatureStroke } from "@serviceprolink/shared";
@@ -43,9 +44,9 @@ export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
     const crewList = user.crewIds.map(() => "?").join(",");
     const visitSql = ` OR EXISTS (SELECT 1 FROM job_visits v WHERE v.job_id = j.id AND (v.assignee_user_id = ?${user.crewIds.length ? ` OR v.crew_id IN (${crewList})` : ""}))`;
     crewSql = user.crewIds.length
-      ? ` AND (j.crew_id IN (${crewList}) OR j.assignee_user_id = ?${visitSql})`
-      : ` AND (j.assignee_user_id = ?${visitSql})`;
-    params.push(...user.crewIds, user.id, user.id, ...user.crewIds);
+      ? ` AND (j.crew_id IN (${crewList}) OR ${assigneeMatchSql("j")}${visitSql})`
+      : ` AND (${assigneeMatchSql("j")}${visitSql})`;
+    params.push(...user.crewIds, user.id, user.id, user.id, ...user.crewIds);
   }
   const rows = db
     .prepare(
@@ -66,11 +67,14 @@ export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
   const company = one<{ timezone: string }>(db, `SELECT timezone FROM companies WHERE id = ?`, user.companyId);
   const timezone = company?.timezone ?? "America/Chicago";
   const visitMap = visitsByJob(db, user.companyId);
+  const peopleByJob = assigneesByJob(db, user.companyId);
+  const names = new Map(many<{ id: string; name: string }>(db, `SELECT id, name FROM users WHERE company_id = ?`, user.companyId).map((row) => [row.id, row.name]));
   return rows
     .map((row) => {
       const job = presentJob(row);
       const extra = visitMap.get(job.id) ?? [];
-      return { ...job, visits: extra.map((visit) => ({ id: visit.id, scheduledStart: visit.scheduled_start, scheduledEnd: visit.scheduled_end, assigneeUserId: visit.assignee_user_id, crewId: visit.crew_id })) };
+      const people = peopleByJob.get(job.id) ?? [];
+      return { ...job, assigneeUserIds: people, assignees: people.map((personId) => ({ id: personId, name: names.get(personId) ?? "" })), visits: extra.map((visit) => ({ id: visit.id, scheduledStart: visit.scheduled_start, scheduledEnd: visit.scheduled_end, assigneeUserId: visit.assignee_user_id, crewId: visit.crew_id })) };
     })
     .filter((job) => {
       if (filters.officeId && job.office?.id !== filters.officeId) return false;
@@ -198,8 +202,12 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
     `SELECT action, status, detail_json, created_at FROM sync_log WHERE job_id = ? ORDER BY created_at DESC LIMIT 1`,
     jobId,
   );
+  const assigneeIds = jobAssigneeIds(db, jobId);
+  const assigneeNames = new Map(many<{ id: string; name: string }>(db, `SELECT id, name FROM users WHERE company_id = ?`, String(row.company_id)).map((person) => [person.id, person.name]));
   return {
     ...presentJob(row),
+    assigneeUserIds: assigneeIds,
+    assignees: assigneeIds.map((personId) => ({ id: personId, name: assigneeNames.get(personId) ?? "" })),
     checklistItems: items.map((item) => ({
       id: String(item.id),
       position: Number(item.position),
@@ -334,8 +342,7 @@ export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines:
 export async function createManualJob(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   requireDispatch(user);
   checkJobRefs(deps.db, user.companyId, input);
-  const assigneeId = typeof input.assigneeUserId === "string" ? input.assigneeUserId.trim() : "";
-  if (assigneeId && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assigneeId, user.companyId)) throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
+  const assigneeIds = readAssigneeInput(deps.db, user.companyId, input) ?? [];
   const existingId = typeof input.customerId === "string" ? input.customerId.trim() : "";
   const existing = existingId
     ? one<{ id: string; first_name: string; last_name: string; phone: string | null; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
@@ -417,9 +424,7 @@ export async function createManualJob(deps: AppDeps, user: SessionUser, input: R
     if (typeof input.recurrence === "string" && input.recurrence.trim()) {
       run(deps.db, `UPDATE jobs SET recurrence = ? WHERE id = ?`, input.recurrence.trim(), jobId);
     }
-    if (typeof input.assigneeUserId === "string" && input.assigneeUserId.trim()) {
-      run(deps.db, `UPDATE jobs SET assignee_user_id = ? WHERE id = ?`, input.assigneeUserId.trim(), jobId);
-    }
+    if (assigneeIds.length) setJobAssignees(deps.db, jobId, assigneeIds);
     run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), cleanServiceType(input.serviceType), jobId);
   });
   const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, jobId) as JobRow;
@@ -469,11 +474,8 @@ export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: str
   );
   if (input.leadSource !== undefined) run(deps.db, `UPDATE jobs SET lead_source = ? WHERE id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), job.id);
   if (input.serviceType !== undefined) run(deps.db, `UPDATE jobs SET service_type = ? WHERE id = ?`, cleanServiceType(input.serviceType), job.id);
-  if (input.assigneeUserId !== undefined) {
-    const assignee = input.assigneeUserId ? String(input.assigneeUserId) : null;
-    if (assignee && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId)) throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
-    run(deps.db, `UPDATE jobs SET assignee_user_id = ? WHERE id = ?`, assignee, job.id);
-  }
+  const nextAssignees = readAssigneeInput(deps.db, user.companyId, input);
+  if (nextAssignees !== undefined) setJobAssignees(deps.db, job.id, nextAssignees);
   // Office edits of the job itself: title, price and job-site address.
   const edits: [string, string | number | null][] = [];
   if (input.title !== undefined) {

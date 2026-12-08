@@ -31,7 +31,7 @@ function timeLabel(hour: number, minute: number): string {
 
 /**
  * HCP-style "schedule it now": pick the day, start time, how long (or an end day for multi-day jobs), the person and the crew.
- * Saves with PATCH /jobs/:id (scheduledStart, scheduledEnd, assigneeUserId, crewId), the same endpoint Dispatch and the web job page use,
+ * Saves with PATCH /jobs/:id (scheduledStart, scheduledEnd, assigneeUserIds, crewId), the same endpoint Dispatch and the web job page use,
  * so the job shows on Schedule / Dispatch. Nothing is texted to the customer.
  */
 export function ScheduleJobSheet({
@@ -40,6 +40,7 @@ export function ScheduleJobSheet({
   scheduledStart,
   scheduledEnd,
   assigneeUserId,
+  assigneeUserIds,
   crewId,
   onClose,
   onSaved,
@@ -49,6 +50,8 @@ export function ScheduleJobSheet({
   scheduledStart: string | null;
   scheduledEnd: string | null;
   assigneeUserId?: string | null;
+  /** Everyone already on the job (wins over assigneeUserId when given). */
+  assigneeUserIds?: string[];
   crewId?: string | null;
   onClose: () => void;
   onSaved: (message: string) => void;
@@ -65,7 +68,8 @@ export function ScheduleJobSheet({
   const [hours, setHours] = useState(4);
   const [endDayOffset, setEndDayOffset] = useState(0);
   const [end, setEnd] = useState({ hour: 12, minute: 0 });
-  const [personId, setPersonId] = useState<string | null>(assigneeUserId ?? null);
+  const [personIds, setPersonIds] = useState<string[]>(assigneeUserIds?.length ? assigneeUserIds : assigneeUserId ? [assigneeUserId] : []);
+  const togglePerson = (id: string) => setPersonIds((current) => (current.includes(id) ? current.filter((other) => other !== id) : [...current, id]));
   const [crew, setCrew] = useState<string | null>(crewId ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -126,7 +130,7 @@ export function ScheduleJobSheet({
     try {
       await api(`/jobs/${jobId}`, {
         method: "PATCH",
-        body: JSON.stringify({ scheduledStart: startAt.toISOString(), scheduledEnd: endAt.toISOString(), assigneeUserId: personId, crewId: crew }),
+        body: JSON.stringify({ scheduledStart: startAt.toISOString(), scheduledEnd: endAt.toISOString(), assigneeUserIds: personIds, crewId: crew }),
       });
       const sameDay = dateKeyInZone(startAt, zone) === dateKeyInZone(endAt, zone);
       const when = sameDay
@@ -229,9 +233,10 @@ export function ScheduleJobSheet({
               {people.length ? (
                 <>
                   <Text style={ui.section}>Assigned to</Text>
+                  <Text style={ui.hint}>Tap each person who is on this job. Tap again to remove.</Text>
                   <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
-                    {chip("Unassigned", personId === null, () => setPersonId(null), "schedule-person-none")}
-                    {people.map((person) => chip(person.name, personId === person.id, () => setPersonId(person.id), `schedule-person-${person.id}`))}
+                    {chip("Unassigned", personIds.length === 0, () => setPersonIds([]), "schedule-person-none")}
+                    {people.map((person) => chip(person.name, personIds.includes(person.id), () => togglePerson(person.id), `schedule-person-${person.id}`))}
                   </View>
                 </>
               ) : null}
@@ -252,7 +257,7 @@ export function ScheduleJobSheet({
                     : "Pick an end after the start."}
                 </Text>
                 <Text style={ui.hint}>
-                  {[personId ? people.find((p) => p.id === personId)?.name : "Unassigned", crew ? `Crew: ${crews.find((c) => c.id === crew)?.name ?? ""}` : null].filter(Boolean).join(" · ")}
+                  {[personIds.length ? personIds.map((id) => people.find((p) => p.id === id)?.name ?? "").filter(Boolean).join(", ") : "Unassigned", crew ? `Crew: ${crews.find((c) => c.id === crew)?.name ?? ""}` : null].filter(Boolean).join(" · ")}
                 </Text>
               </View>
               {badRange ? <Text style={ui.error}>The end time is before the start time.</Text> : null}

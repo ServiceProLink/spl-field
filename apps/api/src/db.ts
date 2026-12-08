@@ -375,6 +375,13 @@ function migrateTenancy(db: DB): void {
 function migrateHcpGaps(db: DB): void {
   ensureColumn(db, "estimate_approvals", "option_ids", "TEXT"); // gap 21: several options approved at once
   // P2 gaps 11, 12, 13, 16, 17 (Dec 8, 2026)
+  db.exec(`CREATE TABLE IF NOT EXISTS job_assignees (
+    id TEXT PRIMARY KEY, job_id TEXT NOT NULL, user_id TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, UNIQUE (job_id, user_id)
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_job_assignees_user ON job_assignees (user_id)`);
+  // Old single-assignee jobs get their person copied in (once; jobs that already have rows are skipped).
+  db.exec(`INSERT OR IGNORE INTO job_assignees (id, job_id, user_id, position)
+    SELECT 'jas_' || j.id, j.id, j.assignee_user_id, 0 FROM jobs j WHERE j.assignee_user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM job_assignees a WHERE a.job_id = j.id)`);
   ensureColumn(db, "estimates", "addon_job_id", "TEXT");
   ensureColumn(db, "photos", "show_customer", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "estimate_photos", "show_customer", "INTEGER NOT NULL DEFAULT 0");

@@ -11,7 +11,7 @@ import { PaymentBadge } from "@/components/demo-pay-form";
 import { JobProfitPanel } from "@/components/job-profit";
 import { JobVisitsPanel } from "@/components/job-visits";
 import { JobExtrasPanel } from "@/components/p2-panels";
-import { MemberSelect, ServiceTypeSelect, SourceSelect } from "@/components/pickers";
+import { MemberMultiSelect, ServiceTypeSelect, SourceSelect } from "@/components/pickers";
 import { DeleteButton } from "@/components/confirm-delete";
 import { AddressFields } from "@/components/address-fields";
 import { AddressMap } from "@/components/address-map";
@@ -252,9 +252,10 @@ export default function JobPage() {
             <label className="grid gap-1"><span className="font-semibold">Service type</span>
               <ServiceTypeSelect value={job.serviceType} disabled={!office} onChange={(value) => void patchJob({ serviceType: value || null }, "Service type saved.")} />
             </label>
-            <label className="grid gap-1"><span className="font-semibold">Job lead (for reporting)</span>
-              {office ? <MemberSelect label="Job lead" value={job.assigneeUserId ?? ""} onChange={(value) => void patchJob({ assigneeUserId: value || null }, "Job lead saved.")} /> : <span>{job.assigneeName ?? "Unassigned"}</span>}
-            </label>
+            <div className="grid gap-1"><span className="font-semibold">Assigned to</span>
+              {office ? <MemberMultiSelect value={job.assigneeUserIds ?? (job.assigneeUserId ? [job.assigneeUserId] : [])} onChange={(ids) => void patchJob({ assigneeUserIds: ids }, "Assigned people saved.")} /> : <span>{(job.assignees ?? []).map((person) => person.name).join(", ") || job.assigneeName || "Unassigned"}</span>}
+              <span className="text-[11px] text-muted">The first person picked is the job lead for reporting. Everyone picked sees the job and gets the alert.</span>
+            </div>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <p className="font-semibold">Checklist {job.checklist.complete}/{job.checklist.total}</p>

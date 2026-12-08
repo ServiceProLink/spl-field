@@ -66,3 +66,10 @@ test("week, month grid, month shifting and per-day counts", async () => {
   assert.deepEqual(timelineDateKeys("threeday", "2026-12-07"), ["2026-12-07", "2026-12-08", "2026-12-09"]);
   assert.deepEqual(timelineDateKeys("day", "2026-12-07"), ["2026-12-07"]);
 });
+
+test("a job with several people shows under each of them, and under Unassigned only when nobody known is on it", () => {
+  const people = [{ id: "u1", name: "Ann" }, { id: "u2", name: "Bo" }];
+  const day = { scheduledStart: "2026-12-07T14:00:00.000Z", scheduledEnd: "2026-12-07T18:00:00.000Z" };
+  const result = dispatchDay([item({ id: "both", ...day, assigneeUserId: "u1", assigneeUserIds: ["u1", "u2"] }), item({ id: "none", ...day })], people, "2026-12-07", TZ);
+  assert.deepEqual(result.groups.map((group) => [group.name, group.items.map((i) => i.id)]), [["Ann", ["both"]], ["Bo", ["both"]], ["Unassigned", ["none"]]]);
+});

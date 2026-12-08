@@ -1,3 +1,4 @@
+import { userOnJob } from "./assignees";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { canDispatch } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
@@ -648,7 +649,7 @@ function assertOffice(user: SessionUser, what: string, db?: DB) {
 function fieldOwnsJob(db: DB, user: SessionUser, jobId: string | null): boolean {
   if (!jobId) return false;
   const job = one<{ crew_id: string | null; assignee_user_id: string | null }>(db, `SELECT crew_id, assignee_user_id FROM jobs WHERE id = ? AND company_id = ?`, jobId, user.companyId);
-  return Boolean(job && (job.assignee_user_id === user.id || (job.crew_id !== null && user.crewIds.includes(job.crew_id))));
+  return Boolean(job && (job.assignee_user_id === user.id || userOnJob(db, user.id, jobId) || (job.crew_id !== null && user.crewIds.includes(job.crew_id))));
 }
 
 /**

@@ -10,6 +10,8 @@ export type DispatchItem = {
   scheduledStart: string | null;
   scheduledEnd: string | null;
   assigneeUserId: string | null;
+  /** Everyone on the job; it shows under each of them. */
+  assigneeUserIds?: string[];
   crewId?: string | null;
   address1?: string | null;
   city?: string | null;
@@ -18,6 +20,10 @@ export type DispatchItem = {
 };
 export type DispatchPerson = { id: string; name: string };
 export type DispatchGroup = { personId: string | null; name: string; items: DispatchItem[] };
+
+function peopleOn(item: Pick<DispatchItem, "assigneeUserId" | "assigneeUserIds">): string[] {
+  return item.assigneeUserIds?.length ? item.assigneeUserIds : item.assigneeUserId ? [item.assigneeUserId] : [];
+}
 
 const CLOSED = new Set(["canceled", "cancelled", "lost", "declined"]);
 
@@ -28,9 +34,9 @@ export function dispatchDay(items: DispatchItem[], people: DispatchPerson[], dat
     .sort((a, b) => String(a.scheduledStart).localeCompare(String(b.scheduledStart)));
   const known = new Set(people.map((person) => person.id));
   const groups: DispatchGroup[] = people
-    .map((person) => ({ personId: person.id, name: person.name, items: today.filter((item) => item.assigneeUserId === person.id) }))
+    .map((person) => ({ personId: person.id, name: person.name, items: today.filter((item) => peopleOn(item).includes(person.id)) }))
     .filter((group) => group.items.length > 0);
-  const nobody = today.filter((item) => !item.assigneeUserId || !known.has(item.assigneeUserId));
+  const nobody = today.filter((item) => !peopleOn(item).some((id) => known.has(id)));
   if (nobody.length) groups.push({ personId: null, name: "Unassigned", items: nobody });
   const unscheduled = open.filter((item) => !item.scheduledStart && item.status !== "complete");
   return { groups, unscheduled };

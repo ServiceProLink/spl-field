@@ -1,3 +1,4 @@
+import { assigneeMatchSql, userOnJob } from "./assignees";
 import {
   canDispatch,
   formatDateInZone,
@@ -330,11 +331,11 @@ function fieldJobSql(user: SessionUser): { sql: string; params: (string | number
   if (canDispatch(user.role)) return { sql: "", params: [] };
   if (user.crewIds.length) {
     return {
-      sql: ` AND (j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR j.assignee_user_id = ?)`,
-      params: [...user.crewIds, user.id],
+      sql: ` AND (j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ${assigneeMatchSql("j")})`,
+      params: [...user.crewIds, user.id, user.id],
     };
   }
-  return { sql: " AND j.assignee_user_id = ?", params: [user.id] };
+  return { sql: ` AND ${assigneeMatchSql("j")}`, params: [user.id, user.id] };
 }
 
 /** Job text threads with a last-message preview and a per-user unread count. */
@@ -413,7 +414,7 @@ function assertVisibleJob(db: DB, user: SessionUser, jobId: string): JobRow {
   const job = one<JobRow & { assignee_user_id?: string | null }>(db, `SELECT * FROM jobs WHERE id = ? AND company_id = ?`, jobId, user.companyId);
   if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
   if (canDispatch(user.role)) return job;
-  if (job.assignee_user_id === user.id) return job;
+  if (job.assignee_user_id === user.id || userOnJob(db, user.id, jobId)) return job;
   if (job.crew_id && user.crewIds.includes(job.crew_id)) return job;
   throw new ApiError(404, "NOT_FOUND", "Job not found.");
 }

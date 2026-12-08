@@ -16,6 +16,7 @@ export type TimelineBlock = {
   name: string;
   number?: string;
   assigneeUserId: string | null;
+  assigneeUserIds?: string[];
   start: string | null;
   end: string | null;
   city?: string | null;
@@ -94,7 +95,7 @@ export function DispatchTimeline({
   colorBy: TimelineColorBy;
   canEdit: boolean;
   hourWidth: number;
-  onMove: (block: TimelineBlock, personId: string | null, startIso: string, endIso: string) => Promise<string>;
+  onMove: (block: TimelineBlock, personId: string | null, startIso: string, endIso: string, fromPersonId?: string | null) => Promise<string>;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -137,7 +138,7 @@ export function DispatchTimeline({
   const segmentsByRow = useMemo(() => {
     const result = new Map<string, { segments: Segment[]; lanes: number }>();
     for (const row of rows) {
-      const mine = blocks.filter((block) => block.start && (row.id === "unassigned" ? !block.assigneeUserId || !people.some((person) => person.id === block.assigneeUserId) : block.assigneeUserId === row.id));
+      const mine = blocks.filter((block) => block.start && (row.id === "unassigned" ? !peopleOn(block).some((id) => people.some((person) => person.id === id)) : peopleOn(block).includes(row.id)));
       const segments: Segment[] = [];
       for (const block of mine) {
         const start = new Date(block.start as string).getTime();
@@ -184,18 +185,18 @@ export function DispatchTimeline({
   }
 
   async function drop(rowId: string, x: number, data: string) {
-    const [kind, itemId] = data.split(":");
+    const [kind, itemId, fromRow] = data.split(":");
     const block = blocks.find((item) => item.kind === kind && item.id === itemId);
     if (!block || !block.start) return;
     const start = new Date(block.start).getTime();
     const duration = Math.max(15 * 60_000, (block.end ? new Date(block.end).getTime() : start + 3_600_000) - start);
     const next = timeAt(x);
     const personId = rowId === "unassigned" ? null : rowId;
-    if (next === start && personId === block.assigneeUserId) return;
+    if (next === start && (fromRow ? fromRow === rowId : personId === block.assigneeUserId)) return;
     setBusy(true);
     setNotice("");
     try {
-      const message = await onMove(block, personId, new Date(next).toISOString(), new Date(next + duration).toISOString());
+      const message = await onMove(block, personId, new Date(next).toISOString(), new Date(next + duration).toISOString(), fromRow && fromRow !== "unassigned" ? fromRow : null);
       setNotice(message);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "That move didn't save.");
@@ -298,7 +299,7 @@ export function DispatchTimeline({
                     const short = (value: Date) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: tz }).format(value);
                     const startText = `${multiDay ? `${short(startDate)} ` : ""}${formatTimeInZone(startDate, tz)}`;
                     const endText = endDate ? `${multiDay ? `${short(endDate)} ` : ""}${formatTimeInZone(endDate, tz)}` : "";
-                    const assignee = people.find((person) => person.id === segment.block.assigneeUserId);
+                    const assignee = people.find((person) => person.id === row.id) ?? people.find((person) => person.id === segment.block.assigneeUserId);
                     const label = `${segment.block.kind === "estimate" ? "Estimate" : segment.block.kind === "job" ? "Job" : "Event"} · ${segment.block.name}${segment.block.number ? ` · ${segment.block.number}` : ""}${segment.block.kind === "job" && segment.block.description ? ` · ${segment.block.description}` : ""} · ${startText}${endText ? ` – ${endText}` : ""}${segment.block.city ? ` · ${segment.block.city}` : ""}${segment.block.hold ? " · Pending confirmation" : ""}`;
                     return (
                       <Link
@@ -310,7 +311,7 @@ export function DispatchTimeline({
                         onDragStart={(event) => {
                           const rect = event.currentTarget.getBoundingClientRect();
                           const startX = xFor(new Date(segment.block.start as string).getTime(), segment.dayIndex);
-                          event.dataTransfer.setData("text/plain", `${segment.block.kind}:${segment.block.id}`);
+                          event.dataTransfer.setData("text/plain", `${segment.block.kind}:${segment.block.id}:${row.id}`);
                           event.dataTransfer.setData("application/x-offset", String(Math.round(event.clientX - rect.left + (left - startX))));
                           event.dataTransfer.effectAllowed = "move";
                           setDragging(segment.block.id);
@@ -442,4 +443,9 @@ export function timelineDays(date: string, span: number) {
     return Array.from({ length: 7 }, (_, index) => addDaysKey(start, index));
   }
   return Array.from({ length: span }, (_, index) => addDaysKey(date, index));
+}
+
+/** Everyone on a block (a job with several people shows once in each person's row). */
+function peopleOn(block: { assigneeUserId: string | null; assigneeUserIds?: string[] }): string[] {
+  return block.assigneeUserIds?.length ? block.assigneeUserIds : block.assigneeUserId ? [block.assigneeUserId] : [];
 }

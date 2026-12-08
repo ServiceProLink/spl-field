@@ -19,6 +19,8 @@ export type TimelineBlock = {
   name: string;
   number?: string;
   assigneeUserId: string | null;
+  /** Everyone on the item; a multi-person job shows once in each person's row. */
+  assigneeUserIds?: string[];
   start: string | null;
   end: string | null;
   status?: string;
@@ -144,8 +146,9 @@ export function timelinePeople(people: TimelinePerson[]): TimelinePerson[] {
 
 export function belongsToRow(block: TimelineBlock, rowId: string, people: TimelinePerson[]): boolean {
   const known = new Set(people.map((person) => person.id));
-  if (rowId === TIMELINE_UNASSIGNED_ID) return !block.assigneeUserId || !known.has(block.assigneeUserId);
-  return block.assigneeUserId === rowId;
+  const everyone = block.assigneeUserIds?.length ? block.assigneeUserIds : block.assigneeUserId ? [block.assigneeUserId] : [];
+  if (rowId === TIMELINE_UNASSIGNED_ID) return !everyone.some((id) => known.has(id));
+  return everyone.includes(rowId);
 }
 
 export function layoutTimeline(blocks: TimelineBlock[], people: TimelinePerson[], days: string[], timeZone: string, hourWidth: number): { rows: TimelineRow[]; trackWidth: number } {
@@ -219,7 +222,7 @@ export function rowIdAtY(y: number, rows: TimelineRow[]): string | null {
 
 /** Build timeline blocks from the calendar payload (jobs, estimates, events). */
 export function calendarToBlocks(input: {
-  jobs: Array<{ id: string; number?: string; customerName?: string; title?: string; status?: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null }>;
+  jobs: Array<{ id: string; number?: string; customerName?: string; title?: string; status?: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; assigneeUserIds?: string[] }>;
   estimates: Array<{ id: string; number?: string; customerName?: string; status?: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null }>;
   events?: Array<{ id: string; name: string; assigneeUserId: string | null; startsAt: string; endsAt: string }>;
 }): TimelineBlock[] {
@@ -229,6 +232,7 @@ export function calendarToBlocks(input: {
     name: job.customerName || job.title || job.number || "Job",
     number: job.number,
     assigneeUserId: job.assigneeUserId,
+    assigneeUserIds: job.assigneeUserIds,
     start: job.scheduledStart,
     end: job.scheduledEnd,
     status: job.status,

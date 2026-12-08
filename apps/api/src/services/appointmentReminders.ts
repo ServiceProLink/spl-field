@@ -1,3 +1,4 @@
+import { userOnJob } from "./assignees";
 import { companyAccess } from "./platform";
 import { addDaysKey, canDispatch, dateKeyInZone, formatDateInZone, formatTimeInZone, isWithinSendWindow, SMS_OPT_OUT_FOOTER, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
@@ -467,13 +468,14 @@ function assertCanOnMyWay(db: DB, user: SessionUser, appt: Appointment) {
   if (appt.companyId !== user.companyId) throw new ApiError(404, "NOT_FOUND", appt.kind === "estimate" ? "Estimate not found." : "Job not found.");
   if (canDispatch(user.role)) return;
   if (appt.assigneeUserId === user.id) return;
+  if (appt.kind === "job" && userOnJob(db, user.id, appt.id)) return;
   if (appt.kind === "job" && appt.crewId && user.crewIds.includes(appt.crewId)) return;
   throw new ApiError(403, "FORBIDDEN", appt.kind === "estimate" ? "Only the assigned estimator or the office can send On my way." : "Only the assigned crew or the office can send On my way.");
 }
 
 /** Whose first name goes in the text: the person pressing it if they are the assigned estimator / on the crew, else the assigned person or crew lead. */
 function onMyWayName(db: DB, user: SessionUser, appt: Appointment): string {
-  const self = appt.assigneeUserId === user.id || (appt.kind === "job" && appt.crewId && user.crewIds.includes(appt.crewId));
+  const self = appt.assigneeUserId === user.id || (appt.kind === "job" && userOnJob(db, user.id, appt.id)) || (appt.kind === "job" && appt.crewId && user.crewIds.includes(appt.crewId));
   if (self || (!appt.assigneeUserId && !appt.crewId && !canDispatch(user.role))) return firstName(user.name);
   if (appt.assigneeUserId) {
     const assignee = one<{ name: string }>(db, `SELECT name FROM users WHERE id = ?`, appt.assigneeUserId);
