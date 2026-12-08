@@ -40,7 +40,8 @@
         "EXPO_PUBLIC_DEMO_HINT": "0",
         "EXPO_PUBLIC_DEMO_MODE": "1",
         "EXPO_PUBLIC_WEB_URL": "https://spl-field-demo-web.fly.dev"
-      }
+      },
+      "channel": "demo-internal"
     }
   },
   "submit": {

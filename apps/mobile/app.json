@@ -71,6 +71,14 @@
       },
       "supportEmail": "admin@serviceprolink.io",
       "supportPhone": "(844) 484-3800"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/3d817471-1561-444f-ae45-a7c40116dca7",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
     }
   }
 }
