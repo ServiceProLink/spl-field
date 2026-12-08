@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
-import { api, ApiError } from "../api";
+import { api, ApiError, companyTimeZone } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
 import { useAskStatus } from "../office/aiStatus";
 import { ui } from "../office/ui";
 import { AddressSuggest } from "../office/AddressSuggest";
 import { HousePhoto } from "../office/HousePhoto";
+import { CreateExtras, emptyExtras, extrasTimes, linesPayload } from "../office/CreateExtras";
 
 /**
  * New estimate (office only; POST /estimates is office-only on the server too).
@@ -22,6 +23,7 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
   const [summary, setSummary] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [extras, setExtras] = useState(emptyExtras());
 
   useEffect(() => {
     if (!customerId) return;
@@ -50,7 +52,10 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
         mode === "existing" && picked
           ? { customerId: picked.id, firstName: picked.firstName, lastName: picked.lastName, summary: summary.trim() || undefined, leadSource: "Office" }
           : { ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim() || undefined])), summary: summary.trim() || undefined, leadSource: "Office" };
-      const data = await api<{ estimate: Estimate }>("/estimates", { method: "POST", body: JSON.stringify(body) });
+      const times = extrasTimes(extras, await companyTimeZone());
+      const data = await api<{ estimate: Estimate }>("/estimates", { method: "POST", body: JSON.stringify({ ...body, ...(times ?? {}), assigneeUserId: extras.assigneeUserId ?? undefined }) });
+      const optionId = data.estimate.options?.[0]?.id;
+      if (extras.lines.length && optionId) await api(`/estimates/${data.estimate.id}`, { method: "PATCH", body: JSON.stringify({ optionId, lines: linesPayload(extras.lines) }) });
       onCreated(data.estimate.id);
     } catch (err) {
       setError(err instanceof ApiError && err.status === 0 ? "Offline. Creating an estimate needs a connection." : err instanceof Error ? err.message : "The estimate wasn't created.");
@@ -116,9 +121,10 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
 
       <Text style={ui.label}>What's the job?</Text>
       <TextInput style={ui.input} value={summary} onChangeText={setSummary} placeholder="e.g. 2-car garage, flake" />
+      <CreateExtras kind="estimate" value={extras} onChange={setExtras} testID="estimate-extras" />
       {error ? <Text style={ui.error}>{error}</Text> : null}
       <Pressable accessibilityRole="button" style={[ui.primary, (!ready || saving) && ui.disabled]} disabled={!ready || saving} onPress={() => void create()} testID="create-estimate">
-        <Text style={ui.primaryText}>{saving ? "Creating…" : "Create and add line items"}</Text>
+        <Text style={ui.primaryText}>{saving ? "Creating…" : extras.lines.length ? "Create estimate" : "Create and add line items"}</Text>
       </Pressable>
     </KeyboardScrollView>
   );

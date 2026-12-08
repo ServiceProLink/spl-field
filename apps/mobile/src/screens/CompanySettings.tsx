@@ -37,9 +37,14 @@ type Company = {
   estimatePaymentTerms: string | null;
   discountTypes: DiscountType[];
   autoSendReceipts?: boolean;
+  defaultPaymentTermsDays?: number | null;
   businessHours?: Hours;
   serviceArea?: string[];
 };
+function termsLabel(days: number | null | undefined): string {
+  const value = days ?? 14;
+  return value === 0 ? "Due on receipt" : `Net ${value}`;
+}
 const FIELDS: { key: keyof Company; label: string; keyboard?: "phone-pad" | "email-address" | "url" | "number-pad" }[] = [
   { key: "name", label: "Company name" },
   { key: "phone", label: "Phone", keyboard: "phone-pad" },
@@ -96,6 +101,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
     if (Boolean(form.autoJobOnApproval) !== Boolean(saved!.autoJobOnApproval)) changes.push(`Auto-create job when customer approves or pays deposit: ${form.autoJobOnApproval ? "on" : "off"}`);
     if (JSON.stringify(form.discountTypes) !== JSON.stringify(saved!.discountTypes)) changes.push("Discount types");
     if (Boolean(form.autoSendReceipts) !== Boolean(saved!.autoSendReceipts)) changes.push(`Automatic receipts after online payments: ${form.autoSendReceipts ? "on" : "off"}`);
+    if ((form.defaultPaymentTermsDays ?? null) !== (saved!.defaultPaymentTermsDays ?? null)) changes.push(`Invoice payment terms: ${termsLabel(form.defaultPaymentTermsDays)}`);
     if (JSON.stringify(form.businessHours) !== JSON.stringify(saved!.businessHours)) changes.push("Business hours");
     if (JSON.stringify(parsedArea) !== JSON.stringify(saved!.serviceArea ?? [])) changes.push("Service area");
     if (!(await confirmAction("Save company settings?", `${changes.join("\n")}\n\nThis changes every new estimate and invoice for the company.`, "Save"))) return;
@@ -109,6 +115,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       body.autoJobOnApproval = Boolean(form.autoJobOnApproval);
       body.discountTypes = form.discountTypes.map(({ id, name, kind, value, cap, enabled }) => ({ id, name, kind, value, cap, enabled }));
       body.autoSendReceipts = Boolean(form.autoSendReceipts);
+      body.defaultPaymentTermsDays = form.defaultPaymentTermsDays ?? null;
       if (form.businessHours) body.businessHours = form.businessHours;
       body.serviceArea = parsedArea;
       const data = await api<{ company: Company }>("/settings/company", { method: "PATCH", body: JSON.stringify(body) });
@@ -233,6 +240,19 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       <Pressable onPress={() => setForm({ ...form, discountTypes: [...form.discountTypes, { id: `new_${Date.now()}`, name: "New discount", kind: "percent", value: 10, cap: null, enabled: true }] })}>
         <Text style={ui.link}>+ Add discount type</Text>
       </Pressable>
+
+      <Text style={ui.section}>Invoice payment terms</Text>
+      <Text style={ui.hint}>Sets the due date on new invoices. You can still change it on any invoice.</Text>
+      <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 8 }]} testID="co-terms">
+        {[0, 7, 14, 15, 30].map((days) => {
+          const on = (form.defaultPaymentTermsDays ?? 14) === days;
+          return (
+            <Pressable key={days} testID={`co-terms-${days}`} onPress={() => setForm({ ...form, defaultPaymentTermsDays: days })} style={on ? ui.chipOn : ui.chip}>
+              <Text style={on ? ui.chipOnText : ui.chipText}>{termsLabel(days)}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
 
       <Text style={ui.section}>Payment receipts</Text>
       <View style={[ui.between, { marginTop: 8 }]}>

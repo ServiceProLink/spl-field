@@ -25,6 +25,7 @@ type Invoice = {
   balance: number;
   status: string;
   dueDate: string | null;
+  paymentTermsDays?: number | null;
   sentAt: string | null;
   publicToken: string;
   payments: Payment[];
@@ -126,6 +127,30 @@ export default function InvoiceDetailPage() {
             <p>Paid {money(invoice.paid)}</p>
             <p className="text-base font-semibold">Balance {money(invoice.balance)}</p>
             <p className="text-[11px] text-muted">Due {invoice.dueDate ? prettyDate(invoice.dueDate) : "on receipt"} · {invoice.sentAt ? `Sent ${prettyDate(invoice.sentAt)}` : "Not sent yet"}</p>
+            {invoice.balance > 0 ? (
+              <label className="inline-flex items-center gap-2 text-[11px] text-muted" data-testid="invoice-terms">
+                Payment terms
+                <select
+                  className="h-7 rounded-full border border-line bg-white px-2 text-[11px]"
+                  value={invoice.paymentTermsDays == null ? "" : String(invoice.paymentTermsDays)}
+                  onChange={(event) => {
+                    if (event.target.value === "") return;
+                    api<{ invoice: Invoice }>(`/invoices/${invoice.id}`, { method: "PATCH", body: JSON.stringify({ termsDays: Number(event.target.value) }) })
+                      .then((data) => setInvoice(data.invoice))
+                      .catch((err) => setMessage(err instanceof Error ? err.message : "Terms didn't save."));
+                  }}
+                >
+                  <option value="">Custom date</option>
+                  <option value="0">Due on receipt</option>
+                  <option value="7">Net 7</option>
+                  <option value="14">Net 14</option>
+                  <option value="15">Net 15</option>
+                  <option value="30">Net 30</option>
+                  <option value="45">Net 45</option>
+                  <option value="60">Net 60</option>
+                </select>
+              </label>
+            ) : null}
           </div>
           <h2 className="mt-4 text-sm font-medium">Payment history</h2>
           {invoice.payments.length === 0 ? <p className="mt-1 text-[12px] text-muted">No payments yet.</p> : null}

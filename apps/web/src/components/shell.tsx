@@ -18,6 +18,7 @@ const NAV = [
   { href: "/estimates", label: "Estimates" },
   { href: "/jobs", label: "Jobs" },
   { href: "/invoices", label: "Invoices" },
+  { href: "/follow-ups", label: "Follow-ups", needs: "office" },
   { href: "/expenses", label: "Expenses", needs: "phase2" },
   { href: "/time", label: "Time clock", needs: "phase2" },
   { href: "/timesheets", label: "Timesheets", needs: "phase2Office" },

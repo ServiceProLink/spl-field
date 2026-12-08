@@ -115,6 +115,8 @@ export function seedDemoTimeReports(db: DB, now: Date): void {
   run(db, `UPDATE estimates SET job_id = 'job_board_8' WHERE id = 'est_board_8' AND job_id IS NULL`);
   run(db, `UPDATE estimates SET job_id = 'job_board_7', status = 'customer_approved' WHERE id = 'est_board_7' AND job_id IS NULL`);
   run(db, `UPDATE estimates SET status = 'awaiting_approval' WHERE id IN ('est_board_5', 'est_board_6') AND company_id = ?`, company);
+  // Sent a few days ago so the follow-up drafts (HCP gap 6) show up in the demo Follow-ups queue.
+  run(db, `UPDATE estimates SET sent_at = COALESCE(sent_at, ?) WHERE id IN ('est_board_5', 'est_board_6') AND company_id = ?`, new Date(now.getTime() - 3.5 * 86_400_000).toISOString(), company);
 
   /* spread this month's sample leads/estimates/jobs over the last few weeks (they were all "today") */
   const spread = (table: string, ids: string[], step: number) =>

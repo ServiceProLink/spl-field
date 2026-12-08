@@ -1,6 +1,7 @@
 import { many } from "../db";
 import { releaseQueuedMessages } from "./messages";
 import { runAppointmentReminders } from "./appointmentReminders";
+import { queueEstimateFollowups, queueInvoiceReminders } from "./approvalDrafts";
 import type { AppDeps } from "./types";
 import { companyAccess, expireFreeAccess, purgeDueCompanies } from "./platform";
 import { syncAllSeats } from "./stripeBilling";
@@ -46,5 +47,8 @@ async function runCompany(deps: AppDeps, companyId: string): Promise<{ released:
   // Day-before (estimate and job) and morning-of (job) reminders. These replace the older 9 AM
   // job-only day-before text (message template "day_before"), so a customer never gets both.
   const reminders = await runAppointmentReminders(deps, companyId);
+  // Follow-ups and invoice reminders are only queued as drafts here. The office approves each one.
+  queueEstimateFollowups(deps, companyId);
+  queueInvoiceReminders(deps, companyId);
   return { released, remindersSent: reminders.sent, remindersMissed: reminders.skipped };
 }

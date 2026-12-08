@@ -1,3 +1,4 @@
+import { approveDraft, draftSettings, listApprovalDrafts, skipDraft, updateDraftSettings } from "./services/approvalDrafts";
 import { addCrewMember, createCrew, deleteCrew, listCrews, removeCrewMember, updateCrew } from "./services/crews";
 import { matchesCustomerSearch, normalizeSearch } from "./services/search";
 import { globalSearch, homeSummary } from "./services/home";
@@ -1760,6 +1761,13 @@ export function createApp(deps: AppDeps) {
   );
 
   authed.get("/outbox", (c) => c.json({ messages: listOutbox(deps.db, c.get("user")) }));
+
+  // Estimate follow-ups and invoice reminders wait here for the office to approve (never auto-sent).
+  authed.get("/approval-drafts", (c) => c.json(listApprovalDrafts(deps.db, c.get("user"), c.req.query("status") || "pending")));
+  authed.get("/approval-drafts/settings", (c) => c.json({ settings: draftSettings(deps.db, c.get("user")) }));
+  authed.patch("/approval-drafts/settings", async (c) => c.json({ settings: updateDraftSettings(deps.db, c.get("user"), await readJson(c)) }));
+  authed.post("/approval-drafts/:id/approve", async (c) => c.json(await approveDraft(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/approval-drafts/:id/skip", (c) => c.json(skipDraft(deps, c.get("user"), c.req.param("id"))));
 
   authed.get("/calendar", (c) => c.json(calendarPayload(deps.db, c.get("user"), deps.now())));
 

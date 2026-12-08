@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { HousePhoto } from "../office/HousePhoto";
+import { BalanceLinkCard } from "../office/BalanceLink";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { PhotoSection } from "../office/Photos";
 import { formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
@@ -243,6 +244,9 @@ export function JobDetailScreen({
       <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} jobId={job.id} canEdit={canSeePrices} onSaved={() => void load()} />
       <PhotoSection target={{ kind: "job", id: jobId }} onQueued={onQueued} />
       {canSeeCosts ? <JobProfitCard jobId={jobId} /> : null}
+      {onInvoice && canSchedule && job.status === "complete" && invoiceState?.status !== "paid" && !invoiceState?.sentAt ? (
+        <BalanceLinkCard jobId={jobId} onSent={() => void api<{ invoice: { status: string; sentAt?: string | null } | null }>(`/jobs/${jobId}/invoice`).then((r) => setInvoiceState(r.invoice)).catch(() => undefined)} />
+      ) : null}
       {onInvoice ? <PaymentHistoryCard jobId={jobId} zone={zone} /> : null}
       {onInvoice ? (
         <Pressable style={styles.secondary} onPress={onInvoice} testID="job-invoice" accessibilityRole="button">

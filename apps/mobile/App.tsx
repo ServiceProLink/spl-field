@@ -42,6 +42,7 @@ import { InvoiceScreen, InvoicesScreen } from "./src/screens/Invoices";
 import { PriceBookScreen } from "./src/screens/PriceBook";
 import { CompanySettingsScreen } from "./src/screens/CompanySettings";
 import { MarketingScreen } from "./src/screens/Marketing";
+import { FollowUpsScreen } from "./src/screens/FollowUps";
 import { colors, fonts, MAX_CONTENT_WIDTH } from "./src/theme";
 import { TabIcon } from "./src/TabIcon";
 
@@ -84,10 +85,11 @@ type Route =
   | { name: "priceBook" }
   | { name: "companySettings" }
   | { name: "marketing" }
+  | { name: "followUps" }
   // Not office-only: a field tech opens their own job's invoice (the API checks the job is theirs).
   | { name: "invoice"; invoiceId?: string; jobId?: string; from: "invoices" | "job"; jobFrom?: From };
 
-const OFFICE_ROUTES = new Set<Route["name"]>(["home", "search", "customerForm", "create", "aiDraft", "issues", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings", "marketing"]);
+const OFFICE_ROUTES = new Set<Route["name"]>(["home", "search", "customerForm", "create", "aiDraft", "issues", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings", "marketing", "followUps"]);
 
 /** Field view until /auth/me says otherwise (fail closed). Crew keep exactly the build 6 tabs: Jobs, Schedule, Account. */
 const FIELD_ACCESS = mobileAccess({ role: null });
@@ -124,6 +126,7 @@ export default function App() {
   // Real counts for the tab bar. Nothing is shown when a count is zero or couldn't be loaded.
   const [todayJobs, setTodayJobs] = useState(0);
   const [newLeads, setNewLeads] = useState(0);
+  const [followUpCount, setFollowUpCount] = useState(0);
 
   function adoptMe(me: Me) {
     rememberCompanyTimeZone(me.company?.timezone);
@@ -134,6 +137,15 @@ export default function App() {
     // Office starts on Home (HCP-style); field techs keep Jobs.
     const next = mobileAccess({ role: me.user.role, features: me.features, permissions: me.permissions });
     setRoute((current) => (next.view === "office" && current.name === "jobs" ? { name: "home" } : current));
+  }
+
+  async function refreshFollowUps() {
+    try {
+      const data = await api<{ pending: number }>("/approval-drafts");
+      setFollowUpCount(data.pending);
+    } catch {
+      setFollowUpCount(0);
+    }
   }
 
   async function refreshPending() {
@@ -186,6 +198,7 @@ export default function App() {
     let live = true;
     if (access.view === "office") {
       setTodayJobs(0);
+      void refreshFollowUps();
       if (access.canUsePipeline) api<{ leads: { status: string }[] }>("/pipeline").then((data) => live && setNewLeads(data.leads.filter((lead) => lead.status === "New Lead").length)).catch(() => undefined);
     } else {
       setNewLeads(0);
@@ -284,6 +297,7 @@ export default function App() {
         ...(access.canUsePipeline ? [{ key: "pipeline", icon: "funnel-outline" as const, label: "Pipeline", sub: "Leads, estimates and jobs", badge: newLeads, onPress: () => setRoute({ name: "pipeline" }), testID: "more-pipeline" }] : []),
         { key: "customers", icon: "people-outline" as const, label: "Customers", sub: "Search, call, text, and start an estimate", onPress: () => setRoute({ name: "customers" }), testID: "more-customers" },
         ...(access.canChat ? [{ key: "inbox", icon: "chatbubbles-outline" as const, label: "Inbox", sub: inboxUnread ? `${inboxUnread} unread text${inboxUnread === 1 ? "" : "s"}` : "Customer texts", badge: inboxUnread, onPress: () => setRoute({ name: "inbox" }), testID: "more-inbox" }] : []),
+        ...(office ? [{ key: "followups", icon: "paper-plane-outline" as const, label: "Follow-ups", sub: followUpCount ? `${followUpCount} waiting for approval` : "Estimate follow-ups and invoice reminders", badge: followUpCount, onPress: () => setRoute({ name: "followUps" }), testID: "more-followups" }] : []),
         { key: "marketing", icon: "megaphone-outline" as const, label: "Marketing", sub: "Reviews, campaigns, booking, website and lead sources", onPress: () => setRoute({ name: "marketing" }), testID: "more-marketing" },
         { key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Issue photos flagged by the field and estimators", badge: issueCount, onPress: () => setRoute({ name: "issues" }), testID: "more-issues" },
         ...(access.canEditSettings ? [{ key: "settings", icon: "settings-outline" as const, label: "Company settings", sub: "Business info, default deposit, discount types", onPress: () => setRoute({ name: "companySettings" }), testID: "more-settings" }] : []),
@@ -493,6 +507,13 @@ export default function App() {
           {safeRoute.name === "priceBook" && access.canEditPriceBook && access.canSeePrices ? <PriceBookScreen canSeeCosts={access.canSeeCosts} canEditSettings={access.canEditSettings} onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "companySettings" && access.canEditSettings ? <CompanySettingsScreen onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "marketing" ? <MarketingScreen onBack={() => setRoute({ name: "more" })} /> : null}
+          {safeRoute.name === "followUps" ? (
+            <FollowUpsScreen
+              onBack={() => { setRoute({ name: "more" }); void refreshFollowUps(); }}
+              onOpenEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "estimates" })}
+              onOpenInvoice={access.canManageInvoices ? (invoiceId) => setRoute({ name: "invoice", invoiceId, from: "invoices" }) : undefined}
+            />
+          ) : null}
           {safeRoute.name === "invoices" && access.canManageInvoices ? (
             <InvoicesScreen
               onBack={() => setRoute({ name: "more" })}

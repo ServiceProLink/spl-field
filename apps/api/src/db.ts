@@ -368,6 +368,60 @@ function migrateTenancy(db: DB): void {
     updated_at TEXT NOT NULL
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS marketing_campaigns_company ON marketing_campaigns(company_id, updated_at)`);
+  migrateHcpGaps(db);
+}
+
+/** HCP-gap batch (Dec 2026): approval drafts for estimate follow-ups and invoice reminders, payment terms, push tokens. */
+function migrateHcpGaps(db: DB): void {
+  ensureColumn(db, "estimates", "sent_at", "TEXT");
+  ensureColumn(db, "invoices", "payment_terms_days", "INTEGER");
+  ensureColumn(db, "companies", "default_payment_terms_days", "INTEGER");
+  ensureColumn(db, "customers", "payment_terms_days", "INTEGER");
+  db.exec(`CREATE TABLE IF NOT EXISTS approval_drafts (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    kind TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    step INTEGER NOT NULL,
+    channel TEXT NOT NULL,
+    to_address TEXT,
+    subject TEXT,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL,
+    due_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    decided_by TEXT,
+    decided_at TEXT,
+    outbox_id TEXT,
+    result_status TEXT,
+    UNIQUE (company_id, kind, ref_id, step)
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS approval_drafts_company ON approval_drafts(company_id, status, due_at)`);
+  // Backfill: estimates already waiting on the customer get their first "sent" activity as the sent time.
+  db.exec(`UPDATE estimates SET sent_at = (SELECT MIN(a.created_at) FROM estimate_activity a WHERE a.estimate_id = estimates.id AND a.type IN ('sent','draft','send_blocked'))
+           WHERE sent_at IS NULL AND status = 'awaiting_approval'`);
+  db.exec(`CREATE TABLE IF NOT EXISTS push_tokens (
+    token TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    user_id TEXT NOT NULL REFERENCES users(id),
+    platform TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS push_tokens_user ON push_tokens(user_id)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS push_log (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    ref_id TEXT,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS push_log_once ON push_log(user_id, kind, ref_id)`);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

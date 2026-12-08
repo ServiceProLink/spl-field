@@ -293,6 +293,21 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
     notes: ["Edit the reminder wording in Settings > \"Notifications\".", "Reminders only go to customers who haven't opted out of texts."],
   },
   {
+    id: "follow-ups",
+    title: "Estimate follow-ups and invoice reminders (you approve each one)",
+    area: "Follow-ups",
+    href: "/follow-ups",
+    audience: "office",
+    sends: true,
+    keywords: ["follow up", "follow-up", "follow-ups", "estimate follow up", "chase estimate", "invoice reminder", "payment reminder", "past due", "overdue invoice", "payment terms", "net 30", "net 15", "due on receipt"],
+    steps: [
+      "Open \"Follow-ups\". Turn on \"Estimate follow-ups\" (drafts 1, 3 and 5 days after an estimate is sent) and \"Invoice reminders\" (drafts after an invoice is past due).",
+      "Each draft waits under \"Waiting for approval\". Edit the words if you like, then click \"Approve & send\", or \"Skip\" to drop it.",
+      "On an invoice, pick the \"Payment terms\" (\"Due on receipt\", Net 7, 15 or 30). The due date follows the terms.",
+    ],
+    notes: ["Nothing goes to a customer until someone in the office approves it.", "Drafts stop on their own once the estimate is approved or declined, or the invoice is paid."],
+  },
+  {
     id: "price-book-add",
     title: "Add items and colors to the price book (and import/export)",
     area: "Price book",

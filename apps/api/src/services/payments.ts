@@ -562,6 +562,7 @@ type InvoiceRow = {
   sent_at: string | null;
   created_at: string;
   updated_at: string;
+  payment_terms_days?: number | null;
 };
 
 type InvoiceLine = { name: string; description: string | null; qty: number; unit: string | null; unitPrice: number; total: number };
@@ -622,6 +623,7 @@ function presentInvoice(db: DB, row: InvoiceRow) {
     balance: ledger.balance,
     status: ledger.status,
     dueDate: row.due_date,
+    paymentTermsDays: row.payment_terms_days ?? null,
     sentAt: row.sent_at,
     publicToken: row.public_token,
     payments: ledger.rows.map((item) => presentPayment(db, item, true)),
@@ -767,8 +769,9 @@ export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: str
   const job = { id: draft.jobId, title: draft.title, customer_id: draft.customerId };
   const estimateRow = draft.estimateId ? { id: draft.estimateId } : undefined;
   const now = deps.now();
+  const terms = defaultTermsDays(deps.db, user.companyId, job.customer_id);
   const due = new Date(now);
-  due.setUTCDate(due.getUTCDate() + 14);
+  due.setUTCDate(due.getUTCDate() + terms);
   const invoiceId = id("inv");
   tx(deps.db, () => {
     run(
@@ -791,8 +794,31 @@ export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: str
       now.toISOString(),
       now.toISOString(),
     );
+    run(deps.db, `UPDATE invoices SET payment_terms_days = ? WHERE id = ?`, terms, invoiceId);
   });
   return getInvoice(deps.db, user, invoiceId);
+}
+
+/** Allowed payment terms (days after the invoice date). 0 = due on receipt. */
+export const PAYMENT_TERMS = [0, 7, 14, 15, 30, 45, 60];
+
+function cleanTerms(value: unknown): number | null {
+  if (value === null || value === "") return null;
+  const days = Number(value);
+  if (!PAYMENT_TERMS.includes(days)) throw new ApiError(400, "BAD_TERMS", "Pick due on receipt, Net 7, 14, 15, 30, 45 or 60.");
+  return days;
+}
+
+/** Customer's own terms, else the company default, else Net 14 (the old fixed rule). */
+export function defaultTermsDays(db: DB, companyId: string, customerId: string | null): number {
+  const customer = customerId ? one<{ payment_terms_days: number | null }>(db, `SELECT payment_terms_days FROM customers WHERE id = ?`, customerId) : undefined;
+  if (customer?.payment_terms_days !== null && customer?.payment_terms_days !== undefined) return customer.payment_terms_days;
+  const company = one<{ default_payment_terms_days: number | null }>(db, `SELECT default_payment_terms_days FROM companies WHERE id = ?`, companyId);
+  return company?.default_payment_terms_days ?? 14;
+}
+
+export function parsePaymentTerms(value: unknown): number | null {
+  return cleanTerms(value);
 }
 
 function fill(template: string, vars: Record<string, string>): string {
@@ -1742,6 +1768,16 @@ export function editInvoice(db: DB, user: SessionUser, invoiceId: string, input:
     if (text && !/^\d{4}-\d{2}-\d{2}$/.test(text.slice(0, 10))) throw new ApiError(400, "BAD_DATE", "Due date must be a date.");
     dueDate = text ? text.slice(0, 10) : null;
   }
+  let termsDays = row.payment_terms_days ?? null;
+  if (input.dueDate !== undefined && input.termsDays === undefined && dueDate !== row.due_date) termsDays = null;
+  if (input.termsDays !== undefined) {
+    termsDays = cleanTerms(input.termsDays);
+    if (termsDays !== null) {
+      const base = new Date(`${(row.sent_at ?? row.created_at).slice(0, 10)}T12:00:00.000Z`);
+      base.setUTCDate(base.getUTCDate() + termsDays);
+      dueDate = base.toISOString().slice(0, 10);
+    }
+  }
   if (input.lines !== undefined) {
     if (ledger.paid > 0) throw new ApiError(409, "INVOICE_PAID", "Payments are already recorded on this invoice, so its line items are locked. You can still change the title and due date.");
     if (!Array.isArray(input.lines) || input.lines.length === 0 || input.lines.length > 200) throw new ApiError(400, "BAD_LINES", "Add at least one line item.");
@@ -1763,6 +1799,6 @@ export function editInvoice(db: DB, user: SessionUser, invoiceId: string, input:
     total = round2(subtotal + tax);
     linesJson = JSON.stringify(lines);
   }
-  run(db, `UPDATE invoices SET title = ?, due_date = ?, lines_json = ?, subtotal = ?, tax = ?, total = ?, updated_at = ? WHERE id = ?`, title, dueDate, linesJson, subtotal, tax, total, new Date().toISOString(), row.id);
+  run(db, `UPDATE invoices SET title = ?, due_date = ?, payment_terms_days = ?, lines_json = ?, subtotal = ?, tax = ?, total = ?, updated_at = ? WHERE id = ?`, title, dueDate, termsDays, linesJson, subtotal, tax, total, new Date().toISOString(), row.id);
   return getInvoice(db, user, row.id);
 }

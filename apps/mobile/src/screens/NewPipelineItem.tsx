@@ -8,6 +8,9 @@ import { LeadCreateFields } from "../office/LeadExtras";
 import { ui } from "../office/ui";
 import { AddressSuggest } from "../office/AddressSuggest";
 import { HousePhoto } from "../office/HousePhoto";
+import { CreateExtras, emptyExtras, extrasTimes, linesPayload } from "../office/CreateExtras";
+import { NotifyCustomerPrompt } from "../office/NotifyCustomerPrompt";
+import { companyTimeZone } from "../api";
 
 export type PipelineCreateKind = "lead" | "estimate" | "job";
 
@@ -48,6 +51,8 @@ export function NewPipelineItemScreen({
   const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
   const [assigneeUserId, setAssigneeUserId] = useState<string | null>(null);
   const [tags, setTags] = useState("");
+  const [extras, setExtras] = useState(emptyExtras());
+  const [scheduledJob, setScheduledJob] = useState<string | null>(null);
 
   useEffect(() => {
     api<{ members: { id: string; name: string; active?: boolean }[] }>("/team").then((data) => setMembers(data.members.filter((member) => member.active !== false))).catch(() => setMembers([]));
@@ -85,12 +90,24 @@ export function NewPipelineItemScreen({
         onCreatedLead(data.lead.id, data.lead.status);
         return;
       }
+      const times = extrasTimes(extras, await companyTimeZone());
+      const withExtras = JSON.stringify({ ...JSON.parse(body), ...(times ?? {}), assigneeUserId: extras.assigneeUserId ?? undefined, ...(kind === "job" ? { crewId: extras.crewId ?? undefined } : {}) });
       if (kind === "estimate") {
-        const data = await api<{ estimate: Estimate }>("/estimates", { method: "POST", body });
+        const data = await api<{ estimate: Estimate }>("/estimates", { method: "POST", body: withExtras });
+        const optionId = data.estimate.options?.[0]?.id;
+        if (extras.lines.length && optionId) {
+          await api(`/estimates/${data.estimate.id}`, { method: "PATCH", body: JSON.stringify({ optionId, lines: linesPayload(extras.lines) }) });
+        }
         onCreatedEstimate(data.estimate.id);
         return;
       }
-      const data = await api<{ job: { id: string } }>("/jobs", { method: "POST", body });
+      const data = await api<{ job: { id: string } }>("/jobs", { method: "POST", body: withExtras });
+      if (extras.lines.length) await api(`/jobs/${data.job.id}/lines`, { method: "PUT", body: JSON.stringify({ lines: linesPayload(extras.lines) }) });
+      // HCP asks Notify / Don't notify whenever a job lands on the schedule.
+      if (times) {
+        setScheduledJob(data.job.id);
+        return;
+      }
       onCreatedJob(data.job.id);
     } catch (err) {
       setError(err instanceof ApiError && err.status === 0 ? "Offline. This needs a connection." : err instanceof Error ? err.message : "That wasn't created.");
@@ -163,10 +180,13 @@ export function NewPipelineItemScreen({
         </>
       ) : null}
 
+      {kind !== "lead" ? <CreateExtras kind={kind} value={extras} onChange={setExtras} testID="pipeline-extras" /> : null}
+
+      {scheduledJob ? <NotifyCustomerPrompt jobId={scheduledJob} label="The new job is on the schedule." onClose={() => onCreatedJob(scheduledJob)} /> : null}
       {error ? <Text style={ui.error}>{error}</Text> : null}
-      <Pressable accessibilityRole="button" testID="pipeline-create" style={[ui.primary, (!ready || saving) && ui.disabled]} disabled={!ready || saving} onPress={() => void create()}>
+      {scheduledJob ? null : <Pressable accessibilityRole="button" testID="pipeline-create" style={[ui.primary, (!ready || saving) && ui.disabled]} disabled={!ready || saving} onPress={() => void create()}>
         <Text style={ui.primaryText}>{saving ? "Creating…" : `Create ${kind}`}</Text>
-      </Pressable>
+      </Pressable>}
     </KeyboardScrollView>
   );
 }

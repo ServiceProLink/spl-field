@@ -41,6 +41,7 @@ export type Invoice = {
   balance: number;
   status: "paid" | "partial" | "unpaid";
   dueDate: string | null;
+  paymentTermsDays?: number | null;
   sentAt: string | null;
   payments: Payment[];
   payUrl?: string;
@@ -157,6 +158,13 @@ type SendPreview = {
   text: { to: string | null; body: string; footer: string; blocked: string | null; maxLength: number };
   outbound: string;
 };
+/** HCP-style payment terms. The due date is the invoice date (or the day it was sent) plus these days. */
+const TERMS: { days: number; label: string }[] = [
+  { days: 0, label: "Due on receipt" },
+  { days: 7, label: "Net 7" },
+  { days: 15, label: "Net 15" },
+  { days: 30, label: "Net 30" },
+];
 const METHODS: { key: "cash" | "check" | "other"; label: string }[] = [
   { key: "cash", label: "Cash" },
   { key: "check", label: "Check" },
@@ -224,6 +232,14 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
     await run("Create invoice", async () => {
       adopt((await api<{ invoice: Invoice }>(`/jobs/${jobId}/invoice`, { method: "POST" })).invoice);
       setNotice("Invoice created from the job's line items.");
+    });
+  }
+
+  async function setTerms(days: number) {
+    if (!invoice) return;
+    await run("Payment terms", async () => {
+      adopt((await api<{ invoice: Invoice }>(`/invoices/${invoice.id}`, { method: "PATCH", body: JSON.stringify({ termsDays: days }) })).invoice);
+      setNotice(days === 0 ? "Due on receipt." : `Net ${days}. Due date updated.`);
     });
   }
 
@@ -363,6 +379,21 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
         <View style={ui.between}><Text style={ui.body}>Paid</Text><Text style={ui.body}>{formatMoney(invoice.paid)}</Text></View>
         <View style={ui.between}><Text style={ui.cardTitle}>Balance due</Text><Text style={[ui.money, { color: invoice.balance > 0 ? colors.attention : colors.complete }]}>{formatMoney(invoice.balance)}</Text></View>
         {invoice.dueDate ? <Text style={ui.hint}>Due {dueLabel(invoice.dueDate)}</Text> : null}
+        {canManage && invoice.balance > 0 ? (
+          <View style={{ marginTop: 10 }} testID="invoice-terms">
+            <Text style={ui.label}>Payment terms</Text>
+            <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
+              {TERMS.map((item) => {
+                const on = (invoice.paymentTermsDays ?? null) === item.days;
+                return (
+                  <Pressable key={item.days} disabled={busy} onPress={() => void setTerms(item.days)} style={on ? ui.chipOn : ui.chip} testID={`invoice-terms-${item.days}`}>
+                    <Text style={on ? ui.chipOnText : ui.chipText}>{item.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
       </View>
       {invoice.pdfUrl ? (
         <Pressable style={ui.secondary} onPress={() => void Linking.openURL(invoice.pdfUrl!)} testID="invoice-view-pdf">
