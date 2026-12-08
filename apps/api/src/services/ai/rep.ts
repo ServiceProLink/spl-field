@@ -1,3 +1,4 @@
+import { queueReviewDrafts, reviewDelayMs, reviewDraftSettings } from "../approvalDrafts";
 import { canDispatch, canManageWorkspace, dateKeyInZone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../../db";
 import { loadUser } from "../access";
@@ -894,6 +895,8 @@ export async function simulateNewLead(deps: AppDeps, user: SessionUser, input: R
  * customer has no phone or opted out of texts). It goes to the outbox; nothing is sent while outbound is off.
  */
 export function queueReviewRequests(deps: AppDeps, companyId: string): number {
+  // Gap 19: "Review request drafts" (Follow-ups) work without the AI flag and always wait for the office to approve.
+  if (reviewDraftSettings(deps.db, companyId).reviewRequests) return queueReviewDrafts(deps, companyId);
   if (!aiFeaturesAvailable()) return 0;
   const settings = loadAiSettings(deps.db, companyId);
   if (!settings.reviewAfterComplete) return 0;
@@ -901,9 +904,10 @@ export function queueReviewRequests(deps: AppDeps, companyId: string): number {
   const due = many<{ id: string; number: string; completed_at: string; first_name: string; phone: string | null; email: string | null; sms_opted_out: number }>(
     deps.db,
     `SELECT j.id, j.number, j.completed_at, c.first_name, c.phone, c.email, c.sms_opted_out FROM jobs j JOIN customers c ON c.id = j.customer_id
-     WHERE j.company_id = ? AND j.status = 'complete' AND j.review_requested_at IS NULL AND j.completed_at IS NOT NULL AND j.completed_at >= ?`,
+     WHERE j.company_id = ? AND j.status = 'complete' AND j.review_requested_at IS NULL AND j.completed_at IS NOT NULL AND j.completed_at >= ? AND j.completed_at <= ?`,
     companyId,
     since,
+    new Date(deps.now().getTime() - reviewDelayMs(deps.db, companyId)).toISOString(),
   );
   const company = loadCompany(deps.db, companyId);
   const template = one<{ body: string }>(deps.db, `SELECT body FROM notification_settings WHERE company_id = ? AND key = 'review_request' AND channel = 'text' LIMIT 1`, companyId);

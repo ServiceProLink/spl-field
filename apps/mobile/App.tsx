@@ -534,6 +534,7 @@ export default function App() {
           {safeRoute.name === "followUps" ? (
             <FollowUpsScreen
               onBack={() => { setRoute({ name: "more" }); void refreshFollowUps(); }}
+              onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })}
               onOpenEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "estimates" })}
               onOpenInvoice={access.canManageInvoices ? (invoiceId) => setRoute({ name: "invoice", invoiceId, from: "invoices" }) : undefined}
             />

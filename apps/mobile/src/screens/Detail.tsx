@@ -7,7 +7,7 @@ import { PhotoSection } from "../office/Photos";
 import { formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { JobProgress } from "../office/JobProgress";
 import { useEffect, useState } from "react";
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction } from "../office/ui";
@@ -80,6 +80,7 @@ export function JobDetailScreen({
   canSchedule?: boolean;
 }) {
   const [job, setJob] = useState<DetailJob | null>(null);
+  const [notifyOnFinish, setNotifyOnFinish] = useState(true);
   const [invoiceState, setInvoiceState] = useState<{ status: string; sentAt?: string | null } | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -295,9 +296,16 @@ export function JobDetailScreen({
         </Pressable>
       ) : null}
       {job.status === "in_progress" ? (
-        <Pressable style={styles.primary} onPress={() => void act("Complete", { kind: "complete_job", jobId }, () => api(`/jobs/${jobId}/complete`, { method: "POST", body: "{}" }).then(() => undefined))}>
-          <Text style={styles.primaryText}>Complete job</Text>
-        </Pressable>
+        <>
+          {/* Gap 20: same "Notify customer" choice HCP has on Finish. Off = no "job complete" text. */}
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 }} testID="notify-on-finish">
+            <Text style={{ flex: 1, color: "#334" }}>Text the customer that the job is done</Text>
+            <Switch value={notifyOnFinish} onValueChange={setNotifyOnFinish} testID="notify-on-finish-switch" />
+          </View>
+          <Pressable style={styles.primary} testID="complete-job" onPress={() => void act("Complete", { kind: "complete_job", jobId, ...(notifyOnFinish ? {} : { notifyCustomer: false }) }, () => api(`/jobs/${jobId}/complete`, { method: "POST", body: JSON.stringify(notifyOnFinish ? {} : { notifyCustomer: false }) }).then(() => undefined))}>
+            <Text style={styles.primaryText}>Complete job</Text>
+          </Pressable>
+        </>
       ) : null}
       {job.lastSync?.detail?.warning ? <Text style={styles.notice}>{job.lastSync.detail.warning}</Text> : null}
       <Pressable

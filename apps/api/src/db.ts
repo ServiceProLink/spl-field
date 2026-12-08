@@ -373,6 +373,7 @@ function migrateTenancy(db: DB): void {
 
 /** HCP-gap batch (Dec 2026): approval drafts for estimate follow-ups and invoice reminders, payment terms, push tokens. */
 function migrateHcpGaps(db: DB): void {
+  ensureColumn(db, "estimate_approvals", "option_ids", "TEXT"); // gap 21: several options approved at once
   ensureColumn(db, "estimates", "sent_at", "TEXT");
   ensureColumn(db, "invoices", "payment_terms_days", "INTEGER");
   ensureColumn(db, "companies", "default_payment_terms_days", "INTEGER");

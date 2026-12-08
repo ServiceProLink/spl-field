@@ -19,7 +19,9 @@
     "@aws-sdk/client-s3": "^3.1183.0",
     "@hono/node-server": "^1.19.0",
     "@serviceprolink/shared": "*",
+    "@types/qrcode": "1.5.5",
     "hono": "^4.9.6",
+    "qrcode": "1.5.4",
     "tsx": "^4.20.3"
   },
   "devDependencies": {

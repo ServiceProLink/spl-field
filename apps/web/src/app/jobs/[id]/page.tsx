@@ -59,6 +59,7 @@ export default function JobPage() {
   const [note, setNote] = useState("");
   const [office, setOffice] = useState(false);
   const [saved, setSaved] = useState("");
+  const [notifyFinish, setNotifyFinish] = useState(true);
   const [notifyPrompt, setNotifyPrompt] = useState<{ body: string; to: string | null; blocked: string | null; note: string | null } | null>(null);
   const [notifyResult, setNotifyResult] = useState("");
   const [omwOpen, setOmwOpen] = useState(false);
@@ -115,10 +116,10 @@ export default function JobPage() {
     api<{ services: BookItem[]; materials: BookItem[] }>("/price-book").then((data) => setBook([...(data.services ?? []), ...(data.materials ?? [])])).catch(() => setBook([]));
   }, [params.id]);
 
-  async function act(path: string) {
+  async function act(path: string, payload: Record<string, unknown> = {}) {
     setError("");
     try {
-      await api(path, { method: "POST", body: "{}" });
+      await api(path, { method: "POST", body: JSON.stringify(payload) });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "That step didn't save.");
@@ -286,7 +287,7 @@ export default function JobPage() {
                 onClick={() => {
                   if (label === "OMW") setOmwOpen(true);
                   if (label === "Start") void act(`/jobs/${job.id}/start`);
-                  if (label === "Finish") void act(`/jobs/${job.id}/complete`);
+                  if (label === "Finish") void act(`/jobs/${job.id}/complete`, notifyFinish ? {} : { notifyCustomer: false });
                 }}
               >
                 {label}
@@ -294,6 +295,7 @@ export default function JobPage() {
                 {label === "Invoice" || label === "Pay" ? <span className="mt-1 block font-normal">Not sent</span> : null}
               </button>
             ))}
+          <label className="col-span-3 flex items-center gap-2 text-[11px] text-muted sm:col-span-6" data-testid="notify-finish"><input type="checkbox" checked={notifyFinish} onChange={(event) => setNotifyFinish(event.target.checked)} /> Text the customer when I press Finish</label>
           </section>
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-white p-3 text-[12px]">
             <Button type="button" size="sm" disabled={job.status === "complete"} onClick={() => setOmwOpen(true)} data-testid="job-omw">On my way</Button>

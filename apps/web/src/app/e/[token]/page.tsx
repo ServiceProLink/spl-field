@@ -10,6 +10,7 @@ type OptionTotals = { subtotal: number; discount: number; tax: number; total: nu
 type PublicOption = { id: string; name: string; description: string | null; subtotal: number; totals?: OptionTotals };
 type PublicEstimate = {
   number: string;
+  customerCanApprove?: string;
   status: string;
   taxRate?: number;
   discountAmount?: number;
@@ -37,6 +38,7 @@ export default function PublicEstimatePage() {
   const params = useParams<{ token: string }>();
   const [estimate, setEstimate] = useState<PublicEstimate | null>(null);
   const [optionId, setOptionId] = useState("");
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
@@ -100,11 +102,14 @@ export default function PublicEstimatePage() {
   const termsName = company?.name ?? "the company";
   const termsHref = company?.slug && estimate?.terms ? `/terms/${company.slug}/v/${estimate.terms.version}` : null;
   const options = estimate?.options ?? [];
+  // Gap 21: the office can let the customer approve several options (e.g. garage + patio).
+  const multiple = estimate?.customerCanApprove === "multiple" && options.length > 1;
+  const pickedOptions = options.filter((option) => pickedIds.includes(option.id));
   const chosen = options.find((option) => option.id === optionId) ?? options[0];
-  const chosenTotal = estimate && chosen ? optionTotal(estimate, chosen) : 0;
+  const chosenTotal = estimate && multiple ? pickedOptions.reduce((sum, option) => sum + optionTotal(estimate, option), 0) : estimate && chosen ? optionTotal(estimate, chosen) : 0;
   // Percent deposits follow the chosen option (e.g. 50% of the option total after the discount).
   const depositPercent = chosen?.totals?.depositPercent ?? null;
-  const chosenDeposit = depositPercent !== null && chosen?.totals ? chosen.totals.deposit : estimate?.deposit?.amount ?? 0;
+  const chosenDeposit = multiple && depositPercent !== null ? pickedOptions.reduce((sum, option) => sum + (option.totals?.deposit ?? 0), 0) : depositPercent !== null && chosen?.totals ? chosen.totals.deposit : estimate?.deposit?.amount ?? 0;
   const depositNote = depositPercent !== null ? ` (${depositPercent}%)` : "";
 
   return (
@@ -165,10 +170,11 @@ export default function PublicEstimatePage() {
               setError("");
               setBusy(true);
               const picked = optionId || options[0]?.id || "";
+              if (multiple && !pickedIds.length) { setBusy(false); setError("Tick at least one option, then tap Approve estimate."); return; }
               void fetch(`${API_URL}/public/estimates/${params.token}/approve`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify({ optionId: picked }),
+                body: JSON.stringify(multiple ? { optionId: pickedIds[0], optionIds: pickedIds } : { optionId: picked }),
               })
                 .then(async (response) => {
                   if (!response.ok) { setError(response.status === 409 ? "This estimate was already decided. Refresh the page." : "Choose an option and tap Approve estimate."); return; }
@@ -181,13 +187,17 @@ export default function PublicEstimatePage() {
             }}
           >
             <h2 className="text-lg font-semibold">Ready to move forward?</h2>
-            <p className="mt-1 text-[13px] text-muted">{options.length > 1 ? "Choose the option you want, then approve." : "Review the estimate above, then approve it here. No signature needed."}</p>
+            <p className="mt-1 text-[13px] text-muted">{multiple ? "Tick every option you want, then approve." : options.length > 1 ? "Choose the option you want, then approve." : "Review the estimate above, then approve it here. No signature needed."}</p>
             {options.length > 1 ? (
               <fieldset className="mt-4 space-y-2">
                 <legend className="sr-only">Option</legend>
                 {options.map((option, index) => (
-                  <label key={option.id} className={`flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 text-sm ${optionId === option.id ? "border-accent bg-tint/40" : "border-line"}`}>
-                    <input className="mt-1 accent-[#0e1c33]" type="radio" name="option" checked={optionId === option.id} onChange={() => setOptionId(option.id)} />
+                  <label key={option.id} className={`flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 text-sm ${(multiple ? pickedIds.includes(option.id) : optionId === option.id) ? "border-accent bg-tint/40" : "border-line"}`}>
+                    {multiple ? (
+                      <input className="mt-1 accent-[#0e1c33]" type="checkbox" name="option" checked={pickedIds.includes(option.id)} onChange={(event) => setPickedIds((ids) => (event.target.checked ? [...ids, option.id] : ids.filter((value) => value !== option.id)))} data-testid={`approve-pick-${index + 1}`} />
+                    ) : (
+                      <input className="mt-1 accent-[#0e1c33]" type="radio" name="option" checked={optionId === option.id} onChange={() => setOptionId(option.id)} />
+                    )}
                     <span className="min-w-0 flex-1">
                       <span className="block text-[11px] font-semibold uppercase tracking-wide text-accent">Option {index + 1}</span>
                       <span className="block font-semibold">{option.name}</span>

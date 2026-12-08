@@ -33,7 +33,7 @@ async function dispatch(action: OfflineAction): Promise<void> {
       await api(`/jobs/${action.jobId}/start`, { method: "POST" });
       return;
     case "complete_job":
-      await api(`/jobs/${action.jobId}/complete`, { method: "POST", body: "{}" });
+      await api(`/jobs/${action.jobId}/complete`, { method: "POST", body: JSON.stringify(action.notifyCustomer === false ? { notifyCustomer: false } : {}) });
       return;
     case "checklist":
       await api(`/jobs/${action.jobId}/checklist/${action.itemId}`, {

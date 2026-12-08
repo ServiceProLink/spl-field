@@ -25,7 +25,7 @@ import {
   renderEstimateEmail,
   renderEstimatePdfDocument,
 } from "./estimateDocument";
-import { chosenOptionId, effectiveDepositAmount, priceOption, ruleFromRow } from "./estimatePricing";
+import { approvedOptionIds, chosenOptionId, effectiveDepositAmount, priceOption, ruleFromRow } from "./estimatePricing";
 import { ghlFor } from "./ghlConnect";
 import {
   DEFAULT_DISCOUNT_LABEL,
@@ -943,7 +943,7 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     input.scheduledStart === undefined ? row.scheduled_start : input.scheduledStart ? String(input.scheduledStart) : null,
     input.scheduledEnd === undefined ? row.scheduled_end : input.scheduledEnd ? String(input.scheduledEnd) : null,
     input.expirationDate === undefined ? row.expiration_date : input.expirationDate ? String(input.expirationDate) : null,
-    input.customerCanApprove === undefined ? row.customer_can_approve : String(input.customerCanApprove),
+    input.customerCanApprove === undefined ? row.customer_can_approve : String(input.customerCanApprove) === "multiple" ? "multiple" : "one",
     input.layout === undefined ? row.layout : String(input.layout),
     input.summary === undefined ? row.summary : String(input.summary ?? ""),
     input.leadSource === undefined ? row.lead_source : resolveSourceName(db, user.companyId, input.leadSource),
@@ -1254,13 +1254,16 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
       now,
     );
     copyDefaultChecklist(deps.db, jobId);
-    const copiedLines = many<{ kind: string; name: string; description: string | null; color: string | null; notes: string | null; unit: string | null; qty: number; unit_price: number; item_id: string | null }>(
+    // Gap 21: once the customer approved specific options, only those go into the job (before approval: all lines, as before).
+    const approvedIds = approvedOptionIds(deps.db, row.id);
+    const approvedOnly = approvedIds.length ? new Set(approvedIds) : null;
+    const copiedLines = many<{ option_id: string; kind: string; name: string; description: string | null; color: string | null; notes: string | null; unit: string | null; qty: number; unit_price: number; item_id: string | null }>(
       deps.db,
-      `SELECT l.kind, l.name, l.description, l.color, l.notes, l.unit, l.qty, l.unit_price, l.item_id
+      `SELECT l.option_id, l.kind, l.name, l.description, l.color, l.notes, l.unit, l.qty, l.unit_price, l.item_id
        FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id
        WHERE o.estimate_id = ? ORDER BY o.position, l.position`,
       row.id,
-    );
+    ).filter((line) => !approvedOnly || approvedOnly.has(line.option_id));
     copiedLines.forEach((line, index) => {
       run(
         deps.db,
@@ -1440,9 +1443,11 @@ export function publicEstimate(db: DB, token: string) {
 export function approvePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {
   const row = one<EstimateRow>(deps.db, `SELECT * FROM estimates WHERE public_token = ?`, token);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
-  const optionId = String(input.optionId ?? "");
-  const option = one(deps.db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, optionId, row.id);
-  if (!option) throw new ApiError(400, "OPTION_REQUIRED", "Choose an option.");
+  // Gap 21: "Customer can approve: several options" lets the customer tick more than one (all copied into the job).
+  const requested = row.customer_can_approve === "multiple" && Array.isArray(input.optionIds) ? [...new Set(input.optionIds.map(String))].slice(0, 20) : [String(input.optionId ?? "")];
+  const picked = requested.filter((value) => one(deps.db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, value, row.id));
+  if (!picked.length || picked.length !== requested.length) throw new ApiError(400, "OPTION_REQUIRED", "Choose an option.");
+  const optionId = picked[0]!;
   // A typed name is optional (kept if the client sends one). Clicking Approve is the consent.
   const signer = String(input.signerName ?? "").trim().slice(0, 120);
   if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "ALREADY_APPROVED", "This estimate has already been approved.");
@@ -1458,8 +1463,8 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
   run(deps.db, `UPDATE estimates SET status = 'customer_approved', pipeline_stage = CASE WHEN job_id IS NOT NULL OR pipeline_stage = 'Won Job' THEN 'Won Job' ELSE 'Customer approved' END, approved_terms_version_id = ?, terms_version_id = COALESCE(terms_version_id, ?), updated_at = ? WHERE id = ?`, terms.id, terms.id, now, row.id);
   run(
     deps.db,
-    `INSERT INTO estimate_approvals (id, company_id, estimate_id, signer_name, signature_data, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    `INSERT INTO estimate_approvals (id, company_id, estimate_id, signer_name, signature_data, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id, option_ids)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
     id("sign"),
     row.company_id,
     row.id,
@@ -1472,6 +1477,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     terms.id,
     consentText,
     optionId,
+    picked.join(","),
   );
   run(
     deps.db,
@@ -1479,7 +1485,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     id("eact"),
     row.company_id,
     row.id,
-    `${signer || "Approved online"} approved option ${optionId} at ${now} ${companyRow.timezone}. IP ${ip}. Agreed to Terms and Conditions version ${terms.version}. No message was sent.`,
+    `${signer || "Approved online"} approved option${picked.length > 1 ? "s" : ""} ${picked.join(", ")} at ${now} ${companyRow.timezone}. IP ${ip}. Agreed to Terms and Conditions version ${terms.version}. No message was sent.`,
     now,
   );
   autoCreateJobIfEnabled(deps, row.company_id, row.id, "approved");

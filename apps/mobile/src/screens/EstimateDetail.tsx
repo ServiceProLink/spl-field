@@ -12,6 +12,7 @@ import { LineItemFields } from "../office/LineItemFields";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { EstimatePricing } from "./EstimatePricing";
 import { MeasureScreen } from "./Measure";
+import { ShowCustomerCard } from "../office/ShowCustomer";
 
 /**
  * Estimate detail (office only). Every action here is also office-only on the server:
@@ -21,6 +22,7 @@ import { MeasureScreen } from "./Measure";
 export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false, canSchedule = false, onQueued }: { estimateId: string; onBack: () => void; backLabel?: string; canSeePrices?: boolean; canSeeCosts?: boolean; /** Office / owner: offer "Schedule job" after winning. */ canSchedule?: boolean; onQueued?: () => void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
+  const [sendBy, setSendBy] = useState({ email: true, text: true });
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [optionIndex, setOptionIndex] = useState(0);
   const [lines, setLines] = useState<EstimateLine[]>([]);
@@ -214,14 +216,18 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
     setNotice("");
     try {
       const preview = await api<SendPreview>(`/estimates/${estimate.id}/send-preview`);
+      if (!sendBy.email && !sendBy.text) {
+        setError("Pick email, text, or both.");
+        return;
+      }
       const parts = [
-        preview.email.enabled ? `Email to ${preview.email.to || "(no email on file)"}: "${preview.email.subject}"` : "Email: off in Settings",
-        preview.text.enabled ? `Text to ${preview.textTo ? displayPhone(preview.textTo) : "(no phone on file)"}:\n${preview.text.body}` : "Text: off in Settings",
+        !sendBy.email ? "Email: not this time" : preview.email.enabled ? `Email to ${preview.email.to || "(no email on file)"}: "${preview.email.subject}"` : "Email: off in Settings",
+        !sendBy.text ? "Text: not this time" : preview.text.enabled ? `Text to ${preview.textTo ? displayPhone(preview.textTo) : "(no phone on file)"}:\n${preview.text.body}` : "Text: off in Settings",
       ];
       if (preview.outbound !== "open") parts.push("Outbound messages are switched off on this server, so this will be logged but not delivered.");
       const ok = await confirmAction(`Send ${estimate.number} to ${customerName(estimate.customer)}?`, parts.join("\n\n"), "Send");
       if (!ok) return;
-      const result = await api<{ estimate: Estimate; messages: { status: string; reason?: string | null }[]; outbound: string }>(`/estimates/${estimate.id}/send`, { method: "POST", body: JSON.stringify({ email: true, text: true }) });
+      const result = await api<{ estimate: Estimate; messages: { status: string; reason?: string | null }[]; outbound: string }>(`/estimates/${estimate.id}/send`, { method: "POST", body: JSON.stringify(sendBy) });
       adopt(result.estimate);
       const reasons = result.messages.map((m) => m.reason).filter(Boolean);
       setNotice(
@@ -576,12 +582,36 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
           ) : saveState === "saved" ? (
             <Text style={ui.hint} testID="autosave-status">All changes saved.</Text>
           ) : null}
+          {estimate.options.length > 1 ? (
+            <View style={{ marginBottom: 8 }} testID="can-approve">
+              <Text style={ui.label}>Customer can approve</Text>
+              <View style={[ui.row, { gap: 6, marginTop: 6 }]}>
+                {([["one", "One option"], ["multiple", "Several options"]] as const).map(([value, label]) => {
+                  const on = (estimate.customerCanApprove === "multiple" ? "multiple" : "one") === value;
+                  return (
+                    <Pressable key={value} disabled={Boolean(busy)} style={on ? ui.chipOn : ui.chip} testID={`can-approve-${value}`} onPress={() => void api<{ estimate: Estimate }>(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ customerCanApprove: value }) }).then((data) => adopt(data.estimate, optionIndex, { lines: false })).catch((err) => setError(err instanceof Error ? err.message : "Didn't save."))}>
+                      <Text style={on ? ui.chipOnText : ui.chipText}>{label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+          <View style={[ui.row, { gap: 6, marginBottom: 8 }]} testID="send-by">
+            <Text style={ui.label}>Send by</Text>
+            {(["email", "text"] as const).map((key) => (
+              <Pressable key={key} style={sendBy[key] ? ui.chipOn : ui.chip} testID={`send-by-${key}`} onPress={() => setSendBy((prev) => ({ ...prev, [key]: !prev[key] }))}>
+                <Text style={sendBy[key] ? ui.chipOnText : ui.chipText}>{key === "email" ? "Email" : "Text"}</Text>
+              </Pressable>
+            ))}
+          </View>
           <Pressable style={[ui.primary, (busy || lines.length === 0) && ui.disabled]} disabled={Boolean(busy) || lines.length === 0} onPress={() => void send()} testID="send-estimate">
             <Text style={ui.primaryText}>{busy === "send" ? "Sending…" : estimate.status === "awaiting_approval" ? "Send again" : "Send to customer"}</Text>
           </Pressable>
           <Pressable style={[ui.secondary, (busy || lines.length === 0) && ui.disabled]} disabled={Boolean(busy) || lines.length === 0} onPress={() => void markWon()} testID="mark-won">
             <Text style={ui.secondaryText}>{busy === "won" ? "Working…" : "Mark as won job"}</Text>
           </Pressable>
+          {lines.length ? <ShowCustomerCard estimateId={estimate.id} /> : null}
           <Text style={ui.hint}>Terms and conditions are edited on the web app.</Text>
         </>
       ) : null}

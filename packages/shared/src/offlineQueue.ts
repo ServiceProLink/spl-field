@@ -1,6 +1,6 @@
 export type OfflineAction =
   | { kind: "start_job"; jobId: string }
-  | { kind: "complete_job"; jobId: string }
+  | { kind: "complete_job"; jobId: string; notifyCustomer?: boolean }
   | {
       kind: "checklist";
       jobId: string;

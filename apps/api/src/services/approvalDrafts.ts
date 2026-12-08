@@ -12,7 +12,7 @@ import { invoiceBalances, payLink } from "./payments";
 import { withStopFooter } from "./compliance";
 import type { AppDeps, SessionUser } from "./types";
 
-export type DraftKind = "estimate_followup" | "invoice_reminder";
+export type DraftKind = "estimate_followup" | "invoice_reminder" | "review_request";
 const DAY = 86_400_000;
 const FOLLOWUP_KEYS = ["estimate_followup_1", "estimate_followup_3", "estimate_followup_5"];
 
@@ -198,6 +198,12 @@ function present(db: DB, row: DraftRow) {
           `SELECT e.number, c.first_name, c.last_name, e.customer_id FROM estimates e JOIN customers c ON c.id = e.customer_id WHERE e.id = ?`,
           row.ref_id,
         )
+      : row.kind === "review_request"
+        ? one<{ number: string; first_name: string | null; last_name: string | null; customer_id: string }>(
+            db,
+            `SELECT j.number, c.first_name, c.last_name, j.customer_id FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.id = ?`,
+            row.ref_id,
+          )
       : one<{ number: string; first_name: string | null; last_name: string | null; customer_id: string }>(
           db,
           `SELECT i.number, c.first_name, c.last_name, i.customer_id FROM invoices i JOIN customers c ON c.id = i.customer_id WHERE i.id = ?`,
@@ -294,10 +300,11 @@ export function draftSettings(db: DB, user: SessionUser) {
     invoiceReminders: Boolean(reminderText?.enabled || reminderEmail?.enabled),
     reminderEveryDays: Number(cfg.everyDays ?? 7),
     reminderMax: Number(cfg.maxReminders ?? 5),
+    ...reviewDraftSettings(db, user.companyId),
   };
 }
 
-export function updateDraftSettings(db: DB, user: SessionUser, input: Record<string, unknown>) {
+export function updateDraftSettings(db: DB, user: SessionUser, input: Record<string, unknown>, now: Date = new Date()) {
   assertOffice(user);
   if (input.estimateFollowups !== undefined) {
     for (const key of FOLLOWUP_KEYS) run(db, `UPDATE notification_settings SET enabled = ? WHERE company_id = ? AND key = ? AND channel = 'text'`, input.estimateFollowups ? 1 : 0, user.companyId, key);
@@ -316,5 +323,60 @@ export function updateDraftSettings(db: DB, user: SessionUser, input: Record<str
       run(db, `UPDATE notification_settings SET config_json = ? WHERE company_id = ? AND key = 'invoice_reminder' AND channel = ?`, JSON.stringify(next), user.companyId, channel);
     }
   }
+  if (input.reviewRequests !== undefined || input.reviewDelayHours !== undefined) {
+    const row = setting(db, user.companyId, "review_request", "text");
+    if (row) {
+      const next = { ...config(row) };
+      if (input.reviewRequests !== undefined) {
+        const on = Boolean(input.reviewRequests);
+        // Turning it on starts from now, so older finished jobs never get a surprise request.
+        if (on && !next.draftsOn) next.since = now.toISOString();
+        next.draftsOn = on;
+      }
+      if (input.reviewDelayHours !== undefined) next.delayHours = Math.max(0, Math.min(168, Math.round(Number(input.reviewDelayHours)) || 0));
+      run(db, `UPDATE notification_settings SET config_json = ? WHERE company_id = ? AND key = 'review_request' AND channel = 'text'`, JSON.stringify(next), user.companyId);
+    }
+  }
   return draftSettings(db, user);
+}
+
+/** Gap 19: review-request drafts (no AI flag needed). Off by default; optional delay after the job is finished (default none). */
+export function reviewDraftSettings(db: DB, companyId: string): { reviewRequests: boolean; reviewDelayHours: number } {
+  const cfg = config(setting(db, companyId, "review_request", "text"));
+  return { reviewRequests: Boolean(cfg.draftsOn), reviewDelayHours: Number(cfg.delayHours ?? 0) || 0 };
+}
+
+export function reviewDelayMs(db: DB, companyId: string): number {
+  return reviewDraftSettings(db, companyId).reviewDelayHours * 3_600_000;
+}
+
+/**
+ * Queue one review-request draft per finished job (finished after the setting was turned on, and at least the delay ago).
+ * Text if the customer can get texts, else email. Office approves on Follow-ups; nothing is sent by the sweep.
+ */
+export function queueReviewDrafts(deps: AppDeps, companyId: string): number {
+  const row = setting(deps.db, companyId, "review_request", "text");
+  const cfg = config(row);
+  if (!row || !cfg.draftsOn) return 0;
+  const since = typeof cfg.since === "string" ? cfg.since : deps.now().toISOString();
+  const cutoff = new Date(deps.now().getTime() - reviewDelayMs(deps.db, companyId)).toISOString();
+  const jobs = many<{ id: string; customer_id: string; completed_at: string }>(
+    deps.db,
+    `SELECT id, customer_id, completed_at FROM jobs WHERE company_id = ? AND status = 'complete' AND review_requested_at IS NULL AND completed_at IS NOT NULL AND completed_at >= ? AND completed_at <= ?`,
+    companyId,
+    since,
+    cutoff,
+  );
+  const vars = companyVars(deps.db, companyId);
+  const emailRow = setting(deps.db, companyId, "review_request", "email");
+  let queued = 0;
+  for (const job of jobs) {
+    const c = customer(deps.db, job.customer_id);
+    const channel = textable(c) ? "text" : c?.email ? "email" : null;
+    run(deps.db, `UPDATE jobs SET review_requested_at = ? WHERE id = ?`, deps.now().toISOString(), job.id);
+    if (!channel) continue;
+    const body = fill(channel === "email" && emailRow?.body ? emailRow.body : row.body, { ...vars, "Customer First Name": c?.first_name || "there" });
+    if (insertDraft(deps.db, { companyId, kind: "review_request", refId: job.id, step: 1, channel, to: channel === "text" ? c!.phone : c!.email, subject: channel === "email" ? emailRow?.subject ?? `Thanks from ${vars["Company Name"]}` : null, body, dueAt: deps.now().toISOString(), now: deps.now().toISOString() })) queued += 1;
+  }
+  return queued;
 }

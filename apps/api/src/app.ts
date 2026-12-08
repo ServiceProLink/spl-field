@@ -1,3 +1,4 @@
+import QRCode from "qrcode";
 import { placeKey, rememberPlacePoint, resolveHousePoint } from "./services/housePoint";
 import { addVisit, deleteVisit, listVisits, updateVisit } from "./services/visits";
 import { markAlertsRead, myAlerts, registerPushToken, unregisterPushToken } from "./services/push";
@@ -240,6 +241,8 @@ import {
   loadCompany,
 } from "./services/office";
 import { effectivePermissions, hasPermission, assertPermission as assertUserPermission, fieldScheduleFilter } from "./services/office";
+import { estimateLink as estimateCustomerLink } from "./services/office";
+import { publicWebUrl } from "./services/payments";
 import type { SignatureStroke } from "@serviceprolink/shared";
 import { applyMeasurements, clearPin, getPin, jobMeasurements, listMeasurements, savePin, saveMeasurements } from "./services/measure";
 
@@ -261,6 +264,10 @@ export function pageOf<T>(items: T[], page: { limit: number; offset: number } | 
   const slice = items.slice(page.offset, page.offset + page.limit);
   const next = page.offset + slice.length;
   return { items: slice, page: { total: items.length, limit: page.limit, offset: page.offset, nextOffset: next < items.length ? next : null } };
+}
+
+async function qrSvg(text: string): Promise<string> {
+  return QRCode.toString(text, { type: "svg", errorCorrectionLevel: "M", margin: 1, width: 240 });
 }
 
 export function createApp(deps: AppDeps) {
@@ -901,7 +908,7 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/jobs/:id/complete", async (c) => {
     const body = await readJson(c);
-    const result = await completeJob(deps, c.get("user"), c.req.param("id"), Boolean(body.override));
+    const result = await completeJob(deps, c.get("user"), c.req.param("id"), Boolean(body.override), body.notifyCustomer !== false);
     queueAiReviewRequests(deps, c.get("user").companyId);
     return c.json(result);
   });
@@ -1805,7 +1812,7 @@ export function createApp(deps: AppDeps) {
   // Estimate follow-ups and invoice reminders wait here for the office to approve (never auto-sent).
   authed.get("/approval-drafts", (c) => c.json(listApprovalDrafts(deps.db, c.get("user"), c.req.query("status") || "pending")));
   authed.get("/approval-drafts/settings", (c) => c.json({ settings: draftSettings(deps.db, c.get("user")) }));
-  authed.patch("/approval-drafts/settings", async (c) => c.json({ settings: updateDraftSettings(deps.db, c.get("user"), await readJson(c)) }));
+  authed.patch("/approval-drafts/settings", async (c) => c.json({ settings: updateDraftSettings(deps.db, c.get("user"), await readJson(c), deps.now()) }));
   authed.post("/approval-drafts/:id/approve", async (c) => c.json(await approveDraft(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/approval-drafts/:id/skip", (c) => c.json(skipDraft(deps, c.get("user"), c.req.param("id"))));
 
@@ -1882,6 +1889,20 @@ export function createApp(deps: AppDeps) {
   authed.post("/estimates/:id/won/undo", (c) => c.json(undoEstimateWon(deps, c.get("user"), c.req.param("id"))));
 
   authed.get("/estimates/:id/send-preview", (c) => c.json(previewEstimateSend(deps, c.get("user"), c.req.param("id"))));
+  // Gap 10: "Show customer" opens the same approval page the customer gets (approve, e-sign, deposit) on the rep's phone.
+  authed.get("/estimates/:id/customer-link", async (c) => {
+    const estimate = getEstimate(deps.db, c.get("user"), c.req.param("id")) as { publicToken?: string | null };
+    if (!estimate.publicToken) throw new ApiError(404, "NO_LINK", "This estimate has no customer link yet.");
+    const url = estimateCustomerLink(deps, estimate.publicToken);
+    return c.json({ url, qrSvg: await qrSvg(url) });
+  });
+  // Gaps 10/22: QR for our own customer links (estimate approval or invoice pay page), so the customer can open it on their phone.
+  authed.get("/qr", async (c) => {
+    const text = c.req.query("u") || "";
+    const allowed = [publicWebUrl(deps), deps.publicApiUrl].map((base) => base.replace(/\/$/, "")).filter(Boolean);
+    if (!allowed.some((base) => text.startsWith(`${base}/`))) throw new ApiError(400, "BAD_LINK", "QR codes are only made for this app's customer links.");
+    return c.json({ svg: await qrSvg(text) });
+  });
   authed.post("/estimates/:id/send", async (c) => c.json(await sendEstimate(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
   // Measure from satellite (and AR later): areas saved with the estimate, total applied to a line qty.

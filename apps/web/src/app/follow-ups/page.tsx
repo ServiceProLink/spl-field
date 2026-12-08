@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 /** HCP gaps 6 and 9: estimate follow-ups and invoice reminders wait here for the office. Nothing goes out until approved. */
 type Draft = {
   id: string;
-  kind: "estimate_followup" | "invoice_reminder";
+  kind: "estimate_followup" | "invoice_reminder" | "review_request";
   refId: string;
   refNumber: string;
   customerName: string;
@@ -20,8 +20,8 @@ type Draft = {
   dueAt: string;
   resultStatus: string | null;
 };
-type Settings = { estimateFollowups: boolean; invoiceReminders: boolean; reminderEveryDays: number; reminderMax: number };
-const KIND: Record<Draft["kind"], string> = { estimate_followup: "Estimate follow-up", invoice_reminder: "Invoice reminder" };
+type Settings = { estimateFollowups: boolean; invoiceReminders: boolean; reminderEveryDays: number; reminderMax: number; reviewRequests?: boolean; reviewDelayHours?: number };
+const KIND: Record<Draft["kind"], string> = { estimate_followup: "Estimate follow-up", invoice_reminder: "Invoice reminder", review_request: "Review request" };
 const RESULT: Record<string, string> = { sent: "Sent.", draft: "Saved as a draft in GoHighLevel.", blocked: "Recorded. Outbound texting is off, so nothing was delivered." };
 
 export default function FollowUpsPage() {
@@ -63,7 +63,7 @@ export default function FollowUpsPage() {
   return (
     <div className="max-w-4xl">
       <h1 className="text-2xl font-medium">Follow-ups</h1>
-      <p className="mt-1 text-xs text-muted">Estimate follow-ups and invoice reminders are queued as drafts. Nothing goes to a customer until you approve it.</p>
+      <p className="mt-1 text-xs text-muted">Estimate follow-ups, invoice reminders and review requests are queued as drafts. Nothing goes to a customer until you approve it.</p>
       {settings ? (
         <div className="mt-4 grid gap-3 rounded border border-line bg-white p-4 text-sm sm:grid-cols-2">
           <label className="flex items-start gap-2">
@@ -88,6 +88,21 @@ export default function FollowUpsPage() {
               </span>
             </span>
           </label>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={Boolean(settings.reviewRequests)} onChange={(event) => void save({ reviewRequests: event.target.checked })} data-testid="fu-reviews" />
+            <span>
+              <b>Review requests</b>
+              <span className="block text-xs text-muted">
+                A draft asking for a review when a job is finished, after{" "}
+                <select className="rounded border border-line px-1" value={settings.reviewDelayHours ?? 0} onChange={(event) => void save({ reviewDelayHours: Number(event.target.value) })} data-testid="fu-review-delay">
+                  {[0, 2, 24, 48].map((hours) => (
+                    <option key={hours} value={hours}>{hours === 0 ? "no wait" : hours < 24 ? `${hours} hours` : `${hours / 24} day${hours > 24 ? "s" : ""}`}</option>
+                  ))}
+                </select>
+                . Only jobs finished after you turn this on.
+              </span>
+            </span>
+          </label>
         </div>
       ) : null}
       {message ? <p className="mt-3 text-xs text-emerald-700">{message}</p> : null}
@@ -100,7 +115,7 @@ export default function FollowUpsPage() {
             <div className="text-[11px] uppercase tracking-wide text-orange-700">
               {KIND[draft.kind]} · #{draft.step} · {draft.channel === "text" ? "Text" : "Email"} · due {new Date(draft.dueAt).toLocaleDateString()}
             </div>
-            <a className="mt-1 block text-sm font-medium" href={draft.kind === "estimate_followup" ? `/estimates/${draft.refId}` : `/invoices/${draft.refId}`}>
+            <a className="mt-1 block text-sm font-medium" href={draft.kind === "estimate_followup" ? `/estimates/${draft.refId}` : draft.kind === "review_request" ? `/jobs/${draft.refId}` : `/invoices/${draft.refId}`}>
               {draft.customerName} · {draft.refNumber}
             </a>
             <div className="text-xs text-muted">To {draft.to ?? "no contact on file"}{draft.subject ? ` · ${draft.subject}` : ""}</div>

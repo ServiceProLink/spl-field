@@ -11,7 +11,7 @@ import { colors } from "../theme";
  */
 type Draft = {
   id: string;
-  kind: "estimate_followup" | "invoice_reminder";
+  kind: "estimate_followup" | "invoice_reminder" | "review_request";
   refId: string;
   refNumber: string;
   customerName: string;
@@ -24,12 +24,12 @@ type Draft = {
   dueAt: string;
   resultStatus: string | null;
 };
-type Settings = { estimateFollowups: boolean; invoiceReminders: boolean; reminderEveryDays: number; reminderMax: number };
+type Settings = { estimateFollowups: boolean; invoiceReminders: boolean; reminderEveryDays: number; reminderMax: number; reviewRequests?: boolean; reviewDelayHours?: number };
 
-const KIND_LABEL: Record<Draft["kind"], string> = { estimate_followup: "Estimate follow-up", invoice_reminder: "Invoice reminder" };
+const KIND_LABEL: Record<Draft["kind"], string> = { estimate_followup: "Estimate follow-up", invoice_reminder: "Invoice reminder", review_request: "Review request" };
 const RESULT_LABEL: Record<string, string> = { sent: "Sent", draft: "Saved as a draft in GoHighLevel", blocked: "Recorded. Outbound texting is off, so nothing was delivered" };
 
-export function FollowUpsScreen({ onBack, onOpenEstimate, onOpenInvoice }: { onBack: () => void; onOpenEstimate?: (id: string) => void; onOpenInvoice?: (id: string) => void }) {
+export function FollowUpsScreen({ onBack, onOpenEstimate, onOpenInvoice, onOpenJob }: { onBack: () => void; onOpenEstimate?: (id: string) => void; onOpenInvoice?: (id: string) => void; onOpenJob?: (id: string) => void }) {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [editing, setEditing] = useState<Record<string, string>>({});
@@ -128,6 +128,23 @@ export function FollowUpsScreen({ onBack, onOpenEstimate, onOpenInvoice }: { onB
               ))}
             </View>
           ) : null}
+          <View style={[ui.between, { marginTop: 12 }]}>
+            <View style={{ flex: 1, paddingRight: 10 }}>
+              <Text style={ui.cardTitle}>Review requests</Text>
+              <Text style={ui.hint}>A draft asking for a review when a job is finished{settings.reviewDelayHours ? `, ${settings.reviewDelayHours < 24 ? `${settings.reviewDelayHours} hours` : `${settings.reviewDelayHours / 24} day(s)`} later` : ""}. Only jobs finished after you turn this on.</Text>
+            </View>
+            <Switch value={Boolean(settings.reviewRequests)} onValueChange={(value) => void save({ reviewRequests: value })} testID="followups-toggle-reviews" />
+          </View>
+          {settings.reviewRequests ? (
+            <View style={[ui.row, { flexWrap: "wrap", gap: 8, marginTop: 10 }]}>
+              <Text style={ui.label}>Wait</Text>
+              {[0, 2, 24, 48].map((hours) => (
+                <Pressable key={hours} onPress={() => void save({ reviewDelayHours: hours })} style={(settings.reviewDelayHours ?? 0) === hours ? ui.chipOn : ui.chip} testID={`followups-review-wait-${hours}`}>
+                  <Text style={(settings.reviewDelayHours ?? 0) === hours ? ui.chipOnText : ui.chipText}>{hours === 0 ? "No wait" : hours < 24 ? `${hours} hrs` : `${hours / 24} day${hours > 24 ? "s" : ""}`}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -141,9 +158,9 @@ export function FollowUpsScreen({ onBack, onOpenEstimate, onOpenInvoice }: { onB
         return (
           <View key={draft.id} style={[ui.card, { marginTop: 10 }]} testID={`followup-${draft.id}`}>
             <Text style={[ui.hint, { color: colors.accentText }]}>
-              {KIND_LABEL[draft.kind]} · {draft.kind === "estimate_followup" ? `#${draft.step} of 3` : `#${draft.step}`} · {draft.channel === "text" ? "Text" : "Email"}
+              {KIND_LABEL[draft.kind]} · {draft.kind === "estimate_followup" ? `#${draft.step} of 3` : draft.kind === "review_request" ? "after the job" : `#${draft.step}`} · {draft.channel === "text" ? "Text" : "Email"}
             </Text>
-            <Pressable onPress={() => (draft.kind === "estimate_followup" ? onOpenEstimate?.(draft.refId) : onOpenInvoice?.(draft.refId))}>
+            <Pressable onPress={() => (draft.kind === "estimate_followup" ? onOpenEstimate?.(draft.refId) : draft.kind === "review_request" ? onOpenJob?.(draft.refId) : onOpenInvoice?.(draft.refId))}>
               <Text style={ui.cardTitle}>
                 {draft.customerName} · {draft.refNumber}
               </Text>

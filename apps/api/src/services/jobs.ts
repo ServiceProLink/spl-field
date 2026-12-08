@@ -541,7 +541,7 @@ function incompleteSteps(db: DB, jobId: string): string[] {
   return missing;
 }
 
-export async function completeJob(deps: AppDeps, user: SessionUser, jobId: string, override = false) {
+export async function completeJob(deps: AppDeps, user: SessionUser, jobId: string, override = false, notifyCustomer = true) {
   const job = assertJobAccess(deps.db, user, jobId);
   if (job.status === "complete") return { job: getJobDetail(deps.db, user, jobId), sync: null, sms: null };
   if (job.status !== "in_progress" && !(override && (user.role === "owner" || user.role === "dispatcher"))) {
@@ -566,7 +566,8 @@ export async function completeJob(deps: AppDeps, user: SessionUser, jobId: strin
   event(deps.db, user, job, "completed", job.status, "complete", override && missing.length ? `Office override. Open steps: ${missing.join(", ")}` : null, now);
   const sync = await syncJobToGhl(deps, job.id, "completed");
   const fresh = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;
-  const sms = await sendJobMessage(deps, {
+  // Gap 20: "Notify customer" on Finish (HCP has the same checkbox). Off = no "job complete" text at all.
+  const sms = !notifyCustomer ? { status: "skipped", reason: "Notify customer was off." } : await sendJobMessage(deps, {
     user,
     job: fresh,
     templateKey: "job_complete",

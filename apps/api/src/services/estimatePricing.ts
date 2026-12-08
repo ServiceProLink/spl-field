@@ -86,6 +86,14 @@ export function chosenOptionId(db: DB, estimateId: string): string | null {
   return one<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ? ORDER BY position LIMIT 1`, estimateId)?.id ?? null;
 }
 
+/** Gap 21: every option the customer approved (several when the estimate allows it). Empty before approval. */
+export function approvedOptionIds(db: DB, estimateId: string): string[] {
+  const row = one<{ option_id: string | null; option_ids: string | null }>(db, `SELECT option_id, option_ids FROM estimate_approvals WHERE estimate_id = ? AND option_id IS NOT NULL ORDER BY signed_at DESC LIMIT 1`, estimateId);
+  if (!row) return [];
+  const ids = (row.option_ids || row.option_id || "").split(",").map((value) => value.trim()).filter(Boolean);
+  return ids.filter((value) => one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, value, estimateId));
+}
+
 export function optionSubtotal(db: DB, optionId: string): number {
   const lines = many<{ qty: number; unit_price: number }>(db, `SELECT qty, unit_price FROM estimate_lines WHERE option_id = ?`, optionId);
   return round2(lines.reduce((sum, line) => sum + round2((Number(line.qty) || 0) * (Number(line.unit_price) || 0)), 0));
@@ -95,6 +103,8 @@ export function optionSubtotal(db: DB, optionId: string): number {
 export function effectiveDepositAmount(db: DB, estimateId: string, storedAmount: number): number {
   const row = one<RuleRow>(db, `SELECT * FROM estimates WHERE id = ?`, estimateId);
   if (!row || pct(row.deposit_percent) === null) return round2(storedAmount);
+  const approved = approvedOptionIds(db, estimateId);
+  if (approved.length > 1) return priceOption(ruleFromRow(row), round2(approved.reduce((sum, value) => sum + optionSubtotal(db, value), 0))).deposit;
   const optionId = chosenOptionId(db, estimateId);
   return priceOption(ruleFromRow(row), optionId ? optionSubtotal(db, optionId) : 0).deposit;
 }

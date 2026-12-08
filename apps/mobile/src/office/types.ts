@@ -33,6 +33,7 @@ export type Estimate = {
   customer: Customer | null;
   assignee: { id: string; name: string } | null;
   options: EstimateOption[];
+  customerCanApprove?: string;
   subtotal: number;
   tax: number;
   discountAmount?: number;

@@ -1,4 +1,5 @@
 import { dateKeyInZone, formatMoney, displayPhone, formatDayKey, invoiceIsPastDue } from "@serviceprolink/shared";
+import { PayQrButton } from "../office/ShowCustomer";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
@@ -423,6 +424,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
               <Text style={ui.secondaryText}>Card or bank (ACH): open the pay page</Text>
             </Pressable>
           ) : null}
+          {invoice.payUrl ? <PayQrButton payUrl={invoice.payUrl} /> : null}
           <Text style={ui.hint}>
             {feeRates(invoice)?.passFees
               ? `Card fee ${feeRates(invoice)!.card.text}. ACH ${feeRates(invoice)!.ach.text}. Cash and check have no fee. Card and bank payments go through the customer pay page, which adds the fee and records itself when paid.`

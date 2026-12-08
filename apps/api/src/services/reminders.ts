@@ -2,6 +2,7 @@ import { many } from "../db";
 import { releaseQueuedMessages } from "./messages";
 import { runAppointmentReminders } from "./appointmentReminders";
 import { queueEstimateFollowups, queueInvoiceReminders } from "./approvalDrafts";
+import { queueReviewRequests } from "./ai/rep";
 import { runPushWatch } from "./push";
 import type { AppDeps } from "./types";
 import { companyAccess, expireFreeAccess, purgeDueCompanies } from "./platform";
@@ -51,6 +52,8 @@ async function runCompany(deps: AppDeps, companyId: string): Promise<{ released:
   // Follow-ups and invoice reminders are only queued as drafts here. The office approves each one.
   queueEstimateFollowups(deps, companyId);
   queueInvoiceReminders(deps, companyId);
+  // Review requests after the delay (drafts when that setting is on; the AI rep's own path otherwise).
+  queueReviewRequests(deps, companyId);
   // Team alerts (assigned, moved, starts in an hour, estimate approved, payment in). Never customers.
   await runPushWatch(deps, companyId);
   return { released, remindersSent: reminders.sent, remindersMissed: reminders.skipped };
