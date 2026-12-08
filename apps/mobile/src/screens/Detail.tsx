@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { HousePhoto } from "../office/HousePhoto";
 import { BalanceLinkCard } from "../office/BalanceLink";
+import { VisitsCard } from "../office/Visits";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { PhotoSection } from "../office/Photos";
 import { formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
@@ -201,6 +202,7 @@ export function JobDetailScreen({
       </Text>
       <Text style={styles.meta}>{job.number}</Text>
       <JobProgress steps={jobProgressSteps(job, invoiceState, Boolean(onInvoice))} />
+      <VisitsCard jobId={jobId} />
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
       <Text style={styles.address}>{address || "No address yet"}</Text>

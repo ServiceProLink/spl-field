@@ -58,6 +58,11 @@ export function getJob(db: DB, jobId: string): JobRow | undefined {
   return one<JobRow>(db, `SELECT * FROM jobs WHERE id = ?`, jobId);
 }
 
+function onAVisit(db: DB, user: SessionUser, jobId: string): boolean {
+  const crews = user.crewIds.length ? ` OR crew_id IN (${user.crewIds.map(() => "?").join(",")})` : "";
+  return Boolean(one(db, `SELECT id FROM job_visits WHERE job_id = ? AND (assignee_user_id = ?${crews}) LIMIT 1`, jobId, user.id, ...user.crewIds));
+}
+
 export function assertJobAccess(db: DB, user: SessionUser, jobId: string): JobRow {
   const job = getJob(db, jobId);
   if (!job || job.company_id !== user.companyId) throw new ApiError(404, "NOT_FOUND", "Job not found.");
@@ -65,6 +70,8 @@ export function assertJobAccess(db: DB, user: SessionUser, jobId: string): JobRo
   // The person the job is assigned to (same company, checked above) can open it even when it has no crew.
   if ((job as { assignee_user_id?: string | null }).assignee_user_id === user.id) return job;
   if (!job.crew_id || !user.crewIds.includes(job.crew_id)) {
+    // Multi-visit jobs: someone put on just one visit can open the job too.
+    if (onAVisit(db, user, jobId)) return job;
     throw new ApiError(404, "NOT_FOUND", "Job not found.");
   }
   return job;

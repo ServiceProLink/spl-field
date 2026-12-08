@@ -15,7 +15,7 @@ import { colors, listLayout } from "../theme";
  */
 type Calendar = {
   people: { id: string; name: string; role: string; color?: string | null }[];
-  jobs: (Omit<DispatchItem, "kind"> & { title?: string })[];
+  jobs: (Omit<DispatchItem, "kind"> & { title?: string; visitLabel?: string | null })[];
   estimates: Omit<DispatchItem, "kind">[];
   events?: { id: string; name: string; assigneeUserId: string | null; startsAt: string; endsAt: string }[];
   businessHours?: TimelineHours;
@@ -64,7 +64,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     void load();
   }, []);
 
-  const items: DispatchItem[] = useMemo(() => (data ? [...data.jobs.map((job) => ({ ...job, kind: "job" as const })), ...data.estimates.map((estimate) => ({ ...estimate, kind: "estimate" as const }))] : []), [data]);
+  const items: DispatchItem[] = useMemo(() => (data ? [...data.jobs.map((job) => ({ ...job, number: job.visitLabel ? `${job.number} · ${job.visitLabel}` : job.number, kind: "job" as const })), ...data.estimates.map((estimate) => ({ ...estimate, kind: "estimate" as const }))] : []), [data]);
   const day = useMemo(() => (data && dateKey ? dispatchDay(items, data.people, dateKey, zone) : { groups: [], unscheduled: [] }), [items, data, dateKey, zone]);
   const today = dateKeyInZone(new Date(), zone);
   // Day / Week / Month; the last choice is remembered on this phone.
@@ -100,7 +100,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     setError("");
     try {
       const moved = await api<{ conflicts?: { name: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: item.kind, id: item.id, assigneeUserId: draft.personId, ...times }) });
-      if (item.kind === "job" && draft.crewId !== (item.crewId ?? null)) await api(`/jobs/${item.id}`, { method: "PATCH", body: JSON.stringify({ crewId: draft.crewId }) });
+      if (item.kind === "job" && draft.crewId !== (item.crewId ?? null)) await api(item.id.includes("~") ? `/jobs/${item.id.split("~")[0]}/visits/${item.id.split("~")[1]}` : `/jobs/${item.id}`, { method: "PATCH", body: JSON.stringify({ crewId: draft.crewId }) });
       const clash = moved.conflicts?.length ? ` Heads up: ${personName(draft.personId)} also has ${moved.conflicts.map((c) => c.name).join(", ")} then.` : "";
       setNotice(`Moved ${item.customerName} to ${when}.${clash}`);
       if (item.kind === "job") setNotifyJob({ id: item.id, label: `${item.customerName} (${item.number})` });
@@ -144,7 +144,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
   }
 
   function openTimelineBlock(block: TimelineBlock) {
-    if (block.kind === "job") onOpenJob(block.id);
+    if (block.kind === "job") onOpenJob(block.id.split("~")[0]);
     else if (block.kind === "estimate") onOpenEstimate(block.id);
     else setNotice(`${block.name} is a calendar event.`);
   }
@@ -152,7 +152,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
   async function openOmw(item: DispatchItem) {
     setEditing(null);
     try {
-      const path = item.kind === "job" ? `/jobs/${item.id}/on-my-way` : `/estimates/${item.id}/on-my-way`;
+      const path = item.kind === "job" ? `/jobs/${item.id.split("~")[0]}/on-my-way` : `/estimates/${item.id}/on-my-way`;
       const result = await api<{ onMyWay: OnMyWay }>(path);
       setOmw({ key: keyOf(item), preview: result.onMyWay });
       setOmwText(result.onMyWay.draft ?? result.onMyWay.body);
@@ -173,7 +173,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     if (!(await confirmAction("Text the customer?", `To ${p.customerName}${p.to ? ` (${displayPhone(p.to)})` : ""}:\n\n${outgoing}`, "Send text"))) return;
     setBusy(true);
     try {
-      await api(item.kind === "job" ? `/jobs/${item.id}/on-my-way` : `/estimates/${item.id}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true, body: text }) });
+      await api(item.kind === "job" ? `/jobs/${item.id.split("~")[0]}/on-my-way` : `/estimates/${item.id}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true, body: text }) });
       setNotice(`On my way sent to ${p.customerName}.`);
       setOmw(null);
       await load();
@@ -199,7 +199,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
     const address = stopAddress(item);
     return (
       <View key={key} style={ui.card} testID={`visit-${item.id}`}>
-        <Pressable onPress={() => (item.kind === "job" ? onOpenJob(item.id) : onOpenEstimate(item.id))}>
+        <Pressable onPress={() => (item.kind === "job" ? onOpenJob(item.id.split("~")[0]) : onOpenEstimate(item.id))}>
           <View style={ui.between}>
             <Text style={{ color: colors.accentText, fontWeight: "700" }}>{item.scheduledStart ? formatTimeInZone(new Date(item.scheduledStart), zone) : "Unscheduled"}</Text>
             <View style={[ui.pill, { marginTop: 0 }]}><Text style={ui.pillText}>{item.kind === "job" ? "Job" : "Estimate"}</Text></View>
@@ -324,7 +324,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
           <View style={{ width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16 }}>
             {error ? <Text style={ui.error}>{error}</Text> : null}
             {notice ? <Text style={ui.notice}>{notice}</Text> : null}
-            {notifyJob ? <NotifyCustomerPrompt jobId={notifyJob.id} label={notifyJob.label} onClose={() => setNotifyJob(null)} /> : null}
+            {notifyJob ? <NotifyCustomerPrompt jobId={notifyJob.id.split("~")[0]} label={notifyJob.label} onClose={() => setNotifyJob(null)} /> : null}
           </View>
           {data && dateKey ? (
             <DispatchTimeline
@@ -363,7 +363,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
                     <View key={group.personId ?? "none"} style={{ marginTop: 6 }}>
                       <Text style={[ui.hint, { fontWeight: "700", color: colors.ink }]}>{group.name} · {group.items.length}</Text>
                       {group.items.map((visit) => (
-                        <Pressable key={`${visit.kind}:${visit.id}`} onPress={() => (visit.kind === "job" ? onOpenJob(visit.id) : onOpenEstimate(visit.id))} style={{ flexDirection: "row", gap: 8, paddingVertical: 3 }}>
+                        <Pressable key={`${visit.kind}:${visit.id}`} onPress={() => (visit.kind === "job" ? onOpenJob(visit.id.split("~")[0]) : onOpenEstimate(visit.id))} style={{ flexDirection: "row", gap: 8, paddingVertical: 3 }}>
                           <Text style={[ui.hint, { marginTop: 0, width: 64, color: colors.accentText }]}>{visit.scheduledStart ? formatTimeInZone(new Date(visit.scheduledStart), zone) : ""}</Text>
                           <Text style={[ui.hint, { marginTop: 0, flex: 1, color: colors.ink }]} numberOfLines={1}>{visit.customerName}</Text>
                           <Text style={[ui.hint, { marginTop: 0 }]}>{visit.kind === "job" ? "Job" : "Est."}</Text>

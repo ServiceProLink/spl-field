@@ -1,6 +1,7 @@
 import { matchesCustomerSearch } from "./search";
 import { carryEstimatePhotosToJob } from "./photos";
 import { autoCreateJobIfEnabled } from "./autoJob";
+import { moveVisit, VISIT_SEP, visitsByJob } from "./visits";
 import { canDispatch, cleanJobTypes, dateKeyInZone, isValidTimeZone, jobTypeLabel, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
 import { decodePngDataUrl } from "./png";
@@ -1613,6 +1614,22 @@ export function calendarPayload(db: DB, user: SessionUser, now: Date = new Date(
   );
   const areas = many<{ id: string; name: string; color: string }>(db, `SELECT id, name, color FROM areas WHERE company_id = ? ORDER BY name`, user.companyId);
   const company = presentCompany(db, loadCompany(db, user.companyId));
+  // HCP gap 3: each extra visit is its own calendar tile, id "<jobId>~<visitId>" (moves go to that visit only).
+  const visitMap = visitsByJob(db, user.companyId);
+  const visitTiles = jobs.flatMap((job) =>
+    (visitMap.get(job.id) ?? []).map((visit, index, list) => ({
+      ...job,
+      id: `${job.id}${VISIT_SEP}${visit.id}`,
+      scheduled_start: visit.scheduled_start,
+      scheduled_end: visit.scheduled_end,
+      assignee_user_id: visit.assignee_user_id,
+      crew_id: visit.crew_id,
+      visit_of: job.id,
+      visit_label: `Visit ${index + 2} of ${list.length + 1}`,
+    })),
+  );
+  const firstLabel = new Map(jobs.filter((job) => visitMap.get(job.id)?.length).map((job) => [job.id, `Visit 1 of ${(visitMap.get(job.id)?.length ?? 0) + 1}`]));
+  jobs.push(...(visitTiles as typeof jobs));
   // Field roles (HCP "Field Tech") only see their own work on the calendar: jobs for their crew or assigned to them,
   // estimates and events assigned to them. The office sees the whole company schedule.
   if (!canDispatch(user.role)) {
@@ -1645,6 +1662,8 @@ export function calendarPayload(db: DB, user: SessionUser, now: Date = new Date(
       state: job.state,
       recurrence: job.recurrence,
       customerName: `${job.first_name} ${job.last_name}`.trim(),
+      visitOf: (job as { visit_of?: string }).visit_of ?? null,
+      visitLabel: (job as { visit_label?: string }).visit_label ?? firstLabel.get(job.id) ?? null,
       phone: job.phone,
       postalCode: job.postal_code,
       amount: job.monetary_value,
@@ -1782,6 +1801,10 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
   if (assignee) {
     const person = one(db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId);
     if (!person) throw new ApiError(400, "BAD_ASSIGNEE", "That person is not on this company.");
+  }
+  if (kind === "job" && itemId.includes(VISIT_SEP)) {
+    moveVisit(db, user, itemId, start, end, assignee);
+    return { ok: true, conflicts: [] };
   }
   if (kind === "job") {
     const job = one(db, `SELECT id FROM jobs WHERE id = ? AND company_id = ?`, itemId, user.companyId);

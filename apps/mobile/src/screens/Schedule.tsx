@@ -51,7 +51,7 @@ export function ScheduleScreen({ onOpen, everyone = false }: { onOpen: (jobId: s
     const map: Record<string, CrewJob[]> = {};
     for (const key of days) {
       map[key] = jobs
-        .filter((job) => coversDate(job.scheduledStart, job.scheduledEnd ?? null, key, zone))
+        .filter((job) => coversDate(job.scheduledStart, job.scheduledEnd ?? null, key, zone) || (job.visits ?? []).some((visit) => coversDate(visit.scheduledStart, visit.scheduledEnd, key, zone)))
         .sort((a, b) => String(a.scheduledStart).localeCompare(String(b.scheduledStart)));
     }
     return map;

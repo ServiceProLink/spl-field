@@ -8,6 +8,8 @@ import { colors, fonts, listLayout, MAX_CONTENT_WIDTH } from "../theme";
 const CACHE = "spl.cache.jobs";
 
 export type CrewJob = {
+  /** Extra visits on a multi-visit job (visit 1 is scheduledStart/End). */
+  visits?: { id: string; scheduledStart: string; scheduledEnd: string }[];
   id: string;
   number: string;
   status: JobStatus;

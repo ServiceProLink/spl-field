@@ -422,6 +422,23 @@ function migrateHcpGaps(db: DB): void {
     created_at TEXT NOT NULL
   )`);
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS push_log_once ON push_log(user_id, kind, ref_id)`);
+  // HCP gap 3: extra visits on one job (visit 1 is the job's own scheduled time).
+  db.exec(`CREATE TABLE IF NOT EXISTS job_visits (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    scheduled_start TEXT NOT NULL,
+    scheduled_end TEXT NOT NULL,
+    assignee_user_id TEXT,
+    crew_id TEXT,
+    note TEXT,
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    on_my_way_at TEXT,
+    completed_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS job_visits_job ON job_visits(job_id, scheduled_start)`);
   db.exec(`CREATE TABLE IF NOT EXISTS push_watch (company_id TEXT PRIMARY KEY, since TEXT NOT NULL)`);
   db.exec(`CREATE TABLE IF NOT EXISTS push_job_state (job_id TEXT PRIMARY KEY, company_id TEXT NOT NULL, recipients TEXT NOT NULL, start TEXT)`);
   ensureColumn(db, "push_log", "read_at", "TEXT");

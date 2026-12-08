@@ -1,3 +1,4 @@
+import { addVisit, deleteVisit, listVisits, updateVisit } from "./services/visits";
 import { markAlertsRead, myAlerts, registerPushToken, unregisterPushToken } from "./services/push";
 import { approveDraft, draftSettings, listApprovalDrafts, skipDraft, updateDraftSettings } from "./services/approvalDrafts";
 import { addCrewMember, createCrew, deleteCrew, listCrews, removeCrewMember, updateCrew } from "./services/crews";
@@ -1762,6 +1763,21 @@ export function createApp(deps: AppDeps) {
   );
 
   authed.get("/outbox", (c) => c.json({ messages: listOutbox(deps.db, c.get("user")) }));
+
+  // Multi-visit jobs (HCP gap 3). Visit 1 is the job's own time; these are the extra ones.
+  authed.get("/jobs/:id/visits", (c) => c.json(listVisits(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/visits", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
+    return c.json(addVisit(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201);
+  });
+  authed.patch("/jobs/:id/visits/:visitId", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
+    return c.json(updateVisit(deps, c.get("user"), c.req.param("id"), c.req.param("visitId"), await readJson(c)));
+  });
+  authed.delete("/jobs/:id/visits/:visitId", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
+    return c.json(deleteVisit(deps, c.get("user"), c.req.param("id"), c.req.param("visitId")));
+  });
 
   // Team push alerts: register the phone, read my alerts.
   authed.post("/push/register", async (c) => c.json(registerPushToken(deps, c.get("user"), await readJson(c))));

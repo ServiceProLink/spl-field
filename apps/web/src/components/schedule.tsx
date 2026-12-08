@@ -136,7 +136,7 @@ export function ScheduleBoard() {
     try {
       const data = await api<{
         people: Person[];
-        jobs: { id: string; number: string; title: string; status: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; areaType: string | null; address1?: string | null; city: string | null; state: string | null; postalCode?: string | null; phone?: string | null; amount?: number | null; description?: string | null; recurrence: string | null; customerName: string }[];
+        jobs: { id: string; number: string; title: string; status: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; areaType: string | null; address1?: string | null; city: string | null; state: string | null; postalCode?: string | null; phone?: string | null; amount?: number | null; description?: string | null; recurrence: string | null; customerName: string; visitLabel?: string | null; visitOf?: string | null }[];
         estimates: { id: string; number: string; status: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; customerName: string; address1?: string | null; city: string | null; state: string | null; postalCode?: string | null; amount?: number | null; hold?: boolean }[];
         events: { id: string; name: string; startsAt: string; endsAt: string; assigneeUserId: string | null; location: string | null }[];
         settings: Settings;
@@ -148,7 +148,7 @@ export function ScheduleBoard() {
       setHours(data.businessHours);
       setAreas(data.areas);
       setBlocks([
-        ...data.jobs.map((job) => ({ id: job.id, kind: "job" as const, href: `/jobs/${job.id}`, name: job.customerName, number: job.number, assigneeUserId: job.assigneeUserId, start: job.scheduledStart, end: job.scheduledEnd, address: job.address1, city: job.city, state: job.state, postal: job.postalCode, phone: job.phone, amount: job.amount, description: job.description, area: job.areaType, recurrence: job.recurrence, status: job.status })),
+        ...data.jobs.map((job) => ({ id: job.id, kind: "job" as const, href: `/jobs/${job.id.split("~")[0]}`, name: job.customerName, number: job.visitLabel ? `${job.number} · ${job.visitLabel}` : job.number, assigneeUserId: job.assigneeUserId, start: job.scheduledStart, end: job.scheduledEnd, address: job.address1, city: job.city, state: job.state, postal: job.postalCode, phone: job.phone, amount: job.amount, description: job.description, area: job.areaType, recurrence: job.recurrence, status: job.status })),
         ...data.estimates.map((estimate) => ({ id: estimate.id, kind: "estimate" as const, href: `/estimates/${estimate.id}`, name: estimate.customerName, number: estimate.number, assigneeUserId: estimate.assigneeUserId, start: estimate.scheduledStart, end: estimate.scheduledEnd, address: estimate.address1, city: estimate.city, state: estimate.state, postal: estimate.postalCode, amount: estimate.amount, status: estimate.hold ? "Pending confirmation" : estimate.status, hold: Boolean(estimate.hold) })),
         ...data.events.map((event) => ({ id: event.id, kind: "event" as const, href: `/events/${event.id}`, name: event.name, assigneeUserId: event.assigneeUserId, start: event.startsAt, end: event.endsAt, city: event.location })),
       ]);
@@ -237,7 +237,7 @@ export function ScheduleBoard() {
 
   return (
     <div>
-      {notifyJob ? <NotifyCustomerPrompt jobId={notifyJob.id} label={notifyJob.label} onClose={() => setNotifyJob(null)} /> : null}
+      {notifyJob ? <NotifyCustomerPrompt jobId={notifyJob.id.split("~")[0]} label={notifyJob.label} onClose={() => setNotifyJob(null)} /> : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <IconButton label="Calendar menu" onClick={() => setPanel((value) => !value)}><MenuIcon /></IconButton>

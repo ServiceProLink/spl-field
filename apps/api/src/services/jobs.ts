@@ -1,3 +1,4 @@
+import { visitsByJob } from "./visits";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { canDispatch, coversDate, normalizePhone, photoCategoryForStep, type SignatureStroke } from "@serviceprolink/shared";
@@ -37,10 +38,13 @@ export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
   let crewSql = "";
   if (mine) {
     // My crew's jobs OR jobs assigned to me personally (a crew lead/member can be put on a job with no crew).
+    // Or put on one visit of a multi-visit job.
+    const crewList = user.crewIds.map(() => "?").join(",");
+    const visitSql = ` OR EXISTS (SELECT 1 FROM job_visits v WHERE v.job_id = j.id AND (v.assignee_user_id = ?${user.crewIds.length ? ` OR v.crew_id IN (${crewList})` : ""}))`;
     crewSql = user.crewIds.length
-      ? ` AND (j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR j.assignee_user_id = ?)`
-      : ` AND j.assignee_user_id = ?`;
-    params.push(...user.crewIds, user.id);
+      ? ` AND (j.crew_id IN (${crewList}) OR j.assignee_user_id = ?${visitSql})`
+      : ` AND (j.assignee_user_id = ?${visitSql})`;
+    params.push(...user.crewIds, user.id, user.id, ...user.crewIds);
   }
   const rows = db
     .prepare(
@@ -60,8 +64,13 @@ export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
 
   const company = one<{ timezone: string }>(db, `SELECT timezone FROM companies WHERE id = ?`, user.companyId);
   const timezone = company?.timezone ?? "America/Chicago";
+  const visitMap = visitsByJob(db, user.companyId);
   return rows
-    .map((row) => presentJob(row))
+    .map((row) => {
+      const job = presentJob(row);
+      const extra = visitMap.get(job.id) ?? [];
+      return { ...job, visits: extra.map((visit) => ({ id: visit.id, scheduledStart: visit.scheduled_start, scheduledEnd: visit.scheduled_end, assigneeUserId: visit.assignee_user_id, crewId: visit.crew_id })) };
+    })
     .filter((job) => {
       if (filters.officeId && job.office?.id !== filters.officeId) return false;
       if (filters.crewId && job.crew?.id !== filters.crewId) return false;
@@ -72,7 +81,8 @@ export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
         if (!hay.includes(filters.q.toLowerCase())) return false;
       }
       if (filters.date) {
-        if (!coversDate(job.scheduledStart, job.scheduledEnd, filters.date, timezone)) return false;
+        const date = filters.date;
+        if (!coversDate(job.scheduledStart, job.scheduledEnd, date, timezone) && !job.visits.some((visit) => coversDate(visit.scheduledStart, visit.scheduledEnd, date, timezone))) return false;
       }
       return true;
     });
