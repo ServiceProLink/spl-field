@@ -2,6 +2,7 @@ import { ARMORCOAT_FLAKE_COLORS, filterFlakeColors } from "@serviceprolink/share
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { colors } from "../theme";
+import { useRevealFocusedInput } from "./KeyboardScroll";
 import { ui } from "./ui";
 
 /** Description, color / flake, and notes for one existing line item. */
@@ -20,6 +21,7 @@ export function LineItemFields({
   onChange: (patch: { description?: string; color?: string; notes?: string }) => void;
   testID?: string;
 }) {
+  const reveal = useRevealFocusedInput();
   const [colorQuery, setColorQuery] = useState(color);
   // A saved color that is exactly a preset shouldn't hide the other choices.
   const exact = ARMORCOAT_FLAKE_COLORS.some((name) => name.toLowerCase() === colorQuery.trim().toLowerCase());
@@ -36,6 +38,7 @@ export function LineItemFields({
         onChangeText={(text) => onChange({ description: text })}
         placeholder="What this line covers"
         testID={`${testID}-description`}
+        onFocus={() => reveal(120)}
       />
       <Text style={ui.hint}>Color / flake</Text>
       <TextInput
@@ -48,6 +51,7 @@ export function LineItemFields({
         }}
         placeholder="Flake color or blend"
         testID={`${testID}-color`}
+        onFocus={() => reveal(120)}
       />
       {editable ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 6 }} keyboardShouldPersistTaps="handled">
@@ -82,6 +86,7 @@ export function LineItemFields({
         onChangeText={(text) => onChange({ notes: text })}
         placeholder="Notes for this line (shows on the customer's estimate)"
         testID={`${testID}-notes`}
+        onFocus={() => reveal(120)}
       />
     </View>
   );

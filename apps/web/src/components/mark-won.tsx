@@ -92,6 +92,7 @@ export function MarkWonDialog({ estimate, onClose }: { estimate: { id: string; n
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               {!undone && !done.alreadyWon ? <Button type="button" variant="outline" disabled={busy} onClick={() => void undo()}>Undo</Button> : null}
               {!undone && done.jobId ? <Link className="inline-flex h-8 items-center rounded-full border border-accent px-3 text-xs font-semibold text-accent" href={`/jobs/${done.jobId}`}>Open job</Link> : null}
+              {!undone && done.jobId ? <Link className="inline-flex h-8 items-center rounded-full bg-accent px-3 text-xs font-semibold text-white" href={`/jobs/${done.jobId}?schedule=1`} data-testid="mark-won-schedule-job">Schedule job</Link> : null}
               <Button type="button" onClick={() => onClose(true)}>Done</Button>
             </div>
           </>

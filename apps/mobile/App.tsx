@@ -382,6 +382,7 @@ export default function App() {
           {safeRoute.name === "schedule" && !access.canDispatch ? <ScheduleScreen everyone={access.view === "office"} onOpen={(jobId) => setRoute({ name: "job", jobId, from: "schedule" })} /> : null}
           {safeRoute.name === "job" ? (
             <JobDetailScreen
+              canSchedule={office}
               jobId={safeRoute.jobId}
               backLabel={backLabelFor(safeRoute.from)}
               onBack={() => setRoute({ name: safeRoute.from } as Route)}
@@ -461,6 +462,7 @@ export default function App() {
           {safeRoute.name === "estimate" ? (
             <EstimateDetailScreen
               estimateId={safeRoute.estimateId}
+              canSchedule={office}
               canSeePrices={access.canSeePrices}
               canSeeCosts={access.canSeeCosts}
               onQueued={() => void refreshPending()}
@@ -470,6 +472,7 @@ export default function App() {
           ) : null}
           {safeRoute.name === "pipeline" ? (
             <PipelineScreen
+              canSchedule={office}
               canSeePrices={access.canSeePrices}
               onOpenEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "pipeline" })}
               onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "pipeline" })}

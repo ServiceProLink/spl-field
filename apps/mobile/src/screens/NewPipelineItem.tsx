@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
 import { useAskStatus } from "../office/aiStatus";
@@ -99,7 +100,7 @@ export function NewPipelineItemScreen({
   }
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack} testID="pipeline-new-back"><Text style={ui.back}>‹ Pipeline</Text></Pressable>
       <Text style={ui.title}>{TITLES[kind]}</Text>
       <Text style={ui.hint}>This won't text or email the customer.</Text>
@@ -166,6 +167,6 @@ export function NewPipelineItemScreen({
       <Pressable accessibilityRole="button" testID="pipeline-create" style={[ui.primary, (!ready || saving) && ui.disabled]} disabled={!ready || saving} onPress={() => void create()}>
         <Text style={ui.primaryText}>{saving ? "Creating…" : `Create ${kind}`}</Text>
       </Pressable>
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

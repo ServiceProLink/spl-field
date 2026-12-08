@@ -105,6 +105,8 @@ import { ingestWebhook } from "./services/webhooks";
 import { listTermsVersions } from "./services/compliance";
 import { locateAddress } from "./services/locate";
 import { housePhotoAt } from "./services/housePhoto";
+import { convertLead } from "./services/leadConvert";
+import { scheduledMessagePreview } from "./services/messages";
 import { geocodeAddress } from "./services/geocode";
 import { parseRouteNote, routeBook, routeDay, routeSuggestions } from "./services/routing";
 import { disconnectGhl, ghlFor, presentGhlConnection, rotateWebhookSecret, saveGhlConnection, testGhlConnection } from "./services/ghlConnect";
@@ -850,6 +852,17 @@ export function createApp(deps: AppDeps) {
   // "On my way" button (estimate visit and job): preview, then send after the user confirms.
   // The preview shows the customer's number, so it follows "See customer contact info"; sending is a customer text ("Chat with customers").
   const omwPreview = (user: SessionUser, preview: ReturnType<typeof onMyWayStatus>) => (hasPermission(deps.db, user, "see_contact") ? preview : { ...preview, to: null });
+  // HCP-style Notify customer / Don't notify after scheduling. Preview shows the exact Scheduled text; POST sends it (demo: logged only).
+  authed.get("/jobs/:id/scheduled-message", (c) => c.json(scheduledMessagePreview(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/scheduled-message", async (c) => {
+    requireDispatch(c.get("user"));
+    const preview = scheduledMessagePreview(deps, c.get("user"), c.req.param("id"));
+    if (preview.blocked) throw new ApiError(400, "BLOCKED", preview.blocked);
+    const job = one<Parameters<typeof sendJobMessage>[1]["job"]>(deps.db, `SELECT * FROM jobs WHERE id = ? AND company_id = ?`, c.req.param("id"), c.get("user").companyId)!;
+    const result = await sendJobMessage(deps, { user: c.get("user"), job, templateKey: "job_scheduled", automated: false });
+    return c.json({ result, demo: preview.demo });
+  });
+
   authed.get("/jobs/:id/on-my-way", (c) => c.json({ onMyWay: omwPreview(c.get("user"), onMyWayStatus(deps, c.get("user"), "job", c.req.param("id"))) }));
   authed.post("/jobs/:id/on-my-way", async (c) => {
     assertUserPermission(c.get("user"), deps.db, "chat_customers");
@@ -1552,6 +1565,15 @@ export function createApp(deps: AppDeps) {
   authed.get("/lead-attachments/:id/content", (c) => {
     const photo = readLeadAttachment(deps.db, c.get("user"), c.req.param("id"));
     return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
+  // One tap: turn a lead into an estimate or a job, prefilled with the lead's customer, address and photos. The lead moves to Won.
+  authed.post("/leads/:id/convert", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
+    const body = await readJson(c);
+    const target = body.target === "job" ? "job" : body.target === "estimate" ? "estimate" : null;
+    if (!target) throw new ApiError(400, "BAD_TARGET", "Choose estimate or job.");
+    return c.json(await convertLead(deps, c.get("user"), c.req.param("id"), target), 201);
   });
 
   authed.patch("/leads/:id", async (c) => {

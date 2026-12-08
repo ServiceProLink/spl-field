@@ -36,6 +36,7 @@ type Company = {
   estimatePaymentTerms: string | null;
   estimateCareNote: string | null;
   estimateDepositPercent: number | null;
+  autoJobOnApproval?: boolean;
   estimateDiscount: { enabled: boolean; label: string; percent: number | null; cap: number | null };
   discountTypes: DiscountType[];
   terms: string | null;
@@ -90,7 +91,7 @@ export default function CompanySettingsPage() {
               cap: type.kind === "percent" && type.cap !== "" ? type.cap : null,
               enabled: type.enabled,
             }));
-          void api("/settings/company", { method: "PATCH", body: JSON.stringify({ ...body, discountTypes: types, logoDataUrl: company.logoDataUrl, terms: company.terms, footerMessage: company.footerMessage }) })
+          void api("/settings/company", { method: "PATCH", body: JSON.stringify({ ...body, discountTypes: types, autoJobOnApproval: form.get("autoJobOnApproval") === "true", logoDataUrl: company.logoDataUrl, terms: company.terms, footerMessage: company.footerMessage }) })
             .then(async () => {
               const data = await api<{ company: Company }>("/settings/company");
               setCompany(data.company);
@@ -160,6 +161,10 @@ export default function CompanySettingsPage() {
               <span className="mt-1 block font-normal text-muted">Percent of the option total the customer picks, after any discount.</span>
             </label>
           </div>
+          <label className="mt-4 flex items-start gap-2 text-[12px]" data-testid="settings-auto-job">
+            <input type="checkbox" name="autoJobOnApproval" value="true" defaultChecked={Boolean(company.autoJobOnApproval)} className="mt-0.5" />
+            <span><span className="font-semibold">Create the job automatically when a customer approves an estimate or pays the deposit</span><br /><span className="text-muted">Off by default. The job is created the same way as &quot;Mark as won job&quot; and lands in Needs scheduling. The customer isn&apos;t texted.</span></span>
+          </label>
           <div className="mt-4" data-testid="settings-discount-types">
             <p className="text-[12px] font-medium">Discount types</p>
             <p className="mt-1 text-[11px] text-muted">Each type has a name (shown to the customer), a percent or a dollar amount, and an optional cap on percent discounts. Turn a type off to hide it on new estimates without deleting it.</p>

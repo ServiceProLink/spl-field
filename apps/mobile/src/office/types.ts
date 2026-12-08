@@ -43,6 +43,7 @@ export type Estimate = {
   discountPercent?: number | null;
   discountCap?: number | null;
   discountKind?: "percent" | "amount" | null;
+  taxRate?: number;
   discountFlatAmount?: number | null;
   depositPercent?: number | null;
   chosenOptionId?: string | null;

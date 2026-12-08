@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { api } from "../api";
 import { colors } from "../theme";
+import { useRevealFocusedInput } from "./KeyboardScroll";
 import { ui } from "./ui";
 
 export type AddressValue = { address1: string; city: string; state: string; postalCode: string };
@@ -32,6 +33,8 @@ export function AddressSuggest({
   const chosen = useRef<string | null>(null);
   const seq = useRef(0);
   const session = useRef("");
+  const reveal = useRevealFocusedInput();
+  const streetFocused = useRef(false);
 
   useEffect(() => {
     const query = value.address1.trim();
@@ -57,6 +60,11 @@ export function AddressSuggest({
     }, 300);
     return () => clearTimeout(timer);
   }, [value.address1]);
+
+  useEffect(() => {
+    // Keep the suggestion list and the City / State / ZIP row above the keyboard.
+    if (streetFocused.current) reveal(suggestions.length ? 300 : 110);
+  }, [suggestions.length, reveal]);
 
   function choose(item: Suggestion) {
     chosen.current = item.address1;
@@ -91,6 +99,13 @@ export function AddressSuggest({
         }}
         textContentType="streetAddressLine1"
         autoCorrect={false}
+        onFocus={() => {
+          streetFocused.current = true;
+          reveal(300);
+        }}
+        onBlur={() => {
+          streetFocused.current = false;
+        }}
         testID={`${testID}-street`}
       />
       {searching && suggestions.length === 0 ? <Text style={ui.hint}>Looking up addresses…</Text> : null}

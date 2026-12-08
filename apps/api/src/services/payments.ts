@@ -4,6 +4,7 @@ import { id, many, one, run, tx, type DB } from "../db";
 import { withStopFooter } from "./compliance";
 import { customerPaymentInfo, effectiveDepositAmount, feeRateText, processingFee, type CustomerPaymentInfo } from "./estimatePricing";
 import { ApiError } from "./errors";
+import { autoCreateJobIfEnabled } from "./autoJob";
 import { decodePngDataUrl } from "./png";
 import { renderInvoicePdfDocument } from "./invoiceDocument";
 import { assertPermission, estimateLink, getEstimate, hasPermission, loadCompany, presentCompany, recordCustomerSend, listNotifications } from "./office";
@@ -1091,6 +1092,7 @@ export function recordDepositPayment(deps: AppDeps, user: SessionUser, estimateI
     recorded_by: user.id,
     created_at: deps.now().toISOString(),
   });
+  autoCreateJobIfEnabled(deps, user.companyId, estimate.id, "deposit");
   return { estimate: getEstimate(deps.db, user, estimate.id), paymentId };
 }
 
@@ -1688,6 +1690,7 @@ export async function handleStripeWebhook(deps: AppDeps, payload: string, signat
     created_at: deps.now().toISOString(),
   });
   if (invoiceRow && !failed) markJobPaidIfSettled(deps.db, invoiceRow);
+  if (!failed && meta.spl_purpose === "deposit" && meta.spl_estimate_id) autoCreateJobIfEnabled(deps, companyId, meta.spl_estimate_id, "deposit");
   if (!failed) await maybeAutoSendReceipt(deps, paymentId);
   return { received: true, recorded: true };
 }

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AddressFieldsState } from "@/components/address-fields";
 import { SourceSelect, useLeadSources } from "@/components/pickers";
 import { displayPhone } from "@serviceprolink/shared";
@@ -15,6 +16,17 @@ type Lead = { id: string; number: string; firstName: string; lastName: string; p
 const AI_TONE: Record<string, string> = { active: "bg-tint text-accent", booked: "bg-[#e8f5e9] text-[#1b5e20]", handed_off: "bg-[#fff3e0] text-[#8a4b00]", taken_over: "bg-[#ede7f6] text-[#4527a0]", closed: "bg-search text-muted" };
 
 export default function LeadsPage() {
+  const router = useRouter();
+  async function convertLead(leadId: string, target: "estimate" | "job") {
+    try {
+      const result = await api<{ estimateId?: string; jobId?: string }>(`/leads/${leadId}/convert`, { method: "POST", body: JSON.stringify({ target }) });
+      if (target === "estimate" && result.estimateId) router.push(`/estimates/${result.estimateId}`);
+      else if (target === "job" && result.jobId) router.push(`/jobs/${result.jobId}`);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "The lead didn't convert.");
+    }
+  }
+
   const [leads, setLeads] = useState<Lead[]>([]);
   const [filter, setFilter] = useState("");
   const [note, setNote] = useState("");
@@ -92,6 +104,8 @@ export default function LeadsPage() {
                 <td className="px-3 py-2">{prettyDate(lead.createdAt)}</td>
                 <td className="px-3 py-2">{money(lead.value)}</td>
                 <td className="whitespace-nowrap px-3 py-1 text-right">
+                  <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" data-testid={`lead-convert-estimate-${lead.id}`} onClick={() => void convertLead(lead.id, "estimate")}>Convert to estimate</button>
+                  <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" data-testid={`lead-convert-job-${lead.id}`} onClick={() => void convertLead(lead.id, "job")}>Convert to job</button>
                   <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" onClick={() => setEditing(lead)}>Edit</button>
                   <DeleteButton kind="lead" id={lead.id} noun="lead" variant="ghost" className="h-6 px-2 text-[11px] text-attention" onDeleted={() => { setEditing(null); load(); }} />
                 </td>

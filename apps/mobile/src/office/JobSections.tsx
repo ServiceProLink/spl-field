@@ -1,9 +1,10 @@
 import { formatMoney } from "@serviceprolink/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { LineItemFields } from "./LineItemFields";
 import { api } from "../api";
 import { colors, fonts } from "../theme";
+import { useRevealFocusedInput } from "./KeyboardScroll";
 import { ui } from "./ui";
 
 /** Job detail sections modeled on HCP's job page: Line items, Payment history, Activity. Prices only for people who may see them. */
@@ -36,32 +37,56 @@ type InvoiceResponse = {
 const when = (iso: string, zone: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: zone }).format(new Date(iso));
 
 export function LineItemsCard({ lines, canSeePrices, jobId, canEdit = false, onSaved }: { lines: Line[] | undefined; canSeePrices: boolean; jobId?: string; canEdit?: boolean; onSaved?: () => void }) {
+  const reveal = useRevealFocusedInput();
   const [draft, setDraft] = useState<Line[]>(() => (lines ?? []).map((line) => ({ ...line })));
   const [open, setOpen] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const dirtyRef = useRef(false);
+  const version = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const draftRef = useRef<Line[]>(draft);
+  draftRef.current = draft;
+  const [status, setStatus] = useState<"" | "saving" | "saved" | "error">("");
   useEffect(() => {
+    // Don't overwrite edits that haven't saved yet.
+    if (dirtyRef.current) return;
     setDraft((lines ?? []).map((line) => ({ ...line })));
-    setDirty(false);
   }, [lines]);
+  useEffect(() => () => {
+    if (timer.current) {
+      clearTimeout(timer.current);
+      void saveNow();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   if (!lines || lines.length === 0) return null;
   const shown = dirty ? draft : draft.length ? draft : lines;
   const total = shown.reduce((sum, line) => sum + (Number(line.qty) || 0) * unitPriceOf(line), 0);
   const editable = Boolean(canEdit && jobId);
   function patch(index: number, next: Partial<Line>) {
     setDraft((current) => current.map((line, i) => (i === index ? { ...line, ...next } : line)));
+    dirtyRef.current = true;
+    version.current += 1;
     setDirty(true);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      void saveNow();
+    }, 900);
   }
-  async function save() {
-    if (!jobId) return;
+  async function saveNow() {
+    if (!jobId || !dirtyRef.current) return;
+    const savedVersion = version.current;
     setSaving(true);
+    setStatus("saving");
     setError("");
     try {
       await api(`/jobs/${jobId}/lines`, {
         method: "PUT",
         body: JSON.stringify({
-          lines: draft.map((line) => ({
+          lines: draftRef.current.map((line) => ({
             id: line.id,
             kind: line.kind,
             name: line.name,
@@ -75,9 +100,14 @@ export function LineItemsCard({ lines, canSeePrices, jobId, canEdit = false, onS
           })),
         }),
       });
-      setDirty(false);
-      onSaved?.();
+      setStatus("saved");
+      // Mark clean only if nothing changed while saving.
+      if (savedVersion === version.current) {
+        dirtyRef.current = false;
+        setDirty(false);
+      }
     } catch (err) {
+      setStatus("error");
       setError(err instanceof Error ? err.message : "Line items didn't save.");
     } finally {
       setSaving(false);
@@ -102,12 +132,16 @@ export function LineItemsCard({ lines, canSeePrices, jobId, canEdit = false, onS
                 <View style={[ui.row, { marginTop: 6 }]}>
                   <View style={{ flex: 1 }}>
                     <Text style={ui.hint}>Qty</Text>
-                    <TextInput style={ui.input} keyboardType="decimal-pad" value={String(line.qty)} onChangeText={(text) => patch(index, { qty: Number(text.replace(/[^0-9.]/g, "")) || 0 })} testID={`job-line-${index}-qty`} />
+                    <TextInput style={ui.input} keyboardType="decimal-pad" value={String(line.qty)} onChangeText={(text) => patch(index, { qty: Number(text.replace(/[^0-9.]/g, "")) || 0 })} testID={`job-line-${index}-qty`}
+        onFocus={() => reveal(160)}
+      />
                   </View>
                   {canSeePrices ? (
                     <View style={{ flex: 1 }}>
                       <Text style={ui.hint}>Price each</Text>
-                      <TextInput style={ui.input} keyboardType="decimal-pad" value={String(unitPriceOf(line))} onChangeText={(text) => patch(index, { unitPrice: Number(text.replace(/[^0-9.]/g, "")) || 0 })} testID={`job-line-${index}-price`} />
+                      <TextInput style={ui.input} keyboardType="decimal-pad" value={String(unitPriceOf(line))} onChangeText={(text) => patch(index, { unitPrice: Number(text.replace(/[^0-9.]/g, "")) || 0 })} testID={`job-line-${index}-price`}
+        onFocus={() => reveal(160)}
+      />
                     </View>
                   ) : null}
                 </View>
@@ -139,10 +173,8 @@ export function LineItemsCard({ lines, canSeePrices, jobId, canEdit = false, onS
         </View>
       ) : null}
       {error ? <Text style={ui.error}>{error}</Text> : null}
-      {editable && dirty ? (
-        <Pressable style={ui.primary} disabled={saving} onPress={() => void save()} testID="job-lines-save">
-          <Text style={ui.primaryText}>{saving ? "Saving…" : "Save line items"}</Text>
-        </Pressable>
+      {editable && (dirty || status) ? (
+        <Text style={ui.hint} testID="job-lines-status">{status === "saving" ? "Saving changes…" : status === "error" ? "Changes aren't saved yet." : dirty ? "Changes save automatically." : "All changes saved."}</Text>
       ) : null}
     </View>
   );

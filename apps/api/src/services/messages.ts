@@ -432,3 +432,37 @@ export function markInboxRead(db: DB, user: SessionUser, jobId: string, now: Dat
     stamp,
   );
 }
+
+/**
+ * HCP-style "Notify customer / Don't notify" after scheduling or rescheduling a job.
+ * Preview shows the exact "Scheduled" text (company template job_scheduled). Sending uses the normal job-message rules:
+ * opted-out and non-mobile numbers are blocked, and on the demo GoHighLevel is mocked, so the text is only recorded, never delivered.
+ */
+export function scheduledMessagePreview(deps: AppDeps, user: SessionUser, jobId: string) {
+  requireDispatchRole(user);
+  const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ? AND company_id = ?`, jobId, user.companyId);
+  if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+  const customer = one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE id = ?`, job.customer_id);
+  const connection = loadConnection(deps.db, job.company_id);
+  const template = one<{ body: string }>(deps.db, `SELECT body FROM message_templates WHERE company_id = ? AND key = 'job_scheduled'`, job.company_id);
+  const raw = (template?.body || "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}.").trim();
+  const body = customer ? withStopFooter(renderTemplate(raw, varsFor(deps.db, job, customer, connection))) : raw;
+  let blocked: string | null = null;
+  if (!job.scheduled_start) blocked = "This job isn't scheduled yet.";
+  else if (!customer?.phone) blocked = "No phone number on file for this customer.";
+  else if (customer.sms_opted_out) blocked = "This customer opted out of texts.";
+  else if ((one<{ phone_type: string | null }>(deps.db, `SELECT phone_type FROM customers WHERE id = ?`, customer.id)?.phone_type ?? "mobile") !== "mobile") blocked = "Text is only sent to mobile numbers.";
+  const demo = deps.ghl.mode === "mock";
+  return {
+    body,
+    to: customer?.phone ?? null,
+    customerName: customer ? `${customer.first_name} ${customer.last_name}`.trim() : "",
+    blocked,
+    demo,
+    note: demo ? "Demo: this text is only logged, it isn't delivered." : null,
+  };
+}
+
+function requireDispatchRole(user: SessionUser) {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can do that.");
+}

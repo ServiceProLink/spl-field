@@ -1,6 +1,7 @@
 import { ESTIMATE_STATUS_LABEL, formatMoney, JOB_STATUS_LABEL, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
 import { HousePhoto } from "../office/HousePhoto";
 import { addressLine, customerName, type Customer } from "../office/types";
@@ -136,10 +137,10 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
 
   if (!data) {
     return (
-      <ScrollView contentContainerStyle={ui.pad}>
+      <KeyboardScrollView contentContainerStyle={ui.pad}>
         <Pressable onPress={onBack}><Text style={ui.back}>‹ Customers</Text></Pressable>
         <Text style={error ? ui.error : ui.meta}>{error || "Loading…"}</Text>
-      </ScrollView>
+      </KeyboardScrollView>
     );
   }
 
@@ -161,7 +162,7 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
     ) : null;
 
   return (
-    <ScrollView contentContainerStyle={ui.pad}>
+    <KeyboardScrollView contentContainerStyle={ui.pad}>
       <Pressable onPress={onBack}><Text style={ui.back}>‹ Customers</Text></Pressable>
       <View style={ui.between}>
         <View style={{ flex: 1 }}>
@@ -303,6 +304,6 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
           </View>
         </>
       ) : null}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

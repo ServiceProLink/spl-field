@@ -1,6 +1,7 @@
 import { displayPhone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api } from "../api";
 import { AddressSuggest } from "../office/AddressSuggest";
 import { HousePhoto } from "../office/HousePhoto";
@@ -113,7 +114,7 @@ export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: C
   );
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="customer-form">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="customer-form">
       <Pressable onPress={onBack} testID="customer-form-back"><Text style={ui.back}>‹ {editing ? "Customer" : "Back"}</Text></Pressable>
       <Text style={ui.title}>{editing ? "Edit customer" : "New customer"}</Text>
       <Text style={ui.section}>Contact info</Text>
@@ -156,6 +157,6 @@ export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: C
         <Text style={ui.primaryText}>{saving ? "Saving…" : editing ? "Save customer" : "Create customer"}</Text>
       </Pressable>
       <Text style={ui.hint}>Nothing is texted or emailed when you save.</Text>
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

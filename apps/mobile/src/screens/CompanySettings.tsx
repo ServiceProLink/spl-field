@@ -33,6 +33,7 @@ type Company = {
   licenseNumber: string | null;
   timezone: string;
   estimateDepositPercent: number | null;
+  autoJobOnApproval?: boolean;
   estimatePaymentTerms: string | null;
   discountTypes: DiscountType[];
   autoSendReceipts?: boolean;
@@ -92,6 +93,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
     for (const field of FIELDS) if ((form[field.key] ?? "") !== (saved![field.key] ?? "")) changes.push(`${field.label}: ${String(form[field.key] ?? "") || "(blank)"}`);
     if (form.estimateDepositPercent !== saved!.estimateDepositPercent) changes.push(`Default deposit: ${form.estimateDepositPercent ?? "none"}%`);
     if (form.estimatePaymentTerms !== saved!.estimatePaymentTerms) changes.push("Payment terms text");
+    if (Boolean(form.autoJobOnApproval) !== Boolean(saved!.autoJobOnApproval)) changes.push(`Auto-create job when customer approves or pays deposit: ${form.autoJobOnApproval ? "on" : "off"}`);
     if (JSON.stringify(form.discountTypes) !== JSON.stringify(saved!.discountTypes)) changes.push("Discount types");
     if (Boolean(form.autoSendReceipts) !== Boolean(saved!.autoSendReceipts)) changes.push(`Automatic receipts after online payments: ${form.autoSendReceipts ? "on" : "off"}`);
     if (JSON.stringify(form.businessHours) !== JSON.stringify(saved!.businessHours)) changes.push("Business hours");
@@ -104,6 +106,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       for (const field of FIELDS) body[field.key] = form[field.key] ?? "";
       body.estimateDepositPercent = form.estimateDepositPercent;
       body.estimatePaymentTerms = form.estimatePaymentTerms ?? "";
+      body.autoJobOnApproval = Boolean(form.autoJobOnApproval);
       body.discountTypes = form.discountTypes.map(({ id, name, kind, value, cap, enabled }) => ({ id, name, kind, value, cap, enabled }));
       body.autoSendReceipts = Boolean(form.autoSendReceipts);
       if (form.businessHours) body.businessHours = form.businessHours;
@@ -180,6 +183,21 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       <Text style={ui.section}>Estimates</Text>
       <Text style={ui.label}>Default deposit (% of the estimate total)</Text>
       <TextInput testID="co-deposit" style={ui.input} keyboardType="decimal-pad" value={form.estimateDepositPercent === null ? "" : String(form.estimateDepositPercent)} placeholder="No default deposit" placeholderTextColor={colors.muted} onChangeText={(text) => setForm({ ...form, estimateDepositPercent: text.trim() === "" ? null : Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
+      <Pressable
+        testID="co-auto-job"
+        accessibilityRole="switch"
+        accessibilityState={{ checked: Boolean(form.autoJobOnApproval) }}
+        onPress={() => setForm({ ...form, autoJobOnApproval: !form.autoJobOnApproval })}
+        style={[ui.row, { marginTop: 12, alignItems: "flex-start" }]}
+      >
+        <View style={{ width: 22, height: 22, borderRadius: 5, borderWidth: 1.5, borderColor: form.autoJobOnApproval ? colors.accent : colors.line, backgroundColor: form.autoJobOnApproval ? colors.accent : colors.panel, alignItems: "center", justifyContent: "center", marginRight: 8 }}>
+          {form.autoJobOnApproval ? <Text style={{ color: "#fff", fontWeight: "700" }}>✓</Text> : null}
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={ui.body}>Create the job automatically when a customer approves an estimate or pays the deposit</Text>
+          <Text style={ui.hint}>Off by default. The job lands in Needs scheduling. The customer isn't texted.</Text>
+        </View>
+      </Pressable>
       <Text style={ui.label}>Payment terms (shown on estimates)</Text>
       <TextInput style={[ui.input, { minHeight: 70, textAlignVertical: "top" }]} multiline value={form.estimatePaymentTerms ?? ""} onChangeText={(text) => setForm({ ...form, estimatePaymentTerms: text })} />
 

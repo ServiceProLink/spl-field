@@ -1,5 +1,6 @@
 import { matchesCustomerSearch } from "./search";
 import { carryEstimatePhotosToJob } from "./photos";
+import { autoCreateJobIfEnabled } from "./autoJob";
 import { canDispatch, cleanJobTypes, dateKeyInZone, isValidTimeZone, jobTypeLabel, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
 import { decodePngDataUrl } from "./png";
@@ -161,6 +162,7 @@ type CompanyRow = {
   estimate_payment_terms?: string | null;
   estimate_care_note?: string | null;
   estimate_deposit_percent?: number | null;
+  auto_job_on_approval?: number | null;
   default_tax_rate?: number | null;
   service_area_json?: string | null;
   review_url?: string | null;
@@ -206,6 +208,8 @@ export function presentCompany(db: DB, row: CompanyRow) {
     estimateCareNote: row.estimate_care_note ?? null,
     /** Deposit percent new estimates start with (of the chosen option total after discount). Null = no default deposit. */
     estimateDepositPercent: row.estimate_deposit_percent ?? null,
+    /** Off by default: when a customer approves an estimate online or pays the deposit, create the job automatically (lands in Needs scheduling). */
+    autoJobOnApproval: Boolean(row.auto_job_on_approval),
     /** Saved discount types the office can apply or customize on an estimate. */
     discountTypes,
     /** First enabled type, in the older single-discount shape (kept so existing tests and readers still work). */
@@ -261,6 +265,9 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
     if (!Number.isFinite(n) || n < 0 || n > max) throw new ApiError(400, "BAD_NUMBER", `${field} must be between 0 and ${max.toLocaleString("en-US")}.`);
     return Math.round(n * 100) / 100;
   };
+  if (input.autoJobOnApproval !== undefined) {
+    run(db, `UPDATE companies SET auto_job_on_approval = ? WHERE id = ?`, input.autoJobOnApproval === true || input.autoJobOnApproval === "true" || input.autoJobOnApproval === 1 ? 1 : 0, user.companyId);
+  }
   if (input.estimateDepositPercent !== undefined) {
     run(db, `UPDATE companies SET estimate_deposit_percent = ? WHERE id = ?`, optionalPercent(input.estimateDepositPercent, "Deposit percent", 100), user.companyId);
   }
@@ -1466,6 +1473,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     `${signer || "Approved online"} approved option ${optionId} at ${now} ${companyRow.timezone}. IP ${ip}. Agreed to Terms and Conditions version ${terms.version}. No message was sent.`,
     now,
   );
+  autoCreateJobIfEnabled(deps, row.company_id, row.id, "approved");
   const company = loadCompany(deps.db, row.company_id);
   const team = listNotifications(deps.db, row.company_id).find((item) => item.key === "team_estimate_decided");
   if (team?.enabled) {

@@ -38,6 +38,7 @@ export function migrate(db: DB): void {
   ensureColumn(db, "companies", "estimate_care_note", "TEXT");
   // Company estimate defaults (Settings): deposit percent and the military / first responder discount.
   ensureColumn(db, "companies", "estimate_deposit_percent", "REAL");
+  ensureColumn(db, "companies", "auto_job_on_approval", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "companies", "default_tax_rate", "REAL");
   ensureColumn(db, "companies", "review_url", "TEXT");
   ensureColumn(db, "companies", "service_area_json", "TEXT");

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { colorForName, initials, money, prettyDate } from "@/lib/palette";
 import { DispatchTimeline, timelineDays, type TimelineColorBy } from "@/components/dispatch-timeline";
+import { NotifyCustomerPrompt } from "@/components/notify-customer-prompt";
 import { companyTz, useCompanyTimeZone, zoneName } from "@/lib/company-tz";
 
 type View = "timeline" | "schedule" | "dispatch" | "day" | "workweek" | "week" | "month" | "list" | "threeday" | "scheduleweek";
@@ -122,6 +123,8 @@ export function ScheduleBoard() {
   const [gear, setGear] = useState(false);
   const [filter, setFilter] = useState("");
   const [slot, setSlot] = useState<{ personId: string; hour: number; day: string; x: number; y: number } | null>(null);
+  // HCP-style Notify customer / Don't notify after a job is moved on the schedule.
+  const [notifyJob, setNotifyJob] = useState<{ id: string; label: string } | null>(null);
   const [returnOpen, setReturnOpen] = useState(false);
   const [error, setError] = useState("");
   const [role, setRole] = useState<string>("");
@@ -212,6 +215,7 @@ export function ScheduleBoard() {
     });
     setSlot(null);
     await load();
+    if (block.kind === "job") setNotifyJob({ id: block.id, label: block.name });
   }
 
   function openCreate(kind: string) {
@@ -233,6 +237,7 @@ export function ScheduleBoard() {
 
   return (
     <div>
+      {notifyJob ? <NotifyCustomerPrompt jobId={notifyJob.id} label={notifyJob.label} onClose={() => setNotifyJob(null)} /> : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <IconButton label="Calendar menu" onClick={() => setPanel((value) => !value)}><MenuIcon /></IconButton>
@@ -327,6 +332,7 @@ export function ScheduleBoard() {
               onMove={async (block, personId, startsAt, endsAt) => {
                 const result = await api<{ ok: boolean; conflicts?: { name: string; start: string; end: string }[] }>("/calendar/move", { method: "POST", body: JSON.stringify({ kind: block.kind, id: block.id, assigneeUserId: personId, startsAt, endsAt }) });
                 await load();
+                if (block.kind === "job") setNotifyJob({ id: block.id, label: block.name });
                 const who = personId ? people.find((person) => person.id === personId)?.name ?? "them" : "Unassigned";
                 const when = `${prettyDate(dateKeyInZone(new Date(startsAt), companyTz()))} ${formatTimeInZone(new Date(startsAt), companyTz())}`;
                 const clash = result.conflicts?.length ? ` Heads up: this overlaps ${result.conflicts.map((item) => `${item.name} (${formatTimeInZone(new Date(item.start), companyTz())})`).join(", ")}.` : "";

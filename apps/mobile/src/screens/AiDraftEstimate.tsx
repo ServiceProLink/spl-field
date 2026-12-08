@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
 import { AddressSuggest } from "../office/AddressSuggest";
@@ -125,7 +126,7 @@ export function AiDraftEstimateScreen({ customerId, backLabel, onBack, onSaved }
   }
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="ai-draft-screen">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="ai-draft-screen">
       <Pressable onPress={proposal ? () => setProposal(null) : onBack} testID="ai-draft-back"><Text style={ui.back}>‹ {proposal ? "Edit description" : backLabel}</Text></Pressable>
       <Text style={ui.title}>Draft with AI</Text>
       <Text style={ui.hint}>Built from your price book only. You review and edit it first. Nothing is sent to the customer.</Text>
@@ -255,6 +256,6 @@ export function AiDraftEstimateScreen({ customerId, backLabel, onBack, onSaved }
           <Text style={[ui.hint, { textAlign: "center" }]}>Saving doesn't send anything to the customer.</Text>
         </>
       )}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

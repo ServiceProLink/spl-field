@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
 import { useAskStatus } from "../office/aiStatus";
@@ -59,7 +60,7 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
   }
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ Back</Text></Pressable>
       <Text style={ui.title}>New estimate</Text>
       {onAiDraft && ask.status?.ai.canDraft ? (
@@ -119,6 +120,6 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
       <Pressable accessibilityRole="button" style={[ui.primary, (!ready || saving) && ui.disabled]} disabled={!ready || saving} onPress={() => void create()} testID="create-estimate">
         <Text style={ui.primaryText}>{saving ? "Creating…" : "Create and add line items"}</Text>
       </Pressable>
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

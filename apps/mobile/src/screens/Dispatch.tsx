@@ -5,6 +5,7 @@ import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWin
 import { api, ApiError, companyTimeZone } from "../api";
 import { DispatchTimeline } from "../office/DispatchTimeline";
 import { confirmAction, ui } from "../office/ui";
+import { NotifyCustomerPrompt } from "../office/NotifyCustomerPrompt";
 import { colors, listLayout } from "../theme";
 
 /**
@@ -35,6 +36,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ personId: string | null; crewId: string | null; day: string; hour: number; minute: number } | null>(null);
   const [omw, setOmw] = useState<{ key: string; preview: OnMyWay } | null>(null);
+  const [notifyJob, setNotifyJob] = useState<{ id: string; label: string } | null>(null);
   const [omwText, setOmwText] = useState("");
   const [busy, setBusy] = useState(false);
   const [colorBy, setColorBy] = useState<TimelineColorBy>("employee");
@@ -101,6 +103,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
       if (item.kind === "job" && draft.crewId !== (item.crewId ?? null)) await api(`/jobs/${item.id}`, { method: "PATCH", body: JSON.stringify({ crewId: draft.crewId }) });
       const clash = moved.conflicts?.length ? ` Heads up: ${personName(draft.personId)} also has ${moved.conflicts.map((c) => c.name).join(", ")} then.` : "";
       setNotice(`Moved ${item.customerName} to ${when}.${clash}`);
+      if (item.kind === "job") setNotifyJob({ id: item.id, label: `${item.customerName} (${item.number})` });
       setEditing(null);
       setDraft(null);
       setDateKey(draft.day);
@@ -120,6 +123,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
       const when = formatTimeInZone(new Date(startsAt), zone);
       const clash = moved.conflicts?.length ? ` Heads up: ${personName(personId)} also has ${moved.conflicts.map((c) => c.name).join(", ")} then.` : "";
       setNotice(`Moved ${block.name} to ${personName(personId)}, ${when}.${clash}`);
+      if (block.kind === "job") setNotifyJob({ id: block.id, label: block.name });
       setDateKey(dateKeyInZone(new Date(startsAt), zone));
       await load();
     } catch (err) {
@@ -320,6 +324,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, canText = true }: { 
           <View style={{ width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16 }}>
             {error ? <Text style={ui.error}>{error}</Text> : null}
             {notice ? <Text style={ui.notice}>{notice}</Text> : null}
+            {notifyJob ? <NotifyCustomerPrompt jobId={notifyJob.id} label={notifyJob.label} onClose={() => setNotifyJob(null)} /> : null}
           </View>
           {data && dateKey ? (
             <DispatchTimeline

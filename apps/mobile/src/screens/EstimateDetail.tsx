@@ -1,13 +1,15 @@
 import { ESTIMATE_STATUS_LABEL, dateKeyInZone, formatMoney, isEstimateExpired, linesSubtotal, displayPhone } from "@serviceprolink/shared";
 import { PhotoSection } from "../office/Photos";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError, companyTimeZone } from "../api";
 import { HousePhoto } from "../office/HousePhoto";
 import { addressLine, customerName, type Estimate, type EstimateLine, type PriceItem, type SendPreview } from "../office/types";
 import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { confirmAction, ui } from "../office/ui";
 import { LineItemFields } from "../office/LineItemFields";
+import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { EstimatePricing } from "./EstimatePricing";
 import { MeasureScreen } from "./Measure";
 
@@ -16,7 +18,7 @@ import { MeasureScreen } from "./Measure";
  * PATCH /estimates/:id, GET send-preview, POST send, POST won all 403 for crew.
  * Cost and profit show only for people who see costs (the API scrubs them for everyone else anyway).
  */
-export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false, onQueued }: { estimateId: string; onBack: () => void; backLabel?: string; canSeePrices?: boolean; canSeeCosts?: boolean; onQueued?: () => void }) {
+export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false, canSchedule = false, onQueued }: { estimateId: string; onBack: () => void; backLabel?: string; canSeePrices?: boolean; canSeeCosts?: boolean; /** Office / owner: offer "Schedule job" after winning. */ canSchedule?: boolean; onQueued?: () => void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const [estimate, setEstimate] = useState<Estimate | null>(null);
@@ -34,6 +36,8 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
   const [depositAmount, setDepositAmount] = useState("");
   const [depositCheck, setDepositCheck] = useState("");
   const [receipt, setReceipt] = useState<ReceiptPreview | null>(null);
+  const [scheduleJobId, setScheduleJobId] = useState<string | null>(null);
+  const [justWonJobId, setJustWonJobId] = useState<string | null>(null);
 
   const [todayKey, setTodayKey] = useState(() => new Date().toISOString().slice(0, 10));
   useEffect(() => {
@@ -63,12 +67,37 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
     }
   }
 
-  function adopt(next: Estimate, index = optionIndex) {
+  // Unsaved line edits are kept when something else on the estimate reloads it (discount, deposit, expiration...).
+  const dirtyRef = useRef(false);
+  const optionIdRef = useRef<string | null>(null);
+  const editVersion = useRef(0);
+  const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveChain = useRef<Promise<boolean>>(Promise.resolve(true));
+  const [saveState, setSaveState] = useState<"" | "pending" | "saving" | "saved" | "error">("");
+
+  function markDirty() {
+    dirtyRef.current = true;
+    editVersion.current += 1;
+    setDirty(true);
+    setSaveState("pending");
+    scheduleAutosave();
+  }
+
+  /**
+   * Take the server's copy of the estimate. Lines are only replaced when the user has no unsaved edits on the option
+   * being viewed, so adding a discount never wipes lines that were just typed.
+   */
+  function adopt(next: Estimate, index = optionIndex, opts: { lines?: boolean } = {}) {
     setEstimate(next);
     const option = next.options[index] ?? next.options[0];
-    setLines((option?.lines ?? []).map((line) => ({ ...line })));
-    setOpenLines(new Set());
-    setDirty(false);
+    const sameOption = Boolean(option && option.id === optionIdRef.current);
+    if (opts.lines || !(sameOption && dirtyRef.current)) {
+      setLines((option?.lines ?? []).map((line) => ({ ...line })));
+      setOpenLines(new Set());
+      dirtyRef.current = false;
+      setDirty(false);
+    }
+    optionIdRef.current = option?.id ?? null;
     const balance = next.payments?.deposit.balance ?? 0;
     setDepositAmount(balance > 0 ? String(balance) : "");
   }
@@ -101,39 +130,81 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
 
   function addItem(item: PriceItem) {
     setLines((current) => [...current, { itemId: item.id, name: item.name, kind: item.kind, unit: item.unit, description: item.description, qty: 1, unitPrice: item.unitPrice }]);
-    setDirty(true);
+    markDirty();
     setPicker(false);
     setBookQ("");
   }
 
   function updateLine(index: number, patch: Partial<EstimateLine>) {
     setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
-    setDirty(true);
+    markDirty();
   }
 
-  async function save(): Promise<boolean> {
-    if (!estimate) return false;
-    const option = estimate.options[optionIndex] ?? estimate.options[0];
-    setBusy("save");
-    setError("");
-    try {
-      const data = await api<{ estimate: Estimate }>(`/estimates/${estimate.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          optionId: option?.id,
-          lines: lines.map((line) => ({ id: line.id, itemId: line.itemId ?? null, name: line.name, kind: line.kind, unit: line.unit ?? null, description: line.description ?? null, color: line.color ?? null, notes: line.notes ?? null, qty: Number(line.qty) || 0, unitPrice: Number(line.unitPrice) || 0 })),
-        }),
-      });
-      adopt(data.estimate);
-      setNotice("Saved.");
-      return true;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Didn't save.");
-      return false;
-    } finally {
-      setBusy("");
-    }
+  // Latest lines and option for the autosave, which runs from a timer outside render.
+  const linesRef = useRef<EstimateLine[]>([]);
+  linesRef.current = lines;
+  const estimateRef = useRef<Estimate | null>(null);
+  estimateRef.current = estimate;
+  const optionIndexRef = useRef(0);
+  optionIndexRef.current = optionIndex;
+
+  function linePayload(source: EstimateLine[]) {
+    return source.map((line) => ({ id: line.id, itemId: line.itemId ?? null, name: line.name, kind: line.kind, unit: line.unit ?? null, description: line.description ?? null, color: line.color ?? null, notes: line.notes ?? null, qty: Number(line.qty) || 0, unitPrice: Number(line.unitPrice) || 0 }));
   }
+
+  /** Saves the lines of the option being viewed. Queued so two saves never race. */
+  function save(): Promise<boolean> {
+    if (autosaveTimer.current) {
+      clearTimeout(autosaveTimer.current);
+      autosaveTimer.current = null;
+    }
+    const run = async (): Promise<boolean> => {
+      const current = estimateRef.current;
+      if (!current) return false;
+      if (!dirtyRef.current) return true;
+      const option = current.options[optionIndexRef.current] ?? current.options[0];
+      const version = editVersion.current;
+      setSaveState("saving");
+      try {
+        const data = await api<{ estimate: Estimate }>(`/estimates/${current.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ optionId: option?.id, lines: linePayload(linesRef.current) }),
+        });
+        // Only mark clean if nothing was typed while this save was in flight.
+        if (editVersion.current === version) {
+          dirtyRef.current = false;
+          setDirty(false);
+          setSaveState("saved");
+        } else {
+          setSaveState("pending");
+        }
+        adopt(data.estimate, optionIndexRef.current);
+        return true;
+      } catch (err) {
+        setSaveState("error");
+        setError(err instanceof Error ? err.message : "Didn't save.");
+        return false;
+      }
+    };
+    saveChain.current = saveChain.current.then(run, run);
+    return saveChain.current;
+  }
+
+  function scheduleAutosave() {
+    if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+    autosaveTimer.current = setTimeout(() => {
+      autosaveTimer.current = null;
+      void save();
+    }, 900);
+  }
+
+  useEffect(() => () => {
+    if (autosaveTimer.current) {
+      clearTimeout(autosaveTimer.current);
+      void save();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function send() {
     if (!estimate) return;
@@ -175,9 +246,10 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
     setBusy("won");
     setError("");
     try {
-      await api(`/estimates/${estimate.id}/won`, { method: "POST" });
+      const wonResult = await api<{ jobId?: string | null }>(`/estimates/${estimate.id}/won`, { method: "POST" });
       await load();
       setNotice("Won. The job was created.");
+      if (canSchedule && wonResult.jobId) setJustWonJobId(wonResult.jobId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Didn't mark it won.");
     } finally {
@@ -205,10 +277,10 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
 
   if (!estimate) {
     return (
-      <ScrollView contentContainerStyle={ui.pad}>
+      <KeyboardScrollView contentContainerStyle={ui.pad}>
         <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
         <Text style={error ? ui.error : ui.meta}>{error || "Loading…"}</Text>
-      </ScrollView>
+      </KeyboardScrollView>
     );
   }
 
@@ -228,19 +300,45 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
       />
     );
   }
-  const viewed = option?.totals
-    ? { subtotal: option.subtotal, discount: option.totals.discount, tax: option.totals.tax, total: option.totals.total, deposit: option.totals.deposit ?? estimate.depositAmount ?? 0 }
-    : { subtotal: estimate.subtotal, discount: estimate.discountAmount ?? 0, tax: estimate.tax, total: estimate.total, deposit: estimate.depositAmount ?? 0 };
+  // Live totals from the lines on screen (saved or not), using the same rule as the server and the web:
+  // percent of the subtotal up to the cap, or a flat amount; tax on the amount after the discount.
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const liveSubtotal = round2(linesSubtotal(lines));
+  const percentOff = estimate.discountPercent ?? null;
+  const rawDiscount = percentOff && percentOff > 0
+    ? Math.min(round2(liveSubtotal * (percentOff / 100)), estimate.discountCap && estimate.discountCap > 0 ? round2(estimate.discountCap) : Number.POSITIVE_INFINITY)
+    : round2(Math.max(Number(estimate.discountFlatAmount ?? estimate.discountAmount) || 0, 0));
+  const liveDiscount = round2(Math.min(Math.max(rawDiscount, 0), Math.max(liveSubtotal, 0)));
+  const liveTax = round2((liveSubtotal - liveDiscount) * ((Number(estimate.taxRate) || 0) / 100));
+  const liveTotal = round2(liveSubtotal - liveDiscount + liveTax);
+  const liveDeposit = estimate.depositPercent != null ? round2(Math.max(liveTotal, 0) * (estimate.depositPercent / 100)) : round2(Number(estimate.depositAmount) || 0);
+  const live = { subtotal: liveSubtotal, discount: liveDiscount, tax: liveTax, total: liveTotal, deposit: liveDeposit };
   // Prices hidden for this person: line items are read-only (the API refuses price edits too).
   const editLines = !won && canSeePrices;
   const filtered = book.filter((item) => !bookQ.trim() || item.name.toLowerCase().includes(bookQ.trim().toLowerCase()));
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
       <Text style={ui.meta}>{estimate.number}</Text>
       <Text style={ui.title}>{customerName(customer)}</Text>
       <View style={ui.pill}><Text style={ui.pillText}>{won ? "Won · job created" : ESTIMATE_STATUS_LABEL[estimate.status] ?? estimate.status}</Text></View>
+      {won && canSchedule && estimate.jobId ? (
+        <View style={[ui.card, { marginTop: 10 }]} testID="won-schedule-offer">
+          <Text style={ui.cardTitle}>{justWonJobId ? "Won. Want to schedule the job now?" : "Job created from this estimate"}</Text>
+          <Text style={ui.hint}>Pick the day, time and crew. It shows on Schedule and Dispatch.</Text>
+          <View style={[ui.row, { marginTop: 8 }]}>
+            <Pressable style={[ui.primary, { flex: 1, marginTop: 0 }]} onPress={() => setScheduleJobId(estimate.jobId)} testID="won-schedule-job">
+              <Text style={ui.primaryText}>Schedule job</Text>
+            </Pressable>
+            {justWonJobId ? (
+              <Pressable style={[ui.secondaryFit, { marginTop: 0, paddingHorizontal: 16 }]} onPress={() => setJustWonJobId(null)} testID="won-schedule-later">
+                <Text style={ui.secondaryText}>Later</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
       {!won ? (
         <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]} testID="estimate-expiration">
           {isEstimateExpired(estimate, todayKey) ? <View style={[ui.pill, { marginTop: 0, backgroundColor: "#fde8e8" }]} testID="estimate-expired"><Text style={[ui.pillText, { color: "#c81e1e" }]}>Expired</Text></View> : null}
@@ -277,7 +375,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
           <Text style={ui.section}>Options</Text>
           <View style={[ui.row, { marginTop: 6, flexWrap: "wrap" }]}>
             {estimate.options.map((option, index) => (
-              <Pressable key={option.id} testID={`option-${index}`} onPress={() => { if (dirty) { setError("Save line items before switching options."); return; } setOptionIndex(index); adopt(estimate, index); }} style={[ui.secondaryFit, { marginTop: 0, paddingHorizontal: 14 }, index === optionIndex && { borderColor: "#ff7a1a" }]}>
+              <Pressable key={option.id} testID={`option-${index}`} onPress={() => { if (dirtyRef.current) { void save().then((ok) => { if (!ok) return; setOptionIndex(index); optionIdRef.current = null; adopt(estimateRef.current ?? estimate, index, { lines: true }); }); return; } setOptionIndex(index); optionIdRef.current = null; adopt(estimate, index, { lines: true }); }} style={[ui.secondaryFit, { marginTop: 0, paddingHorizontal: 14 }, index === optionIndex && { borderColor: "#ff7a1a" }]}>
                 <Text style={ui.secondaryText}>{option.name}{canSeePrices && option.totals ? ` · ${formatMoney(option.totals.total)}` : ""}{estimate.chosenOptionId === option.id && estimate.options.length > 1 && (estimate.status === "customer_approved" || won) ? " ✓" : ""}</Text>
               </Pressable>
             ))}
@@ -313,7 +411,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         <View key={`${line.id ?? "new"}-${index}`} style={ui.card}>
           <View style={ui.between}>
             <Text style={[ui.cardTitle, { flex: 1 }]}>{line.name}</Text>
-            {editLines ? <Pressable onPress={() => { setLines((current) => current.filter((_, i) => i !== index)); setDirty(true); }}><Text style={ui.link}>Remove</Text></Pressable> : null}
+            {editLines ? <Pressable onPress={() => { setLines((current) => current.filter((_, i) => i !== index)); markDirty(); }}><Text style={ui.link}>Remove</Text></Pressable> : null}
           </View>
           <View style={[ui.row, { marginTop: 6 }]}>
             <View style={{ flex: 1 }}>
@@ -381,7 +479,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
               <Text style={ui.secondaryText}>+ Add from price book</Text>
             </Pressable>
             {!approved ? (
-              <Pressable style={ui.secondary} onPress={() => { if (dirty) { setError("Save line items before measuring."); return; } setMeasuring(true); }} testID="open-measure">
+              <Pressable style={ui.secondary} onPress={() => { if (dirtyRef.current) { void save().then((ok) => { if (ok) setMeasuring(true); }); return; } setMeasuring(true); }} testID="open-measure">
                 <Text style={ui.secondaryText}>Measure from satellite</Text>
               </Pressable>
             ) : null}
@@ -390,11 +488,11 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
       ) : null}
 
       {canSeePrices ? <View style={ui.card} testID="estimate-totals">
-        <View style={ui.between}><Text style={ui.body}>Subtotal</Text><Text style={ui.body}>{formatMoney(dirty ? linesSubtotal(lines) : viewed.subtotal)}</Text></View>
-        {!dirty && viewed.discount ? <View style={ui.between}><Text style={ui.body}>{estimate.discountName || "Discount"}</Text><Text style={ui.body}>-{formatMoney(viewed.discount)}</Text></View> : null}
-        {!dirty && viewed.tax ? <View style={ui.between}><Text style={ui.body}>Tax</Text><Text style={ui.body}>{formatMoney(viewed.tax)}</Text></View> : null}
-        <View style={[ui.between, { marginTop: 6 }]}><Text style={ui.cardTitle}>Total</Text><Text style={ui.money}>{dirty ? "Save to update" : formatMoney(viewed.total)}</Text></View>
-        {!dirty && viewed.deposit ? <Text style={ui.hint}>Deposit due on approval: {formatMoney(viewed.deposit)}</Text> : null}
+        <View style={ui.between}><Text style={ui.body}>Subtotal</Text><Text style={ui.body} testID="estimate-subtotal">{formatMoney(live.subtotal)}</Text></View>
+        {live.discount ? <View style={ui.between}><Text style={ui.body}>{estimate.discountName || "Discount"}</Text><Text style={ui.body} testID="estimate-discount">-{formatMoney(live.discount)}</Text></View> : null}
+        {live.tax ? <View style={ui.between}><Text style={ui.body}>Tax</Text><Text style={ui.body}>{formatMoney(live.tax)}</Text></View> : null}
+        <View style={[ui.between, { marginTop: 6 }]}><Text style={ui.cardTitle}>Total</Text><Text style={ui.money} testID="estimate-total">{formatMoney(live.total)}</Text></View>
+        {live.deposit ? <Text style={ui.hint}>Deposit due on approval: {formatMoney(live.deposit)}</Text> : null}
         {estimate.payments ? (
           <Text style={ui.hint}>Deposit paid {formatMoney(estimate.payments.deposit.paid)} of {formatMoney(estimate.payments.deposit.amount)}. Balance {formatMoney(estimate.payments.deposit.balance)}.</Text>
         ) : null}
@@ -473,10 +571,10 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
 
       {!won ? (
         <>
-          {dirty ? (
-            <Pressable style={[ui.primary, busy && ui.disabled]} disabled={Boolean(busy)} onPress={() => void save()} testID="save-estimate">
-              <Text style={ui.primaryText}>{busy === "save" ? "Saving…" : "Save line items"}</Text>
-            </Pressable>
+          {dirty || saveState === "saving" ? (
+            <Text style={ui.hint} testID="autosave-status">{saveState === "saving" ? "Saving changes…" : saveState === "error" ? "Changes aren't saved yet. Check your connection." : "Changes save automatically."}</Text>
+          ) : saveState === "saved" ? (
+            <Text style={ui.hint} testID="autosave-status">All changes saved.</Text>
           ) : null}
           <Pressable style={[ui.primary, (busy || lines.length === 0) && ui.disabled]} disabled={Boolean(busy) || lines.length === 0} onPress={() => void send()} testID="send-estimate">
             <Text style={ui.primaryText}>{busy === "send" ? "Sending…" : estimate.status === "awaiting_approval" ? "Send again" : "Send to customer"}</Text>
@@ -487,6 +585,16 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
           <Text style={ui.hint}>Terms and conditions are edited on the web app.</Text>
         </>
       ) : null}
-    </ScrollView>
+      {scheduleJobId ? (
+        <ScheduleJobSheet
+          jobId={scheduleJobId}
+          jobLabel={`${estimate.number} · ${customerName(estimate.customer)}`}
+          scheduledStart={null}
+          scheduledEnd={null}
+          onClose={() => setScheduleJobId(null)}
+          onSaved={(message) => { setScheduleJobId(null); setJustWonJobId(null); setNotice(message); }}
+        />
+      ) : null}
+    </KeyboardScrollView>
   );
 }

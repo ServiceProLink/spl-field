@@ -5,6 +5,7 @@ import { NewPipelineItemScreen, type PipelineCreateKind } from "./NewPipelineIte
 import { AiDraftEstimateScreen } from "./AiDraftEstimate";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
+import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { LeadExtras } from "../office/LeadExtras";
 import { colors, fonts, listLayout } from "../theme";
 
@@ -25,7 +26,7 @@ const BOARDS: { key: PipelineBoard; label: string }[] = [
   { key: "jobs", label: "Jobs" },
 ];
 
-export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true, canCreate = true }: { onOpenEstimate: (id: string) => void; onOpenJob: (id: string) => void; canSeePrices?: boolean; canCreate?: boolean }) {
+export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true, canSchedule = false, canCreate = true }: { onOpenEstimate: (id: string) => void; onOpenJob: (id: string) => void; canSeePrices?: boolean; /** Office / owner: offer "Schedule job" after a move to Won Job. */ canSchedule?: boolean; canCreate?: boolean }) {
   const [board, setBoard] = useState<PipelineBoard>("estimates");
   const [stage, setStage] = useState<string>("");
   const [data, setData] = useState<{ leads: Lead[]; estimates: BoardEstimate[]; jobs: BoardJob[] } | null>(null);
@@ -36,6 +37,8 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
   const [moving, setMoving] = useState<Card | null>(null);
   const [openLead, setOpenLead] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [wonOffer, setWonOffer] = useState<{ jobId: string; label: string } | null>(null);
+  const [scheduleJobId, setScheduleJobId] = useState<string | null>(null);
   const [creating, setCreating] = useState<PipelineCreateKind | "pick" | null>(null);
   const [aiDraft, setAiDraft] = useState(false);
 
@@ -100,6 +103,22 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
     if (x !== undefined) chipRow.current?.scrollTo({ x: Math.max(0, x - 24), animated: true });
   }, [stage, board]);
 
+  async function convertLead(leadId: string, target: "estimate" | "job") {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ estimateId?: string; jobId?: string }>(`/leads/${leadId}/convert`, { method: "POST", body: JSON.stringify({ target }) });
+      setOpenLead(null);
+      if (target === "estimate" && result.estimateId) onOpenEstimate(result.estimateId);
+      else if (target === "job" && result.jobId) onOpenJob(result.jobId);
+      else await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The lead didn't convert.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function move(card: Card, target: string) {
     setMoving(null);
     if (target === card.stage) return;
@@ -118,7 +137,11 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
           if (!(await confirmAction("Undo won job?", `This takes the job created for ${card.title} back out (same as Undo on the web) and moves the estimate to ${target}.`, "Undo and move"))) return;
           await api(`/estimates/${card.id}/won/undo`, { method: "POST" });
         }
-        await api(`/estimates/${card.id}`, { method: "PATCH", body: JSON.stringify({ pipelineStage: target }) });
+        const moved = await api<{ jobId?: string | null }>(`/estimates/${card.id}`, { method: "PATCH", body: JSON.stringify({ pipelineStage: target }) });
+        if (target === WON_JOB_STAGE && canSchedule) {
+          const jobId = moved.jobId ?? null;
+          if (jobId) setWonOffer({ jobId, label: card.title });
+        }
       }
       setNotice(`Moved ${card.title} to ${target}.`);
       setStage(target);
@@ -222,6 +245,29 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
       <View style={{ flex: 1, width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16 }}>
         {error ? <Text style={ui.error}>{error}</Text> : null}
         {notice ? <Text style={ui.notice}>{notice}</Text> : null}
+        {wonOffer ? (
+          <View style={ui.card} testID="pipeline-won-schedule-offer">
+            <Text style={ui.cardTitle}>Won. Want to schedule the job now?</Text>
+            <Text style={ui.hint}>{wonOffer.label}: pick the day, time and crew. It shows on Schedule and Dispatch.</Text>
+            <View style={[ui.row, { marginTop: 8 }]}>
+              <Pressable style={[ui.primary, { flex: 1, marginTop: 0 }]} onPress={() => { setScheduleJobId(wonOffer.jobId); setWonOffer(null); }} testID="pipeline-schedule-job">
+                <Text style={ui.primaryText}>Schedule job</Text>
+              </Pressable>
+              <Pressable style={[ui.secondaryFit, { marginTop: 0, paddingHorizontal: 16 }]} onPress={() => setWonOffer(null)} testID="pipeline-schedule-later">
+                <Text style={ui.secondaryText}>Later</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+        {scheduleJobId ? (
+          <ScheduleJobSheet
+            jobId={scheduleJobId}
+            scheduledStart={null}
+            scheduledEnd={null}
+            onClose={() => setScheduleJobId(null)}
+            onSaved={(message) => { setScheduleJobId(null); setNotice(message); void load(); }}
+          />
+        ) : null}
         <FlatList
           data={visible}
           keyExtractor={(item) => `${item.kind}:${item.id}`}
@@ -247,6 +293,14 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
                     {item.lead.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${item.lead?.phone}`)}><Text style={ui.link}>Call</Text></Pressable> : null}
                     {item.lead.phone ? <Pressable onPress={() => void Linking.openURL(`sms:${item.lead?.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}
                     {item.lead.email ? <Pressable onPress={() => void Linking.openURL(`mailto:${item.lead?.email}`)}><Text style={ui.link}>  Email</Text></Pressable> : null}
+                  </View>
+                  <View style={[ui.row, { marginTop: 8, flexWrap: "wrap", gap: 8 }]}>
+                    <Pressable style={[ui.secondaryFit, { marginTop: 0, paddingHorizontal: 14 }]} disabled={busy} onPress={() => void convertLead(item.lead!.id, "estimate")} testID={`lead-convert-estimate-${item.id}`}>
+                      <Text style={ui.secondaryText}>Convert to estimate</Text>
+                    </Pressable>
+                    <Pressable style={[ui.secondaryFit, { marginTop: 0, paddingHorizontal: 14 }]} disabled={busy} onPress={() => void convertLead(item.lead!.id, "job")} testID={`lead-convert-job-${item.id}`}>
+                      <Text style={ui.secondaryText}>Convert to job</Text>
+                    </Pressable>
                   </View>
                   <LeadExtras lead={item.lead} members={members} onUpdated={() => void load()} />
                 </View>

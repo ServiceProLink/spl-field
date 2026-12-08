@@ -119,10 +119,15 @@ export default function EstimateDetailPage() {
   const [linesSaving, setLinesSaving] = useState(false);
   // True while line edits are on screen but not saved, so a reload after another change doesn't wipe them.
   const linesDirty = useRef(false);
+  const linesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveLinesRef = useRef<(includePending?: boolean) => Promise<boolean>>(async () => true);
   function editLines(next: Line[]) {
     linesDirty.current = true;
     setLinesNote(null);
     setLines(next);
+    // Autosave shortly after typing stops, so there's no separate save step between line items.
+    if (linesTimer.current) clearTimeout(linesTimer.current);
+    linesTimer.current = setTimeout(() => { linesTimer.current = null; void saveLinesRef.current(false); }, 900);
   }
   const [linesNote, setLinesNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [holdMessage, setHoldMessage] = useState("");
@@ -170,10 +175,12 @@ export default function EstimateDetailPage() {
     return next;
   }
 
-  async function saveLines(): Promise<boolean> {
+  async function saveLines(includePending = true): Promise<boolean> {
+    if (linesTimer.current) { clearTimeout(linesTimer.current); linesTimer.current = null; }
     if (!estimate) return false;
-    // A picked item still sitting in the add row is saved too, so "Save lines" never drops it.
-    const pending = pendingLine();
+    // A picked item still sitting in the add row is saved too when the user explicitly saves or applies,
+    // but a background autosave never adds it while the user is still filling in that row.
+    const pending = includePending ? pendingLine() : null;
     const toSave = pending ? addPicked() : lines;
     setLinesSaving(true);
     setLinesNote(null);
@@ -189,6 +196,8 @@ export default function EstimateDetailPage() {
       setLinesSaving(false);
     }
   }
+  saveLinesRef.current = saveLines;
+
 
   const [discountTypes, setDiscountTypes] = useState<DiscountType[]>([]);
   const [discountDraft, setDiscountDraft] = useState<DiscountDraft>({ label: "", kind: "percent", value: "", cap: "" });
@@ -383,6 +392,7 @@ export default function EstimateDetailPage() {
         <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-[#2e7d32]/40 bg-[#e8f5e9] px-3 py-2 text-[12px] text-[#1b5e20]" data-testid="won-banner">
           <b>Won job.</b> This estimate is in Won Job on the pipeline.
           <Link className="font-semibold underline" href={`/jobs/${estimate.jobId}`}>Open the job</Link>
+          {office ? <Link className="rounded-full bg-[#1b5e20] px-3 py-1 text-[11px] font-semibold text-white" href={`/jobs/${estimate.jobId}?schedule=1`} data-testid="won-schedule-job">Schedule job</Link> : null}
           {office && estimate.canUndoWon ? <button type="button" className="ml-auto rounded-full border border-[#2e7d32] bg-white px-2 py-0.5 text-[11px]" onClick={() => setMovingBack(true)}>Move back (undo won)</button> : null}
         </div>
       ) : null}
@@ -402,7 +412,7 @@ export default function EstimateDetailPage() {
       {movingBack ? <MoveBackDialog estimate={{ id: estimate.id, number: estimate.number }} onClose={(changed) => { setMovingBack(false); if (changed) load(); }} /> : null}
       <div className="mt-3 flex gap-1 overflow-x-auto">
         {estimate.options.map((option) => (
-          <button key={option.id} className={`rounded-t px-3 py-1 text-[12px] ${option.id === optionId ? "bg-white font-semibold text-accent" : "text-muted"}`} type="button" onClick={() => { linesDirty.current = false; setOptionId(option.id); setLines(option.lines); }}>{option.name}</button>
+          <button key={option.id} className={`rounded-t px-3 py-1 text-[12px] ${option.id === optionId ? "bg-white font-semibold text-accent" : "text-muted"}`} type="button" onClick={() => { if (option.id === optionId) return; void (linesDirty.current ? saveLines(false) : Promise.resolve(true)).then((ok) => { if (!ok) return; linesDirty.current = false; setOptionId(option.id); setLines(option.lines); }); }}>{option.name}</button>
         ))}
         <button className="px-3 py-1 text-[12px] text-accent" type="button" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ addOption: true }) }).then(load)}>Add option</button>
         {optionId ? <button className="px-2 py-1 text-[12px] text-muted hover:text-ink" type="button" onClick={() => { const option = estimate.options.find((item) => item.id === optionId); if (option) setRenaming({ id: option.id, name: option.name }); }}>Rename</button> : null}
@@ -630,7 +640,7 @@ export default function EstimateDetailPage() {
                     </td>
                     <td className="font-medium">{money(lineTotal(line))}</td>
                     {showCosts ? <td className="text-muted">{money(line.unitCost ?? 0)}</td> : null}
-                    <td><button type="button" className="px-2 text-attention" aria-label={`Remove line ${line.name}`} title="Remove line (click Save lines to keep the change)" onClick={() => editLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></td>
+                    <td><button type="button" className="px-2 text-attention" aria-label={`Remove line ${line.name}`} title="Remove line" onClick={() => editLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></td>
                   </tr>
                   );
                 })}

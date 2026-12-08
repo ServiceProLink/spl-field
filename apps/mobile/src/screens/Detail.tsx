@@ -1,10 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { HousePhoto } from "../office/HousePhoto";
+import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { PhotoSection } from "../office/Photos";
 import { formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { JobProgress } from "../office/JobProgress";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction } from "../office/ui";
 import { JobProfitCard } from "./JobProfit";
@@ -20,6 +22,10 @@ type DetailJob = {
   number: string;
   status: JobStatus;
   scheduledStart: string | null;
+  scheduledEnd?: string | null;
+  crew?: { id: string; name: string } | null;
+  assigneeUserId?: string | null;
+  assigneeName?: string | null;
   address1: string | null;
   city: string | null;
   state: string | null;
@@ -50,6 +56,7 @@ export function JobDetailScreen({
   canSeeContact = true,
   canText = true,
   onQueued,
+  canSchedule = false,
 }: {
   jobId: string;
   onBack: () => void;
@@ -67,12 +74,15 @@ export function JobDetailScreen({
   /** "Chat with customers": the On my way text needs it; marking on my way without a text doesn't. */
   canText?: boolean;
   onQueued: () => void;
+  /** Office / owner: show Schedule / Reschedule. */
+  canSchedule?: boolean;
 }) {
   const [job, setJob] = useState<DetailJob | null>(null);
   const [invoiceState, setInvoiceState] = useState<{ status: string; sentAt?: string | null } | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [omw, setOmw] = useState<OnMyWayPreview | null>(null);
+  const [scheduling, setScheduling] = useState(false);
   const [omwBusy, setOmwBusy] = useState(false);
   const [omwText, setOmwText] = useState("");
   const [notice, setNotice] = useState("");
@@ -169,11 +179,22 @@ export function JobDetailScreen({
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.pad}>
+    <KeyboardScrollView contentContainerStyle={styles.pad}>
       <Pressable onPress={onBack}>
         <Text style={styles.back}>‹ {backLabel}</Text>
       </Pressable>
       <Text style={styles.kicker}>{job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), zone) : "Unscheduled"} · {JOB_STATUS_LABEL[job.status]}</Text>
+      {canSchedule && job.status !== "complete" ? (
+        <Pressable style={[styles.secondary, { alignSelf: "flex-start", marginTop: 8, paddingHorizontal: 16 }]} onPress={() => setScheduling(true)} testID="job-schedule">
+          <Text style={styles.secondaryText}>{job.scheduledStart ? "Reschedule" : "Schedule"}</Text>
+        </Pressable>
+      ) : null}
+      {job.scheduledStart && job.scheduledEnd ? (
+        <Text style={styles.meta} testID="job-schedule-range">
+          {formatTimeInZone(new Date(job.scheduledStart), zone)} – {formatTimeInZone(new Date(job.scheduledEnd), zone)}
+          {job.crew?.name ? ` · Crew: ${job.crew.name}` : ""}{job.assigneeName ? ` · ${job.assigneeName}` : ""}
+        </Text>
+      ) : null}
       <Text style={styles.title}>
         {job.customer.firstName} {job.customer.lastName}
       </Text>
@@ -288,7 +309,19 @@ export function JobDetailScreen({
         <Text style={styles.secondaryText}>Save note</Text>
       </Pressable>
       <ActivityCard events={job.events} notes={job.notes} zone={zone} />
-    </ScrollView>
+      {scheduling && job ? (
+        <ScheduleJobSheet
+          jobId={job.id}
+          jobLabel={`${job.number} · ${job.customer.firstName} ${job.customer.lastName}`.trim()}
+          scheduledStart={job.scheduledStart}
+          scheduledEnd={job.scheduledEnd ?? null}
+          assigneeUserId={job.assigneeUserId ?? null}
+          crewId={job.crew?.id ?? null}
+          onClose={() => setScheduling(false)}
+          onSaved={(message) => { setScheduling(false); setNotice(message); void load(); }}
+        />
+      ) : null}
+    </KeyboardScrollView>
   );
 }
 

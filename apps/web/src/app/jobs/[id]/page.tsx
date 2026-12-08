@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { JOB_STATUS_LABEL, displayPhone, formatTimeInZone, zonedTimeToUtc, type JobStatus } from "@serviceprolink/shared";
 import { Button } from "@/components/ui/button";
 import { API_URL, api, getToken, type Crew, type Job } from "@/lib/api";
@@ -58,6 +58,8 @@ export default function JobPage() {
   const [note, setNote] = useState("");
   const [office, setOffice] = useState(false);
   const [saved, setSaved] = useState("");
+  const [notifyPrompt, setNotifyPrompt] = useState<{ body: string; to: string | null; blocked: string | null; note: string | null } | null>(null);
+  const [notifyResult, setNotifyResult] = useState("");
   const [omwOpen, setOmwOpen] = useState(false);
   const omwStatus = useOnMyWay("job", params.id);
   const [address, setAddress] = useState({ address1: "", city: "", state: "", postalCode: "" });
@@ -65,6 +67,32 @@ export default function JobPage() {
   const [book, setBook] = useState<BookItem[]>([]);
   const [pickId, setPickId] = useState("");
   const [lineName, setLineName] = useState("");
+  // Line edits save by themselves a moment after typing stops, so there is no separate save step between lines.
+  const linesDirty = useRef(false);
+  const linesVersion = useRef(0);
+  const linesTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const linesRef = useRef<JobLine[]>([]);
+  linesRef.current = lines;
+  const [linesStatus, setLinesStatus] = useState<"" | "saving" | "saved" | "error">("");
+  function editJobLines(next: JobLine[]) {
+    linesDirty.current = true;
+    linesVersion.current += 1;
+    setLines(next);
+    if (linesTimer.current) clearTimeout(linesTimer.current);
+    linesTimer.current = setTimeout(() => { linesTimer.current = null; void saveJobLines(); }, 900);
+  }
+  async function saveJobLines() {
+    if (!linesDirty.current) return;
+    const version = linesVersion.current;
+    setLinesStatus("saving");
+    try {
+      await api(`/jobs/${params.id}/lines`, { method: "PUT", body: JSON.stringify({ lines: linesRef.current }) });
+      if (version === linesVersion.current) { linesDirty.current = false; setLinesStatus("saved"); }
+    } catch (err) {
+      setLinesStatus("error");
+      setError(err instanceof Error ? err.message : "Line items didn't save.");
+    }
+  }
   type BalancePreview = { invoice: { exists: boolean; number: string; total: number; depositPaid: number; balance: number }; email: { to: string | null; subject: string; body: string; blocked: string | null }; text: { to: string | null; body: string; blocked: string | null }; previewNote: string | null; onlineReady: boolean; warnings: string[]; outbound: "open" | "blocked" };
   const [balance, setBalance] = useState<BalancePreview | null>(null);
   const [balanceBusy, setBalanceBusy] = useState(false);
@@ -74,7 +102,7 @@ export default function JobPage() {
   async function load() {
     const [jobRes, crewRes] = await Promise.all([api<{ job: Detail }>(`/jobs/${params.id}`), api<{ crews: Crew[] }>("/crews")]);
     setJob(jobRes.job);
-    setLines(jobRes.job.lines ?? []);
+    if (!linesDirty.current) setLines(jobRes.job.lines ?? []);
     setAddress({ address1: jobRes.job.address1 ?? "", city: jobRes.job.city ?? "", state: jobRes.job.state ?? "", postalCode: jobRes.job.postalCode ?? "" });
     setCrews(crewRes.crews);
     api<NonNullable<typeof billing>>(`/jobs/${params.id}/invoice`).then(setBilling).catch(() => setBilling(null));
@@ -109,6 +137,13 @@ export default function JobPage() {
     }
   }
 
+  // "Schedule job" right after winning opens this page with ?schedule=1, so the Starts / Ends fields are ready.
+  const searchParams = useSearchParams();
+  const wantsSchedule = searchParams?.get("schedule") === "1";
+  useEffect(() => {
+    if (wantsSchedule && office) setEditing(true);
+  }, [wantsSchedule, office]);
+
   if (!job) return <p className="text-xs text-muted">{error ? <>{error} <Link className="text-accent" href="/jobs">Back to jobs</Link></> : "Loading job…"}</p>;
   const active = stepIndex(job.status, Boolean(job.scheduledStart));
   const subtotal = job.monetaryValue ?? 0;
@@ -120,6 +155,7 @@ export default function JobPage() {
         <h1 className="text-2xl font-medium">Job for {job.customer.firstName} {job.customer.lastName}</h1>
         {office ? (
           <div className="flex gap-2">
+            {!editing ? <Button type="button" size="sm" variant={job.scheduledStart ? "outline" : "default"} onClick={() => { setEditing(true); setSaved(""); }} data-testid="job-schedule-button">{job.scheduledStart ? "Reschedule" : "Schedule job"}</Button> : null}
             {!editing ? <Button type="button" size="sm" variant="outline" onClick={() => { setEditing(true); setSaved(""); }}>Edit job</Button> : null}
             <DeleteButton kind="job" id={job.id} noun="job" onDeleted={() => router.push("/jobs")} />
           </div>
@@ -147,7 +183,17 @@ export default function JobPage() {
               scheduledEnd: local("scheduledEnd"),
               salesNotes: String(form.get("salesNotes") ?? ""),
               gateCode: String(form.get("gateCode") ?? ""),
-            }, "Job saved. The customer was not texted.").then((ok) => { if (ok) setEditing(false); });
+            }, "Job saved.").then(async (ok) => {
+              if (!ok) return;
+              setEditing(false);
+              const start = local("scheduledStart");
+              const end = local("scheduledEnd");
+              if (start && (start !== job.scheduledStart || end !== (job.scheduledEnd ?? null))) {
+                try {
+                  setNotifyPrompt(await api<{ body: string; to: string | null; blocked: string | null; note: string | null }>(`/jobs/${job.id}/scheduled-message`));
+                } catch { /* the prompt is optional */ }
+              }
+            });
           }}
         >
           <h2 className="text-sm font-medium sm:col-span-2">Edit job</h2>
@@ -169,6 +215,22 @@ export default function JobPage() {
       </p>
       {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
       {saved ? <p className="mt-2 text-xs text-accent">{saved}</p> : null}
+      {notifyPrompt ? (
+        <div className="mt-3 rounded-lg border border-line bg-white p-3 text-xs" data-testid="job-notify-prompt">
+          <p className="font-medium">Notify the customer?</p>
+          <p className="mt-1 text-muted">{notifyPrompt.to ? `Text to ${notifyPrompt.to}` : "Text"}</p>
+          <p className="mt-1 whitespace-pre-wrap rounded bg-paper p-2">{notifyPrompt.body}</p>
+          {notifyPrompt.note ? <p className="mt-1 text-muted">{notifyPrompt.note}</p> : null}
+          {notifyPrompt.blocked ? <p className="mt-1 text-attention">{notifyPrompt.blocked}</p> : null}
+          {notifyResult ? <p className="mt-1 text-accent" role="status">{notifyResult}</p> : null}
+          <div className="mt-2 flex gap-2">
+            {!notifyResult ? (
+              <Button type="button" size="sm" disabled={Boolean(notifyPrompt.blocked)} data-testid="job-notify-yes" onClick={() => void api<{ result: { status: string; error?: string }; demo: boolean }>(`/jobs/${job.id}/scheduled-message`, { method: "POST", body: JSON.stringify({}) }).then((sent) => setNotifyResult(sent.demo ? "Logged on the demo. No text was delivered." : sent.result.status === "sent" ? "Scheduled text sent." : `Not sent: ${sent.result.error ?? sent.result.status}.`)).catch((err: Error) => setNotifyResult(err.message))}>Notify customer</Button>
+            ) : null}
+            <Button type="button" size="sm" variant="outline" data-testid="job-notify-no" onClick={() => { setNotifyPrompt(null); setNotifyResult(""); }}>{notifyResult ? "Done" : "Don't notify"}</Button>
+          </div>
+        </div>
+      ) : null}
       <div className="mt-4 grid gap-4 lg:grid-cols-[280px_1fr]">
         <aside className="space-y-3">
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
@@ -257,16 +319,16 @@ export default function JobPage() {
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Line items</h2>
-            <p className="mt-1 text-[11px] text-muted">Pick a price-book item or type a name, then Save line items. The job total below stays the office amount until you change it.</p>
+            <p className="mt-1 text-[11px] text-muted">Pick a price-book item or type a name. Changes save automatically.</p>
             {lines.length === 0 ? <p className="mt-2 rounded bg-paper px-2 py-2 text-muted">No line items yet. Add one below.</p> : null}
             <ul className="mt-2 space-y-2">
               {lines.map((line, index) => (
                 <li key={`${line.name}-${index}`} className="grid gap-1 rounded border border-line p-2 sm:grid-cols-6">
                   <span className="font-medium sm:col-span-2">{line.name}</span>
-                  <input aria-label={`Description for ${line.name}`} className="h-8 rounded border border-line px-2 sm:col-span-2" placeholder="Description" value={line.description ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} />
-                  <input aria-label={`Color for ${line.name}`} className="h-8 rounded border border-line px-2" placeholder="Color" value={line.color ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value } : item))} />
-                  <input aria-label={`Notes for ${line.name}`} className="h-8 rounded border border-line px-2" placeholder="Notes" value={line.notes ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, notes: event.target.value } : item))} />
-                  <span className="text-right">{money((Number(line.qty) || 0) * (Number(line.unitPrice) || 0))}<button type="button" className="ml-2 text-attention" aria-label={`Remove ${line.name}`} onClick={() => setLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></span>
+                  <input aria-label={`Description for ${line.name}`} className="h-8 rounded border border-line px-2 sm:col-span-2" placeholder="Description" value={line.description ?? ""} onChange={(event) => editJobLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} />
+                  <input aria-label={`Color for ${line.name}`} className="h-8 rounded border border-line px-2" placeholder="Color" value={line.color ?? ""} onChange={(event) => editJobLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value } : item))} />
+                  <input aria-label={`Notes for ${line.name}`} className="h-8 rounded border border-line px-2" placeholder="Notes" value={line.notes ?? ""} onChange={(event) => editJobLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, notes: event.target.value } : item))} />
+                  <span className="text-right">{money((Number(line.qty) || 0) * (Number(line.unitPrice) || 0))}<button type="button" className="ml-2 text-attention" aria-label={`Remove ${line.name}`} onClick={() => editJobLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></span>
                 </li>
               ))}
             </ul>
@@ -284,16 +346,16 @@ export default function JobPage() {
                 <Button type="button" size="sm" variant="outline" onClick={() => {
                   const picked = book.find((item) => item.id === pickId);
                   if (!picked && !lineName.trim()) return;
-                  setLines([...lines, picked
+                  editJobLines([...lines, picked
                     ? { kind: picked.kind, itemId: picked.id, name: picked.name, description: picked.description, color: picked.options[0] ?? null, unit: picked.unit, qty: 1, unitPrice: picked.unitPrice }
                     : { kind: "service", name: lineName.trim(), description: "", color: null, unit: "each", qty: 1, unitPrice: 0 }]);
                   setPickId("");
                   setLineName("");
                 }}>Add line item</Button>
-                <Button type="button" size="sm" onClick={() => void api(`/jobs/${job.id}/lines`, { method: "PUT", body: JSON.stringify({ lines }) }).then(() => { setSaved("Line items saved."); return load(); }).catch((err) => setError(err instanceof Error ? err.message : "Line items didn't save."))}>Save line items</Button>
+                <span className="text-[11px] text-muted" data-testid="job-lines-status" role="status">{linesStatus === "saving" ? "Saving…" : linesStatus === "error" ? "Changes aren't saved yet." : linesStatus === "saved" ? "All changes saved." : "Changes save automatically."}</span>
               </div>
             ) : null}
-            <p className="mt-2 text-right text-sm font-semibold">Job amount {money(subtotal)}</p>
+            <p className="mt-2 text-right text-sm font-semibold">Line items total {money(Math.round(lines.reduce((sum, line) => sum + (Number(line.qty) || 0) * (Number(line.unitPrice) || 0), 0) * 100) / 100)}</p>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <div className="flex items-center justify-between">
