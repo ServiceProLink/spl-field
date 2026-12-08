@@ -27,10 +27,11 @@ primary_region = "iad"
   NODE_ENV = "production"
   DEMO_MODE = "1"
   GHL_MODE = "mock"
-  # No volume: the sample database lives on the machine's scratch disk. The demo machine stays on (auto-stop off, 1 always running, 1 GB:
-  # the API runs ~390 MB under tsx, so 256 MB thrashed and hung sign-in for minutes on Nov 25). A deploy or restart re-seeds sample data.
-  DATABASE_PATH = "/tmp/spl-demo/serviceprolink.sqlite"
-  UPLOAD_DIR = "/tmp/spl-demo/uploads"
+  # The demo database and uploads live on the demo volume (Dec 8, 2026), so deploys and restarts keep what testers created.
+  # Sample data is seeded once on a fresh file; set DEMO_RESEED=1 for one deploy to start over. The machine stays on (auto-stop off,
+  # 1 always running, 1 GB: the API runs ~390 MB under tsx, so 256 MB thrashed and hung sign-in for minutes on Nov 25).
+  DATABASE_PATH = "/feedback-data/demo-db/serviceprolink.sqlite"
+  UPLOAD_DIR = "/feedback-data/demo-uploads"
   PORT = "4310"
   PUBLIC_API_URL = "https://spl-field-demo-api.fly.dev"
   CORS_ORIGINS = "https://spl-field-demo-web.fly.dev"

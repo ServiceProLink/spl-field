@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app";
@@ -44,14 +44,20 @@ if (ghlMode() === "live" && (!process.env.GHL_PIT || !process.env.GHL_LOCATION_I
 mkdirSync(path.dirname(databasePath), { recursive: true });
 mkdirSync(uploadDir, { recursive: true });
 
+// Demo: the sample database now lives on the demo volume so a deploy no longer wipes what testers created
+// (Dec 8, 2026: a deploy re-seeded the demo and Michael's just-won estimate vanished from the pipeline).
+// The sample data is seeded once, on a fresh file; DEMO_RESEED=1 forces a re-seed.
+const freshDatabase = !existsSync(databasePath) || process.env.DEMO_RESEED === "1";
 const db = openDatabase(databasePath);
 migrate(db);
 if (!one(db, `SELECT id FROM companies LIMIT 1`)) seedFortress(db);
 seedOfficeLayer(db);
 // New notification rows (appointment reminders) reach every company, not only ones created after this release.
 for (const company of many<{ id: string }>(db, `SELECT id FROM companies`)) ensureNotifications(db, company.id);
-applyDemoData(db);
-seedDemoCompanies(db);
+if (!isDemoMode() || freshDatabase) {
+  applyDemoData(db);
+  seedDemoCompanies(db);
+}
 // Fortress is SPL's own pilot company: internal Partner plan, never billed.
 if (one(db, `SELECT id FROM companies WHERE id = ?`, IDS.company)) ensureSubscription(db, IDS.company, "partner", "active");
 syncPlatformAdmins(db);
@@ -101,7 +107,7 @@ try {
   console.error("GHL lookup failed", error instanceof Error ? error.message : error);
 }
 
-if (isDemoMode()) {
+if (isDemoMode() && freshDatabase) {
   seedDemoProfit(db, new Date(), uploadDir);
   await seedDemoAi(deps).catch((error: unknown) => console.error("Demo AI seed failed", error instanceof Error ? error.message : error));
   seedDemoTimeReports(db, new Date());
