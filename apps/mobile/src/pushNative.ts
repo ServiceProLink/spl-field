@@ -1,11 +1,24 @@
 /**
- * HCP gap 7: device push token. This build ships WITHOUT expo-notifications on purpose: adding it turns on the
- * Push Notifications capability for the App ID and needs an APNs key in Apple's portal, which needs Michael's OK.
- * Until then this returns null and the phone shows alerts in the in-app Alerts list only.
- * To switch on later, see /workspace/spl-mobile-roles/run/push-enable.md (replace this file with the expo-notifications version).
+ * HCP gap 7: real device push (expo-notifications). Copied over src/pushNative.ts by `node scripts/push-switch.cjs on`.
+ * Only switch on after Michael OKs the Apple steps (Push capability on the App ID + a new APNs key).
  */
-export const PUSH_NATIVE_READY = false;
+import * as Notifications from "expo-notifications";
+import * as Device from "expo-device";
+import Constants from "expo-constants";
+import { Platform } from "react-native";
+
+export const PUSH_NATIVE_READY = true;
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: true }),
+});
 
 export async function getDevicePushToken(): Promise<{ token: string; platform: "ios" | "android" } | null> {
-  return null;
+  if (!Device.isDevice) return null;
+  const current = await Notifications.getPermissionsAsync();
+  const status = current.status === "granted" ? current.status : (await Notifications.requestPermissionsAsync()).status;
+  if (status !== "granted") return null;
+  const projectId = (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId;
+  const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+  return { token, platform: Platform.OS === "ios" ? "ios" : "android" };
 }

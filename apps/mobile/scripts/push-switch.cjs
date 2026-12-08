@@ -21,7 +21,7 @@ const isOn = () => Boolean(pkg().dependencies?.["expo-notifications"]);
 function setPlugin(on) {
   const app = JSON.parse(fs.readFileSync(appJsonPath, "utf8"));
   const plugins = (app.expo.plugins ?? []).filter((plugin) => (Array.isArray(plugin) ? plugin[0] : plugin) !== "expo-notifications");
-  if (on) plugins.push(["expo-notifications", { icon: "./assets/android-icon-monochrome.png", color: "#ff7a1a" }]);
+  if (on) plugins.push(["expo-notifications", { icon: "./assets/android-icon-monochrome.png", color: "#ff7a1a", mode: "production" }]);
   app.expo.plugins = plugins;
   fs.writeFileSync(appJsonPath, `${JSON.stringify(app, null, 2)}\n`);
 }

@@ -57,7 +57,15 @@
       ],
       "expo-font",
       "expo-status-bar",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/android-icon-monochrome.png",
+          "color": "#ff7a1a",
+          "mode": "production"
+        }
+      ]
     ],
     "splash": {
       "image": "./assets/splash-icon.png",
