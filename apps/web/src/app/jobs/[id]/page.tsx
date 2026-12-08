@@ -13,12 +13,13 @@ import { MemberSelect, ServiceTypeSelect, SourceSelect } from "@/components/pick
 import { DeleteButton } from "@/components/confirm-delete";
 import { AddressFields } from "@/components/address-fields";
 import { AddressMap } from "@/components/address-map";
+import { HousePhoto } from "@/components/house-photo";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
 
-type JobLine = { id?: string; kind: string; name: string; description?: string | null; color?: string | null; unit?: string | null; qty: number; unitPrice: number; itemId?: string | null; total?: number };
+type JobLine = { id?: string; kind: string; name: string; description?: string | null; color?: string | null; notes?: string | null; unit?: string | null; qty: number; unitPrice: number; itemId?: string | null; total?: number };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; description: string | null; options: string[] };
 type Detail = Job & {
   checklistItems: { id: string; label: string; completed: boolean; reading: string | null; photoCount: number; requirePhoto: boolean }[];
@@ -178,6 +179,7 @@ export default function JobPage() {
             <Link className="mt-2 inline-block font-semibold text-accent" href={`/customers/${job.customer.id}`}>Customer profile</Link>
           </section>
           <AddressMap address={job} label="Job site" />
+          {job.address1 ? <HousePhoto className="mt-2" address={[job.address1, job.city, job.state, job.postalCode].filter(Boolean).join(", ")} /> : null}
           <section className="space-y-2 rounded-lg border border-line bg-white p-3 text-xs">
             <label className="grid gap-1"><span className="font-semibold">Lead source</span>
               <SourceSelect value={job.leadSource} disabled={!office} onChange={(value) => void patchJob({ leadSource: value || null }, "Lead source saved.")} />
@@ -263,6 +265,7 @@ export default function JobPage() {
                   <span className="font-medium sm:col-span-2">{line.name}</span>
                   <input aria-label={`Description for ${line.name}`} className="h-8 rounded border border-line px-2 sm:col-span-2" placeholder="Description" value={line.description ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} />
                   <input aria-label={`Color for ${line.name}`} className="h-8 rounded border border-line px-2" placeholder="Color" value={line.color ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value } : item))} />
+                  <input aria-label={`Notes for ${line.name}`} className="h-8 rounded border border-line px-2" placeholder="Notes" value={line.notes ?? ""} onChange={(event) => setLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, notes: event.target.value } : item))} />
                   <span className="text-right">{money((Number(line.qty) || 0) * (Number(line.unitPrice) || 0))}<button type="button" className="ml-2 text-attention" aria-label={`Remove ${line.name}`} onClick={() => setLines(lines.filter((_, itemIndex) => itemIndex !== index))}>×</button></span>
                 </li>
               ))}

@@ -438,6 +438,8 @@ function presentLead(row: Record<string, unknown>) {
     email: row.email ? String(row.email) : null,
     address1: row.address1 ? String(row.address1) : null,
     city: row.city ? String(row.city) : null,
+    state: row.state ? String(row.state) : null,
+    postalCode: row.postal_code ? String(row.postal_code) : null,
     source: row.source ? String(row.source) : null,
     notes: row.notes ? String(row.notes) : null,
     status: String(row.status),
@@ -681,6 +683,8 @@ export function updateLeadDetails(db: DB, user: SessionUser, leadId: string, inp
   text("lastName", "last_name", 80);
   text("address1", "address1", 200);
   text("city", "city", 80);
+  text("state", "state", 40);
+  text("postalCode", "postal_code", 20);
   text("notes", "notes", 4000);
   if (input.email !== undefined) {
     const email = String(input.email ?? "").trim();

@@ -2,6 +2,8 @@ import { displayPhone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
 import { api } from "../api";
+import { AddressSuggest } from "../office/AddressSuggest";
+import { HousePhoto } from "../office/HousePhoto";
 import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";
 
@@ -124,12 +126,13 @@ export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: C
       {field("Other phone", "altPhone", { keyboardType: "phone-pad" })}
       {field("Email", "email", { keyboardType: "email-address", autoCapitalize: "none" })}
       <Text style={ui.section}>Service address</Text>
-      {field("Street", "address1")}
-      <View style={ui.row}>
-        <View style={{ flex: 2 }}>{field("City", "city")}</View>
-        <View style={{ flex: 1 }}>{field("State", "state", { autoCapitalize: "characters", maxLength: 2 })}</View>
-      </View>
-      {field("ZIP", "postalCode", { keyboardType: "number-pad", maxLength: 10 })}
+      <AddressSuggest
+        value={{ address1: form.address1, city: form.city, state: form.state, postalCode: form.postalCode }}
+        onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+        streetLabel="Street"
+        testID="customer-address"
+      />
+      <HousePhoto address={[form.address1, form.city, form.state, form.postalCode].filter(Boolean).join(", ")} />
       <Text style={ui.section}>Details</Text>
       {field("Notes", "notes", { multiline: true, style: [ui.input, { minHeight: 80, textAlignVertical: "top" }] })}
       {field("Tags (comma separated)", "tags", { autoCapitalize: "none" })}

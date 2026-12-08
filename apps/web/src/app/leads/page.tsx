@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { AddressFieldsState } from "@/components/address-fields";
 import { SourceSelect, useLeadSources } from "@/components/pickers";
 import { displayPhone } from "@serviceprolink/shared";
 import { api } from "@/lib/api";
@@ -9,7 +10,7 @@ import { DeleteButton } from "@/components/confirm-delete";
 import { Button } from "@/components/ui/button";
 import { money, prettyDate } from "@/lib/palette";
 
-type Lead = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email?: string | null; address1?: string | null; city?: string | null; notes?: string | null; status: string; source: string | null; value: number; createdAt: string; ai?: { conversationId: string; status: string; label: string } | null };
+type Lead = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email?: string | null; address1?: string | null; city?: string | null; state?: string | null; postalCode?: string | null; notes?: string | null; status: string; source: string | null; value: number; createdAt: string; ai?: { conversationId: string; status: string; label: string } | null };
 
 const AI_TONE: Record<string, string> = { active: "bg-tint text-accent", booked: "bg-[#e8f5e9] text-[#1b5e20]", handed_off: "bg-[#fff3e0] text-[#8a4b00]", taken_over: "bg-[#ede7f6] text-[#4527a0]", closed: "bg-search text-muted" };
 
@@ -26,7 +27,7 @@ export default function LeadsPage() {
     if (!editing) return;
     const field = (key: string) => String(form.get(key) ?? "");
     try {
-      await api(`/leads/${editing.id}`, { method: "PATCH", body: JSON.stringify({ firstName: field("firstName"), lastName: field("lastName"), phone: field("phone"), email: field("email"), address1: field("address1"), city: field("city"), notes: field("notes"), value: Number(field("value") || 0) }) });
+      await api(`/leads/${editing.id}`, { method: "PATCH", body: JSON.stringify({ firstName: field("firstName"), lastName: field("lastName"), phone: field("phone"), email: field("email"), address1: field("address1"), city: field("city"), state: field("state"), postalCode: field("postalCode"), notes: field("notes"), value: Number(field("value") || 0) }) });
       setNote(`${editing.number} saved.`);
       setEditing(null);
       load();
@@ -63,8 +64,7 @@ export default function LeadsPage() {
           <label className="grid gap-1">Last name<input name="lastName" maxLength={80} className="h-8 rounded-full border border-line px-3" defaultValue={editing.lastName} /></label>
           <label className="grid gap-1">Phone<input name="phone" className="h-8 rounded-full border border-line px-3" defaultValue={editing.phone ?? ""} /></label>
           <label className="grid gap-1">Email<input name="email" type="email" className="h-8 rounded-full border border-line px-3" defaultValue={editing.email ?? ""} /></label>
-          <label className="grid gap-1">Street<input name="address1" maxLength={200} className="h-8 rounded-full border border-line px-3" defaultValue={editing.address1 ?? ""} /></label>
-          <label className="grid gap-1">City<input name="city" maxLength={80} className="h-8 rounded-full border border-line px-3" defaultValue={editing.city ?? ""} /></label>
+          <div className="sm:col-span-2"><AddressFieldsState streetLabel="Street" initial={{ address1: editing.address1 ?? "", city: editing.city ?? "", state: editing.state ?? "", postalCode: editing.postalCode ?? "" }} /></div>
           <label className="grid gap-1">Value ($)<input name="value" type="number" min={0} step="0.01" className="h-8 rounded-full border border-line px-3" defaultValue={editing.value} /></label>
           <label className="grid gap-1 sm:col-span-2">Notes<textarea name="notes" maxLength={4000} className="min-h-14 rounded-lg border border-line p-2" defaultValue={editing.notes ?? ""} /></label>
           <div className="flex gap-2 sm:col-span-2"><Button type="submit">Save lead</Button><Button type="button" variant="outline" onClick={() => setEditing(null)}>Cancel</Button></div>

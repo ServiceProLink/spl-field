@@ -591,9 +591,9 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     `SELECT id, position, name, description FROM estimate_options WHERE estimate_id = ? ORDER BY position`,
     row.id,
   ).map((option) => {
-    const lines = many<{ id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number; unit: string | null; item_id: string | null; description: string | null; color: string | null }>(
+    const lines = many<{ id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number; unit: string | null; item_id: string | null; description: string | null; color: string | null; notes: string | null }>(
       db,
-      `SELECT id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color FROM estimate_lines WHERE option_id = ? ORDER BY position`,
+      `SELECT id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes FROM estimate_lines WHERE option_id = ? ORDER BY position`,
       option.id,
     ).map((line) => ({
       id: line.id,
@@ -604,6 +604,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
       itemId: line.item_id,
       description: line.description,
       color: line.color,
+      notes: line.notes,
       qty: Number(line.qty) || 0,
       unitPrice: Number(line.unit_price) || 0,
       unitCost: Number(line.unit_cost) || 0,
@@ -1004,7 +1005,7 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
       const unitCost = seesCost && item.unitCost !== undefined && item.unitCost !== null ? Number(item.unitCost) || 0 : kept ?? picked?.unitCost ?? 0;
       run(
         db,
-        `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id("line"),
         String(input.optionId),
         index + 1,
@@ -1017,6 +1018,7 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
         picked ? itemId : null,
         typeof item.description === "string" && item.description.trim() ? item.description.trim().slice(0, 400) : null,
         typeof item.color === "string" && item.color.trim() ? item.color.trim().slice(0, 100) : null,
+        typeof item.notes === "string" && item.notes.trim() ? item.notes.trim().slice(0, 400) : null,
       );
     });
   }
@@ -1236,9 +1238,9 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
       now,
     );
     copyDefaultChecklist(deps.db, jobId);
-    const copiedLines = many<{ kind: string; name: string; description: string | null; color: string | null; unit: string | null; qty: number; unit_price: number; item_id: string | null }>(
+    const copiedLines = many<{ kind: string; name: string; description: string | null; color: string | null; notes: string | null; unit: string | null; qty: number; unit_price: number; item_id: string | null }>(
       deps.db,
-      `SELECT l.kind, l.name, l.description, l.color, l.unit, l.qty, l.unit_price, l.item_id
+      `SELECT l.kind, l.name, l.description, l.color, l.notes, l.unit, l.qty, l.unit_price, l.item_id
        FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id
        WHERE o.estimate_id = ? ORDER BY o.position, l.position`,
       row.id,
@@ -1246,8 +1248,8 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
     copiedLines.forEach((line, index) => {
       run(
         deps.db,
-        `INSERT INTO job_lines (id, company_id, job_id, position, kind, name, description, color, unit, qty, unit_price, item_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO job_lines (id, company_id, job_id, position, kind, name, description, color, notes, unit, qty, unit_price, item_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id("jline"),
         user.companyId,
         jobId,
@@ -1256,6 +1258,7 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
         line.name,
         line.description,
         line.color,
+        line.notes,
         line.unit,
         Number(line.qty) || 0,
         Number(line.unit_price) || 0,

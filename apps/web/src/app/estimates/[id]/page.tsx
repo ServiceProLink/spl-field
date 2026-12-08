@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { AddressMap } from "@/components/address-map";
+import { HousePhoto } from "@/components/house-photo";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,7 @@ import { JobTypePicker } from "@/components/job-type-picker";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 
-type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null };
+type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null; notes?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
 type Payment = { id: string; purposeLabel: string; methodLabel: string; amount: number; status: string; createdAt: string; note?: string | null; recordedBy?: string | null; payerName?: string | null };
 type Option = { id: string; name: string; description: string | null; lines: Line[]; subtotal: number };
@@ -435,6 +436,7 @@ export default function EstimateDetailPage() {
             <p className="mt-2 text-[11px] text-muted">Notifications on · Deposit {estimate.payments && estimate.payments.deposit.amount > 0 ? <PaymentBadge status={estimate.payments.deposit.status} /> : "none"}</p>
           </section>
           <AddressMap address={customer ?? {}} editHref={customer?.id ? `/customers/${customer.id}` : undefined} label="Job location" pin={estimate.pin} />
+          {customer?.address1 ? <HousePhoto className="mt-2" address={[customer.address1, customer.city, customer.state, customer.postalCode].filter(Boolean).join(", ")} /> : null}
           {["Checklists", "Tasks", "Estimate tags", "Attachments"].map((title) => (
             <section key={title} className="rounded-lg border border-line bg-white p-3 text-[12px]"><div className="flex justify-between"><span>{title}</span><span className="text-accent">+</span></div></section>
           ))}
@@ -588,6 +590,7 @@ export default function EstimateDetailPage() {
                   <th>Name</th>
                   <th>Description</th>
                   <th>Color</th>
+                  <th>Notes</th>
                   <th>Qty</th>
                   <th>{priceLabel(lines, book)}</th>
                   <th>Total</th>
@@ -603,6 +606,7 @@ export default function EstimateDetailPage() {
                     <td className="py-1">{line.name}</td>
                     <td><input aria-label={`Description for ${line.name}`} className="h-8 w-40 rounded border border-line px-2" value={line.description ?? ""} onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} /></td>
                     <td><ColorTypeahead ariaLabel={`Color for ${line.name}`} className="min-w-[10rem]" value={line.color ?? ""} options={book.services.concat(book.materials).find((item) => item.id === line.itemId)?.options ?? []} onChange={(color) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color } : item))} /></td>
+                    <td><input aria-label={`Notes for ${line.name}`} className="h-8 w-36 rounded border border-line px-2" placeholder="Notes" value={line.notes ?? ""} onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, notes: event.target.value } : item))} /></td>
                     <td>
                       <DecimalInput
                         className="h-8 w-20 rounded border border-line bg-white px-2"

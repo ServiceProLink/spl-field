@@ -86,6 +86,7 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimate_lines", "item_id", "TEXT");
   ensureColumn(db, "estimate_lines", "description", "TEXT");
   ensureColumn(db, "estimate_lines", "color", "TEXT");
+  ensureColumn(db, "estimate_lines", "notes", "TEXT");
   // Cost book detail: how the item is sold, what one unit covers, and where the numbers came from.
   ensureColumn(db, "price_book_items", "unit_size", "TEXT");
   ensureColumn(db, "price_book_items", "coverage", "REAL");
@@ -101,11 +102,13 @@ export function migrate(db: DB): void {
     name TEXT NOT NULL,
     description TEXT,
     color TEXT,
+    notes TEXT,
     unit TEXT,
     qty REAL NOT NULL DEFAULT 1,
     unit_price REAL NOT NULL DEFAULT 0,
     item_id TEXT
   )`);
+  ensureColumn(db, "job_lines", "notes", "TEXT");
   ensureColumn(db, "outbox_messages", "invoice_id", "TEXT");
   // Appointment reminders (day before estimate / job, morning of job) and the "On my way" button.
   ensureColumn(db, "outbox_messages", "job_id", "TEXT");

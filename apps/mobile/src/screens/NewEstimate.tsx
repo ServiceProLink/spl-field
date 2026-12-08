@@ -4,6 +4,8 @@ import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
 import { useAskStatus } from "../office/aiStatus";
 import { ui } from "../office/ui";
+import { AddressSuggest } from "../office/AddressSuggest";
+import { HousePhoto } from "../office/HousePhoto";
 
 /**
  * New estimate (office only; POST /estimates is office-only on the server too).
@@ -102,22 +104,12 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
           <TextInput style={ui.input} value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" textContentType="telephoneNumber" />
           <Text style={ui.label}>Email</Text>
           <TextInput style={ui.input} value={form.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" textContentType="emailAddress" />
-          <Text style={ui.label}>Street address</Text>
-          <TextInput style={ui.input} value={form.address1} onChangeText={set("address1")} textContentType="streetAddressLine1" />
-          <View style={ui.row}>
-            <View style={{ flex: 2 }}>
-              <Text style={ui.label}>City</Text>
-              <TextInput style={ui.input} value={form.city} onChangeText={set("city")} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={ui.label}>State</Text>
-              <TextInput style={ui.input} value={form.state} onChangeText={set("state")} autoCapitalize="characters" maxLength={2} />
-            </View>
-            <View style={{ flex: 1.3 }}>
-              <Text style={ui.label}>ZIP</Text>
-              <TextInput style={ui.input} value={form.postalCode} onChangeText={set("postalCode")} keyboardType="number-pad" maxLength={10} />
-            </View>
-          </View>
+          <AddressSuggest
+            value={{ address1: form.address1, city: form.city, state: form.state, postalCode: form.postalCode }}
+            onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+            testID="estimate-address"
+          />
+          <HousePhoto address={[form.address1, form.city, form.state, form.postalCode].filter(Boolean).join(", ")} />
         </>
       )}
 

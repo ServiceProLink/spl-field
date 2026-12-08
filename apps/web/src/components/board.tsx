@@ -1,5 +1,6 @@
 "use client";
 
+import { AddressFieldsState } from "@/components/address-fields";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -263,7 +264,8 @@ function NewJob({ crews, date, onClose, onCreated }: { crews: Crew[]; date: stri
           phone: form.get("phone"),
           address1: form.get("address1"),
           city: form.get("city") || null,
-          state: null,
+          state: form.get("state") || null,
+          postalCode: form.get("postalCode") || null,
           areaType: form.get("areaType"),
           squareFootage: form.get("squareFootage"),
           color: form.get("color"),
@@ -300,13 +302,8 @@ function NewJob({ crews, date, onClose, onCreated }: { crews: Crew[]; date: stri
         <Label htmlFor="phone">Phone</Label>
         <Input id="phone" name="phone" />
       </div>
-      <div>
-        <Label htmlFor="address1">Address</Label>
-        <Input id="address1" name="address1" required />
-      </div>
-      <div>
-        <Label htmlFor="city">City</Label>
-        <Input id="city" name="city" placeholder="Company city if blank" />
+      <div className="md:col-span-4">
+        <AddressFieldsState streetLabel="Address" required />
       </div>
       <div>
         <Label htmlFor="areaType">Area</Label>

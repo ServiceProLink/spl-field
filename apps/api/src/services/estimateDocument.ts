@@ -60,7 +60,7 @@ export function paymentMethodLines(company: DocCompany): string[] {
   return lines;
 }
 
-export type DocLine = { id: string; name: string; description: string | null; color?: string | null; unit: string | null; qty: number; unitPrice: number; total: number };
+export type DocLine = { id: string; name: string; description: string | null; color?: string | null; notes?: string | null; unit: string | null; qty: number; unitPrice: number; total: number };
 export type DocOption = { id: string; position: number; name: string; description: string | null; subtotal: number; lines: DocLine[]; totals?: OptionPricing };
 
 export type DocEstimate = {
@@ -271,7 +271,7 @@ export function renderEstimateDocument(
       const rows = option.lines
         .map((line) => {
           return `<div class="line" role="row">
-            <div class="d" role="cell"><div class="n">${esc(line.name)}</div>${line.description ? `<div class="sub">${esc(line.description)}</div>` : ""}${line.color ? `<div class="sub">Color: <strong>${esc(line.color)}</strong></div>` : ""}
+            <div class="d" role="cell"><div class="n">${esc(line.name)}</div>${line.description ? `<div class="sub">${esc(line.description)}</div>` : ""}${line.color ? `<div class="sub">Color: <strong>${esc(line.color)}</strong></div>` : ""}${line.notes ? `<div class="sub">Notes: ${esc(line.notes)}</div>` : ""}
               <div class="m">${esc(qtyWithUnit(line.qty, line.unit))} × ${esc(unitPriceWithUnit(line.unitPrice, line.unit))}</div></div>
             <div class="q" role="cell">${esc(qtyWithUnit(line.qty, line.unit))}</div>
             <div class="p" role="cell">${esc(usd(line.unitPrice))}</div>
@@ -472,7 +472,7 @@ export function renderEstimateEmail(company: DocCompany, estimate: DocEstimate, 
       const rows = option.lines
         .map(
           (line) => `<tr>
-            <td style="${cell};padding:10px 0;border-bottom:1px solid #edf0f4"><strong>${esc(line.name)}</strong><br><span style="font-size:12.5px;color:#5d6b7b">${esc(qtyWithUnit(line.qty, line.unit))} × ${esc(unitPriceWithUnit(line.unitPrice, line.unit))}${line.color ? ` · Color: ${esc(line.color)}` : ""}</span></td>
+            <td style="${cell};padding:10px 0;border-bottom:1px solid #edf0f4"><strong>${esc(line.name)}</strong><br><span style="font-size:12.5px;color:#5d6b7b">${esc(qtyWithUnit(line.qty, line.unit))} × ${esc(unitPriceWithUnit(line.unitPrice, line.unit))}${line.color ? ` · Color: ${esc(line.color)}` : ""}${line.notes ? ` · Notes: ${esc(line.notes)}` : ""}</span></td>
             <td align="right" style="${cell};padding:10px 0;border-bottom:1px solid #edf0f4;font-weight:600;white-space:nowrap">${usd(line.total)}</td></tr>`,
         )
         .join("");
@@ -723,7 +723,7 @@ export function renderEstimatePdfDocument(
     y -= 22;
     for (const line of option.lines) {
       const nameLines = wrap(line.name, 10, 250, true);
-      const detailLines = [...(line.description ? wrap(line.description, 8.5, 250) : []), ...(line.color ? [`Color: ${line.color}`] : [])];
+      const detailLines = [...(line.description ? wrap(line.description, 8.5, 250) : []), ...(line.color ? [`Color: ${line.color}`] : []), ...(line.notes ? wrap(`Notes: ${line.notes}`, 8.5, 250) : [])];
       ensure(nameLines.length * 12 + detailLines.length * 10 + 10);
       right(cQty, y, qtyWithUnit(line.qty, line.unit), 10);
       right(cPrice, y, usd(line.unitPrice), 10);

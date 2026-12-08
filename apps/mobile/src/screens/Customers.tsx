@@ -2,6 +2,7 @@ import { ESTIMATE_STATUS_LABEL, formatMoney, JOB_STATUS_LABEL, type JobStatus, d
 import { useEffect, useState } from "react";
 import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { api, ApiError } from "../api";
+import { HousePhoto } from "../office/HousePhoto";
 import { addressLine, customerName, type Customer } from "../office/types";
 import { ui } from "../office/ui";
 import { colors, fonts, listLayout } from "../theme";
@@ -203,6 +204,7 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
                 <Text style={ui.body}>{addressLine(customer)}</Text>
               </Pressable>
             ) : <Text style={ui.meta}>No address on file.</Text>}
+            {addressLine(customer) ? <HousePhoto address={addressLine(customer)} /> : null}
             {customer.phone ? <Text style={[ui.body, { marginTop: 6 }]}>{displayPhone(customer.phone)}{customer.smsOptedOut ? " · texts off (opted out)" : ""}</Text> : null}
             {customer.altPhone ? <Text style={[ui.body, { marginTop: 2 }]}>{displayPhone(customer.altPhone)} (other)</Text> : null}
             {customer.email ? <Text style={[ui.body, { marginTop: 2 }]}>{customer.email}</Text> : null}

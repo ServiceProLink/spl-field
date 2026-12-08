@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";
+import { AddressSuggest } from "../office/AddressSuggest";
+import { HousePhoto } from "../office/HousePhoto";
 import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";
 
@@ -162,12 +164,12 @@ export function AiDraftEstimateScreen({ customerId, backLabel, onBack, onSaved }
               <TextInput style={ui.input} placeholder="Last name" value={form.lastName} onChangeText={set("lastName")} textContentType="familyName" />
               <TextInput style={ui.input} placeholder="Mobile phone" value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" textContentType="telephoneNumber" />
               <TextInput style={ui.input} placeholder="Email" value={form.email} onChangeText={set("email")} keyboardType="email-address" autoCapitalize="none" textContentType="emailAddress" />
-              <TextInput style={ui.input} placeholder="Street address" value={form.address1} onChangeText={set("address1")} textContentType="streetAddressLine1" />
-              <View style={ui.row}>
-                <TextInput style={[ui.input, { flex: 2 }]} placeholder="City" value={form.city} onChangeText={set("city")} />
-                <TextInput style={[ui.input, { flex: 1 }]} placeholder="State" value={form.state} onChangeText={set("state")} autoCapitalize="characters" maxLength={2} />
-                <TextInput style={[ui.input, { flex: 1.3 }]} placeholder="ZIP" value={form.postalCode} onChangeText={set("postalCode")} keyboardType="number-pad" maxLength={10} />
-              </View>
+              <AddressSuggest
+                value={{ address1: form.address1, city: form.city, state: form.state, postalCode: form.postalCode }}
+                onChange={(next) => setForm((prev) => ({ ...prev, ...next }))}
+                testID="ai-address"
+              />
+              <HousePhoto address={[form.address1, form.city, form.state, form.postalCode].filter(Boolean).join(", ")} />
             </>
           )}
 

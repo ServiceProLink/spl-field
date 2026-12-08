@@ -255,9 +255,9 @@ function event(db: DB, user: SessionUser, job: JobRow, type: string, from: strin
 }
 
 export function listJobLines(db: DB, jobId: string) {
-  return many<{ id: string; position: number; kind: string; name: string; description: string | null; color: string | null; unit: string | null; qty: number; unit_price: number; item_id: string | null }>(
+  return many<{ id: string; position: number; kind: string; name: string; description: string | null; color: string | null; notes: string | null; unit: string | null; qty: number; unit_price: number; item_id: string | null }>(
     db,
-    `SELECT id, position, kind, name, description, color, unit, qty, unit_price, item_id FROM job_lines WHERE job_id = ? ORDER BY position`,
+    `SELECT id, position, kind, name, description, color, notes, unit, qty, unit_price, item_id FROM job_lines WHERE job_id = ? ORDER BY position`,
     jobId,
   ).map((line) => ({
     id: line.id,
@@ -266,6 +266,7 @@ export function listJobLines(db: DB, jobId: string) {
     name: line.name,
     description: line.description,
     color: line.color,
+    notes: line.notes,
     unit: line.unit,
     qty: Number(line.qty) || 0,
     unitPrice: Number(line.unit_price) || 0,
@@ -288,8 +289,8 @@ export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines:
       if (!name) throw new ApiError(400, "NAME_REQUIRED", "Each line item needs a name.");
       run(
         db,
-        `INSERT INTO job_lines (id, company_id, job_id, position, kind, name, description, color, unit, qty, unit_price, item_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO job_lines (id, company_id, job_id, position, kind, name, description, color, notes, unit, qty, unit_price, item_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id("jline"),
         job?.company_id ?? user.companyId,
         jobId,
@@ -298,6 +299,7 @@ export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines:
         name.slice(0, 120),
         typeof item.description === "string" && item.description.trim() ? item.description.trim().slice(0, 400) : null,
         typeof item.color === "string" && item.color.trim() ? item.color.trim().slice(0, 100) : null,
+        typeof item.notes === "string" && item.notes.trim() ? item.notes.trim().slice(0, 400) : null,
         typeof item.unit === "string" && item.unit.trim() ? item.unit.trim().slice(0, 40) : null,
         Number(item.qty) || 0,
         Number(item.unitPrice) || 0,

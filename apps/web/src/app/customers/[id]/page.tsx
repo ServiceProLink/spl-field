@@ -12,6 +12,7 @@ import { Input, Label } from "@/components/ui/input";
 import { ApiError, api, type Job } from "@/lib/api";
 import { AddressFieldsState } from "@/components/address-fields";
 import { AddressMap } from "@/components/address-map";
+import { HousePhoto } from "@/components/house-photo";
 
 type CustomerEstimate = { id: string; number: string; status: string; pipelineStage: string | null; jobId: string | null; total: number; scheduledStart: string | null; summary: string | null; createdAt: string };
 type Customer = { id: string; firstName: string; lastName: string; phone: string | null; phoneType?: string; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null; smsOptedOut: boolean };
@@ -95,7 +96,7 @@ export default function CustomerPage() {
           </section>
         )}
         {editing ? null : (
-          <AddressMap address={customer} label="Home / job site" />
+          <div><AddressMap address={customer} label="Home / job site" />{customer.address1 ? <HousePhoto className="mt-2" address={[customer.address1, customer.city, customer.state, customer.postalCode].filter(Boolean).join(", ")} /> : null}</div>
         )}
         <section className="rounded-lg border border-line bg-white p-4 text-xs">
           <h2 className="text-sm font-medium">Jobs</h2>

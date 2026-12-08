@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { HousePhoto } from "@/components/house-photo";
 import { Input, Label } from "@/components/ui/input";
 
 export type AddressValue = { address1: string; city: string; state: string; postalCode: string };
@@ -148,6 +149,7 @@ export function AddressFields({
         <Label htmlFor={`${listId}-zip`}>ZIP</Label>
         <Input id={`${listId}-zip`} name="postalCode" value={value.postalCode} inputMode="numeric" onChange={(event) => onChange({ ...value, postalCode: event.target.value })} />
       </div>
+      {value.address1.trim() && value.city.trim() ? <HousePhoto className="sm:col-span-6" address={[value.address1, value.city, value.state, value.postalCode].filter(Boolean).join(", ")} /> : null}
     </div>
   );
 }

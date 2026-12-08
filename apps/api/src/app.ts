@@ -104,6 +104,7 @@ import { canSeeCosts } from "./services/priceBook";
 import { ingestWebhook } from "./services/webhooks";
 import { listTermsVersions } from "./services/compliance";
 import { locateAddress } from "./services/locate";
+import { housePhotoAt } from "./services/housePhoto";
 import { geocodeAddress } from "./services/geocode";
 import { parseRouteNote, routeBook, routeDay, routeSuggestions } from "./services/routing";
 import { disconnectGhl, ghlFor, presentGhlConnection, rotateWebhookSecret, saveGhlConnection, testGhlConnection } from "./services/ghlConnect";
@@ -1507,6 +1508,22 @@ export function createApp(deps: AppDeps) {
   });
 
   authed.get("/geocode/locate", async (c) => c.json(await locateAddress(deps.db, c.req.query("q") || "", fetch)));
+
+  // House photo for customer / job / estimate. Street View when that Google API is enabled; otherwise satellite.
+  authed.get("/geocode/house-photo", async (c) => {
+    const query = (c.req.query("q") || "").slice(0, 240);
+    const located = await locateAddress(deps.db, query, fetch);
+    if (!located.found) return c.json({ found: false, reason: located.reason });
+    const photo = await housePhotoAt(located.lat, located.lng, fetch);
+    if (!photo) return c.json({ found: false, reason: "no_image" });
+    return c.json({
+      found: true,
+      source: photo.source,
+      contentType: photo.contentType,
+      imageBase64: photo.bytes.toString("base64"),
+      attribution: photo.attribution,
+    });
+  });
 
   authed.get("/geocode/suggest", async (c) => {
     const query = c.req.query("q") || "";

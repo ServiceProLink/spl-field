@@ -1,13 +1,29 @@
 import { formatMoney } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, TextInput, View } from "react-native";
+import { LineItemFields } from "./LineItemFields";
 import { api } from "../api";
 import { colors, fonts } from "../theme";
 import { ui } from "./ui";
 
 /** Job detail sections modeled on HCP's job page: Line items, Payment history, Activity. Prices only for people who may see them. */
 
-type Line = { id: string; kind: string; name: string; description: string | null; unit: string | null; qty: number; unit_price: number };
+type Line = {
+  id: string;
+  kind: string;
+  name: string;
+  description: string | null;
+  color?: string | null;
+  notes?: string | null;
+  unit: string | null;
+  qty: number;
+  unit_price?: number;
+  unitPrice?: number;
+  itemId?: string | null;
+};
+
+const unitPriceOf = (line: Line) => Number(line.unitPrice ?? line.unit_price) || 0;
+
 export type JobEvent = { type: string; fromStatus: string | null; toStatus: string | null; detail: string | null; createdAt: string; actorName: string | null };
 export type JobNote = { id: string; body: string; createdAt: string; authorName: string | null };
 type Payment = { id: string; purposeLabel: string; methodLabel: string; amount: number; status: string; createdAt: string; payerName: string | null; recordedBy?: string | null };
@@ -19,23 +35,101 @@ type InvoiceResponse = {
 
 const when = (iso: string, zone: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: zone }).format(new Date(iso));
 
-export function LineItemsCard({ lines, canSeePrices }: { lines: Line[] | undefined; canSeePrices: boolean }) {
+export function LineItemsCard({ lines, canSeePrices, jobId, canEdit = false, onSaved }: { lines: Line[] | undefined; canSeePrices: boolean; jobId?: string; canEdit?: boolean; onSaved?: () => void }) {
+  const [draft, setDraft] = useState<Line[]>(() => (lines ?? []).map((line) => ({ ...line })));
+  const [open, setOpen] = useState<number | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setDraft((lines ?? []).map((line) => ({ ...line })));
+    setDirty(false);
+  }, [lines]);
   if (!lines || lines.length === 0) return null;
-  const total = lines.reduce((sum, line) => sum + (Number(line.qty) || 0) * (Number(line.unit_price) || 0), 0);
+  const shown = dirty ? draft : draft.length ? draft : lines;
+  const total = shown.reduce((sum, line) => sum + (Number(line.qty) || 0) * unitPriceOf(line), 0);
+  const editable = Boolean(canEdit && jobId);
+  function patch(index: number, next: Partial<Line>) {
+    setDraft((current) => current.map((line, i) => (i === index ? { ...line, ...next } : line)));
+    setDirty(true);
+  }
+  async function save() {
+    if (!jobId) return;
+    setSaving(true);
+    setError("");
+    try {
+      await api(`/jobs/${jobId}/lines`, {
+        method: "PUT",
+        body: JSON.stringify({
+          lines: draft.map((line) => ({
+            id: line.id,
+            kind: line.kind,
+            name: line.name,
+            description: line.description ?? null,
+            color: line.color ?? null,
+            notes: line.notes ?? null,
+            unit: line.unit ?? null,
+            qty: Number(line.qty) || 0,
+            unitPrice: unitPriceOf(line),
+            itemId: line.itemId ?? null,
+          })),
+        }),
+      });
+      setDirty(false);
+      onSaved?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Line items didn't save.");
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <View style={ui.card} testID="job-line-items">
       <Text style={ui.cardTitle}>Line items</Text>
-      {lines.map((line, index) => (
-        <View key={line.id} style={[{ paddingVertical: 8 }, index > 0 && { borderTopWidth: 1, borderTopColor: colors.line }]}>
+      {shown.map((line, index) => (
+        <View key={line.id || index} style={[{ paddingVertical: 8 }, index > 0 && { borderTopWidth: 1, borderTopColor: colors.line }]}>
           <View style={ui.between}>
             <Text style={[ui.body, { fontFamily: fonts.semibold, flex: 1 }]}>{line.name}</Text>
-            {canSeePrices ? <Text style={ui.body}>{formatMoney((Number(line.qty) || 0) * (Number(line.unit_price) || 0))}</Text> : null}
+            {canSeePrices ? <Text style={ui.body}>{formatMoney((Number(line.qty) || 0) * unitPriceOf(line))}</Text> : null}
           </View>
           <Text style={ui.hint}>
             {line.kind === "material" ? "Material" : "Service"} · {Number(line.qty)} {line.unit ?? ""}
-            {canSeePrices ? ` × ${formatMoney(Number(line.unit_price) || 0)}` : ""}
+            {canSeePrices ? ` × ${formatMoney(unitPriceOf(line))}` : ""}
           </Text>
-          {line.description ? <Text style={ui.hint}>{line.description}</Text> : null}
+          {open === index ? (
+            <>
+              {editable ? (
+                <View style={[ui.row, { marginTop: 6 }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={ui.hint}>Qty</Text>
+                    <TextInput style={ui.input} keyboardType="decimal-pad" value={String(line.qty)} onChangeText={(text) => patch(index, { qty: Number(text.replace(/[^0-9.]/g, "")) || 0 })} testID={`job-line-${index}-qty`} />
+                  </View>
+                  {canSeePrices ? (
+                    <View style={{ flex: 1 }}>
+                      <Text style={ui.hint}>Price each</Text>
+                      <TextInput style={ui.input} keyboardType="decimal-pad" value={String(unitPriceOf(line))} onChangeText={(text) => patch(index, { unitPrice: Number(text.replace(/[^0-9.]/g, "")) || 0 })} testID={`job-line-${index}-price`} />
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
+              <LineItemFields
+                testID={`job-line-${index}`}
+                description={line.description ?? ""}
+                color={line.color ?? ""}
+                notes={line.notes ?? ""}
+                editable={editable}
+                onChange={(next) => patch(index, next)}
+              />
+              <Pressable onPress={() => setOpen(null)}><Text style={ui.link}>Hide details</Text></Pressable>
+            </>
+          ) : (
+            <Pressable onPress={() => setOpen(index)} testID={`job-line-${index}-edit`}>
+              {line.description ? <Text style={ui.hint}>{line.description}</Text> : null}
+              {line.color ? <Text style={ui.hint}>Color: {line.color}</Text> : null}
+              {line.notes ? <Text style={ui.hint}>Notes: {line.notes}</Text> : null}
+              <Text style={[ui.link, { marginTop: 4 }]}>{editable ? "Edit details (description, color, notes)" : "Show details"}</Text>
+            </Pressable>
+          )}
         </View>
       ))}
       {canSeePrices ? (
@@ -43,6 +137,12 @@ export function LineItemsCard({ lines, canSeePrices }: { lines: Line[] | undefin
           <Text style={ui.cardTitle}>Subtotal</Text>
           <Text style={ui.money}>{formatMoney(total)}</Text>
         </View>
+      ) : null}
+      {error ? <Text style={ui.error}>{error}</Text> : null}
+      {editable && dirty ? (
+        <Pressable style={ui.primary} disabled={saving} onPress={() => void save()} testID="job-lines-save">
+          <Text style={ui.primaryText}>{saving ? "Saving…" : "Save line items"}</Text>
+        </Pressable>
       ) : null}
     </View>
   );

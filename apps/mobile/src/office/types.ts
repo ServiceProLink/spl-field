@@ -14,7 +14,7 @@ export type Customer = {
   companyName?: string | null;
 };
 
-export type EstimateLine = { id?: string; kind?: string; name: string; qty: number; unitPrice: number; unit?: string | null; itemId?: string | null; description?: string | null; color?: string | null; total?: number };
+export type EstimateLine = { id?: string; kind?: string; name: string; qty: number; unitPrice: number; unit?: string | null; itemId?: string | null; description?: string | null; color?: string | null; notes?: string | null; total?: number };
 
 export type EstimateOption = { id: string; position: number; name: string; lines: EstimateLine[]; subtotal: number; totals?: { total: number; tax: number; discount: number; deposit?: number } };
 

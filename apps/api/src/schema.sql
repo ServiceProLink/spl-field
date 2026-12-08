@@ -432,7 +432,8 @@ CREATE TABLE IF NOT EXISTS estimate_lines (
   unit TEXT,
   item_id TEXT,
   description TEXT,
-  color TEXT
+  color TEXT,
+  notes TEXT
 );
 
 CREATE TABLE IF NOT EXISTS job_lines (
@@ -444,6 +445,7 @@ CREATE TABLE IF NOT EXISTS job_lines (
   name TEXT NOT NULL,
   description TEXT,
   color TEXT,
+  notes TEXT,
   unit TEXT,
   qty REAL NOT NULL DEFAULT 1,
   unit_price REAL NOT NULL DEFAULT 0,

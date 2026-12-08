@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { HousePhoto } from "../office/HousePhoto";
 import { PhotoSection } from "../office/Photos";
 import { formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { JobProgress } from "../office/JobProgress";
@@ -32,7 +33,7 @@ type DetailJob = {
   checklist: { total: number; complete: number };
   timeEntries: { id: string; clockOut: string | null; userId: string }[];
   lastSync: { warning?: string; status: string; detail?: { warning?: string } | null } | null;
-  lines?: { id: string; kind: string; name: string; description: string | null; unit: string | null; qty: number; unit_price: number }[];
+  lines?: { id: string; kind: string; name: string; description: string | null; color?: string | null; notes?: string | null; unit: string | null; qty: number; unit_price?: number; unitPrice?: number }[];
   events?: JobEvent[];
   notes?: JobNote[];
 };
@@ -181,6 +182,7 @@ export function JobDetailScreen({
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
       <Text style={styles.address}>{address || "No address yet"}</Text>
+      {address ? <HousePhoto address={address} /> : null}
       <Pressable style={styles.primary} onPress={navigate} disabled={!address}>
         <Text style={styles.primaryText}>Navigate</Text>
       </Pressable>
@@ -217,7 +219,7 @@ export function JobDetailScreen({
           Checklist {job.checklist.complete}/{job.checklist.total}
         </Text>
       </Pressable>
-      <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} />
+      <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} jobId={job.id} canEdit={canSeePrices} onSaved={() => void load()} />
       <PhotoSection target={{ kind: "job", id: jobId }} onQueued={onQueued} />
       {canSeeCosts ? <JobProfitCard jobId={jobId} /> : null}
       {onInvoice ? <PaymentHistoryCard jobId={jobId} zone={zone} /> : null}

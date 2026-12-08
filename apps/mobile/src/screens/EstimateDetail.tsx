@@ -3,9 +3,11 @@ import { PhotoSection } from "../office/Photos";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
+import { HousePhoto } from "../office/HousePhoto";
 import { addressLine, customerName, type Estimate, type EstimateLine, type PriceItem, type SendPreview } from "../office/types";
 import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { confirmAction, ui } from "../office/ui";
+import { LineItemFields } from "../office/LineItemFields";
 import { EstimatePricing } from "./EstimatePricing";
 import { MeasureScreen } from "./Measure";
 
@@ -20,6 +22,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [optionIndex, setOptionIndex] = useState(0);
   const [lines, setLines] = useState<EstimateLine[]>([]);
+  const [openLines, setOpenLines] = useState<Set<number>>(new Set());
   const [dirty, setDirty] = useState(false);
   const [picker, setPicker] = useState(false);
   const [book, setBook] = useState<PriceItem[]>([]);
@@ -64,6 +67,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
     setEstimate(next);
     const option = next.options[index] ?? next.options[0];
     setLines((option?.lines ?? []).map((line) => ({ ...line })));
+    setOpenLines(new Set());
     setDirty(false);
     const balance = next.payments?.deposit.balance ?? 0;
     setDepositAmount(balance > 0 ? String(balance) : "");
@@ -117,7 +121,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         method: "PATCH",
         body: JSON.stringify({
           optionId: option?.id,
-          lines: lines.map((line) => ({ id: line.id, itemId: line.itemId ?? null, name: line.name, kind: line.kind, unit: line.unit ?? null, description: line.description ?? null, color: line.color ?? null, qty: Number(line.qty) || 0, unitPrice: Number(line.unitPrice) || 0 })),
+          lines: lines.map((line) => ({ id: line.id, itemId: line.itemId ?? null, name: line.name, kind: line.kind, unit: line.unit ?? null, description: line.description ?? null, color: line.color ?? null, notes: line.notes ?? null, qty: Number(line.qty) || 0, unitPrice: Number(line.unitPrice) || 0 })),
         }),
       });
       adopt(data.estimate);
@@ -259,6 +263,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
               <Text style={ui.body}>{addressLine(customer)}</Text>
             </Pressable>
           ) : null}
+          {addressLine(customer) ? <HousePhoto address={addressLine(customer)} /> : null}
           <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]}>
             {customer.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${customer.phone}`)}><Text style={ui.link}>Call</Text></Pressable> : null}
             {customer.phone && !customer.smsOptedOut ? <Pressable onPress={() => void Linking.openURL(`sms:${customer.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}
@@ -324,6 +329,30 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
               <Text style={[ui.money, { marginTop: 16 }]}>{formatMoney((Number(line.qty) || 0) * (Number(line.unitPrice) || 0))}</Text>
             </View></> : null}
           </View>
+          {!openLines.has(index) && !editLines && !(line.description || line.color || line.notes) ? null : openLines.has(index) ? (
+            <>
+              <LineItemFields
+                testID={`line-${index}`}
+                description={line.description ?? ""}
+                color={line.color ?? ""}
+                notes={line.notes ?? ""}
+                editable={editLines}
+                onChange={(patch) => updateLine(index, patch)}
+              />
+              <Pressable onPress={() => setOpenLines((current) => { const next = new Set(current); next.delete(index); return next; })} testID={`line-${index}-hide`}><Text style={ui.link}>Hide details</Text></Pressable>
+            </>
+          ) : (
+            <Pressable onPress={() => setOpenLines((current) => new Set(current).add(index))} testID={`line-${index}-edit`} accessibilityRole="button">
+              {line.color || line.notes || line.description ? (
+                <View style={{ marginTop: 6 }}>
+                  {line.description ? <Text style={ui.hint}>{line.description}</Text> : null}
+                  {line.color ? <Text style={ui.hint}>Color: {line.color}</Text> : null}
+                  {line.notes ? <Text style={ui.hint}>Notes: {line.notes}</Text> : null}
+                </View>
+              ) : null}
+              <Text style={[ui.link, { marginTop: 6 }]}>{editLines ? "Edit details (description, color, notes)" : "Show details"}</Text>
+            </Pressable>
+          )}
         </View>
       ))}
 
