@@ -350,7 +350,7 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
       "\"Today\" shows today's jobs and \"Open jobs\" shows the rest for their crew. Tap a job for the address (\"Navigate\"), \"Call\" and the gate code.",
       "Tap \"Start job\", work through the \"Checklist\", and tap \"Complete job\" when done. Customers approve estimates themselves, so there's no signature step.",
       "\"Invoice & payment\" on a job opens its invoice. Crew can \"Record payment\" (cash, check or other) on their own jobs, or open the pay page for card or bank. This needs \"Take payments and see prices\" on for that person.",
-      "Use \"Send on my way\" or \"Send finished-floor text\" in the job's messages. Texts come from the company's business number.",
+      "Tap \"Text\" on the job to open the customer's conversation, then tap \"On my way\" or \"Job finished\". Texts come from the company's business number.",
       "\"Account\" has \"Sign out\" and \"Delete my account\".",
     ],
     notes: [

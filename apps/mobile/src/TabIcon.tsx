@@ -8,6 +8,7 @@ const ICONS: Record<MobileTab, { idle: keyof typeof Ionicons.glyphMap; on: keyof
   home: { idle: "home-outline", on: "home" },
   jobs: { idle: "speedometer-outline", on: "speedometer" },
   schedule: { idle: "calendar-outline", on: "calendar" },
+  inbox: { idle: "chatbubbles-outline", on: "chatbubbles" },
   pipeline: { idle: "funnel-outline", on: "funnel" },
   estimates: { idle: "document-text-outline", on: "document-text" },
   customers: { idle: "person-outline", on: "person" },

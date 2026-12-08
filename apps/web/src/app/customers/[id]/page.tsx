@@ -89,7 +89,7 @@ export default function CustomerPage() {
         ) : (
           <section className="rounded-lg border border-line bg-white p-4 text-xs">
             <h2 className="text-sm font-medium">Contact</h2>
-            <p className="mt-2">{customer.phone ? displayPhone(customer.phone) : "No phone"}</p>
+            <p className="mt-2">{customer.phone ? displayPhone(customer.phone) : "No phone"}{customer.phone ? <Link href={`/inbox?customer=${customer.id}`} className="ml-2 font-semibold text-accent" data-testid="customer-message-link">Message</Link> : null}</p>
             <p>{customer.email || "No email"}</p>
             <p>{[customer.address1, customer.city, customer.state, customer.postalCode].filter(Boolean).join(", ")}</p>
             <p className="mt-2">Phone type {customer.phoneType || "mobile"}</p>

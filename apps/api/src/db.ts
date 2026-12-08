@@ -369,6 +369,60 @@ function migrateTenancy(db: DB): void {
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS marketing_campaigns_company ON marketing_campaigns(company_id, updated_at)`);
   migrateHcpGaps(db);
+  migrateConversations(db);
+}
+
+/**
+ * Customer message center (Dec 8 2026, HCP-style Inbox): one text thread per customer.
+ * messages.job_id becomes optional (a customer can text before any job exists), plus photo attachments,
+ * an estimate/invoice link and a per-user read mark per customer. Idempotent; runs on every start.
+ */
+function migrateConversations(db: DB): void {
+  const sql = one<{ sql: string }>(db, `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'`)?.sql ?? "";
+  if (/job_id\s+TEXT\s+NOT\s+NULL/i.test(sql)) {
+    const nextSql = sql
+      .replace(/CREATE TABLE\s+(IF NOT EXISTS\s+)?"?messages"?/i, "CREATE TABLE messages__cv")
+      .replace(/job_id\s+TEXT\s+NOT\s+NULL/i, "job_id TEXT");
+    const columns = (db.prepare(`PRAGMA table_info(messages)`).all() as { name: string }[]).map((col) => col.name).join(", ");
+    db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      db.exec("BEGIN");
+      db.exec(nextSql);
+      db.exec(`INSERT INTO messages__cv (${columns}) SELECT ${columns} FROM messages`);
+      db.exec("DROP TABLE messages");
+      db.exec("ALTER TABLE messages__cv RENAME TO messages");
+      db.exec("COMMIT");
+    } catch (error) {
+      try { db.exec("ROLLBACK"); } catch { /* none */ }
+      throw error;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS messages_dedupe ON messages(company_id, dedupe_key) WHERE dedupe_key IS NOT NULL`);
+  ensureColumn(db, "messages", "media_json", "TEXT");
+  ensureColumn(db, "messages", "estimate_id", "TEXT");
+  ensureColumn(db, "messages", "invoice_id", "TEXT");
+  ensureColumn(db, "messages", "simulated", "INTEGER NOT NULL DEFAULT 0");
+  db.exec(`CREATE INDEX IF NOT EXISTS messages_customer ON messages(company_id, customer_id, created_at)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS messages_provider ON messages(company_id, ghl_message_id) WHERE ghl_message_id IS NOT NULL`);
+  db.exec(`CREATE TABLE IF NOT EXISTS customer_reads (
+    user_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    last_read_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, customer_id)
+  )`);
+  // Photos sent from the thread (MMS). The token makes an unguessable public link the texting provider can fetch.
+  db.exec(`CREATE TABLE IF NOT EXISTS message_media (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    storage_path TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+  )`);
 }
 
 /** HCP-gap batch (Dec 2026): approval drafts for estimate follow-ups and invoice reminders, payment terms, push tokens. */

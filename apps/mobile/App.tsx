@@ -6,7 +6,7 @@ import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
 import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
 import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { SystemSafeArea } from "./src/components/SystemSafeArea";
 import { api, clearDeviceData, companyTimeZone, getToken, rememberCompanyTimeZone, setToken } from "./src/api";
@@ -33,8 +33,8 @@ import { PipelineScreen } from "./src/screens/Pipeline";
 import { JobDetailScreen } from "./src/screens/Detail";
 import { JobListScreen } from "./src/screens/Jobs";
 import { LoginScreen } from "./src/screens/Login";
-import { InboxScreen } from "./src/screens/Inbox";
-import { MessagesScreen } from "./src/screens/Messages";
+import { InboxScreen, NewMessagePicker } from "./src/screens/Inbox";
+import { ConversationScreen } from "./src/screens/Conversation";
 import { PasswordScreen } from "./src/screens/Password";
 import { ScheduleScreen } from "./src/screens/Schedule";
 import { DispatchScreen } from "./src/screens/Dispatch";
@@ -47,6 +47,7 @@ import { FollowUpsScreen } from "./src/screens/FollowUps";
 import { TimeClockScreen } from "./src/screens/TimeClock";
 import { AlertsScreen } from "./src/screens/Alerts";
 import { registerForPush } from "./src/push";
+import { onPushReceived, onPushTap, setAppBadge } from "./src/pushNative";
 import { colors, fonts, MAX_CONTENT_WIDTH } from "./src/theme";
 import { TabIcon } from "./src/TabIcon";
 
@@ -62,8 +63,10 @@ type Route =
   | { name: "schedule" }
   | { name: "job"; jobId: string; from: From }
   | { name: "checklist"; jobId: string; from: From }
-  | { name: "messages"; jobId: string; from: From }
+  // Customer message center (Dec 8 2026): the Inbox tab, one thread per customer, and the pencil "New message" picker.
   | { name: "inbox" }
+  | { name: "newMessage" }
+  | { name: "conversation"; customerId: string; jobId?: string; estimateId?: string; back: Route }
   | { name: "account" }
   | { name: "accountDetails" }
   | { name: "about" }
@@ -159,6 +162,15 @@ export default function App() {
     }
   }
 
+  const refreshInboxUnread = useCallback(async () => {
+    try {
+      const data = await api<{ unreadTotal: number }>("/conversations");
+      setInboxUnread(data.unreadTotal);
+    } catch {
+      // Keep the last count.
+    }
+  }, []);
+
   async function refreshPending() {
     setPending(await queue.count());
   }
@@ -197,11 +209,34 @@ export default function App() {
       api<{ count: number }>("/photo-issues").then((data) => setIssueCount(data.count)).catch(() => undefined);
     }
     if (signedIn && access.canChat) {
-      api<{ unreadTotal: number }>("/inbox").then((data) => setInboxUnread(data.unreadTotal)).catch(() => undefined);
+      void refreshInboxUnread();
     } else if (!signedIn) {
       setInboxUnread(0);
     }
   }, [signedIn, access.view, access.canChat, route.name]);
+
+  // Inbox badge: refresh every 30 seconds and the moment a push arrives while the app is open; mirror it on the app icon.
+  useEffect(() => {
+    if (!signedIn || !access.canChat) return;
+    const timer = setInterval(() => void refreshInboxUnread(), 30_000);
+    const unsubscribe = onPushReceived((data) => {
+      if (data.kind === "customer_message") void refreshInboxUnread();
+    });
+    return () => { clearInterval(timer); unsubscribe(); };
+  }, [signedIn, access.canChat]);
+  useEffect(() => { setAppBadge(signedIn ? inboxUnread : 0); }, [signedIn, inboxUnread]);
+
+  // Tapping a push opens the right screen: a customer's text opens their thread; job alerts open the job.
+  useEffect(() => {
+    if (!signedIn) return;
+    return onPushTap((data) => {
+      const customerId = typeof data.customerId === "string" ? data.customerId : "";
+      const refId = typeof data.refId === "string" ? data.refId : "";
+      if (data.kind === "customer_message" && customerId) setRoute({ name: "conversation", customerId, back: { name: "inbox" } });
+      else if ((data.kind === "job_assigned" || data.kind === "job_rescheduled" || data.kind === "job_soon") && refId) setRoute({ name: "job", jobId: refId, from: "jobs" });
+      else if (data.kind) setRoute({ name: "alerts" });
+    });
+  }, [signedIn]);
 
   // Field techs: today's jobs that aren't finished. Office: leads still in New Lead on the pipeline.
   useEffect(() => {
@@ -282,8 +317,12 @@ export default function App() {
   const safeRoute: Route = access.view === "office" || !OFFICE_ROUTES.has(route.name) ? route : { name: "jobs" };
   const office = access.view === "office";
   const fromOf = "from" in safeRoute ? safeRoute.from : null;
-  const activeTab: Tab =
-    safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate" || safeRoute.name === "timeClock" || safeRoute.name === "alerts" || (!office && (safeRoute.name === "inbox" || fromOf === "inbox"))
+  const inboxRoute = safeRoute.name === "inbox" || safeRoute.name === "newMessage" || (safeRoute.name === "conversation" && (safeRoute.back.name === "inbox" || !access.tabs.includes("more"))) || fromOf === "inbox";
+  const activeTab: Tab = inboxRoute && access.tabs.includes("inbox")
+    ? "inbox"
+    : safeRoute.name === "conversation"
+      ? (safeRoute.back.name === "job" ? (office ? "home" : "jobs") : safeRoute.back.name === "estimate" ? "estimates" : office ? "more" : "account")
+      : safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate" || safeRoute.name === "timeClock" || safeRoute.name === "alerts" || (!office && (safeRoute.name === "inbox" || fromOf === "inbox"))
       ? office ? "more" : "account"
       : safeRoute.name === "more" || safeRoute.name === "inbox" || fromOf === "inbox" || safeRoute.name === "issues" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || safeRoute.name === "marketing" || safeRoute.name === "followUps" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
         ? "more"
@@ -310,7 +349,6 @@ export default function App() {
         { key: "alerts", icon: "notifications-outline" as const, label: "Alerts", sub: alertCount ? `${alertCount} new` : "New jobs, schedule changes, approvals, payments", badge: alertCount, onPress: () => setRoute({ name: "alerts" }), testID: "more-alerts" },
         ...(timeClockOn ? [{ key: "time", icon: "time-outline" as const, label: "Time clock", sub: "Clock in, breaks, timesheets and approvals", onPress: () => setRoute({ name: "timeClock" }), testID: "more-timeclock" }] : []),
         { key: "customers", icon: "people-outline" as const, label: "Customers", sub: "Search, call, text, and start an estimate", onPress: () => setRoute({ name: "customers" }), testID: "more-customers" },
-        ...(access.canChat ? [{ key: "inbox", icon: "chatbubbles-outline" as const, label: "Inbox", sub: inboxUnread ? `${inboxUnread} unread text${inboxUnread === 1 ? "" : "s"}` : "Customer texts", badge: inboxUnread, onPress: () => setRoute({ name: "inbox" }), testID: "more-inbox" }] : []),
         ...(office ? [{ key: "followups", icon: "paper-plane-outline" as const, label: "Follow-ups", sub: followUpCount ? `${followUpCount} waiting for approval` : "Estimate follow-ups and invoice reminders", badge: followUpCount, onPress: () => setRoute({ name: "followUps" }), testID: "more-followups" }] : []),
         { key: "marketing", icon: "megaphone-outline" as const, label: "Marketing", sub: "Reviews, campaigns, booking, website and lead sources", onPress: () => setRoute({ name: "marketing" }), testID: "more-marketing" },
         { key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Issue photos flagged by the field and estimators", badge: issueCount, onPress: () => setRoute({ name: "issues" }), testID: "more-issues" },
@@ -318,11 +356,20 @@ export default function App() {
         ...(access.canEditTeam ? [{ key: "team", icon: "people-circle-outline" as const, label: "Team", sub: "Change roles and what each person can see", onPress: () => setRoute({ name: "team" }), testID: "more-team" }] : []),
       ]
     : [
-        ...(access.canChat ? [{ key: "inbox", icon: "chatbubbles-outline" as const, label: "Inbox", sub: inboxUnread ? `${inboxUnread} unread text${inboxUnread === 1 ? "" : "s"}` : "Texts on your jobs", badge: inboxUnread, onPress: () => setRoute({ name: "inbox" }), testID: "account-inbox" }] : []),
         { key: "alerts", icon: "notifications-outline" as const, label: "Alerts", sub: alertCount ? `${alertCount} new` : "New jobs and schedule changes", badge: alertCount, onPress: () => setRoute({ name: "alerts" }), testID: "account-alerts" },
         ...(timeClockOn ? [{ key: "time", icon: "time-outline" as const, label: "Time clock", sub: "Clock in and out, breaks and your timesheet", onPress: () => setRoute({ name: "timeClock" }), testID: "account-timeclock" }] : []),
         { key: "myEstimates", icon: "document-text-outline" as const, label: "My estimates", sub: "Estimates assigned to you. Add site photos and measurements", onPress: () => setRoute({ name: "myEstimates" }), testID: "account-estimates" },
       ];
+
+  /** "Text" on a job opens that customer's thread (HCP-style: one thread per customer), tied to this job. */
+  async function openJobThread(jobId: string, back: Route) {
+    try {
+      const detail = await api<{ job: { customer: { id?: string } } }>(`/jobs/${jobId}`);
+      if (detail.job.customer.id) setRoute({ name: "conversation", customerId: detail.job.customer.id, jobId, back });
+    } catch {
+      // Offline: stay on the job.
+    }
+  }
 
   const createAccess: CreateAccess = { job: access.canCreateEstimates, estimate: access.canCreateEstimates, lead: access.canUsePipeline, customer: access.canEditCustomers };
 
@@ -418,7 +465,7 @@ export default function App() {
               backLabel={backLabelFor(safeRoute.from)}
               onBack={() => setRoute({ name: safeRoute.from } as Route)}
               onChecklist={() => setRoute({ name: "checklist", jobId: safeRoute.jobId, from: safeRoute.from })}
-              onMessages={access.canChat ? () => setRoute({ name: "messages", jobId: safeRoute.jobId, from: safeRoute.from }) : undefined}
+              onMessages={access.canChat ? () => void openJobThread(safeRoute.jobId, safeRoute) : undefined}
               onInvoice={access.canTakePayments ? () => setRoute({ name: "invoice", jobId: safeRoute.jobId, from: "job", jobFrom: safeRoute.from }) : undefined}
               canText={access.canChat}
               canSeeCosts={access.canSeeCosts}
@@ -501,6 +548,7 @@ export default function App() {
               onQueued={() => void refreshPending()}
               backLabel={safeRoute.from === "customer" ? "Customer" : safeRoute.from === "pipeline" ? "Pipeline" : safeRoute.from === "schedule" ? "Schedule" : "Estimates"}
               onBack={() => setRoute(safeRoute.from === "customer" && safeRoute.customerId ? { name: "customer", customerId: safeRoute.customerId } : safeRoute.from === "pipeline" ? { name: "pipeline" } : safeRoute.from === "schedule" ? { name: "schedule" } : { name: "estimates" })}
+              onMessage={access.canChat ? (customerId) => setRoute({ name: "conversation", customerId, estimateId: safeRoute.estimateId, back: safeRoute }) : undefined}
             />
           ) : null}
           {safeRoute.name === "pipeline" ? (
@@ -574,22 +622,30 @@ export default function App() {
               onAiDraft={(customerId) => setRoute({ name: "aiDraft", customerId })}
               canEdit={access.canEditCustomers}
               onEdit={(customer) => setRoute({ name: "customerForm", customer })}
+              onMessage={access.canChat ? () => setRoute({ name: "conversation", customerId: safeRoute.customerId, back: safeRoute }) : undefined}
               onOpenInvoice={access.canManageInvoices ? (invoiceId) => setRoute({ name: "invoice", invoiceId, from: "invoices" }) : undefined}
             />
           ) : null}
           {safeRoute.name === "inbox" && access.canChat ? (
             <InboxScreen
-              backLabel={office ? "More" : "Account"}
-              onBack={() => setRoute(office ? { name: "more" } : { name: "account" })}
-              onOpen={(jobId) => setRoute({ name: "messages", jobId, from: "inbox" })}
+              onOpen={(customerId) => setRoute({ name: "conversation", customerId, back: { name: "inbox" } })}
+              onUnread={setInboxUnread}
+              onNew={() => setRoute({ name: "newMessage" })}
             />
           ) : null}
-          {safeRoute.name === "messages" ? (
-            <MessagesScreen
+          {safeRoute.name === "newMessage" && access.canChat ? (
+            <NewMessagePicker onBack={() => setRoute({ name: "inbox" })} onPick={(customerId) => setRoute({ name: "conversation", customerId, back: { name: "inbox" } })} />
+          ) : null}
+          {safeRoute.name === "conversation" && access.canChat ? (
+            <ConversationScreen
+              key={safeRoute.customerId}
+              customerId={safeRoute.customerId}
               jobId={safeRoute.jobId}
-              backLabel={safeRoute.from === "inbox" ? "Inbox" : "Job"}
-              onBack={() => setRoute(safeRoute.from === "inbox" ? { name: "inbox" } : { name: "job", jobId: safeRoute.jobId, from: safeRoute.from })}
-              onQueued={() => { void refreshPending(); api<{ unreadTotal: number }>("/inbox").then((data) => setInboxUnread(data.unreadTotal)).catch(() => undefined); }}
+              estimateId={safeRoute.estimateId}
+              backLabel={safeRoute.back.name === "inbox" ? "Inbox" : safeRoute.back.name === "job" ? "Job" : safeRoute.back.name === "estimate" ? "Estimate" : safeRoute.back.name === "customer" ? "Customer" : "Back"}
+              onBack={() => setRoute(safeRoute.back)}
+              onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "inbox" })}
+              onChanged={() => void refreshInboxUnread()}
             />
           ) : null}
         </View>
@@ -608,7 +664,7 @@ export default function App() {
               onPress={() => setRoute({ name: tab.key } as Route)}
               testID={`tab-${tab.key}`}
             >
-              <TabIcon tab={key} active={on} badge={key === "jobs" ? todayJobs : key === "pipeline" ? newLeads : key === "more" ? issueCount : null} />
+              <TabIcon tab={key} active={on} badge={key === "jobs" ? todayJobs : key === "inbox" ? inboxUnread : key === "pipeline" ? newLeads : key === "more" ? issueCount : null} />
               <Text style={[styles.tabText, on && styles.tabTextOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{tab.label}</Text>
             </Pressable>
           );

@@ -1,0 +1,680 @@
+/**
+ * Customer message center (Dec 8 2026, modeled on Housecall Pro's Inbox).
+ * One text thread per customer. The thread shows every text with that customer in one place: manual texts typed in the
+ * app, job texts (scheduled, on my way, finished, reminders), and the estimate / invoice / receipt texts recorded in the
+ * Outbox. Customer replies come in through the GoHighLevel webhook (the same texting provider as every other SPL text).
+ *
+ * Who sees what: owner and office (dispatch roles) see every thread in their own company; field techs see only threads
+ * for customers on jobs assigned to them (or their crew). Every query is scoped by company id.
+ *
+ * Demo safety: on the demo (DEMO_MODE=1) or with the mock GoHighLevel client nothing ever leaves the server.
+ * Sends are recorded as "sent (demo)" and a demo-only "simulate customer reply" exercises the inbound path and push.
+ */
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { canDispatch, isStopKeyword, normalizePhone, renderTemplate, SMS_OPT_OUT_FOOTER } from "@serviceprolink/shared";
+import { id, many, one, run, type DB } from "../db";
+import { assigneeMatchSql, jobAssigneeIds } from "./assignees";
+import { ghlDelivery } from "./compliance";
+import { ApiError } from "./errors";
+import { ghlFor } from "./ghlConnect";
+import { IMAGE_TYPES } from "./jobs";
+import { hasPermission } from "./office";
+import { notifyUsers } from "./push";
+import { logSync } from "./stageSync";
+import type { AppDeps, SessionUser } from "./types";
+
+export type ConversationFilter = "all" | "unread";
+
+export type MediaItem = { url: string; contentType: string | null };
+
+type CustomerBits = {
+  id: string;
+  company_id: string;
+  first_name: string;
+  last_name: string;
+  phone: string | null;
+  ghl_contact_id: string | null;
+  sms_opted_out: number;
+  phone_type: string | null;
+};
+
+export function isDemoTexting(deps: AppDeps): boolean {
+  return process.env.DEMO_MODE === "1" || deps.ghl.mode === "mock";
+}
+
+/** Customers a person may text with. Empty string = every customer in the company (owner / office). */
+function customerScope(user: SessionUser): { sql: string; params: string[] } {
+  if (canDispatch(user.role)) return { sql: "", params: [] };
+  const crew = user.crewIds.length ? `j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ` : "";
+  return {
+    sql: ` AND c.id IN (SELECT j.customer_id FROM jobs j WHERE j.company_id = c.company_id AND (${crew}${assigneeMatchSql("j")}))`,
+    params: [...user.crewIds, user.id, user.id],
+  };
+}
+
+/** Throws 404 unless the customer is in the user's company and (for field techs) on one of their jobs. */
+export function assertCustomerVisible(db: DB, user: SessionUser, customerId: string): CustomerBits {
+  const scope = customerScope(user);
+  const customer = one<CustomerBits>(
+    db,
+    `SELECT c.id, c.company_id, c.first_name, c.last_name, c.phone, c.ghl_contact_id, c.sms_opted_out, c.phone_type
+     FROM customers c WHERE c.id = ? AND c.company_id = ?${scope.sql}`,
+    customerId,
+    user.companyId,
+    ...scope.params,
+  );
+  if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+  return customer;
+}
+
+/**
+ * Every text with a company's customers: SPL text messages plus estimate / invoice / receipt texts from the Outbox,
+ * each matched to a customer (estimate, invoice, job, then phone number). Takes the company id twice.
+ */
+const ITEMS_CTE = `WITH items AS (
+  SELECT m.id, m.company_id, m.customer_id, m.job_id, m.estimate_id, m.direction, m.body, m.status, m.automated, m.template_key,
+         m.sender_user_id, m.media_json, m.error, m.created_at, m.simulated, 'text' AS source
+  FROM messages m WHERE m.company_id = ?
+  UNION ALL
+  SELECT o.id, o.company_id,
+         COALESCE(
+           (SELECT e.customer_id FROM estimates e WHERE e.id = o.estimate_id AND e.company_id = o.company_id),
+           (SELECT i.customer_id FROM invoices i WHERE i.id = o.invoice_id AND i.company_id = o.company_id),
+           (SELECT j.customer_id FROM jobs j WHERE j.id = o.job_id AND j.company_id = o.company_id),
+           (SELECT c.id FROM customers c WHERE c.company_id = o.company_id AND c.phone IS NOT NULL AND c.phone = o.to_address LIMIT 1)
+         ) AS customer_id,
+         o.job_id, o.estimate_id, 'outbound', o.body, o.status, 1, NULL, NULL, NULL, o.reason, o.created_at, 0,
+         CASE WHEN o.invoice_id IS NOT NULL THEN 'invoice' WHEN o.estimate_id IS NOT NULL THEN 'estimate' ELSE 'outbox' END
+  FROM outbox_messages o WHERE o.company_id = ? AND o.channel = 'text'
+)`;
+
+const isInbound = (direction: string) => direction === "inbound" || direction === "in";
+
+function parseMedia(json: string | null): MediaItem[] {
+  if (!json) return [];
+  try {
+    const list = JSON.parse(json) as unknown;
+    if (!Array.isArray(list)) return [];
+    return list
+      .map((item) => (typeof item === "string" ? { url: item, contentType: null } : item && typeof item === "object" ? { url: String((item as MediaItem).url ?? ""), contentType: (item as MediaItem).contentType ? String((item as MediaItem).contentType) : null } : null))
+      .filter((item): item is MediaItem => Boolean(item && /^https?:\/\//.test(item.url)));
+  } catch {
+    return [];
+  }
+}
+
+export type ConversationSummary = {
+  customerId: string;
+  customer: { firstName: string; lastName: string; phone: string | null };
+  lastMessage: { body: string; direction: string; createdAt: string; status: string; automated: boolean; hasMedia: boolean };
+  unread: number;
+  waitingOnUs: boolean;
+};
+
+/** HCP-style Inbox: one row per customer, newest first, with a per-person unread count. */
+export function listConversations(db: DB, user: SessionUser, input: { filter?: string; q?: string } = {}) {
+  const filter: ConversationFilter = input.filter === "unread" ? "unread" : "all";
+  const scope = customerScope(user);
+  const q = (input.q ?? "").trim().toLowerCase().slice(0, 80);
+  const digits = q.replace(/\D/g, "");
+  const rows = many<{
+    customer_id: string;
+    first_name: string;
+    last_name: string;
+    phone: string | null;
+    body: string;
+    direction: string;
+    created_at: string;
+    status: string;
+    automated: number;
+    media_json: string | null;
+    unread: number;
+  }>(
+    db,
+    `${ITEMS_CTE},
+     latest AS (
+       SELECT customer_id, MAX(created_at) AS t FROM items WHERE customer_id IS NOT NULL GROUP BY customer_id
+     )
+     SELECT c.id AS customer_id, c.first_name, c.last_name, c.phone,
+            (SELECT i.body FROM items i WHERE i.customer_id = c.id ORDER BY i.created_at DESC, i.id DESC LIMIT 1) AS body,
+            (SELECT i.direction FROM items i WHERE i.customer_id = c.id ORDER BY i.created_at DESC, i.id DESC LIMIT 1) AS direction,
+            (SELECT i.status FROM items i WHERE i.customer_id = c.id ORDER BY i.created_at DESC, i.id DESC LIMIT 1) AS status,
+            (SELECT i.automated FROM items i WHERE i.customer_id = c.id ORDER BY i.created_at DESC, i.id DESC LIMIT 1) AS automated,
+            (SELECT i.media_json FROM items i WHERE i.customer_id = c.id ORDER BY i.created_at DESC, i.id DESC LIMIT 1) AS media_json,
+            l.t AS created_at,
+            (SELECT COUNT(*) FROM items u WHERE u.customer_id = c.id AND u.direction IN ('inbound', 'in')
+               AND (r.last_read_at IS NULL OR u.created_at > r.last_read_at)) AS unread
+     FROM latest l
+     JOIN customers c ON c.id = l.customer_id AND c.company_id = ?
+     LEFT JOIN customer_reads r ON r.user_id = ? AND r.customer_id = c.id
+     WHERE 1 = 1${scope.sql}
+     ORDER BY l.t DESC
+     LIMIT 300`,
+    user.companyId,
+    user.companyId,
+    user.companyId,
+    user.id,
+    ...scope.params,
+  );
+  let conversations: ConversationSummary[] = rows.map((row) => ({
+    customerId: row.customer_id,
+    customer: { firstName: row.first_name, lastName: row.last_name, phone: row.phone },
+    lastMessage: {
+      body: row.body ?? "",
+      direction: isInbound(row.direction) ? "inbound" : "outbound",
+      createdAt: row.created_at,
+      status: row.status,
+      automated: Boolean(row.automated),
+      hasMedia: parseMedia(row.media_json).length > 0,
+    },
+    unread: Number(row.unread) || 0,
+    waitingOnUs: isInbound(row.direction),
+  }));
+  const unreadTotal = conversations.reduce((sum, item) => sum + item.unread, 0);
+  const unreadThreads = conversations.filter((item) => item.unread > 0).length;
+  if (q) {
+    conversations = conversations.filter((item) => {
+      const name = `${item.customer.firstName} ${item.customer.lastName}`.toLowerCase();
+      const phone = (item.customer.phone ?? "").replace(/\D/g, "");
+      return name.includes(q) || (digits.length >= 3 && phone.includes(digits)) || item.lastMessage.body.toLowerCase().includes(q);
+    });
+  }
+  if (filter === "unread") conversations = conversations.filter((item) => item.unread > 0);
+  return { filter, conversations, unreadTotal, unreadThreads };
+}
+
+export function unreadConversationCount(db: DB, user: SessionUser): number {
+  return listConversations(db, user).unreadTotal;
+}
+
+/** Opening a thread marks it read for this person (never earlier than the newest message, so clock skew can't leave a phantom unread). */
+export function markConversationRead(deps: AppDeps, user: SessionUser, customerId: string): void {
+  assertCustomerVisible(deps.db, user, customerId);
+  const latest = one<{ t: string | null }>(deps.db, `${ITEMS_CTE} SELECT MAX(created_at) AS t FROM items WHERE customer_id = ?`, user.companyId, user.companyId, customerId)?.t;
+  const stamp = [deps.now().toISOString(), latest].filter((value): value is string => Boolean(value)).sort().at(-1)!;
+  run(
+    deps.db,
+    `INSERT INTO customer_reads (user_id, customer_id, last_read_at) VALUES (?, ?, ?)
+     ON CONFLICT(user_id, customer_id) DO UPDATE SET last_read_at = excluded.last_read_at`,
+    user.id,
+    customerId,
+    stamp,
+  );
+}
+
+const SOURCE_LABEL: Record<string, string> = { estimate: "Estimate text", invoice: "Invoice / receipt text", outbox: "Automatic text" };
+const TEMPLATE_LABEL: Record<string, string> = {
+  job_scheduled: "Job scheduled",
+  on_my_way: "On my way",
+  job_complete: "Job finished",
+  job_reminder: "Reminder",
+};
+
+/** The full thread for one customer, oldest first, plus quick replies and the jobs/estimates it can be tied to. */
+export function getConversation(deps: AppDeps, user: SessionUser, customerId: string, opts: { markRead?: boolean } = {}) {
+  const customer = assertCustomerVisible(deps.db, user, customerId);
+  const demo = isDemoTexting(deps);
+  const rows = many<{
+    id: string;
+    job_id: string | null;
+    estimate_id: string | null;
+    direction: string;
+    body: string;
+    status: string;
+    automated: number;
+    template_key: string | null;
+    sender_name: string | null;
+    media_json: string | null;
+    error: string | null;
+    created_at: string;
+    simulated: number;
+    source: string;
+    job_number: string | null;
+  }>(
+    deps.db,
+    `${ITEMS_CTE}
+     SELECT i.id, i.job_id, i.estimate_id, i.direction, i.body, i.status, i.automated, i.template_key, u.name AS sender_name,
+            i.media_json, i.error, i.created_at, i.simulated, i.source, j.number AS job_number
+     FROM items i
+     LEFT JOIN users u ON u.id = i.sender_user_id
+     LEFT JOIN jobs j ON j.id = i.job_id
+     WHERE i.customer_id = ?
+     ORDER BY i.created_at, i.id
+     LIMIT 500`,
+    user.companyId,
+    user.companyId,
+    customerId,
+  );
+  const lastRead = one<{ last_read_at: string }>(deps.db, `SELECT last_read_at FROM customer_reads WHERE user_id = ? AND customer_id = ?`, user.id, customerId)?.last_read_at ?? null;
+  const messages = rows.map((row) => {
+    const inbound = isInbound(row.direction);
+    const label = inbound
+      ? null
+      : row.source !== "text"
+        ? SOURCE_LABEL[row.source] ?? "Automatic text"
+        : row.automated
+          ? TEMPLATE_LABEL[row.template_key ?? ""] ?? "Automatic text"
+          : row.template_key
+            ? TEMPLATE_LABEL[row.template_key] ?? null
+            : null;
+    return {
+      id: row.id,
+      direction: inbound ? "inbound" : "outbound",
+      body: row.body,
+      media: parseMedia(row.media_json),
+      createdAt: row.created_at,
+      status: row.status,
+      statusLabel: statusLabel(row.status, demo, inbound),
+      automated: Boolean(row.automated),
+      label,
+      senderName: inbound ? null : row.automated || row.source !== "text" ? "Automatic" : row.sender_name,
+      jobId: row.job_id,
+      jobNumber: row.job_number,
+      estimateId: row.estimate_id,
+      error: row.status === "sent" ? null : row.error,
+      simulated: Boolean(row.simulated),
+      unread: inbound && (!lastRead || row.created_at > lastRead),
+    };
+  });
+  const jobs = many<{ id: string; number: string; title: string; status: string }>(
+    deps.db,
+    `SELECT j.id, j.number, j.title, j.status FROM jobs j WHERE j.customer_id = ? AND j.company_id = ?
+     ${canDispatch(user.role) ? "" : `AND (${user.crewIds.length ? `j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ` : ""}${assigneeMatchSql("j")})`}
+     ORDER BY (j.status = 'complete'), j.scheduled_start DESC, j.created_at DESC LIMIT 20`,
+    customerId,
+    user.companyId,
+    ...(canDispatch(user.role) ? [] : [...user.crewIds, user.id, user.id]),
+  );
+  const company = one<{ name: string; shop_phone: string | null }>(deps.db, `SELECT name, shop_phone FROM companies WHERE id = ?`, user.companyId);
+  const templates = quickReplies(deps.db, user, customer, company?.name ?? "our team");
+  if (opts.markRead !== false) markConversationRead(deps, user, customerId);
+  const blocked = sendBlockReason(deps, customer);
+  return {
+    customer: {
+      id: customer.id,
+      firstName: customer.first_name,
+      lastName: customer.last_name,
+      phone: customer.phone,
+      smsOptedOut: Boolean(customer.sms_opted_out),
+      phoneType: customer.phone_type ?? "mobile",
+    },
+    messages,
+    jobs: jobs.map((job) => ({ id: job.id, number: job.number, title: job.title, status: job.status })),
+    templates,
+    canSend: !blocked,
+    blocked,
+    demo,
+    canSimulateReply: demoSimulationAllowed(),
+    note: demo
+      ? "Demo: texts are saved here but never sent to a real phone. Use “Simulate customer reply” to test a reply and the push alert."
+      : "Texts go out from your company's business number, not your cell.",
+  };
+}
+
+function statusLabel(status: string, demo: boolean, inbound: boolean): string {
+  if (inbound) return "Received";
+  if (status === "sent") return demo ? "Sent (demo, not delivered)" : "Sent";
+  if (status === "queued") return "Scheduled";
+  if (status === "draft") return "Saved as draft (texting is off)";
+  if (status === "blocked") return demo ? "Logged (demo, not delivered)" : "Not sent";
+  if (status === "skipped") return demo ? "Logged (demo, not delivered)" : "Not sent";
+  if (status === "failed") return "Failed";
+  return status;
+}
+
+/** Saved replies (HCP "canned responses"): a few built-ins plus the company's own message templates. */
+function quickReplies(db: DB, user: SessionUser, customer: CustomerBits, companyName: string): { key: string; label: string; body: string }[] {
+  const vars = {
+    first_name: customer.first_name || "there",
+    last_name: customer.last_name || "",
+    company_name: companyName,
+    company_phone: "",
+    crew_lead: user.name.split(/\s+/)[0] || "our team",
+    eta: "about 20 minutes",
+    job_date: "the scheduled day",
+    job_time: "the scheduled time",
+    area: "floor",
+  };
+  const builtIns = [
+    { key: "qr_thanks", label: "Thanks", body: "Thanks, {first_name}! We'll be in touch shortly." },
+    { key: "qr_call", label: "Call you", body: "Hi {first_name}, this is {crew_lead} with {company_name}. Is now a good time for a quick call?" },
+    { key: "qr_photos", label: "Ask for photos", body: "Hi {first_name}, could you text us a couple of photos of the area? It helps us give you an accurate price." },
+    { key: "qr_omw", label: "On my way", body: "Hi {first_name}, {crew_lead} from {company_name} is on the way. See you in {eta}." },
+    { key: "qr_schedule", label: "Scheduling", body: "Hi {first_name}, what day and time work best for you this week?" },
+  ];
+  const own = many<{ key: string; name: string; body: string }>(db, `SELECT key, name, body FROM message_templates WHERE company_id = ? AND automated = 0 ORDER BY name`, user.companyId);
+  const render = (body: string) => renderTemplate(body, vars).replace(/[ \t]+([,.!?])/g, "$1").trim();
+  return [
+    ...builtIns.map((item) => ({ key: item.key, label: item.label, body: render(item.body) })),
+    ...own.map((item) => ({ key: `tpl_${item.key}`, label: item.name, body: render(item.body).replace(`\n\n${SMS_OPT_OUT_FOOTER}`, "") })),
+  ];
+}
+
+function sendBlockReason(deps: AppDeps, customer: CustomerBits): string | null {
+  if (customer.sms_opted_out) return "This customer replied STOP. Call them instead.";
+  if (!customer.phone) return "No phone number on file for this customer.";
+  if ((customer.phone_type ?? "mobile") !== "mobile") return "Texts only go to mobile numbers.";
+  if (isDemoTexting(deps)) return null;
+  if (!customer.ghl_contact_id) return "This customer isn't linked to a GoHighLevel contact yet, so texts can't go out.";
+  if (ghlDelivery(deps.db, customer.company_id) !== "direct") return "Texting is turned off for this company until A2P texting is approved and switched on.";
+  return null;
+}
+
+/* ---------------- photos (MMS) ---------------- */
+
+const MAX_MEDIA = 3;
+
+function saveMedia(deps: AppDeps, user: SessionUser, customerId: string, input: unknown): MediaItem[] {
+  if (!Array.isArray(input) || input.length === 0) return [];
+  if (input.length > MAX_MEDIA) throw new ApiError(400, "TOO_MANY_PHOTOS", `Send up to ${MAX_MEDIA} photos at a time.`);
+  const out: MediaItem[] = [];
+  for (const raw of input) {
+    const item = (raw ?? {}) as { contentType?: unknown; dataBase64?: unknown };
+    const contentType = String(item.contentType ?? "").toLowerCase();
+    const ext = IMAGE_TYPES[contentType];
+    if (!ext) throw new ApiError(400, "BAD_FILE", "Use a JPEG, PNG, WebP, or HEIC photo.");
+    const bytes = Buffer.from(String(item.dataBase64 ?? "").replace(/^data:[^;]+;base64,/, ""), "base64");
+    // Carriers cap MMS around 1–5 MB; keep each photo small.
+    if (!bytes.length || bytes.length > 5_000_000) throw new ApiError(413, "FILE_TOO_LARGE", "Photos need to be under 5 MB.");
+    const mediaId = id("mmed");
+    const token = randomBytes(18).toString("base64url");
+    const dir = path.join(deps.uploadDir, user.companyId, "messages", customerId);
+    mkdirSync(dir, { recursive: true });
+    const storagePath = path.join(dir, `${mediaId}.${ext}`);
+    writeFileSync(storagePath, bytes);
+    run(
+      deps.db,
+      `INSERT INTO message_media (id, company_id, customer_id, token, storage_path, content_type, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      mediaId,
+      user.companyId,
+      customerId,
+      token,
+      storagePath,
+      contentType,
+      user.id,
+      deps.now().toISOString(),
+    );
+    out.push({ url: `${deps.publicApiUrl.replace(/\/$/, "")}/public/message-media/${token}`, contentType });
+  }
+  return out;
+}
+
+/** Public, unguessable link to a photo sent from a thread (the texting provider fetches it to deliver the MMS). */
+export function readMessageMedia(db: DB, token: string): { bytes: Uint8Array<ArrayBuffer>; contentType: string } | null {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
+  const row = one<{ storage_path: string; content_type: string; company_id: string }>(db, `SELECT storage_path, content_type, company_id FROM message_media WHERE token = ?`, token);
+  if (!row) return null;
+  const company = one<{ status: string }>(db, `SELECT status FROM companies WHERE id = ?`, row.company_id);
+  if (!company || company.status === "closed") return null;
+  try {
+    const file = readFileSync(row.storage_path);
+    const bytes = new Uint8Array(new ArrayBuffer(file.length));
+    bytes.set(file);
+    return { bytes, contentType: row.content_type };
+  } catch {
+    return null;
+  }
+}
+
+/* ---------------- sending ---------------- */
+
+/**
+ * Send a text from the thread. Same rules as every SPL text: opted-out and non-mobile numbers are blocked; live sends need
+ * a GoHighLevel contact and the company's direct-send switch. On the demo nothing is delivered: it's recorded as sent (demo).
+ * The opt-out line is added to the first text a customer gets from the thread, not to every reply.
+ */
+export async function sendConversationMessage(deps: AppDeps, user: SessionUser, customerId: string, input: Record<string, unknown>) {
+  if (!hasPermission(deps.db, user, "chat_customers")) throw new ApiError(403, "FORBIDDEN", "Your role does not include texting customers.");
+  const customer = assertCustomerVisible(deps.db, user, customerId);
+  const typed = typeof input.body === "string" ? input.body.trim() : "";
+  if (typed.length > 1500) throw new ApiError(400, "TOO_LONG", "Keep texts under 1,500 characters.");
+  let jobId: string | null = null;
+  if (typeof input.jobId === "string" && input.jobId) {
+    const job = one<{ id: string }>(deps.db, `SELECT id FROM jobs WHERE id = ? AND company_id = ? AND customer_id = ?`, input.jobId, user.companyId, customer.id);
+    if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+    if (!canDispatch(user.role) && !jobAssigneeIds(deps.db, job.id).includes(user.id)) {
+      const crew = one<{ crew_id: string | null }>(deps.db, `SELECT crew_id FROM jobs WHERE id = ?`, job.id)?.crew_id;
+      if (!crew || !user.crewIds.includes(crew)) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+    }
+    jobId = job.id;
+  }
+  let estimateId: string | null = null;
+  if (typeof input.estimateId === "string" && input.estimateId) {
+    const est = one<{ id: string }>(deps.db, `SELECT id FROM estimates WHERE id = ? AND company_id = ? AND customer_id = ?`, input.estimateId, user.companyId, customer.id);
+    if (est) estimateId = est.id;
+  }
+  const blocked = sendBlockReason(deps, customer);
+  if (blocked) throw new ApiError(409, "CANT_TEXT", blocked);
+  const media = saveMedia(deps, user, customer.id, input.media);
+  if (!typed && media.length === 0) throw new ApiError(400, "EMPTY_MESSAGE", "Write a message or add a photo.");
+  const earlier = one<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM messages WHERE company_id = ? AND customer_id = ? AND direction = 'outbound' AND status = 'sent'`, user.companyId, customer.id)?.n ?? 0;
+  const body = earlier === 0 && typed && !typed.includes(SMS_OPT_OUT_FOOTER) ? `${typed}\n\n${SMS_OPT_OUT_FOOTER}` : typed;
+  const now = deps.now();
+  const demo = isDemoTexting(deps);
+  let status: "sent" | "failed" = "sent";
+  let error: string | null = null;
+  let providerId: string | null = null;
+  let conversationId: string | null = null;
+  if (demo) {
+    // Never reaches a phone. The mock client (tests / local) only records the call; the demo server doesn't even do that.
+    if (process.env.DEMO_MODE !== "1" && deps.ghl.mode === "mock") {
+      const sent = await deps.ghl.sendSms({ locationId: "", contactId: customer.ghl_contact_id ?? customer.id, message: body, fromNumber: "", attachments: media.map((item) => item.url) });
+      providerId = sent.messageId;
+      conversationId = sent.conversationId;
+    } else {
+      providerId = `demo_${id("m")}`;
+    }
+  } else {
+    const connection = one<{ location_id: string; sms_from_number: string }>(deps.db, `SELECT location_id, sms_from_number FROM ghl_connections WHERE company_id = ?`, user.companyId);
+    try {
+      const sent = await ghlFor(deps, user.companyId).sendSms({
+        locationId: connection?.location_id ?? "",
+        contactId: customer.ghl_contact_id ?? "",
+        message: body,
+        fromNumber: connection?.sms_from_number ?? "",
+        attachments: media.map((item) => item.url),
+      });
+      providerId = sent.messageId;
+      conversationId = sent.conversationId;
+    } catch (err) {
+      status = "failed";
+      error = err instanceof Error ? err.message : "Text failed";
+    }
+  }
+  const messageId = id("sms");
+  run(
+    deps.db,
+    `INSERT INTO messages (id, company_id, job_id, customer_id, estimate_id, ghl_conversation_id, ghl_message_id, direction, body, template_key,
+       automated, sender_user_id, status, quiet_hours_warning, attempts, error, media_json, created_at, sent_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'outbound', ?, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?)`,
+    messageId,
+    user.companyId,
+    jobId,
+    customer.id,
+    estimateId,
+    conversationId,
+    providerId,
+    body,
+    typeof input.templateKey === "string" ? input.templateKey.slice(0, 60) : null,
+    user.id,
+    status,
+    status === "failed" ? 1 : 0,
+    error,
+    media.length ? JSON.stringify(media) : null,
+    now.toISOString(),
+    status === "sent" ? now.toISOString() : null,
+  );
+  logSync(deps.db, { companyId: user.companyId, jobId, direction: "out", action: "sms", status: status === "sent" ? "ok" : "failed", detail: { thread: true, demo, photos: media.length }, now });
+  markConversationRead(deps, user, customer.id);
+  if (status === "failed") throw new ApiError(502, "TEXT_FAILED", error ?? "Text failed");
+  return { id: messageId, status, demo, body, media };
+}
+
+/* ---------------- inbound ---------------- */
+
+/** Find the customer a text came from, inside one company only: GoHighLevel contact id first, then phone number. */
+export function matchInboundCustomer(db: DB, companyId: string, input: { contactId?: string | null; phone?: string | null }): CustomerBits | undefined {
+  const cols = `id, company_id, first_name, last_name, phone, ghl_contact_id, sms_opted_out, phone_type`;
+  if (input.contactId) {
+    const byContact = one<CustomerBits>(db, `SELECT ${cols} FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, companyId, input.contactId);
+    if (byContact) return byContact;
+  }
+  const phone = normalizePhone(input.phone ?? null);
+  if (!phone) return undefined;
+  const last10 = phone.replace(/\D/g, "").slice(-10);
+  // Prefer a customer with a job, then the most recently updated one.
+  return one<CustomerBits>(
+    db,
+    `SELECT ${cols} FROM customers c WHERE c.company_id = ? AND c.phone IS NOT NULL AND (c.phone = ? OR substr(replace(replace(replace(replace(replace(c.phone, '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), -10) = ?)
+     ORDER BY EXISTS (SELECT 1 FROM jobs j WHERE j.customer_id = c.id) DESC, c.updated_at DESC LIMIT 1`,
+    companyId,
+    phone,
+    last10,
+  );
+}
+
+/** The customer's current job (open first, newest), for tying a reply to a job and alerting the people on it. */
+function currentJob(db: DB, customerId: string): { id: string; number: string } | undefined {
+  return (
+    one<{ id: string; number: string }>(db, `SELECT id, number FROM jobs WHERE customer_id = ? AND status != 'complete' ORDER BY created_at DESC LIMIT 1`, customerId) ??
+    one<{ id: string; number: string }>(db, `SELECT id, number FROM jobs WHERE customer_id = ? ORDER BY created_at DESC LIMIT 1`, customerId)
+  );
+}
+
+/** Who gets the push for a customer's reply: everyone on the customer's open jobs (people and crew), plus owner and office. Only people allowed to text customers. */
+export function replyRecipients(db: DB, companyId: string, customerId: string): string[] {
+  const ids = new Set<string>();
+  const jobs = many<{ id: string; crew_id: string | null }>(db, `SELECT id, crew_id FROM jobs WHERE customer_id = ? AND company_id = ? AND status != 'complete'`, customerId, companyId);
+  for (const job of jobs) {
+    for (const person of jobAssigneeIds(db, job.id)) ids.add(person);
+    if (job.crew_id) for (const row of many<{ user_id: string }>(db, `SELECT user_id FROM crew_members WHERE crew_id = ?`, job.crew_id)) ids.add(row.user_id);
+  }
+  for (const row of many<{ id: string; role: string }>(db, `SELECT id, role FROM users WHERE company_id = ? AND active = 1`, companyId)) {
+    if (canDispatch(row.role as never)) ids.add(row.id);
+  }
+  const people = many<{ id: string; role: string; active: number; company_id: string; deleted_at: string | null }>(
+    db,
+    `SELECT id, role, active, company_id, deleted_at FROM users WHERE id IN (${[...ids].map(() => "?").join(",") || "NULL"})`,
+    ...ids,
+  );
+  return people
+    .filter((person) => person.company_id === companyId && person.active === 1 && !person.deleted_at && hasPermission(db, { id: person.id, role: person.role as never }, "chat_customers"))
+    .map((person) => person.id)
+    .sort();
+}
+
+/**
+ * Store a customer's text in their thread and alert the team. Used by the GoHighLevel webhook and the demo simulator.
+ * Provider message ids are de-duplicated so a retried webhook doesn't post twice.
+ */
+export async function recordInboundText(
+  deps: AppDeps,
+  companyId: string,
+  customer: CustomerBits,
+  input: { body: string; media?: MediaItem[]; providerMessageId?: string | null; simulated?: boolean; jobId?: string | null },
+): Promise<{ messageId: string; jobId: string | null; duplicate: boolean; notified: number }> {
+  if (customer.company_id !== companyId) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+  if (input.providerMessageId) {
+    const seen = one<{ id: string; job_id: string | null }>(deps.db, `SELECT id, job_id FROM messages WHERE company_id = ? AND ghl_message_id = ?`, companyId, input.providerMessageId);
+    if (seen) return { messageId: seen.id, jobId: seen.job_id, duplicate: true, notified: 0 };
+  }
+  const job = input.jobId ? { id: input.jobId } : currentJob(deps.db, customer.id);
+  const now = deps.now().toISOString();
+  const messageId = id("sms");
+  const media = (input.media ?? []).slice(0, 10);
+  run(
+    deps.db,
+    `INSERT INTO messages (id, company_id, job_id, customer_id, ghl_message_id, direction, body, automated, status, media_json, simulated, created_at)
+     VALUES (?, ?, ?, ?, ?, 'inbound', ?, 0, 'sent', ?, ?, ?)`,
+    messageId,
+    companyId,
+    job?.id ?? null,
+    customer.id,
+    input.providerMessageId ?? null,
+    input.body,
+    media.length ? JSON.stringify(media) : null,
+    input.simulated ? 1 : 0,
+    now,
+  );
+  if (isStopKeyword(input.body)) run(deps.db, `UPDATE customers SET sms_opted_out = 1, updated_at = ? WHERE id = ?`, now, customer.id);
+  const name = `${customer.first_name} ${customer.last_name}`.trim() || "A customer";
+  const preview = input.body.replace(/\s+/g, " ").trim();
+  const notified = await notifyUsers(deps, {
+    companyId,
+    userIds: replyRecipients(deps.db, companyId, customer.id),
+    kind: "customer_message",
+    refId: messageId,
+    title: `New text from ${name}`,
+    body: preview ? (preview.length > 120 ? `${preview.slice(0, 119)}…` : preview) : media.length ? "Sent a photo" : "New message",
+    data: { customerId: customer.id },
+  });
+  return { messageId, jobId: job?.id ?? null, duplicate: false, notified };
+}
+
+/** A text the office sent from GoHighLevel itself (not through SPL): shown in the thread as outbound, never as a customer reply. */
+export function recordProviderOutbound(deps: AppDeps, companyId: string, customer: CustomerBits, input: { body: string; media?: MediaItem[]; providerMessageId?: string | null }): { messageId: string; duplicate: boolean } {
+  if (input.providerMessageId) {
+    const seen = one<{ id: string }>(deps.db, `SELECT id FROM messages WHERE company_id = ? AND ghl_message_id = ?`, companyId, input.providerMessageId);
+    if (seen) return { messageId: seen.id, duplicate: true };
+  }
+  // Our own sends echo back without an id we know about only if GoHighLevel changed the id; skip exact repeats within 2 minutes.
+  const since = new Date(deps.now().getTime() - 120_000).toISOString();
+  const echo = one<{ id: string }>(deps.db, `SELECT id FROM messages WHERE company_id = ? AND customer_id = ? AND direction = 'outbound' AND body = ? AND created_at >= ?`, companyId, customer.id, input.body, since);
+  if (echo) return { messageId: echo.id, duplicate: true };
+  const messageId = id("sms");
+  const now = deps.now().toISOString();
+  const job = currentJob(deps.db, customer.id);
+  run(
+    deps.db,
+    `INSERT INTO messages (id, company_id, job_id, customer_id, ghl_message_id, direction, body, automated, status, media_json, created_at, sent_at)
+     VALUES (?, ?, ?, ?, ?, 'outbound', ?, 0, 'sent', ?, ?, ?)`,
+    messageId,
+    companyId,
+    job?.id ?? null,
+    customer.id,
+    input.providerMessageId ?? null,
+    input.body,
+    input.media?.length ? JSON.stringify(input.media) : null,
+    now,
+    now,
+  );
+  return { messageId, duplicate: false };
+}
+
+/* ---------------- demo: simulate a customer reply ---------------- */
+
+export function demoSimulationAllowed(): boolean {
+  return process.env.DEMO_MODE === "1" || process.env.NODE_ENV === "test";
+}
+
+const SAMPLE_REPLIES = [
+  "Sounds good, thank you! What time should I expect the crew?",
+  "Can we move it to Thursday morning instead?",
+  "Got the estimate. Does the price include the flake color we talked about?",
+  "Thanks! I'll make sure the garage is cleared out the night before.",
+  "Is there anything I need to do to get the floor ready?",
+];
+
+/**
+ * Demo only: pretend the customer texted back. Runs the same path as a real reply (stored in the thread, push to the team).
+ * delaySeconds (0–60) gives a tester time to lock the phone and watch the push arrive.
+ */
+export async function simulateCustomerReply(deps: AppDeps, user: SessionUser, customerId: string, input: Record<string, unknown>) {
+  if (!demoSimulationAllowed()) throw new ApiError(404, "NOT_FOUND", "Not found.");
+  const customer = assertCustomerVisible(deps.db, user, customerId);
+  const typed = typeof input.body === "string" ? input.body.trim().slice(0, 600) : "";
+  const count = one<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM messages WHERE customer_id = ? AND direction = 'inbound'`, customer.id)?.n ?? 0;
+  const body = typed || SAMPLE_REPLIES[count % SAMPLE_REPLIES.length]!;
+  const delay = Math.max(0, Math.min(60, Number(input.delaySeconds) || 0));
+  const go = () => recordInboundText(deps, user.companyId, customer, { body, simulated: true });
+  if (delay > 0 && process.env.NODE_ENV !== "test") {
+    setTimeout(() => {
+      go().catch((error: unknown) => console.error("Simulated reply failed", error instanceof Error ? error.message : error));
+    }, delay * 1000).unref?.();
+    return { scheduled: true, delaySeconds: delay, body };
+  }
+  const result = await go();
+  return { scheduled: false, delaySeconds: 0, body, messageId: result.messageId, notified: result.notified };
+}

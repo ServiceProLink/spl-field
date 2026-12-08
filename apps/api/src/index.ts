@@ -10,6 +10,7 @@ import { applyDemoData, isDemoMode, lockDownDemoEnv } from "./demo";
 import { seedDemoAi, seedDemoProfit } from "./demoAiProfit";
 import { seedDemoTimeReports } from "./demoTimeReports";
 import { seedDemoCompanies } from "./demoCompanies";
+import { seedDemoThreads } from "./demoThreads";
 import { adoptEnvGhlConnection } from "./services/ghlConnect";
 import { ensureSubscription, syncPlatformAdmins } from "./services/platform";
 import { resolveCompanyGhl } from "./services/ghlResolve";
@@ -106,6 +107,9 @@ try {
 } catch (error) {
   console.error("GHL lookup failed", error instanceof Error ? error.message : error);
 }
+
+// Demo message center: sample customer text threads (idempotent; never sent anywhere).
+if (isDemoMode()) seedDemoThreads(db, new Date());
 
 if (isDemoMode() && freshDatabase) {
   seedDemoProfit(db, new Date(), uploadDir);

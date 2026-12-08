@@ -9,6 +9,7 @@ import { logSync } from "./stageSync";
 import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow } from "./types";
 import { ghlFor } from "./ghlConnect";
 import { routeInboundToAiRep } from "./ai/rep";
+import { matchInboundCustomer, recordInboundText, recordProviderOutbound } from "./conversations";
 
 type Json = Record<string, unknown>;
 
@@ -314,7 +315,10 @@ async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json):
   const contactId = pick(body, ["contactId"]) ?? pick(message, ["contactId"]) ?? contactFrom(body).id;
   const textBody = pick(message, ["body", "text", "message"]) ?? pick(body, ["body", "message", "text"]) ?? "";
   const now = deps.now();
-  if (contactId && (isStopKeyword(textBody) || isStartKeyword(textBody))) {
+  const direction = (pick(message, ["direction"]) ?? pick(body, ["direction", "messageDirection"]) ?? "").toLowerCase();
+  const type = (pick(body, ["type", "event"]) ?? "").toLowerCase();
+  const outbound = direction === "outbound" || type.includes("outbound");
+  if (!outbound && contactId && (isStopKeyword(textBody) || isStartKeyword(textBody))) {
     const optedOut = isStopKeyword(textBody) ? 1 : 0;
     const known = one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, connection.company_id, contactId);
     if (known) {
@@ -323,48 +327,48 @@ async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json):
       upsertCustomer(deps.db, connection.company_id, { id: contactId, firstName: "Customer", lastName: "", dnd: true }, now);
     }
   }
-  const customer = contactId
-    ? one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, connection.company_id, contactId)
-    : undefined;
-  const job = customer
-    ? one<JobRow>(
-        deps.db,
-        `SELECT * FROM jobs WHERE customer_id = ? AND status != 'complete' ORDER BY created_at DESC LIMIT 1`,
-        customer.id,
-      ) ?? one<JobRow>(deps.db, `SELECT * FROM jobs WHERE customer_id = ? ORDER BY created_at DESC LIMIT 1`, customer.id)
-    : undefined;
-  if (!job) {
+  // Message center: match the sender inside this company only (GoHighLevel contact id, then phone number).
+  const contact = contactFrom(body);
+  const phone = contact.phone ?? normalizePhone(pick(message, ["phone", "from"]) ?? pick(body, ["from", "phone"]));
+  const media = attachmentsFrom(body, message);
+  const providerMessageId = pick(message, ["id", "messageId"]) ?? pick(body, ["messageId"]);
+  const customer = matchInboundCustomer(deps.db, connection.company_id, { contactId, phone });
+  if (outbound) {
+    // A text the office sent from GoHighLevel (or our own send echoing back). Never a customer reply and never routed to the AI rep.
+    if (!customer || (!textBody && !media.length)) return { action: "ignored", reason: "Outbound message." };
+    const logged = recordProviderOutbound(deps, connection.company_id, customer, { body: textBody, media, providerMessageId });
+    return { action: "outbound_logged", customerId: customer.id, duplicate: logged.duplicate };
+  }
+  const hasJob = customer ? Boolean(one<{ id: string }>(deps.db, `SELECT id FROM jobs WHERE customer_id = ? LIMIT 1`, customer.id)) : false;
+  if (!hasJob) {
     // No job for this contact: if it's a lead the AI rep is talking to, the reply goes into that conversation.
-    // Messages that match a job keep going to the job (above). Our own outbound messages are never fed back in.
-    const direction = (pick(message, ["direction"]) ?? pick(body, ["direction", "messageDirection"]) ?? "").toLowerCase();
-    const type = (pick(body, ["type", "event"]) ?? "").toLowerCase();
-    if (direction !== "outbound" && !type.includes("outbound")) {
-      const contact = contactFrom(body);
-      const routed = await routeInboundToAiRep(deps, connection.company_id, {
-        contactId,
-        phone: contact.phone ?? normalizePhone(pick(message, ["phone", "from"]) ?? pick(body, ["from"])),
-        email: contact.email ?? pick(message, ["email"]),
-        body: textBody,
-      });
-      if (routed) return { action: "inbound_ai_rep", conversationId: routed.conversationId, conversationStatus: routed.status, optedOut: isStopKeyword(textBody) };
-    }
-    return customer ? { action: "inbound_ignored", reason: "No job for that contact." } : { action: "inbound_ignored", reason: "No customer for that contact." };
+    // Messages that match a job keep going to the job's customer thread. Our own outbound messages are never fed back in.
+    const routed = await routeInboundToAiRep(deps, connection.company_id, {
+      contactId,
+      phone,
+      email: contact.email ?? pick(message, ["email"]),
+      body: textBody,
+    });
+    if (routed) return { action: "inbound_ai_rep", conversationId: routed.conversationId, conversationStatus: routed.status, optedOut: isStopKeyword(textBody) };
   }
   if (!customer) return { action: "inbound_ignored", reason: "No customer for that contact." };
-  run(
-    deps.db,
-    `INSERT INTO messages (
-      id, company_id, job_id, customer_id, ghl_message_id, direction, body, automated, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, 'inbound', ?, 0, 'sent', ?)`,
-    id("sms"),
-    connection.company_id,
-    job.id,
-    customer.id,
-    pick(message, ["id"]) ?? pick(body, ["messageId"]),
-    textBody,
-    now.toISOString(),
-  );
-  return { action: "inbound_message", jobId: job.id, optedOut: isStopKeyword(textBody) };
+  if (!textBody && !media.length) return { action: "inbound_ignored", reason: "Empty message." };
+  const stored = await recordInboundText(deps, connection.company_id, customer, { body: textBody, media, providerMessageId });
+  return { action: "inbound_message", jobId: stored.jobId, customerId: customer.id, duplicate: stored.duplicate, notified: stored.notified, optedOut: isStopKeyword(textBody) };
+}
+
+/** MMS photo links on a GoHighLevel message event (attachments: string[] or [{ url }]). Only http(s) links are kept. */
+function attachmentsFrom(body: Json, message: Json | null): { url: string; contentType: string | null }[] {
+  const raw = (Array.isArray(message?.attachments) ? message?.attachments : Array.isArray(body.attachments) ? body.attachments : []) as unknown[];
+  return raw
+    .map((item) => {
+      if (typeof item === "string") return { url: item, contentType: null };
+      const record = asRecord(item);
+      const url = pick(record, ["url", "link", "src"]);
+      return url ? { url, contentType: pick(record, ["contentType", "type", "mimeType"]) } : null;
+    })
+    .filter((item): item is { url: string; contentType: string | null } => Boolean(item && /^https?:\/\//i.test(item.url)))
+    .slice(0, 10);
 }
 
 async function contactUpdate(deps: AppDeps, connection: GhlConnectionRow, body: Json): Promise<Record<string, unknown>> {

@@ -92,7 +92,9 @@ type DetailTab = "profile" | "estimates" | "jobs" | "invoices" | "notes" | "atta
 const shortDate = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 /** Customer detail, tabs in HCP's order: Profile, Estimates, Jobs, Invoices, Notes, Attachments. Invoices and money only with prices. */
-export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpenJob, onOpenInvoice, onNewEstimate, onAiDraft, onEdit, canEdit = false }: {
+export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpenJob, onOpenInvoice, onNewEstimate, onAiDraft, onEdit, onMessage, canEdit = false }: {
+  /** Opens this customer's text thread in the Inbox (message center). */
+  onMessage?: () => void;
   customerId: string;
   onBack: () => void;
   onOpenEstimate: (estimateId: string) => void;
@@ -213,7 +215,7 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
             {customer.email ? <Text style={[ui.body, { marginTop: 2 }]}>{customer.email}</Text> : null}
             <View style={[ui.row, { marginTop: 8 }]}>
               {customer.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${customer.phone}`)}><Text style={ui.link}>Call</Text></Pressable> : null}
-              {customer.phone && !customer.smsOptedOut ? <Pressable onPress={() => void Linking.openURL(`sms:${customer.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}
+              {customer.phone && onMessage ? <Pressable onPress={onMessage} testID="customer-message"><Text style={ui.link}>  Message</Text></Pressable> : customer.phone && !customer.smsOptedOut ? <Pressable onPress={() => void Linking.openURL(`sms:${customer.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}
               {customer.email ? <Pressable onPress={() => void Linking.openURL(`mailto:${customer.email}`)}><Text style={ui.link}>  Email</Text></Pressable> : null}
             </View>
           </View>

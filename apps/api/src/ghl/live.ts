@@ -154,6 +154,7 @@ export class LiveGhlClient implements GhlClient {
         contactId: input.contactId,
         message: input.message,
         fromNumber: input.fromNumber,
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       },
     });
     const record = (payload ?? {}) as { messageId?: string; id?: string; conversationId?: string };

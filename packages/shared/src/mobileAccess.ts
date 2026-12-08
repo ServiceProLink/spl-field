@@ -12,7 +12,7 @@ import { canDispatch, type Role } from "./types";
  *   info and texting. Unchanged screens from build 6.
  * Unknown roles, or a server that says "not office", fall back to the field view (fail closed).
  */
-export type MobileTab = "home" | "jobs" | "schedule" | "pipeline" | "estimates" | "customers" | "more" | "account";
+export type MobileTab = "home" | "jobs" | "schedule" | "inbox" | "pipeline" | "estimates" | "customers" | "more" | "account";
 
 export type MobilePermissionKey =
   | "add_edit_jobs"
@@ -72,6 +72,17 @@ export const FIELD_TABS: readonly MobileTab[] = ["jobs", "schedule", "account"];
  * the Estimates / Jobs / Invoices cards and today's schedule); the full Jobs list opens from Home and from More.
  */
 export const OFFICE_TABS: readonly MobileTab[] = ["home", "schedule", "pipeline", "estimates", "more"];
+/**
+ * Customer texting Inbox (Dec 8 2026, like Housecall Pro's bottom-bar Inbox): added next to Schedule for anyone allowed
+ * to text customers ("Chat with customers" switch). Turning the switch off drops the tab.
+ */
+export function withInboxTab(tabs: readonly MobileTab[], canChat: boolean): MobileTab[] {
+  if (!canChat) return [...tabs];
+  const list: MobileTab[] = tabs.filter((tab) => tab !== "inbox");
+  const at = list.indexOf("schedule");
+  list.splice(at >= 0 ? at + 1 : list.length - 1, 0, "inbox");
+  return list;
+}
 
 const KNOWN_ROLES: readonly Role[] = ["owner", "dispatcher", "crew_lead", "crew_member"];
 
@@ -95,7 +106,7 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
   if (!office) {
     return {
       view: "field",
-      tabs: [...FIELD_TABS],
+      tabs: withInboxTab(FIELD_TABS, Boolean(role) && p.chat_customers),
       canSeeCustomers: false,
       canEditCustomers: false,
       canCreateEstimates: false,
@@ -118,7 +129,7 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
   }
   return {
     view: "office",
-    tabs: [...OFFICE_TABS],
+    tabs: withInboxTab(OFFICE_TABS, p.chat_customers),
     canSeeCustomers: true,
     canEditCustomers: p.edit_customers,
     canCreateEstimates: p.add_edit_jobs,
@@ -144,6 +155,7 @@ export const MOBILE_TAB_LABEL: Record<MobileTab, string> = {
   home: "Home",
   jobs: "Jobs",
   schedule: "Schedule",
+  inbox: "Inbox",
   pipeline: "Pipeline",
   estimates: "Estimates",
   customers: "Customers",

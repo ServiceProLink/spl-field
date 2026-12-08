@@ -211,7 +211,7 @@ CREATE TABLE IF NOT EXISTS notes (
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
   company_id TEXT NOT NULL REFERENCES companies(id),
-  job_id TEXT NOT NULL REFERENCES jobs(id),
+  job_id TEXT REFERENCES jobs(id),
   customer_id TEXT NOT NULL REFERENCES customers(id),
   ghl_conversation_id TEXT,
   ghl_message_id TEXT,

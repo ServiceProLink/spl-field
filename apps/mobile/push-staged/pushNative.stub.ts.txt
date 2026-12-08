@@ -9,3 +9,12 @@ export const PUSH_NATIVE_READY = false;
 export async function getDevicePushToken(): Promise<{ token: string; platform: "ios" | "android" } | null> {
   return null;
 }
+
+export type PushData = { kind?: string; refId?: string; customerId?: string; [key: string]: unknown };
+export function onPushTap(_handler: (data: PushData) => void): () => void {
+  return () => undefined;
+}
+export function onPushReceived(_handler: (data: PushData) => void): () => void {
+  return () => undefined;
+}
+export function setAppBadge(_count: number): void {}

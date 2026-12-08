@@ -11,6 +11,7 @@ import { initials } from "@/lib/palette";
 const NAV = [
   { href: "/", label: "Home" },
   { href: "/schedule", label: "Schedule" },
+  { href: "/inbox", label: "Inbox" },
   { href: "/pipeline", label: "Pipeline" },
   { href: "/customers", label: "Customers" },
   { href: "/leads", label: "Leads" },

@@ -34,6 +34,8 @@ export type SmsInput = {
   contactId: string;
   message: string;
   fromNumber: string;
+  /** Photo links (MMS). Must be public URLs the provider can fetch. */
+  attachments?: string[];
 };
 
 export type AppointmentUpdate = {

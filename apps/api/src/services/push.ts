@@ -10,7 +10,7 @@ import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import type { AppDeps, SessionUser } from "./types";
 
-export type PushKind = "job_assigned" | "job_rescheduled" | "job_soon" | "estimate_approved" | "payment_received";
+export type PushKind = "job_assigned" | "job_rescheduled" | "job_soon" | "estimate_approved" | "payment_received" | "customer_message";
 const HOUR = 3_600_000;
 
 function zoneOf(db: DB, companyId: string): string {
@@ -61,10 +61,11 @@ export function unregisterPushToken(deps: AppDeps, user: SessionUser, input: Rec
 export function myAlerts(db: DB, user: SessionUser) {
   const rows = many<{ id: string; kind: PushKind; ref_id: string | null; title: string; body: string; status: string; created_at: string; read_at: string | null }>(
     db,
-    `SELECT id, kind, ref_id, title, body, status, created_at, read_at FROM push_log WHERE user_id = ? AND company_id = ? ORDER BY created_at DESC LIMIT 60`,
+    `SELECT id, kind, ref_id, title, body, status, created_at, read_at FROM push_log WHERE user_id = ? AND company_id = ? AND kind != 'customer_message' ORDER BY created_at DESC LIMIT 60`,
     user.id,
     user.companyId,
   );
+  // Customer texts have their own Inbox badge, so they don't also count as Alerts.
   return {
     alerts: rows.map((row) => ({ id: row.id, kind: row.kind, refId: row.ref_id?.split("@")[0] ?? null, title: row.title, body: row.body, createdAt: row.created_at, read: Boolean(row.read_at) })),
     unread: rows.filter((row) => !row.read_at).length,

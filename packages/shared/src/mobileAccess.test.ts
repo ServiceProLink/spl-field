@@ -6,7 +6,8 @@ test("installers (crew lead / crew member) keep the build 6 tabs and no office t
   for (const role of ["crew_lead", "crew_member"]) {
     const access = mobileAccess({ role, features: { office: false, finance: false } });
     assert.equal(access.view, "field");
-    assert.deepEqual(access.tabs, ["jobs", "schedule", "account"]);
+    // Dec 8 2026: customer texting Inbox tab (Chat with customers is on by default for installers).
+    assert.deepEqual(access.tabs, ["jobs", "schedule", "inbox", "account"]);
     assert.equal(access.canCreateEstimates, false);
     assert.equal(access.canSeeCustomers, false);
     // Michael (Dec 6): installers see prices, take payments, see contact info and text customers. No field signatures.
@@ -25,7 +26,8 @@ test("installers (crew lead / crew member) keep the build 6 tabs and no office t
 test("owner sees everything, costs included", () => {
   const access = mobileAccess({ role: "owner", features: { office: true, finance: true } });
   assert.equal(access.view, "office");
-  assert.deepEqual(access.tabs, [...OFFICE_TABS]);
+  assert.deepEqual(access.tabs, ["home", "schedule", "inbox", "pipeline", "estimates", "more"]);
+  assert.deepEqual([...OFFICE_TABS], ["home", "schedule", "pipeline", "estimates", "more"]);
   assert.equal(access.canSendEstimates, true);
   assert.equal(access.canMarkWon, true);
   assert.equal(access.canSeeCosts, true);
@@ -63,7 +65,8 @@ test("estimate filters and money helpers", () => {
 
 test("dispatcher defaults: price book + settings + send + won, no costs; per-person switches override", () => {
   const dawn = mobileAccess({ role: "dispatcher", features: { office: true, finance: false } });
-  assert.deepEqual(dawn.tabs, ["home", "schedule", "pipeline", "estimates", "more"]);
+  assert.deepEqual(dawn.tabs, ["home", "schedule", "inbox", "pipeline", "estimates", "more"]);
+  assert.deepEqual(mobileAccess({ role: "dispatcher", features: { office: true }, permissions: { chat_customers: false } }).tabs, ["home", "schedule", "pipeline", "estimates", "more"]);
   assert.equal(dawn.canEditPriceBook, true);
   assert.equal(dawn.canEditSettings, true);
   assert.equal(dawn.canSendEstimates, true);

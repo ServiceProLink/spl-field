@@ -20,7 +20,7 @@ import { ShowCustomerCard } from "../office/ShowCustomer";
  * PATCH /estimates/:id, GET send-preview, POST send, POST won all 403 for crew.
  * Cost and profit show only for people who see costs (the API scrubs them for everyone else anyway).
  */
-export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false, canSchedule = false, onQueued }: { estimateId: string; onBack: () => void; backLabel?: string; canSeePrices?: boolean; canSeeCosts?: boolean; /** Office / owner: offer "Schedule job" after winning. */ canSchedule?: boolean; onQueued?: () => void }) {
+export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false, canSchedule = false, onQueued, onMessage }: { estimateId: string; onBack: () => void; backLabel?: string; /** Opens the customer's text thread (message center). */ onMessage?: (customerId: string) => void; canSeePrices?: boolean; canSeeCosts?: boolean; /** Office / owner: offer "Schedule job" after winning. */ canSchedule?: boolean; onQueued?: () => void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const [sendBy, setSendBy] = useState({ email: true, text: true });
@@ -371,7 +371,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
           {addressLine(customer) ? <HousePhoto estimateId={estimateId} address={addressLine(customer)} /> : null}
           <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]}>
             {customer.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${customer.phone}`)}><Text style={ui.link}>Call</Text></Pressable> : null}
-            {customer.phone && !customer.smsOptedOut ? <Pressable onPress={() => void Linking.openURL(`sms:${customer.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}
+            {customer.phone && onMessage && customer.id ? <Pressable onPress={() => onMessage(customer.id)} testID="estimate-message"><Text style={ui.link}>  Message</Text></Pressable> : customer.phone && !customer.smsOptedOut ? <Pressable onPress={() => void Linking.openURL(`sms:${customer.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}
             {customer.email ? <Pressable onPress={() => void Linking.openURL(`mailto:${customer.email}`)}><Text style={ui.link}>  Email</Text></Pressable> : null}
           </View>
         </View>

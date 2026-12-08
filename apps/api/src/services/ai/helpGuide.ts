@@ -54,6 +54,27 @@ export type HelpArticle = {
 };
 
 const BASE_ARTICLES: HelpArticle[] = [
+  // ---------- Customer texting (message center) ----------
+  {
+    id: "inbox-texting",
+    title: "Text customers from the Inbox",
+    area: "Inbox",
+    href: "/inbox",
+    audience: "everyone",
+    keywords: ["inbox", "text", "texts", "sms", "message", "messages", "reply", "chat", "conversation", "mms", "photo", "unread"],
+    steps: [
+      "Open \"Inbox\" (the Inbox tab on the phone). Each customer has one conversation with every text: yours, automatic ones (estimate sent, on my way, reminders, invoices and receipts) and the customer's replies.",
+      "Use \"All\" or \"Unread\", or search by name, phone or words in a message.",
+      "Open a conversation, type your text (or tap a quick reply), add a \"Photo\" if you like, and tap \"Send\".",
+      "From a customer, job or estimate, tap \"Message\" to jump straight to that customer's conversation.",
+    ],
+    notes: [
+      "When a customer replies, the people on their job and the office get a phone notification. Tapping it opens the conversation.",
+      "Field techs only see conversations for customers on their own jobs.",
+      "A customer who replies STOP is opted out, and the app won't text them again.",
+    ],
+    sends: true,
+  },
   // ---------- Customers ----------
   {
     id: "customer-add",

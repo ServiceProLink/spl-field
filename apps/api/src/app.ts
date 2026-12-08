@@ -109,6 +109,7 @@ import {
 } from "./services/profit";
 import { canSeeCosts } from "./services/priceBook";
 import { ingestWebhook } from "./services/webhooks";
+import { getConversation as getCustomerThread, listConversations, markConversationRead, readMessageMedia, sendConversationMessage, simulateCustomerReply } from "./services/conversations";
 import { listTermsVersions } from "./services/compliance";
 import { locateAddress } from "./services/locate";
 import { housePhotoAt } from "./services/housePhoto";
@@ -320,6 +321,13 @@ export function createApp(deps: AppDeps) {
       error: c.req.query("error"),
     });
     return c.redirect(target, 302);
+  });
+
+  // Photos sent from a customer thread (MMS). Unguessable token; the texting provider fetches this link to deliver the photo.
+  app.get("/public/message-media/:token", (c) => {
+    const media = readMessageMedia(deps.db, c.req.param("token"));
+    if (!media) return c.text("Not found", 404);
+    return c.body(media.bytes, 200, { "Content-Type": media.contentType, "Cache-Control": "private, max-age=86400", "X-Robots-Tag": "noindex" });
   });
 
   app.get("/photos/:id/content", (c) => {
@@ -974,6 +982,30 @@ export function createApp(deps: AppDeps) {
     const direction = body.direction === "out" ? "out" : "in";
     const job = clock(deps, c.get("user"), c.req.param("id"), direction, numberOrNull(body.lat), numberOrNull(body.lng));
     return c.json({ job });
+  });
+
+  // Customer message center (HCP-style Inbox): one text thread per customer. Field techs only see customers on their jobs.
+  authed.get("/conversations", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json(listConversations(deps.db, c.get("user"), { filter: c.req.query("filter"), q: c.req.query("q") }));
+  });
+  authed.get("/customers/:id/conversation", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json(getCustomerThread(deps, c.get("user"), c.req.param("id"), { markRead: c.req.query("peek") !== "1" }));
+  });
+  authed.post("/customers/:id/conversation/read", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    markConversationRead(deps, c.get("user"), c.req.param("id"));
+    return c.json({ ok: true });
+  });
+  authed.post("/customers/:id/conversation/messages", async (c) => {
+    const message = await sendConversationMessage(deps, c.get("user"), c.req.param("id"), await readJson(c));
+    return c.json({ message }, 201);
+  });
+  // Demo only (404 on live): pretend the customer replied, to test the thread and the push alert.
+  authed.post("/customers/:id/conversation/simulate-reply", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json(await simulateCustomerReply(deps, c.get("user"), c.req.param("id"), await readJson(c)));
   });
 
   authed.get("/inbox", (c) => {
