@@ -1,6 +1,9 @@
 import { zipTown } from "./places";
 
 export type AddressSuggestion = {
+  /** Only on a picked Google place: its rooftop point. */
+  lat?: number;
+  lng?: number;
   label: string;
   address1: string;
   city: string;
@@ -306,9 +309,11 @@ export async function googlePlaceAddress(placeId: string, fetchImpl: typeof fetc
   const key = process.env.GOOGLE_PLACES_API_KEY?.trim();
   if (!key || !/^[A-Za-z0-9_-]{10,300}$/.test(placeId)) return null;
   const url = `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}${session ? `?sessionToken=${encodeURIComponent(session)}` : ""}`;
-  const response = await fetchImpl(url, { headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "addressComponents" }, signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS) });
+  // "location" = the rooftop point for this exact place. The house photo uses it, so it shows the picked home.
+  const response = await fetchImpl(url, { headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "addressComponents,location" }, signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS) });
   if (!response.ok) return null;
-  const components = ((await response.json()) as { addressComponents?: GoogleComponent[] }).addressComponents ?? [];
+  const details = (await response.json()) as { addressComponents?: GoogleComponent[]; location?: { latitude?: number; longitude?: number } };
+  const components = details.addressComponents ?? [];
   const find = (type: string, short = false) => {
     const component = components.find((item) => item.types?.includes(type));
     return (short ? component?.shortText : component?.longText) || "";
@@ -318,7 +323,31 @@ export async function googlePlaceAddress(placeId: string, fetchImpl: typeof fetc
   const state = find("administrative_area_level_1", true);
   const postalCode = find("postal_code");
   if (!address1 || !city) return null;
-  return row(address1, city, state, postalCode);
+  const lat = Number(details.location?.latitude);
+  const lng = Number(details.location?.longitude);
+  return { ...row(address1, city, state, postalCode), ...(Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) ? { lat, lng } : {}) };
+}
+
+/**
+ * Rooftop point for a typed address (no suggestion picked) from Google Places Text Search.
+ * Only accepted when Google matched an actual address (street_address / premise / subpremise), never a street or town.
+ */
+export async function googleAddressPoint(query: string, fetchImpl: typeof fetch = fetch): Promise<{ lat: number; lng: number } | null> {
+  const key = process.env.GOOGLE_PLACES_API_KEY?.trim();
+  if (!key || process.env.NODE_ENV === "test" || query.trim().length < 6) return null;
+  const response = await fetchImpl("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.location,places.types" },
+    body: JSON.stringify({ textQuery: query, regionCode: "US", pageSize: 1 }),
+    signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
+  });
+  if (!response.ok) return null;
+  const place = ((await response.json()) as { places?: { location?: { latitude?: number; longitude?: number }; types?: string[] }[] }).places?.[0];
+  const types = place?.types ?? [];
+  if (!types.some((type) => type === "street_address" || type === "premise" || type === "subpremise")) return null;
+  const lat = Number(place?.location?.latitude);
+  const lng = Number(place?.location?.longitude);
+  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
 }
 
 /**

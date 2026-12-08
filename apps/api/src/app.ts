@@ -1,3 +1,4 @@
+import { placeKey, rememberPlacePoint, resolveHousePoint } from "./services/housePoint";
 import { addVisit, deleteVisit, listVisits, updateVisit } from "./services/visits";
 import { markAlertsRead, myAlerts, registerPushToken, unregisterPushToken } from "./services/push";
 import { approveDraft, draftSettings, listApprovalDrafts, skipDraft, updateDraftSettings } from "./services/approvalDrafts";
@@ -1520,20 +1521,36 @@ export function createApp(deps: AppDeps) {
   // ZIP and exact street for a picked Google suggestion.
   authed.get("/geocode/place", async (c) => {
     const address = await googlePlaceAddress(c.req.query("id") || "", fetch, (c.req.query("session") || "").slice(0, 64) || undefined).catch(() => null);
-    return c.json({ address });
+    // Remember the picked place's rooftop point for this exact address (the house photo and maps use it).
+    if (address?.lat != null && address.lng != null) rememberPlacePoint(deps.db, `${address.address1}, ${address.city}, ${address.state} ${address.postalCode}`, address.lat, address.lng, deps.now());
+    return c.json({ address: address ? { address1: address.address1, city: address.city, state: address.state, postalCode: address.postalCode, label: address.label, ...(address.lat != null ? { lat: address.lat, lng: address.lng } : {}) } : null });
   });
 
-  authed.get("/geocode/locate", async (c) => c.json(await locateAddress(deps.db, c.req.query("q") || "", fetch)));
+  authed.get("/geocode/locate", async (c) => {
+    // Google's rooftop point for this exact address (picked place or address-level text match) beats the street-range estimate.
+    const q = c.req.query("q") || "";
+    const point = placeKey(q) ? await resolveHousePoint(deps.db, { address: q, companyId: c.get("user").companyId }, fetch) : null;
+    if (point && point.source !== "lookup") {
+      return c.json({ found: true, lat: point.lat, lng: point.lng, precision: "address", source: "google", confidence: "high", interpolated: false, warning: null });
+    }
+    return c.json(await locateAddress(deps.db, q, fetch));
+  });
 
   // House photo for customer / job / estimate. Street View when that Google API is enabled; otherwise satellite.
   authed.get("/geocode/house-photo", async (c) => {
     const query = (c.req.query("q") || "").slice(0, 240);
-    const located = await locateAddress(deps.db, query, fetch);
-    if (!located.found) return c.json({ found: false, reason: located.reason });
-    const photo = await housePhotoAt(located.lat, located.lng, fetch);
+    if (query.replace(/[,\s]/g, "").length < 3) return c.json({ found: false, reason: "empty" });
+    const point = await resolveHousePoint(deps.db, { address: query, companyId: c.get("user").companyId, estimateId: c.req.query("estimateId") || null }, fetch);
+    if (!point) return c.json({ found: false, reason: "not_found" });
+    const photo = await housePhotoAt(point.lat, point.lng, fetch);
     if (!photo) return c.json({ found: false, reason: "no_image" });
     return c.json({
       found: true,
+      /** Where the point came from: pin (estimate pin), place/google (Google rooftop), lookup (street-range estimate, may be off). */
+      point: point.source,
+      exact: point.exact,
+      // The house is at the image center on the satellite view; the app draws a marker there.
+      marker: photo.source === "satellite" ? { x: 0.5, y: 0.5 } : null,
       source: photo.source,
       contentType: photo.contentType,
       imageBase64: photo.bytes.toString("base64"),

@@ -361,7 +361,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
               <Text style={ui.body}>{addressLine(customer)}</Text>
             </Pressable>
           ) : null}
-          {addressLine(customer) ? <HousePhoto address={addressLine(customer)} /> : null}
+          {addressLine(customer) ? <HousePhoto estimateId={estimateId} address={addressLine(customer)} /> : null}
           <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]}>
             {customer.phone ? <Pressable onPress={() => void Linking.openURL(`tel:${customer.phone}`)}><Text style={ui.link}>Call</Text></Pressable> : null}
             {customer.phone && !customer.smsOptedOut ? <Pressable onPress={() => void Linking.openURL(`sms:${customer.phone}`)}><Text style={ui.link}>  Text</Text></Pressable> : null}

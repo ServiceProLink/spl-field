@@ -446,7 +446,7 @@ export default function EstimateDetailPage() {
             <p className="mt-2 text-[11px] text-muted">Notifications on · Deposit {estimate.payments && estimate.payments.deposit.amount > 0 ? <PaymentBadge status={estimate.payments.deposit.status} /> : "none"}</p>
           </section>
           <AddressMap address={customer ?? {}} editHref={customer?.id ? `/customers/${customer.id}` : undefined} label="Job location" pin={estimate.pin} />
-          {customer?.address1 ? <HousePhoto className="mt-2" address={[customer.address1, customer.city, customer.state, customer.postalCode].filter(Boolean).join(", ")} /> : null}
+          {customer?.address1 ? <HousePhoto className="mt-2" estimateId={estimate.id} address={[customer.address1, customer.city, customer.state, customer.postalCode].filter(Boolean).join(", ")} /> : null}
           {["Checklists", "Tasks", "Estimate tags", "Attachments"].map((title) => (
             <section key={title} className="rounded-lg border border-line bg-white p-3 text-[12px]"><div className="flex justify-between"><span>{title}</span><span className="text-accent">+</span></div></section>
           ))}

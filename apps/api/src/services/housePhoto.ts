@@ -70,10 +70,12 @@ async function tryStreetView(lat: number, lng: number, fetchImpl: typeof fetch):
   const location = `${lat},${lng}`;
   const metaUrl = `https://maps.googleapis.com/maps/api/streetview/metadata?location=${encodeURIComponent(location)}&source=outdoor&key=${encodeURIComponent(key)}`;
   let status = "";
+  let pano: { lat: number; lng: number } | null = null;
   try {
     const meta = await fetchImpl(metaUrl, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    const body = (await meta.json().catch(() => ({}))) as { status?: string };
+    const body = (await meta.json().catch(() => ({}))) as { status?: string; location?: { lat?: number; lng?: number } };
     status = String(body.status || "");
+    if (Number.isFinite(body.location?.lat) && Number.isFinite(body.location?.lng)) pano = { lat: Number(body.location!.lat), lng: Number(body.location!.lng) };
   } catch {
     return null;
   }
@@ -82,7 +84,9 @@ async function tryStreetView(lat: number, lng: number, fetchImpl: typeof fetch):
     return null;
   }
   if (status !== "OK") return null;
-  const imageUrl = `https://maps.googleapis.com/maps/api/streetview?size=640x400&location=${encodeURIComponent(location)}&fov=80&pitch=0&source=outdoor&key=${encodeURIComponent(key)}`;
+  // Face the house: heading from the camera (the nearest outdoor panorama, out on the street) toward the house point.
+  const heading = pano ? Math.round(bearing(pano, { lat, lng })) : null;
+  const imageUrl = `https://maps.googleapis.com/maps/api/streetview?size=640x400&location=${encodeURIComponent(location)}&fov=70&pitch=5${heading === null ? "" : `&heading=${heading}`}&source=outdoor&key=${encodeURIComponent(key)}`;
   try {
     const image = await fetchImpl(imageUrl, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     const parsed = await readImage(image);
@@ -93,11 +97,23 @@ async function tryStreetView(lat: number, lng: number, fetchImpl: typeof fetch):
   }
 }
 
+/** Compass bearing in degrees from a to b. */
+export function bearing(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = Math.PI / 180;
+  const y = Math.sin((b.lng - a.lng) * rad) * Math.cos(b.lat * rad);
+  const x = Math.cos(a.lat * rad) * Math.sin(b.lat * rad) - Math.sin(a.lat * rad) * Math.cos(b.lat * rad) * Math.cos((b.lng - a.lng) * rad);
+  return ((Math.atan2(y, x) / rad) + 360) % 360;
+}
+
+/** Satellite box centered on the house, about map zoom 20 (≈ 70 m × 45 m at 640×400), so one lot fills the frame. The app draws the marker at the center. */
+export function satelliteBox(lat: number, lng: number): string {
+  const dLat = 0.0002;
+  const dLng = (dLat * 640) / 400 / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+  return `${lng - dLng},${lat - dLat},${lng + dLng},${lat + dLat}`;
+}
+
 async function satellite(lat: number, lng: number, fetchImpl: typeof fetch): Promise<HousePhoto | null> {
-  // About 150 m across, enough to show the house and the lot.
-  const dLat = 0.0007;
-  const dLng = 0.0007 / Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-  const bbox = `${lng - dLng},${lat - dLat},${lng + dLng},${lat + dLat}`;
+  const bbox = satelliteBox(lat, lng);
   const url =
     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export" +
     `?bbox=${bbox}&bboxSR=4326&imageSR=3857&size=640,400&format=jpg&f=image`;
