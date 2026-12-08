@@ -4,6 +4,7 @@ import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, TextInp
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
 import { HousePhoto } from "../office/HousePhoto";
+import { AddressesCard } from "../office/P2Cards";
 import { addressLine, customerName, type Customer } from "../office/types";
 import { ui } from "../office/ui";
 import { colors, fonts, listLayout } from "../theme";
@@ -206,6 +207,7 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
               </Pressable>
             ) : <Text style={ui.meta}>No address on file.</Text>}
             {addressLine(customer) ? <HousePhoto address={addressLine(customer)} /> : null}
+            {canEdit ? <AddressesCard customerId={customer.id} /> : null}
             {customer.phone ? <Text style={[ui.body, { marginTop: 6 }]}>{displayPhone(customer.phone)}{customer.smsOptedOut ? " · texts off (opted out)" : ""}</Text> : null}
             {customer.altPhone ? <Text style={[ui.body, { marginTop: 2 }]}>{displayPhone(customer.altPhone)} (other)</Text> : null}
             {customer.email ? <Text style={[ui.body, { marginTop: 2 }]}>{customer.email}</Text> : null}

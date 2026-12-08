@@ -3,6 +3,7 @@ import { HousePhoto } from "../office/HousePhoto";
 import { BalanceLinkCard } from "../office/BalanceLink";
 import { VisitsCard } from "../office/Visits";
 import { ReceiptCard } from "../office/ReceiptCard";
+import { AddonEstimateButton, AddressesCard, JobTagsCard } from "../office/P2Cards";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { PhotoSection } from "../office/Photos";
 import { formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
@@ -38,7 +39,7 @@ type DetailJob = {
   color: string | null;
   gateCode: string | null;
   salesNotes: string | null;
-  customer: { firstName: string; lastName: string; phone: string | null; smsOptedOut: boolean };
+  customer: { id?: string; firstName: string; lastName: string; phone: string | null; smsOptedOut: boolean };
   checklist: { total: number; complete: number };
   timeEntries: { id: string; clockOut: string | null; userId: string }[];
   lastSync: { warning?: string; status: string; detail?: { warning?: string } | null } | null;
@@ -60,6 +61,7 @@ export function JobDetailScreen({
   canText = true,
   onQueued,
   canSchedule = false,
+  onOpenEstimate,
 }: {
   jobId: string;
   onBack: () => void;
@@ -79,6 +81,8 @@ export function JobDetailScreen({
   onQueued: () => void;
   /** Office / owner: show Schedule / Reschedule. */
   canSchedule?: boolean;
+  /** Office: open the add-on estimate just started for this job. */
+  onOpenEstimate?: (estimateId: string) => void;
 }) {
   const [job, setJob] = useState<DetailJob | null>(null);
   const [notifyOnFinish, setNotifyOnFinish] = useState(true);
@@ -206,6 +210,9 @@ export function JobDetailScreen({
       <JobProgress steps={jobProgressSteps(job, invoiceState, Boolean(onInvoice))} />
       <VisitsCard jobId={jobId} />
       <ReceiptCard jobId={jobId} />
+      {canSchedule ? <JobTagsCard jobId={jobId} tags={(job as { tags?: string[] }).tags ?? []} /> : null}
+      {canSchedule && onOpenEstimate ? <AddonEstimateButton jobId={jobId} onOpenEstimate={onOpenEstimate} /> : null}
+      {canSchedule && job.customer.id ? <AddressesCard customerId={job.customer.id} jobId={jobId} onUsed={() => void load()} /> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
       <Text style={styles.address}>{address || "No address yet"}</Text>

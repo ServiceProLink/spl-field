@@ -1,5 +1,6 @@
 "use client";
 
+import { EstimateTemplatesPanel } from "@/components/p2-panels";
 import Link from "next/link";
 import { AddressMap } from "@/components/address-map";
 import { HousePhoto } from "@/components/house-photo";
@@ -439,6 +440,7 @@ export default function EstimateDetailPage() {
       ) : null}
       <div className="grid gap-3 lg:grid-cols-[280px_1fr]">
         <aside className="space-y-3">
+          {office ? <EstimateTemplatesPanel estimateId={estimate.id} locked={estimate.status === "customer_approved" || estimate.status === "pro_approved"} onApplied={() => load()} /> : null}
           <section className="rounded-lg border border-line bg-white p-3">
             <p className="text-sm font-medium">{customer ? `${customer.firstName} ${customer.lastName}` : "Customer"}</p>
             <p className="mt-1 text-[12px]">{customer?.address1}<br />{customer?.city} {customer?.state}</p>

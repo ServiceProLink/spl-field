@@ -412,6 +412,7 @@ export default function App() {
           {safeRoute.name === "job" ? (
             <JobDetailScreen
               canSchedule={office}
+              onOpenEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "estimates" })}
               jobId={safeRoute.jobId}
               backLabel={backLabelFor(safeRoute.from)}
               onBack={() => setRoute({ name: safeRoute.from } as Route)}

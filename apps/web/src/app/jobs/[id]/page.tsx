@@ -10,6 +10,7 @@ import { money } from "@/lib/palette";
 import { PaymentBadge } from "@/components/demo-pay-form";
 import { JobProfitPanel } from "@/components/job-profit";
 import { JobVisitsPanel } from "@/components/job-visits";
+import { JobExtrasPanel } from "@/components/p2-panels";
 import { MemberSelect, ServiceTypeSelect, SourceSelect } from "@/components/pickers";
 import { DeleteButton } from "@/components/confirm-delete";
 import { AddressFields } from "@/components/address-fields";
@@ -425,6 +426,7 @@ export default function JobPage() {
             ) : null}
           </section>
           <JobVisitsPanel jobId={job.id} onChanged={() => void load()} />
+          {office ? <JobExtrasPanel jobId={job.id} customerId={job.customer.id} tags={(job as { tags?: string[] }).tags ?? []} onChanged={() => void load()} /> : null}
           <JobProfitPanel jobId={job.id} />
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Notes</h2>

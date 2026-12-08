@@ -6,6 +6,7 @@ import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError, companyTimeZone } from "../api";
 import { HousePhoto } from "../office/HousePhoto";
 import { addressLine, customerName, type Estimate, type EstimateLine, type PriceItem, type SendPreview } from "../office/types";
+import { TemplatesCard } from "../office/P2Cards";
 import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { confirmAction, ui } from "../office/ui";
 import { LineItemFields } from "../office/LineItemFields";
@@ -612,6 +613,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
             <Text style={ui.secondaryText}>{busy === "won" ? "Working…" : "Mark as won job"}</Text>
           </Pressable>
           {lines.length ? <ShowCustomerCard estimateId={estimate.id} /> : null}
+          <TemplatesCard estimateId={estimate.id} locked={estimate.status === "customer_approved" || estimate.status === "pro_approved"} onApplied={() => void load()} />
           <Text style={ui.hint}>Terms and conditions are edited on the web app.</Text>
         </>
       ) : null}

@@ -18,6 +18,7 @@ type PublicEstimate = {
   approval?: { signerName: string } | null;
   decline?: { signerName: string | null; reason: string | null } | null;
   terms?: { version: number; body: string; savedAt: string };
+  photos?: { id: string; caption: string | null }[];
   deposit?: { amount: number; paid: number; balance: number; status: string };
 };
 type Company = { name: string; phone: string | null; slug?: string };
@@ -125,6 +126,21 @@ export default function PublicEstimatePage() {
           src={`${API_URL}/public/estimates/${params.token}/page?embed=1`}
         />
       </div>
+
+      {estimate?.photos?.length ? (
+        <div className="mt-3 px-3 sm:px-0" data-testid="estimate-photos">
+          <p className="text-sm font-semibold">Photos of your project</p>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {estimate.photos.map((photo) => (
+              <a key={photo.id} href={`${API_URL}/public/estimates/${params.token}/photos/${photo.id}`} target="_blank" rel="noreferrer">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img className="aspect-[4/3] w-full rounded-lg border border-line object-cover" src={`${API_URL}/public/estimates/${params.token}/photos/${photo.id}`} alt={photo.caption || "Project photo"} />
+                {photo.caption ? <span className="mt-0.5 block text-[11px] text-muted">{photo.caption}</span> : null}
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       <div className="px-3 sm:px-0">
         {declined ? (

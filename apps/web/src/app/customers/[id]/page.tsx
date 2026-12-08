@@ -1,5 +1,6 @@
 "use client";
 
+import { CustomerAddressesPanel } from "@/components/p2-panels";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -99,6 +100,7 @@ export default function CustomerPage() {
         {editing ? null : (
           <div><AddressMap address={customer} label="Home / job site" />{customer.address1 ? <HousePhoto className="mt-2" address={[customer.address1, customer.city, customer.state, customer.postalCode].filter(Boolean).join(", ")} /> : null}</div>
         )}
+        <CustomerAddressesPanel customerId={customer.id} />
         <section className="rounded-lg border border-line bg-white p-4 text-xs">
           <h2 className="text-sm font-medium">Jobs</h2>
           <ul className="mt-2 space-y-1">

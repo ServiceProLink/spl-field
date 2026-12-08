@@ -22,6 +22,7 @@ type GalleryPhoto = {
   takenByName: string | null;
   createdAt: string;
   resolvedAt?: string | null;
+  showCustomer?: boolean;
   fromEstimate?: boolean;
   originCategory?: string | null;
 };
@@ -263,6 +264,11 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
               <Text style={{ color: colors.white, fontFamily: fonts.bold, marginTop: 12 }}>{label(viewing)}{viewing.resolvedAt ? " · handled" : ""}</Text>
               {viewing.caption ? <Text style={{ color: colors.white, fontFamily: fonts.body, marginTop: 4 }}>{viewing.caption}</Text> : null}
               <Text style={{ color: colors.navyMuted, fontFamily: fonts.body, marginTop: 4 }}>{[viewing.takenByName, new Date(viewing.createdAt).toLocaleString()].filter(Boolean).join(" · ")}</Text>
+              {target.kind === "estimate" && viewing.category !== "issue" ? (
+                <Pressable accessibilityRole="button" testID="photo-show-customer" style={{ marginTop: 12 }} onPress={() => void api(`/photos/${viewing.id}/customer-visible`, { method: "PATCH", body: JSON.stringify({ visible: !viewing.showCustomer }) }).then(() => { const next = !viewing.showCustomer; setViewing({ ...viewing, showCustomer: next }); setPhotos((all) => all.map((item) => (item.id === viewing.id ? { ...item, showCustomer: next } : item))); }).catch(() => setLoadError("Only the office can choose photos for the customer's copy."))}>
+                  <Text style={{ color: colors.white, fontFamily: fonts.semibold }}>{viewing.showCustomer ? "✓ Shown on the customer's estimate (tap to hide)" : "Show on the customer's estimate"}</Text>
+                </Pressable>
+              ) : null}
               <Pressable onPress={() => setViewing(null)} accessibilityRole="button" testID="photo-close" style={[ui.primary, { marginTop: 16 }]}><Text style={ui.primaryText}>Close</Text></Pressable>
             </>
           ) : null}
