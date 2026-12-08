@@ -7,6 +7,7 @@ import { api, ApiError, DEMO_MODE, type Job } from "@/lib/api";
 import { BUILD_TAG } from "@/lib/build-tag";
 import { DragTrace } from "@/lib/drag-trace";
 import { initials, money, prettyDate } from "@/lib/palette";
+import { pipelineMatches } from "@serviceprolink/shared";
 
 type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; archivedReason?: "manual" | "older_than_60_days" | null; notes: string | null; ai?: { conversationId: string; status: string; label: string } | null };
 type Estimate = { id: string; number: string; status: string; total: number; jobId?: string | null; createdAt: string; pipelineStage?: string | null; customer: { firstName: string; lastName: string } | null; leadSource: string | null; scheduledStart: string | null; assignee: { name: string } | null; wonAt?: string | null; updatedAt?: string | null };
@@ -185,21 +186,45 @@ export default function PipelinePage() {
   }
 
   const cards = useMemo(() => {
-    const needle = query.trim().toLowerCase();
     if (tab === "leads") {
-      return leads.filter((lead) => (archived ? lead.archived : !lead.archived) && (!needle || `${lead.number} ${lead.firstName} ${lead.lastName}`.toLowerCase().includes(needle))).map((lead) => ({
+      return leads.filter((lead) => (archived ? lead.archived : !lead.archived)).map((lead) => ({
         id: lead.id, stage: lead.status, number: lead.number, customer: `${lead.firstName} ${lead.lastName}`.trim(), value: lead.value, source: lead.source, activity: lead.lastActivityAt, created: lead.createdAt, href: lead.ai ? `/ai-rep?c=${lead.ai.conversationId}` : "/leads", description: lead.notes || "", assignee: lead.assigneeName, ai: lead.ai?.label ?? null,
       }));
     }
     if (tab === "estimates") {
-      return estimates.filter((item) => (archived ? estimateArchived(item) : !estimateArchived(item)) && (!needle || `${item.number} ${item.customer?.firstName ?? ""}`.toLowerCase().includes(needle))).map((item) => ({
+      return estimates.filter((item) => (archived ? estimateArchived(item) : !estimateArchived(item))).map((item) => ({
         id: item.id, stage: item.jobId ? WON_STAGE : item.pipelineStage && STAGES.estimates.includes(item.pipelineStage) ? item.pipelineStage : estimateStage(item), jobId: item.jobId ?? null, status: item.status, number: item.number, customer: item.customer ? `${item.customer.firstName} ${item.customer.lastName}` : "", value: item.total, source: item.leadSource, activity: item.createdAt, created: item.createdAt, href: `/estimates/${item.id}`, description: "Sample coating", assignee: item.assignee?.name ?? null,
       }));
     }
-    return jobs.filter((job) => !needle || `${job.number} ${job.customer.firstName}`.toLowerCase().includes(needle)).map((job) => ({
+    return jobs.map((job) => ({
       id: job.id, stage: job.pipelineStage && STAGES.jobs.includes(job.pipelineStage) ? job.pipelineStage : jobStage(job), number: job.number, customer: `${job.customer.firstName} ${job.customer.lastName}`, value: job.monetaryValue ?? 0, source: job.source, activity: job.scheduledStart || job.updatedAt, created: job.updatedAt, href: `/jobs/${job.id}`, description: job.title, assignee: job.assigneeName || job.crew?.name || null,
     }));
-  }, [tab, leads, estimates, jobs, query, archived]);
+  }, [tab, leads, estimates, jobs, archived]);
+
+  // Search across all three boards: name, phone, email, address, number, title. Shows which board and column each match is in.
+  const results = useMemo(() => {
+    if (query.trim().length < 2) return [];
+    const any = (value: unknown) => value as Record<string, unknown>;
+    const out: { board: Board; id: string; stage: string; number: string; name: string; detail: string; href: string }[] = [];
+    for (const lead of leads) {
+      if (pipelineMatches(query, [lead.number, lead.firstName, lead.lastName, any(lead).phone, any(lead).email, any(lead).address1, lead.city, lead.source, lead.notes])) out.push({ board: "leads", id: lead.id, stage: lead.status, number: lead.number, name: `${lead.firstName} ${lead.lastName}`.trim(), detail: [lead.city, lead.source].filter(Boolean).join(" · "), href: lead.ai ? `/ai-rep?c=${lead.ai.conversationId}` : "/leads" });
+    }
+    for (const item of estimates) {
+      const c = any(item.customer ?? {});
+      if (pipelineMatches(query, [item.number, any(item).summary, c.firstName, c.lastName, c.phone, c.email, c.address1, c.city, c.postalCode, item.assignee?.name])) out.push({ board: "estimates", id: item.id, stage: item.jobId ? WON_STAGE : item.pipelineStage && STAGES.estimates.includes(item.pipelineStage) ? item.pipelineStage : estimateStage(item), number: item.number, name: item.customer ? `${item.customer.firstName} ${item.customer.lastName}`.trim() : "No customer", detail: [String(c.address1 ?? ""), String(c.city ?? "")].filter(Boolean).join(", "), href: `/estimates/${item.id}` });
+    }
+    for (const job of jobs) {
+      const c = any(job.customer);
+      if (pipelineMatches(query, [job.number, job.title, c.firstName, c.lastName, c.phone, c.email, any(job).address1, any(job).city, any(job).postalCode, job.assigneeName, job.crew?.name])) out.push({ board: "jobs", id: job.id, stage: job.pipelineStage && STAGES.jobs.includes(job.pipelineStage) ? job.pipelineStage : jobStage(job), number: job.number, name: `${job.customer.firstName} ${job.customer.lastName}`.trim(), detail: job.title, href: `/jobs/${job.id}` });
+    }
+    return out;
+  }, [query, leads, estimates, jobs]);
+  function showInBoard(result: { board: Board; stage: string }) {
+    setTab(result.board);
+    setArchived(false);
+    setQuery("");
+    window.setTimeout(() => document.querySelector(`[data-stage="${CSS.escape(result.stage)}"]`)?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" }), 150);
+  }
 
   // How many Won/Lost cards are in the archive, per column, for the "Showing last 60 days" note.
   const archivedCounts = useMemo(() => {
@@ -439,11 +464,24 @@ export default function PipelinePage() {
         {(["leads", "estimates", "jobs"] as const).map((item) => (
           <button key={item} className={`rounded-full px-3 py-1 text-[12px] ${tab === item ? "bg-tint font-semibold" : ""}`} type="button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
         ))}
-        <select className="h-8 rounded-full border border-line bg-white px-3 text-[11px]" aria-label="Search field" defaultValue="number"><option value="number">{tab === "leads" ? "Lead # (exact match)" : "Number"}</option></select>
-        <input className="h-8 rounded-full border border-line px-3 text-[11px]" placeholder="Search" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <input className="h-8 w-64 rounded-full border border-line px-3 text-[11px]" placeholder="Search name, phone, address or number" aria-label="Search the pipeline" data-testid="pipeline-search" value={query} onChange={(event) => setQuery(event.target.value)} />
         <button className="rounded-full border border-line bg-white px-3 py-1 text-[11px]" type="button">Filter</button>
         <button className="text-[11px] text-accent" type="button" onClick={() => setArchived((value) => !value)}>{archived ? "Hide archived items" : `View archived items${Object.values(archivedCounts).reduce((sum, n) => sum + n, 0) ? ` (${Object.values(archivedCounts).reduce((sum, n) => sum + n, 0)})` : ""}`}</button>
       </div>
+      {query.trim().length >= 2 ? (
+        <div className="mt-2 rounded-lg border border-line bg-white p-2 text-xs" data-testid="pipeline-search-results">
+          <p className="text-muted">{results.length} match{results.length === 1 ? "" : "es"} across leads, estimates and jobs</p>
+          <ul className="mt-1 divide-y divide-line">
+            {results.slice(0, 50).map((result) => (
+              <li key={`${result.board}-${result.id}`} className="flex flex-wrap items-center justify-between gap-2 py-1.5" data-testid="pipeline-search-result">
+                <span className="min-w-0 flex-1"><span className="font-semibold">{result.name}</span> <span className="text-muted">{result.number}{result.detail ? ` · ${result.detail}` : ""}</span></span>
+                <span className="rounded-full bg-tint px-2 py-0.5 text-[11px] font-semibold">{result.board[0]!.toUpperCase() + result.board.slice(1)} · {result.stage}</span>
+                <span className="flex gap-2"><button type="button" className="text-accent" onClick={() => showInBoard(result)}>Show in {result.stage}</button><Link className="text-accent" href={result.href}>Open</Link></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {notice ? <p className="mt-2 rounded bg-[#fdecec] px-3 py-2 text-xs text-attention" role="alert" data-testid="move-error">{notice}</p> : null}
       {saving ? <p className="mt-2 text-xs text-muted" role="status" data-testid="move-saving">Saving this move…</p> : null}
       {archived && tab !== "jobs" ? (

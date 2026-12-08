@@ -1,6 +1,6 @@
-import { estimateBoardStage, formatMoney, jobBoardStage, PIPELINE_STAGES, WON_JOB_STAGE, type PipelineBoard } from "@serviceprolink/shared";
+import { estimateBoardStage, formatMoney, jobBoardStage, pipelineMatches, PIPELINE_STAGES, WON_JOB_STAGE, type PipelineBoard } from "@serviceprolink/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { NewPipelineItemScreen, type PipelineCreateKind } from "./NewPipelineItem";
 import { AiDraftEstimateScreen } from "./AiDraftEstimate";
 import { api, ApiError } from "../api";
@@ -14,11 +14,11 @@ import { colors, fonts, listLayout } from "../theme";
  * at a time, and "Move to" instead of drag. Same endpoints and rules as the web:
  * PATCH /leads/:id {status}, PATCH /estimates/:id {pipelineStage} (Won Job = mark won), PATCH /jobs/:id/stage.
  */
-type Lead = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email: string | null; city: string | null; source: string | null; notes: string | null; status: string; value?: number; archived: boolean; assigneeName: string | null; assigneeUserId?: string | null; tags?: string[]; attachmentCount?: number }; type TeamMember = { id: string; name: string; active?: boolean };
-type BoardEstimate = { id: string; number: string; status: string; total?: number; jobId: string | null; pipelineStage: string | null; scheduledStart: string | null; summary: string | null; customer: { firstName: string; lastName: string } | null; assignee: { name: string } | null };
-type BoardJob = { id: string; number: string; title: string; status: string; pipelineStage?: string | null; scheduledStart: string | null; monetaryValue?: number | null; customer: { firstName: string; lastName: string }; crew?: { name: string } | null; assigneeName?: string | null };
+type Lead = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email: string | null; address1?: string | null; postalCode?: string | null; city: string | null; source: string | null; notes: string | null; status: string; value?: number; archived: boolean; assigneeName: string | null; assigneeUserId?: string | null; tags?: string[]; attachmentCount?: number }; type TeamMember = { id: string; name: string; active?: boolean };
+type BoardEstimate = { id: string; number: string; status: string; total?: number; jobId: string | null; pipelineStage: string | null; scheduledStart: string | null; summary: string | null; customer: { firstName: string; lastName: string; phone?: string | null; email?: string | null; address1?: string | null; city?: string | null; postalCode?: string | null } | null; assignee: { name: string } | null };
+type BoardJob = { id: string; number: string; title: string; status: string; pipelineStage?: string | null; scheduledStart: string | null; monetaryValue?: number | null; customer: { firstName: string; lastName: string; phone?: string | null; email?: string | null }; address1?: string | null; city?: string | null; postalCode?: string | null; crew?: { name: string } | null; assigneeName?: string | null };
 
-type Card = { kind: PipelineBoard; id: string; stage: string; title: string; subtitle: string; value: number | null; lead?: Lead };
+type Card = { kind: PipelineBoard; id: string; stage: string; title: string; subtitle: string; value: number | null; lead?: Lead; search?: unknown[] };
 
 const BOARDS: { key: PipelineBoard; label: string }[] = [
   { key: "leads", label: "Leads" },
@@ -63,30 +63,42 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
     void load();
   }, []);
 
-  const cards: Card[] = useMemo(() => {
+  // Every card on every board (search looks across all of them); the board view shows one board's cards.
+  const allCards: Card[] = useMemo(() => {
     if (!data) return [];
-    if (board === "leads")
-      return data.leads
-        .filter((lead) => !lead.archived)
-        .map((lead) => ({ kind: "leads" as const, id: lead.id, stage: lead.status, title: `${lead.firstName} ${lead.lastName}`.trim(), subtitle: [lead.number, lead.source, lead.city, lead.assigneeName, (lead.tags ?? []).join(", ")].filter(Boolean).join(" · "), value: typeof lead.value === "number" && lead.value > 0 ? lead.value : null, lead }));
-    if (board === "estimates")
-      return data.estimates.map((item) => ({
-        kind: "estimates" as const,
-        id: item.id,
-        stage: estimateBoardStage(item),
-        title: item.customer ? `${item.customer.firstName} ${item.customer.lastName}`.trim() : "No customer",
-        subtitle: [item.number, item.summary, item.assignee?.name].filter(Boolean).join(" · "),
-        value: typeof item.total === "number" ? item.total : null,
-      }));
-    return data.jobs.map((job) => ({
+    const leads: Card[] = data.leads
+      .filter((lead) => !lead.archived)
+      .map((lead) => ({ kind: "leads" as const, id: lead.id, stage: lead.status, title: `${lead.firstName} ${lead.lastName}`.trim(), subtitle: [lead.number, lead.source, lead.city, lead.assigneeName, (lead.tags ?? []).join(", ")].filter(Boolean).join(" · "), value: typeof lead.value === "number" && lead.value > 0 ? lead.value : null, lead, search: [lead.number, lead.firstName, lead.lastName, lead.phone, lead.email, lead.address1, lead.city, lead.postalCode, lead.source, lead.notes] }));
+    const estimates: Card[] = data.estimates.map((item) => ({
+      kind: "estimates" as const,
+      id: item.id,
+      stage: estimateBoardStage(item),
+      title: item.customer ? `${item.customer.firstName} ${item.customer.lastName}`.trim() : "No customer",
+      subtitle: [item.number, item.summary, item.assignee?.name].filter(Boolean).join(" · "),
+      value: typeof item.total === "number" ? item.total : null,
+      search: [item.number, item.summary, item.customer?.firstName, item.customer?.lastName, item.customer?.phone, item.customer?.email, item.customer?.address1, item.customer?.city, item.customer?.postalCode, item.assignee?.name],
+    }));
+    const jobs: Card[] = data.jobs.map((job) => ({
       kind: "jobs" as const,
       id: job.id,
       stage: jobBoardStage(job),
       title: `${job.customer.firstName} ${job.customer.lastName}`.trim(),
       subtitle: [job.number, job.title, job.crew?.name ?? job.assigneeName].filter(Boolean).join(" · "),
       value: typeof job.monetaryValue === "number" ? job.monetaryValue : null,
+      search: [job.number, job.title, job.customer.firstName, job.customer.lastName, job.customer.phone, job.customer.email, job.address1, job.city, job.postalCode, job.crew?.name, job.assigneeName],
     }));
-  }, [data, board]);
+    return [...leads, ...estimates, ...jobs];
+  }, [data]);
+  const cards: Card[] = useMemo(() => allCards.filter((card) => card.kind === board), [allCards, board]);
+  const [query, setQuery] = useState("");
+  const results = useMemo(() => (query.trim().length >= 2 ? allCards.filter((card) => pipelineMatches(query, card.search ?? [card.title, card.subtitle])) : []), [allCards, query]);
+  const BOARD_LABEL: Record<PipelineBoard, string> = { leads: "Leads", estimates: "Estimates", jobs: "Jobs" };
+  function jumpTo(card: Card) {
+    setBoard(card.kind);
+    setStage(card.stage);
+    setQuery("");
+    setNotice(`${card.title} is in ${BOARD_LABEL[card.kind]} · ${card.stage}.`);
+  }
 
   const stages = PIPELINE_STAGES[board] as readonly string[];
   const counts = useMemo(() => Object.fromEntries(stages.map((name) => [name, cards.filter((card) => card.stage === name).length])), [cards, stages]);
@@ -233,7 +245,47 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
           </View>
         </View>
       </View>
-      <View style={{ backgroundColor: colors.navySoft }}>
+      <View style={{ backgroundColor: colors.navySoft, paddingHorizontal: 12, paddingTop: 10 }}>
+        <TextInput
+          style={[ui.input, { marginTop: 0, backgroundColor: "#fff" }]}
+          placeholder="Search name, phone, address or number"
+          value={query}
+          onChangeText={setQuery}
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+          returnKeyType="search"
+          testID="pipeline-search"
+        />
+      </View>
+      {query.trim().length >= 2 ? (
+        <View style={{ flex: 1, width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16 }} testID="pipeline-search-results">
+          <Text style={[ui.hint, { marginTop: 8 }]}>{results.length} match{results.length === 1 ? "" : "es"} across leads, estimates and jobs</Text>
+          <FlatList
+            data={results}
+            keyExtractor={(item) => `${item.kind}:${item.id}`}
+            keyboardShouldPersistTaps="handled"
+            ListEmptyComponent={<Text style={ui.empty}>No one matches "{query.trim()}".</Text>}
+            contentContainerStyle={{ paddingBottom: 32 }}
+            renderItem={({ item }) => (
+              <View style={ui.card}>
+                <Pressable onPress={() => jumpTo(item)} testID={`search-result-${item.id}`} accessibilityRole="button">
+                  <View style={ui.between}>
+                    <Text style={[ui.cardTitle, { flex: 1 }]}>{item.title}</Text>
+                    {canSeePrices && item.value !== null ? <Text style={ui.money}>{formatMoney(item.value)}</Text> : null}
+                  </View>
+                  <Text style={[ui.meta, { fontWeight: "700" }]}>{BOARD_LABEL[item.kind]} · {item.stage}</Text>
+                  {item.subtitle ? <Text style={ui.meta}>{item.subtitle}</Text> : null}
+                </Pressable>
+                <View style={[ui.row, { marginTop: 8, gap: 14 }]}>
+                  <Pressable onPress={() => jumpTo(item)}><Text style={ui.link}>Show in {item.stage}</Text></Pressable>
+                  {item.kind !== "leads" ? <Pressable onPress={() => (item.kind === "estimates" ? onOpenEstimate(item.id) : onOpenJob(item.id))} testID={`search-open-${item.id}`}><Text style={ui.link}>Open</Text></Pressable> : null}
+                </View>
+              </View>
+            )}
+          />
+        </View>
+      ) : null}
+      <View style={{ backgroundColor: colors.navySoft, display: query.trim().length >= 2 ? "none" : "flex" }}>
         <ScrollView ref={chipRow as never} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}>
           {stages.map((name) => (
             <Pressable key={name} testID={`stage-${name}`} onLayout={(event) => { chipX.current[name] = event.nativeEvent.layout.x; }} accessibilityRole="button" accessibilityState={{ selected: stage === name }} onPress={() => setStage(name)} style={[ui.chip, stage === name && ui.chipOn]}>
@@ -242,7 +294,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
           ))}
         </ScrollView>
       </View>
-      <View style={{ flex: 1, width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16 }}>
+      <View style={{ flex: 1, width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16, display: query.trim().length >= 2 ? "none" : "flex" }}>
         {error ? <Text style={ui.error}>{error}</Text> : null}
         {notice ? <Text style={ui.notice}>{notice}</Text> : null}
         {wonOffer ? (

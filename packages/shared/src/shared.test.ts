@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_CHECKLIST } from "./checklist.js";
 import { OfflineQueue, memoryStore } from "./offlineQueue.js";
-import { badgeText, invoiceIsPastDue, JOB_LIST_TABS, jobMatchesTab, jobProgressSteps } from "./mobileAccess.js";
+import { badgeText, pipelineMatches, invoiceIsPastDue, JOB_LIST_TABS, jobMatchesTab, jobProgressSteps } from "./mobileAccess.js";
 import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL } from "./types.js";
 import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, renderTemplate } from "./templates.js";
 import {
@@ -222,4 +222,17 @@ test("HCP-style job tabs and progress stepper", () => {
   assert.equal(invoiceIsPastDue({ status: "paid", dueDate: "2026-12-01" }, "2026-12-07"), false);
   assert.equal(invoiceIsPastDue({ status: "unpaid", dueDate: null }, "2026-12-07"), false);
   assert.equal(invoiceIsPastDue({ status: "partial", dueDate: "2026-12-07T00:00:00Z" }, "2026-12-07"), false);
+});
+
+test("pipeline search matches name, phone digits, address, number; every word must match", () => {
+  const parts = ["EST-1234", "Porch", "Dawn", "Menke", "(850) 555-0188", "dawn@example.com", "4762 Jamiee Leigh Dr", "Milton", "32570"];
+  assert.ok(pipelineMatches("dawn menke", parts));
+  assert.ok(pipelineMatches("850-555-0188", parts));
+  assert.ok(pipelineMatches("5550188", parts));
+  assert.ok(pipelineMatches("+1 850 555 0188", parts));
+  assert.ok(pipelineMatches("jamiee leigh", parts));
+  assert.ok(pipelineMatches("est-1234", parts));
+  assert.ok(pipelineMatches("porch milton", parts));
+  assert.ok(!pipelineMatches("dawn burton", parts));
+  assert.ok(pipelineMatches("", parts));
 });

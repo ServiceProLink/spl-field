@@ -329,3 +329,22 @@ export function invoiceIsPastDue(invoice: { status: string; dueDate?: string | n
   if (invoice.status === "paid" || !invoice.dueDate) return false;
   return invoice.dueDate.slice(0, 10) < todayKey;
 }
+
+/**
+ * Pipeline search (Dec 8, 2026): one box over every card on the board. Matches customer name, phone (digits, any formatting),
+ * email, address, estimate/job/lead number, title/summary. Every word must match somewhere.
+ */
+export function pipelineSearchText(parts: unknown[]): { text: string; digits: string } {
+  const text = parts.filter((part) => part !== null && part !== undefined && part !== "").map(String).join(" | ").toLowerCase().replace(/[.,#]/g, " ").replace(/\s+/g, " ");
+  return { text, digits: text.replace(/\D/g, "") };
+}
+export function pipelineMatches(query: string, parts: unknown[]): boolean {
+  const q = query.trim().toLowerCase().replace(/[.,#]/g, " ").replace(/\s+/g, " ").trim();
+  if (!q) return true;
+  const { text, digits } = pipelineSearchText(parts);
+  if (/^[\d\s().+\-]+$/.test(q) && q.replace(/\D/g, "").length >= 3) {
+    const d = q.replace(/\D/g, "");
+    return digits.includes(d) || (d.length === 11 && d.startsWith("1") && digits.includes(d.slice(1))) || text.includes(q);
+  }
+  return q.split(" ").every((word) => text.includes(word));
+}
