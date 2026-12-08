@@ -42,6 +42,13 @@
         "EXPO_PUBLIC_WEB_URL": "https://spl-field-demo-web.fly.dev"
       },
       "channel": "demo-internal"
+    },
+    "demo-android": {
+      "extends": "demo-testflight",
+      "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      }
     }
   },
   "submit": {
