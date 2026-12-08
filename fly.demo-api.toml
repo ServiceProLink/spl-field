@@ -32,6 +32,9 @@ primary_region = "iad"
   # 1 always running, 1 GB: the API runs ~390 MB under tsx, so 256 MB thrashed and hung sign-in for minutes on Nov 25).
   DATABASE_PATH = "/feedback-data/demo-db/serviceprolink.sqlite"
   UPLOAD_DIR = "/feedback-data/demo-uploads"
+  # Push alerts to TestFlight / Play internal test phones signed in to the demo (team users only, never customers).
+  PUSH_MODE = "expo"
+  PUSH_DEMO_INTERNAL = "1"
   PORT = "4310"
   PUBLIC_API_URL = "https://spl-field-demo-api.fly.dev"
   CORS_ORIGINS = "https://spl-field-demo-web.fly.dev"
