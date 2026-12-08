@@ -25,6 +25,7 @@ import {
   renderEstimateEmail,
   renderEstimatePdfDocument,
 } from "./estimateDocument";
+import { appendAddonToJob, customerPhotosForEstimate } from "./p2extras";
 import { approvedOptionIds, chosenOptionId, effectiveDepositAmount, priceOption, ruleFromRow } from "./estimatePricing";
 import { ghlFor } from "./ghlConnect";
 import {
@@ -1220,7 +1221,11 @@ function syncWonLeadFromEstimate(db: DB, user: SessionUser, estimateId: string, 
 
 export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: string) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can copy an estimate to a job.");
-  const row = loadEstimate(deps.db, user.companyId, estimateId);
+  let row = loadEstimate(deps.db, user.companyId, estimateId);
+  if (!row.job_id && (row as { addon_job_id?: string | null }).addon_job_id) {
+    appendAddonToJob(deps.db, row.id, approvedOptionIds(deps.db, row.id), deps.now().toISOString());
+    row = loadEstimate(deps.db, user.companyId, estimateId);
+  }
   if (row.job_id) {
     const now = deps.now().toISOString();
     const synced = syncWonLeadFromEstimate(deps.db, user, row.id, now);
@@ -1437,7 +1442,7 @@ export function publicEstimate(db: DB, token: string) {
   const row = one<EstimateRow>(db, `SELECT * FROM estimates WHERE public_token = ?`, token);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   const { discountTypes, ...company } = presentCompany(db, loadCompany(db, row.company_id)); void discountTypes;
-  return { company, estimate: { ...withDeposit(db, row, toPublicEstimate(presentEstimate(db, row))), terms: publicTerms(db, row) }, payments: publicPaymentOptions(db, row.company_id) };
+  return { company, estimate: { ...withDeposit(db, row, toPublicEstimate(presentEstimate(db, row))), terms: publicTerms(db, row), photos: customerPhotosForEstimate(db, row.id) }, payments: publicPaymentOptions(db, row.company_id) };
 }
 
 export function approvePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {
@@ -1488,6 +1493,8 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     `${signer || "Approved online"} approved option${picked.length > 1 ? "s" : ""} ${picked.join(", ")} at ${now} ${companyRow.timezone}. IP ${ip}. Agreed to Terms and Conditions version ${terms.version}. No message was sent.`,
     now,
   );
+  // Gap 12: an add-on estimate adds its approved lines to the existing job instead of creating a new one.
+  appendAddonToJob(deps.db, row.id, picked, now);
   autoCreateJobIfEnabled(deps, row.company_id, row.id, "approved");
   const company = loadCompany(deps.db, row.company_id);
   const team = listNotifications(deps.db, row.company_id).find((item) => item.key === "team_estimate_decided");

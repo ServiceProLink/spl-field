@@ -50,7 +50,7 @@ export function listEstimatePhotos(db: DB, user: SessionUser, estimateId: string
   const estimate = getEstimate(db, user, estimateId);
   return many<Record<string, unknown>>(
     db,
-    `SELECT p.id, p.category, p.caption, p.content_type, p.created_at, p.resolved_at, p.taken_by, u.name AS taken_by_name
+    `SELECT p.id, p.category, p.caption, p.content_type, p.created_at, p.resolved_at, p.taken_by, p.show_customer, u.name AS taken_by_name
      FROM estimate_photos p LEFT JOIN users u ON u.id = p.taken_by WHERE p.estimate_id = ? AND p.company_id = ? ORDER BY p.created_at`,
     estimate.id,
     user.companyId,
@@ -62,6 +62,7 @@ export function listEstimatePhotos(db: DB, user: SessionUser, estimateId: string
     takenBy: row.taken_by ? String(row.taken_by) : null,
     takenByName: row.taken_by_name ? String(row.taken_by_name) : null,
     resolvedAt: row.resolved_at ? String(row.resolved_at) : null,
+    showCustomer: Number(row.show_customer) === 1,
     createdAt: String(row.created_at),
   }));
 }

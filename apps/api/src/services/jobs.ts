@@ -23,6 +23,7 @@ export const IMAGE_TYPES: Record<string, string> = {
 };
 
 type ListFilters = {
+  tag?: string;
   date?: string;
   status?: string;
   officeId?: string;
@@ -76,8 +77,9 @@ export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
       if (filters.crewId && job.crew?.id !== filters.crewId) return false;
       if (filters.status && job.status !== filters.status) return false;
       if (filters.unscheduled && job.scheduledStart) return false;
+      if (filters.tag && !job.tags.some((tag) => tag.toLowerCase() === filters.tag!.toLowerCase())) return false;
       if (filters.q) {
-        const hay = `${job.number} ${job.title} ${job.customer.firstName} ${job.customer.lastName} ${job.address1 ?? ""} ${job.city ?? ""}`.toLowerCase();
+        const hay = `${job.number} ${job.title} ${job.customer.firstName} ${job.customer.lastName} ${job.address1 ?? ""} ${job.city ?? ""} ${job.tags.join(" ")}`.toLowerCase();
         if (!hay.includes(filters.q.toLowerCase())) return false;
       }
       if (filters.date) {
@@ -86,6 +88,14 @@ export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
       }
       return true;
     });
+}
+
+function parseTagsJson(value: unknown): string[] {
+  try {
+    return typeof value === "string" && value ? (JSON.parse(value) as string[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 function presentJob(row: Record<string, unknown>) {
@@ -115,6 +125,7 @@ function presentJob(row: Record<string, unknown>) {
     needsAttentionReason: row.needs_attention_reason ? String(row.needs_attention_reason) : null,
     ghlOpportunityId: row.ghl_opportunity_id ? String(row.ghl_opportunity_id) : null,
     ghlAppointmentId: row.ghl_appointment_id ? String(row.ghl_appointment_id) : null,
+    tags: parseTagsJson(row.tags_json),
     customer: {
       id: String(row.customer_id),
       firstName: String(row.first_name),

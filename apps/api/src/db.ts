@@ -374,6 +374,19 @@ function migrateTenancy(db: DB): void {
 /** HCP-gap batch (Dec 2026): approval drafts for estimate follow-ups and invoice reminders, payment terms, push tokens. */
 function migrateHcpGaps(db: DB): void {
   ensureColumn(db, "estimate_approvals", "option_ids", "TEXT"); // gap 21: several options approved at once
+  // P2 gaps 11, 12, 13, 16, 17 (Dec 8, 2026)
+  ensureColumn(db, "estimates", "addon_job_id", "TEXT");
+  ensureColumn(db, "photos", "show_customer", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "estimate_photos", "show_customer", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "jobs", "tags_json", "TEXT");
+  db.exec(`CREATE TABLE IF NOT EXISTS estimate_templates (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, name TEXT NOT NULL, options_json TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS customer_addresses (
+    id TEXT PRIMARY KEY, company_id TEXT NOT NULL, customer_id TEXT NOT NULL, label TEXT, address1 TEXT NOT NULL, city TEXT, state TEXT, postal_code TEXT,
+    is_billing INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_customer_addresses_customer ON customer_addresses (customer_id)`);
   ensureColumn(db, "estimates", "sent_at", "TEXT");
   ensureColumn(db, "invoices", "payment_terms_days", "INTEGER");
   ensureColumn(db, "companies", "default_payment_terms_days", "INTEGER");

@@ -36,10 +36,10 @@ function leadFromEstimate(db: DB, user: SessionUser, estimateId: string, now: st
 
 
 
-type Row = { id: string; number: string; status: string; pipeline_stage: string | null; job_id: string | null; won_undo_json: string | null };
+type Row = { id: string; number: string; status: string; pipeline_stage: string | null; job_id: string | null; won_undo_json: string | null; addon_job_id: string | null };
 
 function load(db: DB, user: SessionUser, estimateId: string): Row {
-  const row = one<Row>(db, `SELECT id, number, status, pipeline_stage, job_id, won_undo_json FROM estimates WHERE id = ? AND company_id = ?`, estimateId, user.companyId);
+  const row = one<Row>(db, `SELECT id, number, status, pipeline_stage, job_id, won_undo_json, addon_job_id FROM estimates WHERE id = ? AND company_id = ?`, estimateId, user.companyId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   return row;
 }
@@ -62,7 +62,8 @@ export function markEstimateWon(deps: AppDeps, user: SessionUser, estimateId: st
   }
   // The existing approve-and-convert flow: creates the job (or returns the one already linked) and approves the estimate.
   const copied = copyEstimateToJob(deps, user, before.id);
-  const created = !before.job_id;
+  // An add-on estimate (gap 12) joins the job it was written for; undo must never delete that job.
+  const created = !before.job_id && !before.addon_job_id;
   const now = deps.now().toISOString();
   // Office marked it won, so it's a pro approval unless the customer already approved online.
   const status = before.status === "customer_approved" ? "customer_approved" : "pro_approved";

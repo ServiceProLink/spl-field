@@ -1,4 +1,5 @@
 import QRCode from "qrcode";
+import { addCustomerAddress, companyJobTags, createAddonEstimate, customerPhotosForEstimate, deleteCustomerAddress, deleteEstimateTemplate, listCustomerAddresses, listEstimateTemplates, applyEstimateTemplate, saveEstimateTemplate, setJobTags, setPhotoCustomerVisible, useAddressOnJob } from "./services/p2extras";
 import { placeKey, rememberPlacePoint, resolveHousePoint } from "./services/housePoint";
 import { addVisit, deleteVisit, listVisits, updateVisit } from "./services/visits";
 import { markAlertsRead, myAlerts, registerPushToken, unregisterPushToken } from "./services/push";
@@ -469,6 +470,14 @@ export function createApp(deps: AppDeps) {
     return c.body(new Uint8Array(logo.bytes), 200, { "content-type": logo.type, "cache-control": "public, max-age=3600" });
   });
 
+  // Gap 13: only photos the office ticked "show customer" on are served on the customer's estimate link.
+  app.get("/public/estimates/:token/photos/:photoId", (c) => {
+    const est = one<{ id: string }>(deps.db, `SELECT id FROM estimates WHERE public_token = ?`, c.req.param("token"));
+    const photo = est ? one<{ storage_path: string; content_type: string }>(deps.db, `SELECT storage_path, content_type FROM estimate_photos WHERE id = ? AND estimate_id = ? AND show_customer = 1 AND category <> 'issue'`, c.req.param("photoId"), est.id) : undefined;
+    if (!photo) throw new ApiError(404, "NOT_FOUND", "Photo not found.");
+    return c.body(new Uint8Array(readFileSync(photo.storage_path)), 200, { "Content-Type": photo.content_type, "Cache-Control": "public, max-age=600" });
+  });
+
   app.get("/public/estimates/:token", (c) => c.json(publicEstimate(deps.db, c.req.param("token"))));
 
   app.post("/public/estimates/:token/approve", async (c) => {
@@ -810,6 +819,7 @@ export function createApp(deps: AppDeps) {
       officeId: c.req.query("officeId") || undefined,
       crewId: c.req.query("crewId") || undefined,
       q: c.req.query("q") || undefined,
+      tag: c.req.query("tag") || undefined,
       unscheduled: c.req.query("unscheduled") === "1",
       mine: c.req.query("mine") === "1",
     });
@@ -1903,6 +1913,20 @@ export function createApp(deps: AppDeps) {
     if (!allowed.some((base) => text.startsWith(`${base}/`))) throw new ApiError(400, "BAD_LINK", "QR codes are only made for this app's customer links.");
     return c.json({ svg: await qrSvg(text) });
   });
+  // P2 gaps 11, 12, 13, 16, 17.
+  authed.get("/estimate-templates", (c) => c.json(listEstimateTemplates(deps.db, c.get("user"))));
+  authed.post("/estimates/:id/save-template", async (c) => c.json(saveEstimateTemplate(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
+  authed.post("/estimates/:id/apply-template", async (c) => c.json(applyEstimateTemplate(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.delete("/estimate-templates/:id", (c) => c.json(deleteEstimateTemplate(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/addon-estimate", async (c) => c.json(createAddonEstimate(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
+  authed.patch("/photos/:id/customer-visible", async (c) => c.json(setPhotoCustomerVisible(deps.db, c.get("user"), c.req.param("id"), Boolean((await readJson(c)).visible))));
+  authed.get("/job-tags", (c) => c.json(companyJobTags(deps.db, c.get("user"))));
+  authed.put("/jobs/:id/tags", async (c) => c.json(setJobTags(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.get("/customers/:id/addresses", (c) => c.json(listCustomerAddresses(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/customers/:id/addresses", async (c) => c.json(addCustomerAddress(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
+  authed.delete("/customers/:id/addresses/:addressId", (c) => c.json(deleteCustomerAddress(deps.db, c.get("user"), c.req.param("id"), c.req.param("addressId"))));
+  authed.post("/jobs/:id/use-address", async (c) => c.json(useAddressOnJob(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+
   authed.post("/estimates/:id/send", async (c) => c.json(await sendEstimate(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
   // Measure from satellite (and AR later): areas saved with the estimate, total applied to a line qty.
