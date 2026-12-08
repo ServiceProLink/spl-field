@@ -422,6 +422,9 @@ function migrateHcpGaps(db: DB): void {
     created_at TEXT NOT NULL
   )`);
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS push_log_once ON push_log(user_id, kind, ref_id)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS push_watch (company_id TEXT PRIMARY KEY, since TEXT NOT NULL)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS push_job_state (job_id TEXT PRIMARY KEY, company_id TEXT NOT NULL, recipients TEXT NOT NULL, start TEXT)`);
+  ensureColumn(db, "push_log", "read_at", "TEXT");
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

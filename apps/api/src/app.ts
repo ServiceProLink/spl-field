@@ -1,3 +1,4 @@
+import { markAlertsRead, myAlerts, registerPushToken, unregisterPushToken } from "./services/push";
 import { approveDraft, draftSettings, listApprovalDrafts, skipDraft, updateDraftSettings } from "./services/approvalDrafts";
 import { addCrewMember, createCrew, deleteCrew, listCrews, removeCrewMember, updateCrew } from "./services/crews";
 import { matchesCustomerSearch, normalizeSearch } from "./services/search";
@@ -1761,6 +1762,12 @@ export function createApp(deps: AppDeps) {
   );
 
   authed.get("/outbox", (c) => c.json({ messages: listOutbox(deps.db, c.get("user")) }));
+
+  // Team push alerts: register the phone, read my alerts.
+  authed.post("/push/register", async (c) => c.json(registerPushToken(deps, c.get("user"), await readJson(c))));
+  authed.post("/push/unregister", async (c) => c.json(unregisterPushToken(deps, c.get("user"), await readJson(c))));
+  authed.get("/alerts", (c) => c.json(myAlerts(deps.db, c.get("user"))));
+  authed.post("/alerts/read", (c) => c.json(markAlertsRead(deps, c.get("user"))));
 
   // Estimate follow-ups and invoice reminders wait here for the office to approve (never auto-sent).
   authed.get("/approval-drafts", (c) => c.json(listApprovalDrafts(deps.db, c.get("user"), c.req.query("status") || "pending")));
