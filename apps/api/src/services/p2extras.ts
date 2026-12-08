@@ -51,6 +51,7 @@ export function saveEstimateTemplate(deps: AppDeps, user: SessionUser, estimateI
 
 export function deleteEstimateTemplate(db: DB, user: SessionUser, templateId: string) {
   office(user);
+  if (!one(db, `SELECT id FROM estimate_templates WHERE id = ? AND company_id = ?`, templateId, user.companyId)) throw new ApiError(404, "NOT_FOUND", "Template not found.");
   run(db, `DELETE FROM estimate_templates WHERE id = ? AND company_id = ?`, templateId, user.companyId);
   return listEstimateTemplates(db, user);
 }
@@ -189,6 +190,7 @@ export function addCustomerAddress(deps: AppDeps, user: SessionUser, customerId:
 export function deleteCustomerAddress(db: DB, user: SessionUser, customerId: string, addressId: string) {
   office(user);
   ownCustomer(db, user, customerId);
+  if (!one(db, `SELECT id FROM customer_addresses WHERE id = ? AND customer_id = ? AND company_id = ?`, addressId, customerId, user.companyId)) throw new ApiError(404, "NOT_FOUND", "Address not found.");
   run(db, `DELETE FROM customer_addresses WHERE id = ? AND customer_id = ? AND company_id = ?`, addressId, customerId, user.companyId);
   return listCustomerAddresses(db, user, customerId);
 }

@@ -36,6 +36,7 @@ test("11 estimate templates: save, list, apply to a new estimate, delete; office
   const lines = many<{ name: string; qty: number; unit_price: number }>(ctx.db, `SELECT l.name, l.qty, l.unit_price FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = ?`, target.id);
   assert.deepEqual(lines.map((l) => [l.name, l.qty, l.unit_price]), [["Flake floor", 500, 5]]);
   assert.equal((await send(ctx, "POST", `/estimates/${target.id}/apply-template`, dawn.token, { templateId: "nope" })).status, 404);
+  assert.equal((await send(ctx, "DELETE", "/estimate-templates/missing", dawn.token)).status, 404);
   const gone = await json(await send(ctx, "DELETE", `/estimate-templates/${saved.template.id}`, dawn.token));
   assert.equal(gone.templates.length, 0);
 });
