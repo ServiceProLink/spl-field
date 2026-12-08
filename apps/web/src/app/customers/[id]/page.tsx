@@ -50,6 +50,7 @@ export default function CustomerPage() {
         <h1 className="text-2xl font-medium">{customer.firstName} {customer.lastName}</h1>
         {office ? (
           <div className="flex gap-2">
+            <Link href={`/estimates/new?customer=${customer.id}`} className="rounded-full bg-accent px-3 py-1.5 text-[12px] font-semibold text-white" data-testid="customer-new-estimate">New estimate</Link>
             {!editing ? <Button type="button" size="sm" variant="outline" onClick={() => { setEditing(true); setSaved(""); }}>Edit customer</Button> : null}
             <DeleteButton kind="customer" id={customer.id} noun="customer" onDeleted={() => router.push("/customers")} />
           </div>

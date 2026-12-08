@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { displayPhone } from "@serviceprolink/shared";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError, companyTimeZone } from "../api";
@@ -25,24 +26,58 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
   const [error, setError] = useState("");
   const [extras, setExtras] = useState(emptyExtras());
 
+  // Address used for this estimate; starts as the picked customer's address and can be edited.
+  const [jobAddress, setJobAddress] = useState({ address1: "", city: "", state: "FL", postalCode: "" });
+  const [searched, setSearched] = useState("");
+
+  function pick(customer: Customer) {
+    setPicked(customer);
+    setMode("existing");
+    setJobAddress({ address1: customer.address1 ?? "", city: customer.city ?? "", state: customer.state ?? "FL", postalCode: customer.postalCode ?? "" });
+    setMatches([]);
+  }
+
   useEffect(() => {
     if (!customerId) return;
-    api<{ customer: Customer }>(`/customers/${customerId}`).then((data) => setPicked(data.customer)).catch(() => setMode("new"));
+    api<{ customer: Customer }>(`/customers/${customerId}`).then((data) => pick(data.customer)).catch(() => setMode("new"));
   }, [customerId]);
 
   useEffect(() => {
-    if (mode !== "existing" || picked || q.trim().length < 2) {
+    const text = q.trim();
+    if (mode !== "existing" || picked || text.length < 2) {
       setMatches([]);
+      setSearched("");
       return;
     }
     const timer = setTimeout(() => {
-      api<{ customers: Customer[] }>(`/customers?q=${encodeURIComponent(q.trim())}`).then((data) => setMatches(data.customers.slice(0, 20))).catch(() => setMatches([]));
-    }, 300);
+      api<{ customers: Customer[] }>(`/customers?q=${encodeURIComponent(text)}`)
+        .then((data) => {
+          const list = data.customers.slice(0, 20);
+          setMatches(list);
+          setSearched(text);
+          // Typed the whole name of exactly one customer: select them without a tap.
+          const norm = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
+          const exact = list.filter((customer) => norm(customerName(customer)) === norm(text));
+          if (exact.length === 1) pick(exact[0]!);
+        })
+        .catch(() => {
+          setMatches([]);
+          setSearched(text);
+        });
+    }, 250);
     return () => clearTimeout(timer);
   }, [q, mode, picked]);
 
+  function startNewNamed(text: string) {
+    const [first, ...rest] = text.trim().split(/\s+/);
+    setForm((current) => ({ ...current, firstName: first ?? "", lastName: rest.join(" ") }));
+    setMode("new");
+  }
+
   const set = (key: keyof typeof form) => (value: string) => setForm((current) => ({ ...current, [key]: value }));
   const ready = mode === "existing" ? Boolean(picked) : form.firstName.trim().length > 0;
+  const addressChanged = Boolean(picked) && (jobAddress.address1 !== (picked?.address1 ?? "") || jobAddress.city !== (picked?.city ?? "") || jobAddress.postalCode !== (picked?.postalCode ?? "") || jobAddress.state !== (picked?.state ?? "FL"));
+  const notReadyHint = mode === "existing" ? (q.trim() ? "Pick a customer from the list, or create a new one." : "Search for the customer, then pick them from the list.") : "Add the customer's first name.";
 
   async function create() {
     setSaving(true);
@@ -52,6 +87,10 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
         mode === "existing" && picked
           ? { customerId: picked.id, firstName: picked.firstName, lastName: picked.lastName, summary: summary.trim() || undefined, leadSource: "Office" }
           : { ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim() || undefined])), summary: summary.trim() || undefined, leadSource: "Office" };
+      if (mode === "existing" && picked && addressChanged) {
+        // The estimate uses the customer's address, so an edited address is saved on the customer first.
+        await api(`/customers/${picked.id}`, { method: "PATCH", body: JSON.stringify(jobAddress) });
+      }
       const times = extrasTimes(extras, await companyTimeZone());
       const data = await api<{ estimate: Estimate }>("/estimates", { method: "POST", body: JSON.stringify({ ...body, ...(times ?? {}), assigneeUserId: extras.assigneeUserId ?? undefined }) });
       const optionId = data.estimate.options?.[0]?.id;
@@ -84,20 +123,38 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
 
       {mode === "existing" ? (
         picked ? (
-          <View style={ui.card}>
-            <Text style={ui.cardTitle}>{customerName(picked)}</Text>
-            {addressLine(picked) ? <Text style={ui.meta}>{addressLine(picked)}</Text> : null}
-            {!customerId ? <Pressable onPress={() => setPicked(null)}><Text style={[ui.link, { marginTop: 8 }]}>Pick someone else</Text></Pressable> : null}
+          <View style={ui.card} testID="picked-customer">
+            <View style={[ui.row, { alignSelf: "flex-start", backgroundColor: "#fff1e6", borderColor: "#ff7a1a", borderWidth: 1, borderRadius: 999, paddingLeft: 12, paddingRight: 4, paddingVertical: 4, alignItems: "center", gap: 6 }]}>
+              <Text style={[ui.cardTitle, { marginBottom: 0 }]}>✓ {customerName(picked)}</Text>
+              {!customerId ? (
+                <Pressable onPress={() => { setPicked(null); setQ(""); }} accessibilityLabel="Change customer" testID="picked-customer-clear" style={{ paddingHorizontal: 8, paddingVertical: 2 }}>
+                  <Text style={[ui.cardTitle, { marginBottom: 0 }]}>✕</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            {picked.phone ? <Text style={ui.meta}>{displayPhone(picked.phone)}</Text> : null}
+            {picked.email ? <Text style={ui.meta}>{picked.email}</Text> : null}
+            <Text style={[ui.label, { marginTop: 8 }]}>Address for this estimate</Text>
+            <AddressSuggest value={jobAddress} onChange={(next) => setJobAddress((prev) => ({ ...prev, ...next }))} testID="picked-address" />
+            {addressChanged ? <Text style={ui.hint}>The new address is saved on the customer when you create the estimate.</Text> : null}
+            <HousePhoto address={[jobAddress.address1, jobAddress.city, jobAddress.state, jobAddress.postalCode].filter(Boolean).join(", ")} />
           </View>
         ) : (
           <>
-            <TextInput style={ui.input} placeholder="Search customers" value={q} onChangeText={setQ} autoCapitalize="none" autoCorrect={false} />
+            <TextInput style={ui.input} placeholder="Type the customer's name, phone or address" value={q} onChangeText={setQ} autoCapitalize="words" autoCorrect={false} autoFocus={!customerId} testID="customer-search" />
             {matches.map((customer) => (
-              <Pressable key={customer.id} style={ui.card} onPress={() => setPicked(customer)}>
+              <Pressable key={customer.id} style={ui.card} onPress={() => pick(customer)} testID={`customer-match-${customer.id}`} accessibilityRole="button">
                 <Text style={ui.cardTitle}>{customerName(customer)}</Text>
                 {addressLine(customer) ? <Text style={ui.meta}>{addressLine(customer)}</Text> : null}
+                {customer.phone ? <Text style={ui.meta}>{displayPhone(customer.phone)}</Text> : null}
               </Pressable>
             ))}
+            {searched && searched === q.trim() && !matches.length ? <Text style={ui.hint} testID="customer-no-match">No customer matches "{searched}".</Text> : null}
+            {q.trim().length >= 2 ? (
+              <Pressable style={ui.secondary} onPress={() => startNewNamed(q)} testID="customer-create-new">
+                <Text style={ui.secondaryText}>Create new customer named "{q.trim()}"</Text>
+              </Pressable>
+            ) : null}
           </>
         )
       ) : (
@@ -123,6 +180,7 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
       <TextInput style={ui.input} value={summary} onChangeText={setSummary} placeholder="e.g. 2-car garage, flake" />
       <CreateExtras kind="estimate" value={extras} onChange={setExtras} testID="estimate-extras" />
       {error ? <Text style={ui.error}>{error}</Text> : null}
+      {!ready ? <Text style={[ui.hint, { marginTop: 8 }]} testID="create-estimate-hint">{notReadyHint}</Text> : null}
       <Pressable accessibilityRole="button" style={[ui.primary, (!ready || saving) && ui.disabled]} disabled={!ready || saving} onPress={() => void create()} testID="create-estimate">
         <Text style={ui.primaryText}>{saving ? "Creating…" : extras.lines.length ? "Create estimate" : "Create and add line items"}</Text>
       </Pressable>
