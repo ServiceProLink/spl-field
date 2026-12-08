@@ -43,6 +43,7 @@ import { PriceBookScreen } from "./src/screens/PriceBook";
 import { CompanySettingsScreen } from "./src/screens/CompanySettings";
 import { MarketingScreen } from "./src/screens/Marketing";
 import { FollowUpsScreen } from "./src/screens/FollowUps";
+import { TimeClockScreen } from "./src/screens/TimeClock";
 import { colors, fonts, MAX_CONTENT_WIDTH } from "./src/theme";
 import { TabIcon } from "./src/TabIcon";
 
@@ -86,6 +87,8 @@ type Route =
   | { name: "companySettings" }
   | { name: "marketing" }
   | { name: "followUps" }
+  // Every role: own clock and timesheet (managers also approve). Only when the install has the time clock on.
+  | { name: "timeClock" }
   // Not office-only: a field tech opens their own job's invoice (the API checks the job is theirs).
   | { name: "invoice"; invoiceId?: string; jobId?: string; from: "invoices" | "job"; jobFrom?: From };
 
@@ -97,7 +100,7 @@ const FIELD_ACCESS = mobileAccess({ role: null });
 type Me = {
   user: { id?: string; role?: string; name?: string; mustChangePassword?: boolean };
   company?: { timezone?: string };
-  features?: { office?: boolean; finance?: boolean };
+  features?: { office?: boolean; finance?: boolean; phase2?: boolean };
   permissions?: MobileAccessInput["permissions"];
 };
 const ROLE_LABEL: Record<string, string> = { owner: "Admin / Owner", dispatcher: "Office staff", crew_lead: "Field tech", crew_member: "Field tech" };
@@ -127,9 +130,11 @@ export default function App() {
   const [todayJobs, setTodayJobs] = useState(0);
   const [newLeads, setNewLeads] = useState(0);
   const [followUpCount, setFollowUpCount] = useState(0);
+  const [timeClockOn, setTimeClockOn] = useState(false);
 
   function adoptMe(me: Me) {
     rememberCompanyTimeZone(me.company?.timezone);
+    setTimeClockOn(Boolean(me.features?.phase2));
     setAccess(mobileAccess({ role: me.user.role, features: me.features, permissions: me.permissions }));
     setRoleLabel(ROLE_LABEL[me.user.role ?? ""] ?? "");
     setMe({ id: me.user.id ?? null, role: me.user.role ?? null });
@@ -271,9 +276,9 @@ export default function App() {
   const office = access.view === "office";
   const fromOf = "from" in safeRoute ? safeRoute.from : null;
   const activeTab: Tab =
-    safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate" || (!office && (safeRoute.name === "inbox" || fromOf === "inbox"))
+    safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate" || safeRoute.name === "timeClock" || (!office && (safeRoute.name === "inbox" || fromOf === "inbox"))
       ? office ? "more" : "account"
-      : safeRoute.name === "more" || safeRoute.name === "inbox" || fromOf === "inbox" || safeRoute.name === "issues" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || safeRoute.name === "marketing" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
+      : safeRoute.name === "more" || safeRoute.name === "inbox" || fromOf === "inbox" || safeRoute.name === "issues" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || safeRoute.name === "marketing" || safeRoute.name === "followUps" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
         ? "more"
         : safeRoute.name === "pipeline" || fromOf === "pipeline"
           ? "pipeline"
@@ -295,6 +300,7 @@ export default function App() {
         ...(access.canManageInvoices ? [{ key: "invoices", icon: "cash-outline" as const, label: "Invoices & payments", sub: "Create, send, and record payments", onPress: () => setRoute({ name: "invoices" }), testID: "more-invoices" }] : []),
         ...(access.canEditPriceBook && access.canSeePrices ? [{ key: "pricebook", icon: "pricetags-outline" as const, label: "Price book", sub: "Services, materials and prices", onPress: () => setRoute({ name: "priceBook" }), testID: "more-pricebook" }] : []),
         ...(access.canUsePipeline ? [{ key: "pipeline", icon: "funnel-outline" as const, label: "Pipeline", sub: "Leads, estimates and jobs", badge: newLeads, onPress: () => setRoute({ name: "pipeline" }), testID: "more-pipeline" }] : []),
+        ...(timeClockOn ? [{ key: "time", icon: "time-outline" as const, label: "Time clock", sub: "Clock in, breaks, timesheets and approvals", onPress: () => setRoute({ name: "timeClock" }), testID: "more-timeclock" }] : []),
         { key: "customers", icon: "people-outline" as const, label: "Customers", sub: "Search, call, text, and start an estimate", onPress: () => setRoute({ name: "customers" }), testID: "more-customers" },
         ...(access.canChat ? [{ key: "inbox", icon: "chatbubbles-outline" as const, label: "Inbox", sub: inboxUnread ? `${inboxUnread} unread text${inboxUnread === 1 ? "" : "s"}` : "Customer texts", badge: inboxUnread, onPress: () => setRoute({ name: "inbox" }), testID: "more-inbox" }] : []),
         ...(office ? [{ key: "followups", icon: "paper-plane-outline" as const, label: "Follow-ups", sub: followUpCount ? `${followUpCount} waiting for approval` : "Estimate follow-ups and invoice reminders", badge: followUpCount, onPress: () => setRoute({ name: "followUps" }), testID: "more-followups" }] : []),
@@ -305,6 +311,7 @@ export default function App() {
       ]
     : [
         ...(access.canChat ? [{ key: "inbox", icon: "chatbubbles-outline" as const, label: "Inbox", sub: inboxUnread ? `${inboxUnread} unread text${inboxUnread === 1 ? "" : "s"}` : "Texts on your jobs", badge: inboxUnread, onPress: () => setRoute({ name: "inbox" }), testID: "account-inbox" }] : []),
+        ...(timeClockOn ? [{ key: "time", icon: "time-outline" as const, label: "Time clock", sub: "Clock in and out, breaks and your timesheet", onPress: () => setRoute({ name: "timeClock" }), testID: "account-timeclock" }] : []),
         { key: "myEstimates", icon: "document-text-outline" as const, label: "My estimates", sub: "Estimates assigned to you. Add site photos and measurements", onPress: () => setRoute({ name: "myEstimates" }), testID: "account-estimates" },
       ];
 
@@ -507,6 +514,7 @@ export default function App() {
           {safeRoute.name === "priceBook" && access.canEditPriceBook && access.canSeePrices ? <PriceBookScreen canSeeCosts={access.canSeeCosts} canEditSettings={access.canEditSettings} onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "companySettings" && access.canEditSettings ? <CompanySettingsScreen onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "marketing" ? <MarketingScreen onBack={() => setRoute({ name: "more" })} /> : null}
+          {safeRoute.name === "timeClock" && timeClockOn ? <TimeClockScreen meId={me.id} backLabel={office ? "More" : "Account"} onBack={() => setRoute(office ? { name: "more" } : { name: "account" })} /> : null}
           {safeRoute.name === "followUps" ? (
             <FollowUpsScreen
               onBack={() => { setRoute({ name: "more" }); void refreshFollowUps(); }}
