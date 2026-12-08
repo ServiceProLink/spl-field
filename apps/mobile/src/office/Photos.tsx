@@ -2,6 +2,7 @@ import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL, 
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useState } from "react";
 import { Image, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { SystemSafeArea } from "../components/SystemSafeArea";
 import { API_URL, ApiError, api, getToken } from "../api";
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
@@ -257,7 +258,7 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
       </View>
 
       <Modal visible={Boolean(viewing)} animationType="fade" transparent onRequestClose={() => setViewing(null)}>
-        <View style={{ flex: 1, backgroundColor: "rgba(14,28,51,0.96)", padding: 16, justifyContent: "center" }}>
+        <SystemSafeArea style={{ flex: 1, backgroundColor: "rgba(14,28,51,0.96)", padding: 16, justifyContent: "center" }}>
           {viewing ? (
             <>
               <AuthImage path={contentPath(target, viewing)} contain />
@@ -272,7 +273,7 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
               <Pressable onPress={() => setViewing(null)} accessibilityRole="button" testID="photo-close" style={[ui.primary, { marginTop: 16 }]}><Text style={ui.primaryText}>Close</Text></Pressable>
             </>
           ) : null}
-        </View>
+        </SystemSafeArea>
       </Modal>
     </View>
   );

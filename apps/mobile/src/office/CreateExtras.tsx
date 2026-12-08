@@ -18,12 +18,14 @@ export type CreateExtrasValue = {
   days: number;
   endHour: number;
   assigneeUserId: string | null;
+  /** Jobs: everyone assigned (assigneeUserId stays the first one for older callers). */
+  assigneeUserIds?: string[];
   crewId: string | null;
   lines: DraftLine[];
 };
 
 export function emptyExtras(): CreateExtrasValue {
-  return { schedule: false, day: "", hour: 8, minute: 0, hours: 4, days: 1, endHour: 17, assigneeUserId: null, crewId: null, lines: [] };
+  return { schedule: false, day: "", hour: 8, minute: 0, hours: 4, days: 1, endHour: 17, assigneeUserId: null, assigneeUserIds: [], crewId: null, lines: [] };
 }
 
 function at(day: string, hour: number, minute: number, zone: string): Date {
@@ -70,6 +72,7 @@ export function CreateExtras({ kind, value, onChange, testID = "create-extras" }
   }, []);
 
   const set = (patch: Partial<CreateExtrasValue>) => onChange({ ...value, ...patch });
+  const picked = value.assigneeUserIds?.length ? value.assigneeUserIds : value.assigneeUserId ? [value.assigneeUserId] : [];
   const today = dateKeyInZone(new Date(), zone);
   const days = Array.from({ length: 21 }, (_, index) => addDaysKey(today, index));
   const chip = (label: string, on: boolean, onPress: () => void, id: string) => (
@@ -120,9 +123,22 @@ export function CreateExtras({ kind, value, onChange, testID = "create-extras" }
       {people.length ? (
         <>
           <Text style={ui.section}>{kind === "job" ? "Assigned to" : "Estimator"}</Text>
+          {kind === "job" ? <Text style={ui.hint}>Tap each person who is on this job. Tap again to remove.</Text> : null}
           <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
-            {chip("Unassigned", value.assigneeUserId === null, () => set({ assigneeUserId: null }), `${testID}-person-none`)}
-            {people.map((person) => chip(person.name, value.assigneeUserId === person.id, () => set({ assigneeUserId: person.id }), `${testID}-person-${person.id}`))}
+            {kind === "job" ? (
+              <>
+                {chip("Unassigned", picked.length === 0, () => set({ assigneeUserIds: [], assigneeUserId: null }), `${testID}-person-none`)}
+                {people.map((person) => chip(person.name, picked.includes(person.id), () => {
+                  const next = picked.includes(person.id) ? picked.filter((id) => id !== person.id) : [...picked, person.id];
+                  set({ assigneeUserIds: next, assigneeUserId: next[0] ?? null });
+                }, `${testID}-person-${person.id}`))}
+              </>
+            ) : (
+              <>
+                {chip("Unassigned", value.assigneeUserId === null, () => set({ assigneeUserId: null }), `${testID}-person-none`)}
+                {people.map((person) => chip(person.name, value.assigneeUserId === person.id, () => set({ assigneeUserId: person.id }), `${testID}-person-${person.id}`))}
+              </>
+            )}
           </View>
         </>
       ) : null}

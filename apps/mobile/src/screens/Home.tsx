@@ -5,6 +5,7 @@ import { Modal, Pressable, RefreshControl, ScrollView, Text, View } from "react-
 import { api, ApiError, companyTimeZone } from "../api";
 import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";
+import { SystemSafeArea } from "../components/SystemSafeArea";
 
 export type CreateKind = "job" | "estimate" | "lead" | "customer";
 
@@ -27,6 +28,7 @@ export function CreateMenu({ visible, access, onClose, onPick }: { visible: bool
   ].filter((item) => access[item.kind]);
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <SystemSafeArea style={{ flex: 1 }}>
       <Pressable style={{ flex: 1, backgroundColor: "rgba(14,28,51,0.45)", justifyContent: "flex-end" }} onPress={onClose} testID="create-menu-backdrop">
         <Pressable style={{ backgroundColor: colors.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 16, paddingBottom: 32 }} onPress={() => undefined} testID="create-menu">
           <Text style={[ui.cardTitle, { fontSize: 18, marginBottom: 8 }]}>Create</Text>
@@ -44,6 +46,7 @@ export function CreateMenu({ visible, access, onClose, onPick }: { visible: bool
           <Pressable accessibilityRole="button" onPress={onClose} style={ui.secondaryFit} testID="create-cancel"><Text style={ui.secondaryText}>Cancel</Text></Pressable>
         </Pressable>
       </Pressable>
+      </SystemSafeArea>
     </Modal>
   );
 }

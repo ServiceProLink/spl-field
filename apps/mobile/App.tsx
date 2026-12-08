@@ -7,7 +7,8 @@ import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
 import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { SystemSafeArea } from "./src/components/SystemSafeArea";
 import { api, clearDeviceData, companyTimeZone, getToken, rememberCompanyTimeZone, setToken } from "./src/api";
 import { dateKeyInZone, MOBILE_TAB_LABEL, mobileAccess, type MobileAccess, type MobileAccessInput, type MobileTab } from "@serviceprolink/shared";
 import { flushQueue, queue } from "./src/offline";
@@ -245,15 +246,15 @@ export default function App() {
   // Fonts are bundled, so this is a split second. If they ever fail, carry on with system fonts.
   if (!ready || (!fontsLoaded && !fontError)) {
     return (
-      <SafeAreaView style={styles.center}>
+      <SystemSafeArea style={styles.center}>
         <ActivityIndicator color={colors.accent} />
-      </SafeAreaView>
+      </SystemSafeArea>
     );
   }
 
   if (!signedIn) {
     return (
-      <SafeAreaView style={styles.screen}>
+      <SystemSafeArea style={styles.screen}>
         <StatusBar style="dark" />
         <LoginScreen
           onSignedIn={async (token, mustChange) => {
@@ -264,16 +265,16 @@ export default function App() {
             setSignedIn(true);
           }}
         />
-      </SafeAreaView>
+      </SystemSafeArea>
     );
   }
 
   if (mustChangePassword) {
     return (
-      <SafeAreaView style={styles.screen}>
+      <SystemSafeArea style={styles.screen}>
         <StatusBar style="dark" />
         <PasswordScreen onChanged={() => { setMustChangePassword(false); void api<Me>("/auth/me").then(adoptMe).catch(() => undefined); }} />
-      </SafeAreaView>
+      </SystemSafeArea>
     );
   }
 
@@ -350,7 +351,7 @@ export default function App() {
   };
 
   return (
-    <SafeAreaView style={styles.shell}>
+    <SystemSafeArea style={styles.shell}>
       <StatusBar style="light" />
       {pending > 0 || syncNote ? (
         <Pressable style={styles.banner} onPress={() => void syncNow()} accessibilityRole="button">
@@ -614,7 +615,7 @@ export default function App() {
         })}
         </View>
       </View>
-    </SafeAreaView>
+    </SystemSafeArea>
   );
 }
 

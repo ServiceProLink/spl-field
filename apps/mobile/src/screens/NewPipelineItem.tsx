@@ -91,7 +91,7 @@ export function NewPipelineItemScreen({
         return;
       }
       const times = extrasTimes(extras, await companyTimeZone());
-      const withExtras = JSON.stringify({ ...JSON.parse(body), ...(times ?? {}), assigneeUserId: extras.assigneeUserId ?? undefined, ...(kind === "job" ? { crewId: extras.crewId ?? undefined } : {}) });
+      const withExtras = JSON.stringify({ ...JSON.parse(body), ...(times ?? {}), assigneeUserId: extras.assigneeUserId ?? undefined, ...(kind === "job" ? { assigneeUserIds: extras.assigneeUserIds?.length ? extras.assigneeUserIds : extras.assigneeUserId ? [extras.assigneeUserId] : [], crewId: extras.crewId ?? undefined } : {}) });
       if (kind === "estimate") {
         const data = await api<{ estimate: Estimate }>("/estimates", { method: "POST", body: withExtras });
         const optionId = data.estimate.options?.[0]?.id;

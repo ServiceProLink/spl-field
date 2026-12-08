@@ -1,6 +1,7 @@
 import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, formatDayKey, formatTimeInZone, visitClock, zonedTimeToUtc } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { SystemSafeArea } from "../components/SystemSafeArea";
 import { api, companyTimeZone } from "../api";
 import { colors } from "../theme";
 import { ui } from "./ui";
@@ -164,7 +165,7 @@ export function ScheduleJobSheet({
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
-      <View style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "flex-end" }}>
+      <SystemSafeArea style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "flex-end" }}>
         <View style={{ backgroundColor: colors.paper, borderTopLeftRadius: 18, borderTopRightRadius: 18, maxHeight: "92%", padding: 16 }} testID="schedule-sheet">
           <View style={ui.between}>
             <Text style={ui.cardTitle}>{scheduledStart ? "Reschedule job" : "Schedule job"}</Text>
@@ -269,7 +270,7 @@ export function ScheduleJobSheet({
             </ScrollView>
           )}
         </View>
-      </View>
+      </SystemSafeArea>
     </Modal>
   );
 }
