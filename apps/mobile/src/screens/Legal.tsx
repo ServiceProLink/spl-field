@@ -1,7 +1,7 @@
 import * as WebBrowser from "expo-web-browser";
 import { useMemo, useState } from "react";
-import { Linking, Pressable, ScrollView, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Linking, Pressable, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { APP_NAME, appVersion, buildNumber, COMPANY_LEGAL_NAME, DEMO_BUILD, osLabel, PRIVACY_URL, SUPPORT_EMAIL, SUPPORT_PHONE, supportTel, TERMS_URL } from "../appInfo";
 import { CA_PRIVACY_APPROVED, CA_PRIVACY_DRAFT_BANNER, CA_PRIVACY_SECTIONS, CA_PRIVACY_TITLE, CA_PRIVACY_UPDATED } from "../legal/caPrivacy";
 import licenses from "../legal/licenses.json";

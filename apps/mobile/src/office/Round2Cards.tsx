@@ -1,9 +1,9 @@
 import { formatMoney } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Linking, Pressable, TextInput, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
 import { api } from "../api";
 import { useFeatures } from "../features";
-import { Text } from "../i18n";
+import { Text, TextInput } from "../i18n";
 import { colors } from "../theme";
 import { confirmAction, ui } from "./ui";
 

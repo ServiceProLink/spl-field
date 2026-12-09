@@ -5,8 +5,8 @@
  */
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { displayPhone } from "@serviceprolink/shared";
 import { api } from "../api";
 import { ui } from "../office/ui";

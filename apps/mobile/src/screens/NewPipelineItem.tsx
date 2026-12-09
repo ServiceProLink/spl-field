@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Pressable, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Customer, type Estimate } from "../office/types";

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { colors, fonts } from "../theme";
 import { DeviceSettingsCard } from "../office/DeviceSettings";

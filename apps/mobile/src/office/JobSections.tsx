@@ -1,7 +1,7 @@
 import { formatMoney } from "@serviceprolink/shared";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Pressable, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { LineItemFields } from "./LineItemFields";
 import { api } from "../api";
 import { colors, fonts } from "../theme";

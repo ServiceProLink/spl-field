@@ -1,3 +1,5 @@
+import { ES_MORE } from "./es2";
+
 /**
  * Spanish (Dec 9 2026). Exact English text on screen -> Spanish. Anything missing stays in English,
  * so a new screen never breaks; it just isn't translated yet. Customer-facing text (estimates, invoices, texts) is not translated here.
@@ -54,3 +56,5 @@ export const ES: Record<string, string> = {
   // Round 2 screens
   "Your rank": "Tu lugar", "Jobs done": "Trabajos hechos", Hours: "Horas", "Who's on what": "Quién está en qué", "Unlock SPL Field": "Desbloquear SPL Field", Unlock: "Desbloquear", "Locked": "Bloqueado", "Use fingerprint or face to open the app.": "Usa tu huella o cara para abrir la app.",
 };
+
+for (const [en, es] of Object.entries(ES_MORE)) if (!(en in ES)) ES[en] = es;

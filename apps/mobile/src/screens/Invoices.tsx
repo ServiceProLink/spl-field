@@ -2,8 +2,8 @@ import { dateKeyInZone, formatMoney, displayPhone, formatDayKey, invoiceIsPastDu
 import { LateFeeActions } from "../office/Round2Cards";
 import { PayQrButton } from "../office/ShowCustomer";
 import { useEffect, useState } from "react";
-import { Linking, Pressable, RefreshControl, ScrollView, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Linking, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { CheckoutCard, RefundButton } from "../office/Checkout";

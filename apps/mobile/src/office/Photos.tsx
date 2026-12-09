@@ -1,10 +1,10 @@
 import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL, type EstimatePhotoCategory, type OfflineAction, type PhotoCategory } from "@serviceprolink/shared";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useState } from "react";
-import { Image, Modal, Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { Image, Modal, Platform, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { useFeatures } from "../features";
 import { MarkedPhoto, MarkupEditor, type Stroke } from "./PhotoMarkup";
-import { Text } from "../i18n";
+import { Text, TextInput } from "../i18n";
 import { SystemSafeArea } from "../components/SystemSafeArea";
 import { API_URL, ApiError, api, getToken } from "../api";
 import { runOrQueue } from "../offline";

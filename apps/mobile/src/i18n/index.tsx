@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Children, isValidElement, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
-import { Text as RNText } from "react-native";
+import { Children, forwardRef, type ComponentRef, isValidElement, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { Text as RNText, TextInput as RNTextInput, type TextInputProps } from "react-native";
 import { ES } from "./es";
 
 /**
@@ -58,3 +58,11 @@ export function Text(props: ComponentProps<typeof RNText>) {
   if (lang === "en") return <RNText {...props} />;
   return <RNText {...props}>{translateChildren(props.children)}</RNText>;
 }
+
+/** TextInput whose placeholder follows the language (QA R20: placeholders stayed English). */
+export const TextInput = forwardRef<ComponentRef<typeof RNTextInput>, TextInputProps>(function TextInput(props, ref) {
+  const lang = useLanguage();
+  const placeholder = lang === "es" && typeof props.placeholder === "string" ? t(props.placeholder) : props.placeholder;
+  return <RNTextInput ref={ref} {...props} placeholder={placeholder} />;
+});
+export type TextInput = ComponentRef<typeof RNTextInput>;

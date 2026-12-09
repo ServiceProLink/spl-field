@@ -1,8 +1,8 @@
 import { defaultMobilePermissions, MOBILE_PERMISSION_LABELS, OWNER_ONLY_PERMISSIONS, roleForChoice, TEAM_ROLE_CHOICES, teamRoleChoice, type MobilePermissionKey, type TeamRoleChoice } from "@serviceprolink/shared";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Share, Switch, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Pressable, ScrollView, Share, Switch, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { colors } from "../theme";

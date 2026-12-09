@@ -1,7 +1,7 @@
 import { displayPhone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Switch, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Pressable, ScrollView, Switch, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api } from "../api";
 import { AddressSuggest } from "../office/AddressSuggest";

@@ -1,7 +1,7 @@
 import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, formatDayKey, formatMoney, formatTimeInZone, zonedTimeToUtc } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Pressable, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { api, companyTimeZone } from "../api";
 import { colors } from "../theme";
 import type { PriceItem } from "./types";

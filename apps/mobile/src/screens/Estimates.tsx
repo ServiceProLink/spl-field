@@ -1,7 +1,7 @@
 import { ESTIMATE_STATUS_LABEL, dateKeyInZone, estimateMatchesFilter, formatMoney, isEstimateExpired, type EstimateFilter } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, TextInput, useWindowDimensions, View } from "react-native";
-import { Text } from "../i18n";
+import { FlatList, Pressable, RefreshControl, useWindowDimensions, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { customerName, addressLine, type Estimate } from "../office/types";
 import { ui } from "../office/ui";

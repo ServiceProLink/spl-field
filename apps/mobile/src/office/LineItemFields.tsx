@@ -1,7 +1,7 @@
 import { ARMORCOAT_FLAKE_COLORS, filterFlakeColors } from "@serviceprolink/shared";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Pressable, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { colors } from "../theme";
 import { useRevealFocusedInput } from "./KeyboardScroll";
 import { ui } from "./ui";

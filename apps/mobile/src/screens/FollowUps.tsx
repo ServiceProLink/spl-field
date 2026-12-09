@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, Switch, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Pressable, ScrollView, Switch, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { api } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { colors } from "../theme";

@@ -1,7 +1,7 @@
 import { formatTimeInZone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Linking, Pressable, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Linking, Pressable, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { api, companyTimeZone } from "../api";
 import { useFeatures } from "../features";
 import { colors } from "../theme";

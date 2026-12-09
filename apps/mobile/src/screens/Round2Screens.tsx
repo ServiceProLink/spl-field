@@ -1,8 +1,8 @@
 import { formatMoney, formatTimeInZone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Image, Linking, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Image, Linking, Pressable, ScrollView, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
-import { Text } from "../i18n";
+import { Text, TextInput } from "../i18n";
 import { colors, fonts } from "../theme";
 import { confirmAction, ui } from "../office/ui";
 

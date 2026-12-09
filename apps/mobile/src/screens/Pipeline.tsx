@@ -1,7 +1,7 @@
 import { estimateBoardStage, formatMoney, jobBoardStage, pipelineMatches, PIPELINE_STAGES, WON_JOB_STAGE, type PipelineBoard } from "@serviceprolink/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Linking, Pressable, RefreshControl, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
-import { Text } from "../i18n";
+import { FlatList, Linking, Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { NewPipelineItemScreen, type PipelineCreateKind } from "./NewPipelineItem";
 import { AiDraftEstimateScreen } from "./AiDraftEstimate";
 import { api, ApiError } from "../api";

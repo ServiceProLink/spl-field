@@ -1,7 +1,7 @@
 import { ESTIMATE_STATUS_LABEL, formatMoney, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
 import { useEffect, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, TextInput, View } from "react-native";
-import { Text } from "../i18n";
+import { Pressable, ScrollView, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";

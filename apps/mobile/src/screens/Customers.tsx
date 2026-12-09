@@ -1,8 +1,8 @@
 import { ESTIMATE_STATUS_LABEL, formatMoney, JOB_STATUS_LABEL, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { CustomerRound2Card } from "../office/Round2Cards";
 import { useEffect, useState } from "react";
-import { FlatList, Linking, Pressable, RefreshControl, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
-import { Text } from "../i18n";
+import { FlatList, Linking, Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
+import { Text, TextInput } from "../i18n";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
 import { HousePhoto } from "../office/HousePhoto";
