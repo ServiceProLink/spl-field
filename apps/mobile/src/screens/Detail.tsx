@@ -101,6 +101,9 @@ export function JobDetailScreen({
   const [omwBusy, setOmwBusy] = useState(false);
   const [omwText, setOmwText] = useState("");
   const [notice, setNotice] = useState("");
+  // QA Dec 9 (R20): Start / Complete / Clock / Note results also show right under those buttons. The top message was
+  // off screen when you tapped "Complete job" at the bottom, so a blocked Finish (required field) looked like nothing happened.
+  const [actMsg, setActMsg] = useState<{ error: boolean; text: string } | null>(null);
   const [zone, setZone] = useState("America/Chicago");
 
   async function load() {
@@ -124,12 +127,15 @@ export function JobDetailScreen({
 
   async function act(label: string, action: Parameters<typeof runOrQueue>[0], attempt: () => Promise<void>) {
     try {
+      setActMsg(null);
       const result = await runOrQueue(action, attempt);
       setNotice(result === "queued" ? `${label} saved on this phone.` : `${label} saved.`);
+      setActMsg({ error: false, text: result === "queued" ? `${label} saved on this phone.` : `${label} saved.` });
       if (result === "queued") onQueued();
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "That didn't save.");
+      setActMsg({ error: true, text: err instanceof Error ? err.message : "That didn't save." });
     }
   }
 
@@ -329,6 +335,7 @@ export function JobDetailScreen({
         </>
       ) : null}
       {job.lastSync?.detail?.warning ? <Text style={styles.notice}>{job.lastSync.detail.warning}</Text> : null}
+      {actMsg ? <Text style={actMsg.error ? styles.error : styles.notice} testID="job-action-message">{actMsg.text}</Text> : null}
       <Pressable
         style={styles.secondary}
         onPress={() =>

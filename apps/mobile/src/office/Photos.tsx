@@ -294,12 +294,12 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
                 </Pressable>
               ) : null}
               {features.photo_markup ? (
-                <Pressable onPress={() => { const photo = viewing; setViewing(null); setMarking(photo); }} accessibilityRole="button" testID="photo-markup" style={[ui.secondary, { marginTop: 12, alignSelf: "stretch" }]}>
+                <Pressable onPress={() => { const photo = viewing; setViewing(null); setMarking(photo); }} accessibilityRole="button" testID="photo-markup" style={[ui.secondaryFit, { marginTop: 12, alignSelf: "stretch" }]}>
                   <Text style={ui.secondaryText}>{markups[viewing.id]?.length ? "Edit markup" : "Mark up"}</Text>
                 </Pressable>
               ) : null}
               {target.kind === "job" ? (
-                <Pressable onPress={() => { const photo = viewing; setViewing(null); setFlagIssue({ photo }); }} accessibilityRole="button" testID="photo-flag-issue" style={[ui.secondary, { marginTop: 12, alignSelf: "stretch" }]}>
+                <Pressable onPress={() => { const photo = viewing; setViewing(null); setFlagIssue({ photo }); }} accessibilityRole="button" testID="photo-flag-issue" style={[ui.secondaryFit, { marginTop: 12, alignSelf: "stretch" }]}>
                   <Text style={ui.secondaryText}>Flag an issue with this photo</Text>
                 </Pressable>
               ) : null}

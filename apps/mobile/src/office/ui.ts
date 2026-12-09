@@ -33,7 +33,9 @@ export const ui = StyleSheet.create({
   // pill, built for the navy header, so on a white card every unselected chip looked empty. Only the selected chip, which has
   // its own orange fill and dark text, showed a label.)
   chip: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
-  chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  // QA R20: chipOn carries the full pill shape too, because 10 places use `on ? ui.chipOn : ui.chip` (not [chip, chipOn]).
+  // Before, a selected chip there lost its padding and round corners (estimate "Send by Email / Text", invoice terms...).
+  chipOn: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { color: colors.ink, fontFamily: fonts.semibold },
   // Chips that sit on the navy header (Schedule, Estimates, Pipeline): see-through pill, white label.
   chipDark: { borderWidth: 1, borderColor: colors.navyMuted, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },

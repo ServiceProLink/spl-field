@@ -179,7 +179,7 @@ function BoardList({ board }: { board: Board }) {
           <Text style={{ fontFamily: fonts.display, fontSize: 24, color: p.rank === 1 ? colors.accentText : colors.ink, width: 36 }}>{p.rank}</Text>
           <View style={{ flex: 1 }}>
             <Text style={ui.cardTitle}>{p.name}{p.me ? " (you)" : ""}</Text>
-            <Text style={ui.hint}>{p.jobsCompleted} jobs · {p.hoursWorked} hrs{board.canSeeMoney && p.revenue !== undefined ? ` · ${formatMoney(p.revenue)}` : ""}</Text>
+            <Text style={ui.hint}>{p.jobsCompleted} {p.jobsCompleted === 1 ? "job" : "jobs"} · {p.hoursWorked} hrs{board.canSeeMoney && p.revenue !== undefined ? ` · ${formatMoney(p.revenue)}` : ""}</Text>
           </View>
         </View>
       ))}

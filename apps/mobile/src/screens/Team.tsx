@@ -1,4 +1,5 @@
 import { defaultMobilePermissions, MOBILE_PERMISSION_LABELS, OWNER_ONLY_PERMISSIONS, roleForChoice, TEAM_ROLE_CHOICES, teamRoleChoice, type MobilePermissionKey, type TeamRoleChoice } from "@serviceprolink/shared";
+import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Share, Switch, TextInput, View } from "react-native";
 import { Text } from "../i18n";
@@ -152,22 +153,51 @@ function InviteCard({ isOwner, onInvited }: { isOwner: boolean; onInvited: () =>
   const [role, setRole] = useState("crew_member");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // QA R20: keep the link on screen after the invite is made. Before, the card closed right away, so if the share menu
+  // was dismissed (or failed, like in a browser) the link was gone and the error "The invite didn't save" was wrong.
+  const [made, setMade] = useState<{ name: string; url: string } | null>(null);
+  const [shareNote, setShareNote] = useState("");
   const roles = [["crew_member", "Field tech"], ["crew_lead", "Crew lead"], ["dispatcher", "Office staff"], ...(isOwner ? [["owner", "Admin / Owner"]] : [])];
+  async function share(link: { name: string; url: string }) {
+    setShareNote("");
+    try {
+      await Share.share({ message: `Hi ${link.name.split(/\s+/)[0]}, here's your invite to SPL Field. Open it to set your password (good for 7 days): ${link.url}` });
+    } catch {
+      setShareNote("The share menu didn't open. Copy the link above and send it yourself.");
+    }
+  }
   async function invite() {
     setBusy(true);
     setError("");
     try {
       const d = await api<{ inviteUrl: string }>("/team/invite", { method: "POST", body: JSON.stringify({ name, email, role }) });
+      const link = { name: name.trim() || "there", url: d.inviteUrl };
       setOpen(false);
       setName("");
       setEmail("");
+      setMade(link);
+      await Clipboard.setStringAsync(link.url).catch(() => undefined);
       onInvited();
-      await Share.share({ message: `Hi ${name.split(/\s+/)[0]}, here's your invite to SPL Field. Open it to set your password (good for 7 days): ${d.inviteUrl}` });
+      await share(link);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "The invite didn't save.");
     } finally {
       setBusy(false);
     }
+  }
+  if (made && !open) {
+    return (
+      <View style={ui.card} testID="team-invite-made">
+        <Text style={ui.cardTitle}>Invite link ready for {made.name}</Text>
+        <Text style={[ui.body, { marginTop: 6 }]} selectable testID="team-invite-url">{made.url}</Text>
+        <Text style={ui.hint}>Copied. Good for 7 days. SPL doesn't send it; text or email it yourself.</Text>
+        {shareNote ? <Text style={ui.error}>{shareNote}</Text> : null}
+        <View style={[ui.row, { marginTop: 8 }]}>
+          <Pressable style={[ui.secondaryFit, { flex: 1 }]} onPress={() => void share(made)} testID="team-invite-share"><Text style={ui.secondaryText}>Share link</Text></Pressable>
+          <Pressable style={[ui.secondaryFit, { flex: 1 }]} onPress={() => { setMade(null); setShareNote(""); }} testID="team-invite-done"><Text style={ui.secondaryText}>Done</Text></Pressable>
+        </View>
+      </View>
+    );
   }
   if (!open) return <Pressable style={ui.secondaryFit} onPress={() => setOpen(true)} testID="team-invite-open"><Text style={ui.secondaryText}>+ Invite someone</Text></Pressable>;
   return (

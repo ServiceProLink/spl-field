@@ -19,8 +19,13 @@ import { confirmAction, ui } from "./ui";
 type Card = { id: string; brand: string; last4: string; expMonth: number | null; expYear: number | null; isDefault: boolean };
 type Method = "card_on_file" | "card" | "tap";
 
-export function CheckoutCard({ invoiceId, customerId, balance, onPaid, onError }: { invoiceId: string; customerId: string | null; balance: number; onPaid: (message: string) => void; onError: (message: string) => void }) {
+export function CheckoutCard({ invoiceId, customerId, balance, onPaid: onPaidOuter, onError: onErrorOuter }: { invoiceId: string; customerId: string | null; balance: number; onPaid: (message: string) => void; onError: (message: string) => void }) {
   const features = useFeatures();
+  // QA R20: the invoice screen shows messages near the top, far above this card, so a declined card or a
+  // "sign first" message looked like nothing happened. Show the latest result under the Charge button too.
+  const [result, setResult] = useState<{ error: boolean; text: string } | null>(null);
+  const onPaid = (message: string) => { setResult({ error: false, text: message }); onPaidOuter(message); };
+  const onError = (message: string) => { setResult({ error: true, text: message }); onErrorOuter(message); };
   const methods: { key: Method; label: string }[] = [
     ...(features.card_on_file ? [{ key: "card_on_file" as const, label: "Saved card" }] : []),
     ...(features.in_app_card ? [{ key: "card" as const, label: "Type card" }] : []),
@@ -57,12 +62,28 @@ export function CheckoutCard({ invoiceId, customerId, balance, onPaid, onError }
     if (method && !methods.some((m) => m.key === method)) setMethod(methods[0]?.key ?? null);
   }, [features.card_on_file, features.in_app_card, features.tap_to_pay]);
 
+  // QA R20: the card fee (when the company passes it on) is added on top, so show the real card total before Charge.
+  const [quote, setQuote] = useState<{ key: string; fee: number; total: number } | null>(null);
+  const quoteKey = `${amount}|${tipPct}|${customTip}`;
+  useEffect(() => {
+    const a = Math.round(Number(amount.replace(/[^0-9.]/g, "")) * 100) / 100;
+    if (!Number.isFinite(a) || a <= 0) { setQuote(null); return; }
+    const t = !features.tips || tipPct === null ? 0 : tipPct === "custom" ? Math.round(Number(customTip.replace(/[^0-9.]/g, "")) * 100) / 100 || 0 : Math.round(a * tipPct) / 100;
+    const timer = setTimeout(() => {
+      api<{ fee: number; total: number }>(`/invoices/${invoiceId}/field-charge/quote?amount=${a}&tip=${t}`).then((q) => setQuote({ key: quoteKey, fee: q.fee, total: q.total })).catch(() => setQuote(null));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [quoteKey, invoiceId, features.tips]);
   if (!methods.length || !method) return null;
   const base = Math.round(Number(amount.replace(/[^0-9.]/g, "")) * 100) / 100;
   const tip = !features.tips || tipPct === null ? 0 : tipPct === "custom" ? Math.round(Number(customTip.replace(/[^0-9.]/g, "")) * 100) / 100 || 0 : Math.round(base * tipPct) / 100;
   const needsSignature = features.payment_signature;
+  async function quoteFor(amountValue: number, tipValue: number) {
+    return api<{ amount: number; tip: number; fee: number; total: number }>(`/invoices/${invoiceId}/field-charge/quote?amount=${amountValue}&tip=${tipValue}`);
+  }
 
   async function charge() {
+    setResult(null);
     if (!Number.isFinite(base) || base <= 0) return onError("Enter an amount above $0.");
     if (base > balance + 0.004) return onError(`That's more than the ${formatMoney(balance)} balance.`);
     if (method === "card_on_file" && !cardId) return onError("Pick a saved card, or add one first.");
@@ -71,7 +92,10 @@ export function CheckoutCard({ invoiceId, customerId, balance, onPaid, onError }
     if (method === "card" && number.replace(/\D/g, "").length < 13) return onError("Enter the card number.");
     if (method === "card" && saveCard && !consent) return onError("Tick that the customer agrees to save the card.");
     const label = method === "card_on_file" ? `the saved ${cards.find((c) => c.id === cardId)?.brand ?? "card"} ending ${cards.find((c) => c.id === cardId)?.last4 ?? ""}` : method === "card" ? "this card" : "Tap to Pay";
-    if (!(await confirmAction("Charge the card?", `Charge ${formatMoney(base + tip)}${tip ? ` (includes ${formatMoney(tip)} tip)` : ""} with ${label}.${mode === "demo" ? "\n\nDEMO: no real money moves." : ""}`, "Charge"))) return;
+    let q: { fee: number; total: number } | null = null;
+    try { q = await quoteFor(base, tip); } catch { q = null; }
+    const parts = q && q.fee > 0 ? ` (${formatMoney(base)}${tip ? ` + ${formatMoney(tip)} tip` : ""} + ${formatMoney(q.fee)} card fee)` : tip ? ` (includes ${formatMoney(tip)} tip)` : "";
+    if (!(await confirmAction("Charge the card?", `Charge ${formatMoney(q ? q.total : base + tip)}${parts} with ${label}.${mode === "demo" ? "\n\nDEMO: no real money moves." : ""}`, "Charge"))) return;
     setBusy(true);
     if (method === "tap") setTapping(true);
     try {
@@ -145,7 +169,7 @@ export function CheckoutCard({ invoiceId, customerId, balance, onPaid, onError }
       <Text style={ui.cardTitle}>Charge a card</Text>
       <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]}>
         {methods.map((item) => (
-          <Pressable key={item.key} testID={`checkout-${item.key}`} onPress={() => setMethod(item.key)} style={[ui.chip, method === item.key && ui.chipOn]}>
+          <Pressable key={item.key} testID={`checkout-method-${item.key}`} onPress={() => setMethod(item.key)} style={[ui.chip, method === item.key && ui.chipOn]}>
             <Text style={method === item.key ? ui.chipOnText : ui.chipText}>{item.label}</Text>
           </Pressable>
         ))}
@@ -219,6 +243,7 @@ export function CheckoutCard({ invoiceId, customerId, balance, onPaid, onError }
         </>
       ) : null}
 
+      {quote && quote.key === quoteKey && quote.fee > 0 ? <Text style={ui.hint} testID="checkout-fee">Card total {formatMoney(quote.total)}, includes a {formatMoney(quote.fee)} card fee.</Text> : null}
       <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void charge()} testID="checkout-charge">
         {tapping ? (
           <View style={ui.row}><ActivityIndicator color={colors.onAccent} /><Text style={ui.primaryText}>Hold card near the phone…</Text></View>
@@ -226,6 +251,7 @@ export function CheckoutCard({ invoiceId, customerId, balance, onPaid, onError }
           <Text style={ui.primaryText}>{busy ? "Charging…" : `Charge ${Number.isFinite(base) && base > 0 ? formatMoney(base + tip) : ""}`}</Text>
         )}
       </Pressable>
+      {result ? <Text style={result.error ? ui.error : ui.notice} testID="checkout-result">{result.text}</Text> : null}
     </View>
   );
 }
