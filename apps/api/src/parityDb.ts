@@ -206,4 +206,103 @@ export function migrateParity(db: DB): void {
   db.exec(`CREATE TABLE IF NOT EXISTS team_reads (user_id TEXT PRIMARY KEY, last_read_at TEXT NOT NULL)`);
   // Invoice options.
   col("companies", "hide_material_lines", "INTEGER NOT NULL DEFAULT 0");
+  migrateRound2(db, col);
+}
+
+/** Round 2 of the HCP gaps (Dec 9 2026 afternoon). Idempotent. */
+function migrateRound2(db: DB, col: (table: string, column: string, definition: string) => void): void {
+  // Custom job fields.
+  db.exec(`CREATE TABLE IF NOT EXISTS job_field_defs (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    field_type TEXT NOT NULL,
+    options_json TEXT,
+    required INTEGER NOT NULL DEFAULT 0,
+    position INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS job_field_values (
+    job_id TEXT NOT NULL,
+    field_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    value TEXT,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (job_id, field_id)
+  )`);
+  // Batch invoices: every job on an invoice (the invoice's own job_id is the first one).
+  db.exec(`CREATE TABLE IF NOT EXISTS invoice_jobs (invoice_id TEXT NOT NULL, job_id TEXT NOT NULL, company_id TEXT NOT NULL, PRIMARY KEY (invoice_id, job_id))`);
+  db.exec(`CREATE INDEX IF NOT EXISTS invoice_jobs_job ON invoice_jobs(job_id)`);
+  // Late fees.
+  col("companies", "late_fee_json", "TEXT");
+  db.exec(`CREATE TABLE IF NOT EXISTS invoice_late_fees (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    invoice_id TEXT NOT NULL,
+    amount REAL NOT NULL,
+    applied_at TEXT NOT NULL,
+    applied_by TEXT,
+    waived_at TEXT
+  )`);
+  // Customers: company name, billing address, extra contacts, merge trail.
+  col("customers", "company_name", "TEXT");
+  col("customers", "billing_address1", "TEXT");
+  col("customers", "billing_city", "TEXT");
+  col("customers", "billing_state", "TEXT");
+  col("customers", "billing_postal_code", "TEXT");
+  db.exec(`CREATE TABLE IF NOT EXISTS customer_contacts (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    role TEXT,
+    phone TEXT,
+    email TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS customer_merges (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    from_customer_id TEXT NOT NULL,
+    into_customer_id TEXT NOT NULL,
+    from_label TEXT NOT NULL,
+    moved_json TEXT NOT NULL,
+    merged_by TEXT,
+    merged_at TEXT NOT NULL
+  )`);
+  // Checklists on estimates.
+  db.exec(`CREATE TABLE IF NOT EXISTS estimate_checklist_items (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    estimate_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    instructions TEXT NOT NULL DEFAULT '',
+    item_type TEXT NOT NULL DEFAULT 'check',
+    required INTEGER NOT NULL DEFAULT 0,
+    options_json TEXT,
+    section TEXT,
+    value_json TEXT,
+    note TEXT,
+    completed INTEGER NOT NULL DEFAULT 0,
+    completed_by TEXT,
+    completed_at TEXT
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS estimate_checklist_estimate ON estimate_checklist_items(estimate_id)`);
+  // Photo markup (drawn on top of the photo; the original stays untouched).
+  db.exec(`CREATE TABLE IF NOT EXISTS photo_markups (
+    photo_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    strokes_json TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (photo_id, kind)
+  )`);
+  // Spanish: each person's language.
+  col("users", "language", "TEXT");
+  // Failed text/email alerts already sent.
+  db.exec(`CREATE TABLE IF NOT EXISTS delivery_alerts (source_id TEXT PRIMARY KEY, company_id TEXT NOT NULL, created_at TEXT NOT NULL)`);
 }

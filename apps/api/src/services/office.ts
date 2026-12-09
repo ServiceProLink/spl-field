@@ -1,4 +1,5 @@
 import { assigneesByJob, moveJobAssignee, setJobAssignees } from "./assignees";
+import { customerLines } from "./materialLines";
 import { matchesCustomerSearch } from "./search";
 import { carryEstimatePhotosToJob } from "./photos";
 import { autoCreateJobIfEnabled } from "./autoJob";
@@ -1447,7 +1448,10 @@ export function publicEstimate(db: DB, token: string) {
   const row = one<EstimateRow>(db, `SELECT * FROM estimates WHERE public_token = ?`, token);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   const { discountTypes, ...company } = presentCompany(db, loadCompany(db, row.company_id)); void discountTypes;
-  return { company, estimate: { ...withDeposit(db, row, toPublicEstimate(presentEstimate(db, row))), terms: publicTerms(db, row), photos: customerPhotosForEstimate(db, row.id) }, payments: publicPaymentOptions(db, row.company_id) };
+  const publicView = toPublicEstimate(presentEstimate(db, row));
+  // Settings > Features "Hide material lines from customers": one Materials line per option.
+  publicView.options = publicView.options.map((option) => ({ ...option, lines: customerLines(db, row.company_id, option.lines, `materials-${option.id}`) }));
+  return { company, estimate: { ...withDeposit(db, row, publicView), terms: publicTerms(db, row), photos: customerPhotosForEstimate(db, row.id) }, payments: publicPaymentOptions(db, row.company_id) };
 }
 
 export function approvePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {

@@ -17,6 +17,7 @@ import type { AppDeps, CustomerRow, JobRow, SessionUser } from "./types";
 import { ghlFor } from "./ghlConnect";
 import { checklistType, cleanAnswer, itemDone, parseOptions, parseValue } from "./checklistTypes";
 import { featureOn } from "./features";
+import { missingRequiredJobFields } from "./round2";
 
 export const IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -562,7 +563,9 @@ export async function markEnRoute(deps: AppDeps, user: SessionUser, jobId: strin
 function incompleteSteps(db: DB, jobId: string): string[] {
   // Settings > Features: "Required checklist items block Finish" off means nothing blocks.
   const company = one<{ company_id: string }>(db, `SELECT company_id FROM jobs WHERE id = ?`, jobId);
-  if (company && !featureOn(db, company.company_id, "required_checklists")) return [];
+  // Round 2: required custom job fields also block Finish (when custom job fields are on).
+  const fieldsMissing = company && featureOn(db, company.company_id, "job_fields") ? missingRequiredJobFields(db, jobId) : [];
+  if (company && !featureOn(db, company.company_id, "required_checklists")) return fieldsMissing;
   const items = many<{ label: string; completed: number; require_photo: number; require_reading: number; reading_value: string | null; id: string; item_type: string | null; required: number | null; value_json: string | null }>(
     db,
     `SELECT id, label, completed, require_photo, require_reading, reading_value, item_type, required, value_json FROM job_checklist_items WHERE job_id = ? ORDER BY position`,
@@ -577,7 +580,7 @@ function incompleteSteps(db: DB, jobId: string): string[] {
     else if (item.require_photo && count === 0) missing.push(`${item.label} photo`);
     else if (item.require_reading && !item.reading_value) missing.push(`${item.label} reading`);
   }
-  return missing;
+  return [...missing, ...fieldsMissing];
 }
 
 export async function completeJob(deps: AppDeps, user: SessionUser, jobId: string, override = false, notifyCustomer = true) {

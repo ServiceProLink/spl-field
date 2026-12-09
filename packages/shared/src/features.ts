@@ -33,6 +33,23 @@ export const FEATURES = [
   { key: "photo_issues", label: "Photo issues", description: "Flag problems on jobs with photos and track them until fixed.", group: "Tools", defaultOn: true },
   { key: "ai_helper", label: "AI helper (Ask SPL)", description: "The in-app assistant for questions and estimate drafts.", group: "Tools", defaultOn: true },
   { key: "attachments", label: "File attachments", description: "Attach PDFs and documents to jobs, estimates and customers.", group: "Tools", defaultOn: true },
+  // Round 2 (Dec 9 2026 afternoon): the rest of the HCP gaps.
+  { key: "job_fields", label: "Custom job fields", description: "Add your own fields to every job, like gate type, HOA or square footage.", group: "Jobs and scheduling", defaultOn: true },
+  { key: "techs_full_schedule", label: "Techs see the full schedule", description: "Field techs can view everyone's jobs on the schedule (read only, no prices).", group: "Jobs and scheduling", defaultOn: false },
+  { key: "batch_invoicing", label: "Batch invoices", description: "Put several finished jobs for one customer on a single invoice.", group: "Payments", defaultOn: true },
+  { key: "late_fees", label: "Late fees", description: "Add a late fee to unpaid invoices after the due date and a grace period.", group: "Payments", defaultOn: false },
+  { key: "hide_material_lines", label: "Hide material lines from customers", description: "Customers see one Materials line instead of each material on estimates and invoices.", group: "Estimates", defaultOn: false },
+  { key: "estimate_checklists", label: "Checklists on estimates", description: "Run a checklist during the estimate visit, like a site inspection.", group: "Estimates", defaultOn: true },
+  { key: "merge_customers", label: "Merge duplicate customers", description: "Combine two customer records, with all their jobs, estimates and invoices.", group: "Customers", defaultOn: true },
+  { key: "customer_contacts", label: "Extra contacts and billing address", description: "Company name, billing address and more than one contact per customer.", group: "Customers", defaultOn: true },
+  { key: "contacts_import", label: "Import from phone contacts", description: "Fill a new customer from a contact on the phone.", group: "Customers", defaultOn: true },
+  { key: "mobile_reports", label: "Reports on the phone", description: "Revenue, profit, job and estimate reports in the phone app (owners and admins).", group: "Tools", defaultOn: true },
+  { key: "tech_leaderboard", label: "Tech leaderboard", description: "Rank the team by jobs finished, hours and (for owners) revenue.", group: "Team and time", defaultOn: false },
+  { key: "team_map", label: "Team map", description: "See each person's last GPS stamp on a map. Needs GPS stamps; no background tracking.", group: "Team and time", defaultOn: false },
+  { key: "photo_markup", label: "Draw on photos", description: "Circle, arrow and mark up job and estimate photos.", group: "Tools", defaultOn: true },
+  { key: "spanish", label: "Spanish (Español)", description: "Each person can switch the phone app to Spanish in Account.", group: "Team and time", defaultOn: true },
+  { key: "biometric_unlock", label: "Fingerprint or face unlock", description: "Each person can lock the phone app with their fingerprint or face.", group: "Team and time", defaultOn: true },
+  { key: "delivery_alerts", label: "Alert when a text or email fails", description: "Push the office when a customer text or email couldn't be delivered.", group: "Communication", defaultOn: true },
 ] as const satisfies readonly FeatureSpec[];
 
 export type FeatureKey = (typeof FEATURES)[number]["key"];
@@ -56,6 +73,7 @@ export function resolveFeatures(stored: Partial<Record<string, unknown>> | null 
     if (typeof value === "boolean") out[key] = value;
   }
   if (!out.estimate_signature) out.require_estimate_signature = false;
+  if (!out.gps_stamps) out.team_map = false;
   return out;
 }
 

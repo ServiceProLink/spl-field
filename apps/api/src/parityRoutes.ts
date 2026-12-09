@@ -12,6 +12,12 @@ import { cancelPlan, listPlanTemplates, listPlans, savePlanTemplate, sellPlan, s
 import { payrollCsv } from "./services/timeclock";
 import type { AppDeps } from "./services/types";
 import {
+  addContact, addEstimateChecklist, addLateFeeNow, answerEstimateChecklist, archiveJobFieldDef, checklistPdfByToken, checklistPdfLink, createBatchInvoice,
+  duplicateCustomers, estimateChecklist, jobFieldValues, leaderboard, listContacts, listJobFieldDefs, markupsFor, mergeCustomers, photoMarkup, presentLateFees,
+  removeContact, removeEstimateChecklistItem, saveCustomerExtras, saveJobFieldDef, saveLateFees, savePhotoMarkup, setJobFieldValues, setLanguage, teamSchedule,
+  uninvoicedJobs, waiveLateFee,
+} from "./services/round2";
+import {
   addChecklistToJob, applyTemplateToJob, approveEstimateInPerson, createChecklistTemplate, createSeries, createTask, deleteJobTemplate, deleteTask,
   duplicateJob, listJobTemplates, listTasks, saveJobTemplate, seriesFor, setArrivalWindow, templateFromJob, updateSeries, updateTask,
 } from "./services/work";
@@ -129,4 +135,52 @@ export function registerParityRoutes(authed: Hono, deps: AppDeps, readJson: Read
   authed.post("/team-chat", async (c) => c.json(await postTeamMessage(deps, c.get("user"), await readJson(c)), 201));
   authed.post("/team-chat/read", (c) => c.json(markTeamRead(deps, c.get("user"))));
   authed.delete("/team-chat/:id", (c) => c.json(deleteTeamMessage(deps, c.get("user"), c.req.param("id"))));
+}
+
+/** Round 2 public route: signed checklist PDF links (15 minutes). */
+export function registerRound2Public(app: Hono, deps: AppDeps) {
+  app.get("/public/checklists/:token", (c) => {
+    const out = checklistPdfByToken(deps, c.req.param("token"));
+    return c.body(Buffer.from(out.bytes), 200, { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${out.filename}"`, "Cache-Control": "private, no-store" });
+  });
+}
+
+/** Round 2 routes (Dec 9 2026 afternoon). */
+export function registerRound2Routes(authed: Hono<any>, deps: AppDeps, readJson: ReadJson) {
+  // Custom job fields.
+  authed.get("/job-fields", (c) => c.json(listJobFieldDefs(deps.db, c.get("user"))));
+  authed.post("/job-fields", async (c) => c.json(saveJobFieldDef(deps, c.get("user"), await readJson(c)), 201));
+  authed.put("/job-fields/:id", async (c) => c.json(saveJobFieldDef(deps, c.get("user"), await readJson(c), c.req.param("id"))));
+  authed.delete("/job-fields/:id", (c) => c.json(archiveJobFieldDef(deps, c.get("user"), c.req.param("id"))));
+  authed.get("/jobs/:id/fields", (c) => c.json(jobFieldValues(deps.db, c.get("user"), c.req.param("id"))));
+  authed.put("/jobs/:id/fields", async (c) => c.json(setJobFieldValues(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  // Batch invoices, late fees.
+  authed.get("/customers/:id/uninvoiced-jobs", (c) => c.json(uninvoicedJobs(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/customers/:id/batch-invoice", async (c) => c.json({ invoice: createBatchInvoice(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
+  authed.get("/settings/late-fees", (c) => c.json(presentLateFees(deps.db, c.get("user"))));
+  authed.put("/settings/late-fees", async (c) => c.json(saveLateFees(deps, c.get("user"), await readJson(c))));
+  authed.post("/invoices/:id/late-fee", (c) => c.json({ invoice: addLateFeeNow(deps, c.get("user"), c.req.param("id")) }));
+  authed.post("/invoices/:id/late-fee/waive", (c) => c.json({ invoice: waiveLateFee(deps, c.get("user"), c.req.param("id")) }));
+  // Customers: duplicates, merge, company name, billing address, contacts.
+  authed.get("/customers/:id/duplicates", (c) => c.json(duplicateCustomers(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/customers/:id/merge", async (c) => c.json(mergeCustomers(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.get("/customers/:id/contacts", (c) => c.json(listContacts(deps.db, c.get("user"), c.req.param("id"))));
+  authed.patch("/customers/:id/extras", async (c) => c.json(saveCustomerExtras(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/customers/:id/contacts", async (c) => c.json(addContact(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
+  authed.delete("/customer-contacts/:id", (c) => c.json(removeContact(deps, c.get("user"), c.req.param("id"))));
+  // Checklists on estimates, checklist PDFs.
+  authed.get("/estimates/:id/checklist", (c) => c.json(estimateChecklist(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/estimates/:id/checklist", async (c) => c.json(addEstimateChecklist(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.patch("/estimate-checklist-items/:id", async (c) => c.json(answerEstimateChecklist(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.delete("/estimate-checklist-items/:id", (c) => c.json(removeEstimateChecklistItem(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/checklist-pdf", (c) => c.json(checklistPdfLink(deps, c.get("user"), "job", c.req.param("id"))));
+  authed.post("/estimates/:id/checklist-pdf", (c) => c.json(checklistPdfLink(deps, c.get("user"), "estimate", c.req.param("id"))));
+  // Photo markup.
+  authed.get("/photo-markup/:kind/:id", (c) => c.json(photoMarkup(deps.db, c.get("user"), c.req.param("kind"), c.req.param("id"))));
+  authed.put("/photo-markup/:kind/:id", async (c) => c.json(savePhotoMarkup(deps, c.get("user"), c.req.param("kind"), c.req.param("id"), await readJson(c))));
+  authed.post("/photo-markup/:kind/lookup", async (c) => c.json(markupsFor(deps.db, c.get("user"), c.req.param("kind"), ((await readJson(c)).ids as string[] | undefined) ?? [])));
+  // Team schedule (techs, when allowed), leaderboard, language.
+  authed.get("/schedule/team", (c) => c.json(teamSchedule(deps.db, c.get("user"), { from: c.req.query("from") ?? null, days: c.req.query("days") ?? null })));
+  authed.get("/reports/leaderboard", (c) => c.json(leaderboard(deps, c.get("user"), c.req.query("period") ?? null)));
+  authed.put("/me/language", async (c) => c.json(setLanguage(deps, c.get("user"), await readJson(c))));
 }

@@ -1,4 +1,5 @@
 import { runTaskReminders } from "./services/work";
+import { runDeliveryAlerts, runLateFees } from "./services/round2";
 import { runPlanBilling } from "./services/plans";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -148,6 +149,12 @@ demoReminderTimer?.unref?.();
 const parityTimer = setInterval(() => {
   for (const company of deps.db.prepare(`SELECT id FROM companies`).all() as { id: string }[]) {
     runTaskReminders(deps, company.id).catch((error: unknown) => console.error("Task reminders failed", error instanceof Error ? error.message : error));
+    runDeliveryAlerts(deps, company.id).catch((error: unknown) => console.error("Delivery alerts failed", error instanceof Error ? error.message : error));
+    try {
+      runLateFees(deps, company.id);
+    } catch (error) {
+      console.error("Late fees failed", error instanceof Error ? error.message : error);
+    }
     try {
       runPlanBilling(deps, company.id);
     } catch (error) {

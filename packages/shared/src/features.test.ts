@@ -19,3 +19,11 @@ test("every feature has a one-line description and a group", () => {
   for (const item of FEATURES) assert.ok(item.description.length > 10 && item.description.length < 140, item.key);
   assert.equal(featureGroups().reduce((n, g) => n + g.items.length, 0), FEATURES.length);
 });
+
+test("round 2: team map needs GPS stamps; late fees and leaderboard start off", () => {
+  assert.equal(resolveFeatures({ team_map: true }).team_map, false);
+  assert.equal(resolveFeatures({ team_map: true, gps_stamps: true }).team_map, true);
+  const d = defaultFeatures();
+  for (const key of ["late_fees", "tech_leaderboard", "hide_material_lines", "techs_full_schedule"] as const) assert.equal(d[key], false, key);
+  for (const key of ["job_fields", "batch_invoicing", "merge_customers", "spanish", "biometric_unlock"] as const) assert.equal(d[key], true, key);
+});

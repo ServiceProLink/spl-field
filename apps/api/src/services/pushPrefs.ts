@@ -22,7 +22,8 @@ export type AlertTypeKey =
   | "daily_summary"
   | "task_assigned"
   | "task_due"
-  | "team_message";
+  | "team_message"
+  | "delivery_failed";
 
 type Audience = "all" | "office";
 export const ALERT_TYPES: { key: AlertTypeKey; label: string; sub: string; audience: Audience }[] = [
@@ -40,6 +41,7 @@ export const ALERT_TYPES: { key: AlertTypeKey; label: string; sub: string; audie
   { key: "task_assigned", label: "Task assigned to me", sub: "Someone gives you a task", audience: "all" },
   { key: "task_due", label: "Task due today", sub: "A morning reminder for tasks due today", audience: "all" },
   { key: "team_message", label: "Team chat", sub: "A new message in team chat", audience: "all" },
+  { key: "delivery_failed", label: "Text or email didn't go through", sub: "A customer text or email couldn't be delivered", audience: "office" },
 ];
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;

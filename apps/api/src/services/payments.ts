@@ -1,4 +1,5 @@
 import { userOnJob } from "./assignees";
+import { customerLines } from "./materialLines";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { canDispatch } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
@@ -570,7 +571,7 @@ type InvoiceRow = {
   payment_terms_days?: number | null;
 };
 
-type InvoiceLine = { name: string; description: string | null; qty: number; unit: string | null; unitPrice: number; total: number };
+type InvoiceLine = { name: string; description: string | null; qty: number; unit: string | null; unitPrice: number; total: number; kind?: string };
 
 function invoiceLines(row: InvoiceRow): InvoiceLine[] {
   try {
@@ -583,6 +584,8 @@ function invoiceLines(row: InvoiceRow): InvoiceLine[] {
       unit: line.unit ? String(line.unit) : null,
       unitPrice: Number(line.unitPrice) || 0,
       total: Number(line.total) || 0,
+      // Line kind (service / material / fee) so "Hide material lines" can fold materials for the customer.
+      ...(line.kind === "material" || line.kind === "fee" || line.kind === "service" ? { kind: line.kind } : {}),
     }));
   } catch {
     return [];
@@ -701,7 +704,7 @@ function canSeeJobInvoice(db: DB, user: SessionUser, jobId: string): boolean {
 
 export function invoiceForJob(db: DB, user: SessionUser, jobId: string) {
   if (!one(db, `SELECT id FROM jobs WHERE id = ? AND company_id = ?`, jobId, user.companyId)) throw new ApiError(404, "NOT_FOUND", "Job not found.");
-  const row = one<InvoiceRow>(db, `SELECT * FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
+  const row = one<InvoiceRow>(db, `SELECT * FROM invoices WHERE company_id = ? AND (job_id = ? OR id IN (SELECT invoice_id FROM invoice_jobs WHERE job_id = ?)) ORDER BY created_at LIMIT 1`, user.companyId, jobId, jobId);
   const estimate = one<{ id: string; number: string; deposit_amount: number }>(db, `SELECT id, number, deposit_amount FROM estimates WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
   return {
     invoice: row && canSeeJobInvoice(db, user, jobId) ? presentInvoice(db, row) : null,
@@ -751,6 +754,7 @@ function invoiceDraftForJob(db: DB, user: SessionUser, jobId: string): InvoiceDr
       unit: (line as { unit?: string | null }).unit ?? null,
       unitPrice: line.unitPrice,
       total: line.total,
+      kind: (line as { kind?: string }).kind === "material" ? "material" : "service",
     }));
     if (estimate.discountAmount > 0) lines.push({ name: estimate.discountName || "Discount", description: null, qty: 1, unit: null, unitPrice: -estimate.discountAmount, total: -estimate.discountAmount });
     subtotal = round2(estimate.subtotal - estimate.discountAmount);
@@ -759,9 +763,9 @@ function invoiceDraftForJob(db: DB, user: SessionUser, jobId: string): InvoiceDr
   } else {
     // No estimate: bill the job's own line items (Dec 9 2026). Before this, a job made straight from the schedule was
     // invoiced as one line named after the job title (often the customer's name) at the job value, which is $0 when unset.
-    const jobLines = many<{ name: string; description: string | null; color: string | null; unit: string | null; qty: number; unit_price: number }>(
+    const jobLines = many<{ name: string; description: string | null; color: string | null; unit: string | null; qty: number; unit_price: number; kind: string | null }>(
       db,
-      `SELECT name, description, color, unit, qty, unit_price FROM job_lines WHERE job_id = ? ORDER BY position`,
+      `SELECT name, description, color, unit, qty, unit_price, kind FROM job_lines WHERE job_id = ? ORDER BY position`,
       job.id,
     );
     if (jobLines.length) {
@@ -769,7 +773,7 @@ function invoiceDraftForJob(db: DB, user: SessionUser, jobId: string): InvoiceDr
         const qty = Number(line.qty) || 0;
         const unitPrice = round2(Number(line.unit_price) || 0);
         const description = [line.description, line.color ? `Color: ${line.color}` : null].filter(Boolean).join(" · ") || null;
-        return { name: line.name, description, qty, unit: line.unit, unitPrice, total: round2(qty * unitPrice) };
+        return { name: line.name, description, qty, unit: line.unit, unitPrice, total: round2(qty * unitPrice), kind: line.kind === "material" ? "material" : "service" };
       });
       subtotal = round2(lines.reduce((sum, line) => sum + line.total, 0));
       total = subtotal;
@@ -785,7 +789,7 @@ function invoiceDraftForJob(db: DB, user: SessionUser, jobId: string): InvoiceDr
 
 export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: string) {
   assertInvoiceAccess(deps.db, user, jobId, "create invoices");
-  const existing = one<{ id: string }>(deps.db, `SELECT id FROM invoices WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
+  const existing = one<{ id: string }>(deps.db, `SELECT id FROM invoices WHERE company_id = ? AND (job_id = ? OR id IN (SELECT invoice_id FROM invoice_jobs WHERE job_id = ?)) LIMIT 1`, user.companyId, jobId, jobId);
   if (existing) return getInvoice(deps.db, user, existing.id);
   const draft = invoiceDraftForJob(deps.db, user, jobId);
   const { lines, subtotal, tax, total } = draft;
@@ -1041,6 +1045,8 @@ function markJobPaidIfSettled(db: DB, invoiceRow: InvoiceRow) {
   if (!invoiceRow.job_id) return;
   if (invoiceLedger(db, invoiceRow).status === "paid") {
     run(db, `UPDATE jobs SET pipeline_stage = 'Paid' WHERE id = ? AND company_id = ?`, invoiceRow.job_id, invoiceRow.company_id);
+    // Batch invoice: every job on it is paid.
+    run(db, `UPDATE jobs SET pipeline_stage = 'Paid' WHERE company_id = ? AND id IN (SELECT job_id FROM invoice_jobs WHERE invoice_id = ?)`, invoiceRow.company_id, invoiceRow.id);
   }
 }
 
@@ -1431,7 +1437,7 @@ export function publicInvoice(db: DB, token: string) {
       number: row.number,
       title: row.title,
       customer: customer ? { firstName: customer.first_name, lastName: customer.last_name, address1: customer.address1, city: customer.city, state: customer.state } : null,
-      lines: invoiceLines(row),
+      lines: customerLines(db, row.company_id, invoiceLines(row)),
       subtotal: round2(row.subtotal),
       tax: round2(row.tax),
       total: ledger.total,
@@ -1812,7 +1818,7 @@ export function editInvoice(db: DB, user: SessionUser, invoiceId: string, input:
       if (!name || name.length > 200) throw new ApiError(400, "BAD_LINES", "Each line needs a name under 200 characters.");
       if (!Number.isFinite(qty) || qty < 0 || qty > 1_000_000) throw new ApiError(400, "BAD_LINES", "Quantity must be between 0 and 1,000,000.");
       if (!Number.isFinite(unitPrice) || Math.abs(unitPrice) > 1_000_000) throw new ApiError(400, "BAD_LINES", "Price must be under $1,000,000.");
-      return { name, description: typeof line.description === "string" && line.description.trim() ? line.description.trim().slice(0, 1000) : null, qty, unit: typeof line.unit === "string" && line.unit ? line.unit.slice(0, 20) : null, unitPrice: round2(unitPrice), total: round2(qty * unitPrice) };
+      return { name, description: typeof line.description === "string" && line.description.trim() ? line.description.trim().slice(0, 1000) : null, qty, unit: typeof line.unit === "string" && line.unit ? line.unit.slice(0, 20) : null, unitPrice: round2(unitPrice), total: round2(qty * unitPrice), ...(line.kind === "material" || line.kind === "fee" ? { kind: line.kind } : {}) };
     });
     const nextSubtotal = round2(lines.reduce((sum, line) => sum + line.total, 0));
     if (nextSubtotal < 0) throw new ApiError(400, "BAD_LINES", "The invoice total can't be negative.");
@@ -1827,5 +1833,6 @@ export function editInvoice(db: DB, user: SessionUser, invoiceId: string, input:
 }
 
 // HCP parity (Dec 9 2026): field checkout, cards on file, refunds and auto-invoicing reuse these.
+export { invoiceDraftForJob, nextInvoiceNumber, type InvoiceLine };
 export { accountRow, stripeForm, stripeJson, assertInvoiceAccess, assertOffice, feeFor, insertPayment, invoiceLedger, loadInvoice, markJobPaidIfSettled, onlineCharge, round2 as roundMoney };
 export type { InvoiceRow, PaymentRow };

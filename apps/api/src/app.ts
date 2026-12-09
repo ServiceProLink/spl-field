@@ -36,7 +36,8 @@ import { checklistType, parseOptions } from "./services/checklistTypes";
 import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, normalizePhone, type Role } from "@serviceprolink/shared";
 import { listTrash, previewDelete, purgeTrash, restoreTrash, trashRecord, type TrashKind } from "./services/trash";
 import { Hono } from "hono";
-import { registerFeatureGate, registerParityPublic, registerParityRoutes } from "./parityRoutes";
+import { registerFeatureGate, registerParityPublic, registerParityRoutes, registerRound2Public, registerRound2Routes } from "./parityRoutes";
+import { userLanguage } from "./services/round2";
 import { autoInvoiceOnFinish } from "./services/work";
 import { companyFeatures } from "./services/features";
 import { cors } from "hono/cors";
@@ -729,6 +730,7 @@ export function createApp(deps: AppDeps) {
   }
 
   registerParityPublic(app, deps, readJson);
+  registerRound2Public(app, deps);
 
   const authed = new Hono();
   authed.use("*", async (c, next) => {
@@ -806,6 +808,7 @@ export function createApp(deps: AppDeps) {
       permissions: effectivePermissions(deps.db, user),
       // Settings > Features switches for this company (owner edits them).
       companyFeatures: companyFeatures(deps.db, user.companyId),
+      language: userLanguage(deps.db, user),
       features: { ai: aiFeaturesAvailable(), ask: askMode() !== "off", askMode: askMode(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id), feedbackInbox: user.role === "owner" || isPlatformAdmin(deps.db, user.id) },
       access: companyAccess(deps.db, user.companyId, deps.now()),
       trial: canDispatch(user.role) ? trialForSession(deps.db, user.companyId, deps.now()) : null,
@@ -2207,6 +2210,7 @@ export function createApp(deps: AppDeps) {
   authed.post("/accounting/:provider/sync", async (c) => c.json(await syncAccounting(deps, c.get("user"), c.req.param("provider"))));
 
   registerParityRoutes(authed, deps, readJson);
+  registerRound2Routes(authed, deps, readJson);
 
   app.route("/", authed);
   return app;
