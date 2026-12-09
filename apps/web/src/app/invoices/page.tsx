@@ -29,6 +29,11 @@ export default function InvoicesPage() {
   const [jobs, setJobs] = useState<Uninvoiced[]>([]);
   const [tab, setTab] = useState<"all" | "unsent" | "unpaid" | "partial" | "paid">("all");
   const [message, setMessage] = useState("");
+  // Crew can see their own jobs' invoices but can't create them (the API refuses), so the button is office-only (QA R20).
+  const [office, setOffice] = useState(true);
+  useEffect(() => {
+    api<{ features?: { office?: boolean } }>("/auth/me").then((me) => setOffice(me.features?.office !== false)).catch(() => undefined);
+  }, []);
 
   function load() {
     api<{ invoices: InvoiceRow[]; uninvoicedJobs: Uninvoiced[] }>("/invoices")
@@ -75,7 +80,7 @@ export default function InvoicesPage() {
             {jobs.map((job) => (
               <li key={job.id} className="flex items-center justify-between border-t border-line pt-1">
                 <span>{job.number} · {job.customerName} · {job.title} · {money(job.amount)}</span>
-                <button type="button" className="rounded-full border border-accent px-3 py-0.5 text-[11px] text-accent" onClick={() => void api<{ invoice: { id: string } }>(`/jobs/${job.id}/invoice`, { method: "POST" }).then((data) => router.push(`/invoices/${data.invoice.id}`)).catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't create it."))}>Create invoice</button>
+                {office ? <button type="button" className="rounded-full border border-accent px-3 py-0.5 text-[11px] text-accent" onClick={() => void api<{ invoice: { id: string } }>(`/jobs/${job.id}/invoice`, { method: "POST" }).then((data) => router.push(`/invoices/${data.invoice.id}`)).catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't create it."))}>Create invoice</button> : <span className="text-muted">The office invoices this job</span>}
               </li>
             ))}
           </ul>

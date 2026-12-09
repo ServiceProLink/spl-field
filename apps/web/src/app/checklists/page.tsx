@@ -21,6 +21,12 @@ export default function ChecklistsPage() {
   const [template, setTemplate] = useState<Template | null>(null);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
+  // Only the office can edit (the API refuses crew); crew see the list read-only (QA R20).
+  const [canEdit, setCanEdit] = useState(true);
+
+  useEffect(() => {
+    api<{ features?: { office?: boolean } }>("/auth/me").then((me) => setCanEdit(me.features?.office !== false)).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     api<{ templates: Template[] }>("/checklist-templates")
@@ -62,6 +68,8 @@ export default function ChecklistsPage() {
     <div className="max-w-3xl">
       <h1 className="display text-4xl">Checklist</h1>
       <p className="mt-1 text-sm text-muted">The default 10-step floor coating list. The office can edit the wording, photos, and readings. New jobs pick up the change.</p>
+      {!canEdit ? <p className="mt-3 rounded border border-line bg-white px-3 py-2 text-[12px]" role="note">View only. Ask the office to change the checklist.</p> : null}
+      <fieldset disabled={!canEdit} className="contents">
       <div className="mt-4">
         <Input value={template.name} onChange={(event) => setTemplate({ ...template, name: event.target.value })} />
       </div>
@@ -82,16 +90,17 @@ export default function ChecklistsPage() {
                     <input type="checkbox" checked={Boolean(item.requireReading)} onChange={(event) => update(index, { requireReading: event.target.checked })} />
                     Reading required
                   </label>
-                  <button className="text-attention" type="button" onClick={() => setTemplate({ ...template, items: template.items.filter((_, itemIndex) => itemIndex !== index) })}>
+                  {canEdit ? <button className="text-attention" type="button" onClick={() => setTemplate({ ...template, items: template.items.filter((_, itemIndex) => itemIndex !== index) })}>
                     Remove
-                  </button>
+                  </button> : null}
                 </div>
               </div>
             </div>
           </li>
         ))}
       </ol>
-      <div className="mt-4 flex flex-wrap gap-2">
+      </fieldset>
+      {canEdit ? <div className="mt-4 flex flex-wrap gap-2">
         <Button
           variant="outline"
           type="button"
@@ -107,7 +116,7 @@ export default function ChecklistsPage() {
         <Button type="button" onClick={() => void save()}>
           Save checklist
         </Button>
-      </div>
+      </div> : null}
       {saved ? <p className="mt-3 text-sm text-complete">{saved}</p> : null}
       {error ? <p className="mt-3 text-sm text-attention">{error}</p> : null}
     </div>

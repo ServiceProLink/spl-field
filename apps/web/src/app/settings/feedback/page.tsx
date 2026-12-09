@@ -107,7 +107,7 @@ export default function FeedbackInboxPage() {
                   <p className="mt-1 whitespace-pre-wrap">{item.message}</p>
                   <p className="mt-1 text-[11px] text-muted">
                     {new Date(item.createdAt).toLocaleString("en-US", { timeZone: companyTz(), month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} {zoneLabel(companyTz())}
-                    {item.page ? <> · from <Link className="text-accent" href={item.page}>{item.page}</Link></> : null}
+                    {item.page ? <> · from {item.page.startsWith("/") ? <Link className="text-accent" href={item.page}>{item.page}</Link> : <span>{item.page} (phone screen)</span>}</> : null}
                   </p>
                   {item.appVersion || item.updateId || item.deviceModel || item.os || item.source ? (
                     <p className="mt-1 text-[11px] text-muted">

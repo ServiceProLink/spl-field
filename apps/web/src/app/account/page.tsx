@@ -63,7 +63,7 @@ export default function AccountPage() {
             {DEMO_MODE ? null : <div><Label htmlFor="cpw">Password</Label><Input id="cpw" type="password" value={closePassword} onChange={(event) => setClosePassword(event.target.value)} /></div>}
             <div><Label htmlFor="cname">Type the company name</Label><Input id="cname" value={closeName} onChange={(event) => setCloseName(event.target.value)} placeholder={session.company.name} /></div>
           </div>
-          <Button className="mt-3" variant="danger" type="button" onClick={() => void closeCompany()}>Close company</Button>
+          <Button className="mt-3" variant="danger" type="button" disabled={!closePassword || !closeName.trim()} onClick={() => void closeCompany()}>Close company</Button>
           {closeMessage ? <p className="mt-2 text-xs" data-testid="close-message">{closeMessage}</p> : null}
         </section>
       ) : null}
