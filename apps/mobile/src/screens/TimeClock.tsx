@@ -1,3 +1,4 @@
+import { stampLocation } from "../gps";
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
@@ -135,6 +136,9 @@ export function TimeClockScreen({ onBack, backLabel, meId }: { onBack: () => voi
     setError("");
     try {
       const next = await api<Clock>(path, { method: "POST", body: JSON.stringify(body) });
+      // GPS stamp (only when the company turned it on) after the shift exists, so it lands on this shift.
+      if (path === "/time/clock-in") void stampLocation("clock_in");
+      if (path === "/time/clock-out") void stampLocation("clock_out");
       setClock(next);
       setNotice(done);
       setPicking(false);

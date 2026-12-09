@@ -1,3 +1,5 @@
+import { ApproveInPersonCard } from "../office/ApproveInPerson";
+import { AttachmentsCard } from "../office/Attachments";
 import { ESTIMATE_STATUS_LABEL, dateKeyInZone, formatMoney, isEstimateExpired, linesSubtotal, displayPhone } from "@serviceprolink/shared";
 import { PhotoSection } from "../office/Photos";
 import { useEffect, useRef, useState } from "react";
@@ -613,6 +615,8 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
             <Text style={ui.secondaryText}>{busy === "won" ? "Working…" : "Mark as won job"}</Text>
           </Pressable>
           {lines.length ? <ShowCustomerCard estimateId={estimate.id} /> : null}
+          {lines.length && !approved ? <ApproveInPersonCard estimateId={estimate.id} options={estimate.options} selectedIndex={optionIndex} onApproved={(message) => { setError(""); void load().then(() => setNotice(message)); }} onError={setError} /> : null}
+          <AttachmentsCard kind="estimate" ownerId={estimate.id} />
           <TemplatesCard estimateId={estimate.id} locked={estimate.status === "customer_approved" || estimate.status === "pro_approved"} onApplied={() => void load()} />
           <Text style={ui.hint}>Terms and conditions are edited on the web app.</Text>
         </>

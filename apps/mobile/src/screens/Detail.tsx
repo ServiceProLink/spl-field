@@ -1,3 +1,6 @@
+import { stampLocation } from "../gps";
+import { JobExtrasCard } from "../office/JobExtras";
+import { AttachmentsCard } from "../office/Attachments";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { HousePhoto } from "../office/HousePhoto";
 import { BalanceLinkCard } from "../office/BalanceLink";
@@ -154,6 +157,7 @@ export function JobDetailScreen({
     setOmwBusy(true);
     try {
       await api(`/jobs/${jobId}/on-my-way`, { method: "POST", body: JSON.stringify({ confirm: true, body: text }) });
+      void stampLocation("on_my_way", jobId);
       setOmw(null);
       setNotice("On my way sent.");
       await load();
@@ -168,6 +172,7 @@ export function JobDetailScreen({
     setOmwBusy(true);
     try {
       await api(`/jobs/${jobId}/en-route`, { method: "POST" });
+      void stampLocation("on_my_way", jobId);
       setOmw(null);
       setNotice("Marked on my way. No text sent.");
       await load();
@@ -211,6 +216,8 @@ export function JobDetailScreen({
       <Text style={styles.meta}>{job.number}</Text>
       <JobProgress steps={jobProgressSteps(job, invoiceState, Boolean(onInvoice))} />
       <VisitsCard jobId={jobId} />
+      {canSchedule ? <JobExtrasCard jobId={jobId} hasSchedule={Boolean(job.scheduledStart)} scheduledStart={job.scheduledStart} arrivalStart={(job as { arrivalStart?: string | null }).arrivalStart ?? null} arrivalEnd={(job as { arrivalEnd?: string | null }).arrivalEnd ?? null} onChanged={(message) => { setNotice(message); void load(); }} onError={setError} /> : null}
+      <AttachmentsCard kind="job" ownerId={jobId} />
       <ReceiptCard jobId={jobId} />
       {canSchedule ? <JobTagsCard jobId={jobId} tags={(job as { tags?: string[] }).tags ?? []} /> : null}
       {canSchedule && onOpenEstimate ? <AddonEstimateButton jobId={jobId} onOpenEstimate={onOpenEstimate} /> : null}
@@ -302,7 +309,7 @@ export function JobDetailScreen({
         )
       ) : null}
       {job.status !== "in_progress" && job.status !== "complete" ? (
-        <Pressable style={styles.primary} onPress={() => void act("Start", { kind: "start_job", jobId }, () => api(`/jobs/${jobId}/start`, { method: "POST" }).then(() => undefined))}>
+        <Pressable style={styles.primary} onPress={() => { void stampLocation("job_start", jobId); void act("Start", { kind: "start_job", jobId }, () => api(`/jobs/${jobId}/start`, { method: "POST" }).then(() => undefined)); }}>
           <Text style={styles.primaryText}>Start job</Text>
         </Pressable>
       ) : null}
@@ -313,7 +320,7 @@ export function JobDetailScreen({
             <Text style={{ flex: 1, color: "#334" }}>Text the customer that the job is done</Text>
             <Switch value={notifyOnFinish} onValueChange={setNotifyOnFinish} testID="notify-on-finish-switch" />
           </View>
-          <Pressable style={styles.primary} testID="complete-job" onPress={() => void act("Complete", { kind: "complete_job", jobId, ...(notifyOnFinish ? {} : { notifyCustomer: false }) }, () => api(`/jobs/${jobId}/complete`, { method: "POST", body: JSON.stringify(notifyOnFinish ? {} : { notifyCustomer: false }) }).then(() => undefined))}>
+          <Pressable style={styles.primary} testID="complete-job" onPress={() => { void stampLocation("job_finish", jobId); void act("Complete", { kind: "complete_job", jobId, ...(notifyOnFinish ? {} : { notifyCustomer: false }) }, () => api(`/jobs/${jobId}/complete`, { method: "POST", body: JSON.stringify(notifyOnFinish ? {} : { notifyCustomer: false }) }).then(() => undefined)); }}>
             <Text style={styles.primaryText}>Complete job</Text>
           </Pressable>
         </>

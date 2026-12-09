@@ -9,7 +9,7 @@ export type FeatureSpec = { key: string; label: string; description: string; gro
 
 export const FEATURES = [
   { key: "card_on_file", label: "Save card on file", description: "Save a customer's card (with their OK) and charge it later from the phone.", group: "Payments", defaultOn: false },
-  { key: "in_app_card", label: "Type or scan a card in the app", description: "Techs enter the customer's card on the phone instead of sending a pay link.", group: "Payments", defaultOn: false },
+  { key: "in_app_card", label: "Type a card in the app", description: "Techs enter the customer's card on the phone instead of sending a pay link.", group: "Payments", defaultOn: false },
   { key: "tap_to_pay", label: "Tap to Pay / card reader", description: "Take a contactless card on the phone or a Bluetooth reader (needs Stripe Terminal).", group: "Payments", defaultOn: false },
   { key: "tips", label: "Tips", description: "Offer 10 / 15 / 20% or a custom tip when a customer pays a card in the field.", group: "Payments", defaultOn: false },
   { key: "payment_signature", label: "Signature on card payments", description: "Customer signs on the phone before a card payment goes through.", group: "Payments", defaultOn: false },

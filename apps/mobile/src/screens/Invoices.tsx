@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
 import { api, ApiError, companyTimeZone } from "../api";
 import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
+import { CheckoutCard, RefundButton } from "../office/Checkout";
 import { confirmAction, ui } from "../office/ui";
 import { colors } from "../theme";
 
@@ -26,14 +27,14 @@ function dueLabel(value: string): string {
 }
 
 export type InvoiceLine = { name: string; description?: string | null; qty: number; unit?: string | null; unitPrice: number; total: number };
-export type Payment = { id: string; method?: string; methodLabel?: string; amount: number; status?: string; note?: string | null; createdAt?: string; purpose?: string; receiptSentAt?: string | null };
+export type Payment = { id: string; method?: string; methodLabel?: string; amount: number; status?: string; note?: string | null; createdAt?: string; purpose?: string; receiptSentAt?: string | null; tipAmount?: number; refunded?: number; refundOf?: string | null; signed?: boolean };
 export type Invoice = {
   id: string;
   number: string;
   title: string | null;
   jobId: string | null;
   jobNumber: string | null;
-  customer: { firstName: string; lastName: string; phone: string | null; email: string | null } | null;
+  customer: { id?: string; firstName: string; lastName: string; phone: string | null; email: string | null } | null;
   lines: InvoiceLine[];
   subtotal: number;
   tax: number;
@@ -419,6 +420,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
           <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void recordPayment()} testID="pay-record">
             <Text style={ui.primaryText}>Record payment</Text>
           </Pressable>
+          <CheckoutCard invoiceId={invoice.id} customerId={invoice.customer?.id ?? null} balance={invoice.balance} onPaid={(message) => { setError(""); setNotice(message); void load(); }} onError={(message) => { setNotice(""); setError(message); }} />
           {invoice.payUrl ? (
             <Pressable style={ui.secondary} onPress={() => void Linking.openURL(invoice.payUrl!)} testID="pay-online">
               <Text style={ui.secondaryText}>Card or bank (ACH): open the pay page</Text>
@@ -442,11 +444,14 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
       {invoice.payments.map((payment) => (
         <View key={payment.id} style={[ui.between, { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.line }]}>
           <View style={{ flex: 1 }}>
-            <Text style={ui.body}>{payment.methodLabel ?? payment.method ?? "Payment"}{payment.purpose === "deposit" ? " · deposit" : ""}</Text>
+            <Text style={ui.body}>{payment.methodLabel ?? payment.method ?? "Payment"}{payment.purpose === "deposit" ? " · deposit" : payment.purpose === "refund" ? " · refund" : ""}{payment.tipAmount ? ` · ${formatMoney(payment.tipAmount)} tip` : ""}{payment.signed ? " · signed" : ""}</Text>
             <Text style={ui.hint}>{[payment.createdAt ? payment.createdAt.slice(0, 10) : null, payment.status && payment.status !== "succeeded" ? payment.status : null, payment.note].filter(Boolean).join(" · ")}</Text>
           </View>
           <Text style={ui.money}>{formatMoney(payment.amount)}</Text>
-          {payment.status !== "failed" ? (
+          {canManage && payment.status === "succeeded" && payment.purpose !== "refund" && !payment.refundOf ? (
+            <RefundButton paymentId={payment.id} amount={Math.round((payment.amount - (payment.refunded ?? 0)) * 100) / 100} onDone={(message) => { setNotice(message); void load(); }} onError={setError} />
+          ) : null}
+          {payment.status !== "failed" && payment.purpose !== "refund" ? (
             <Pressable testID={`receipt-resend-${payment.id}`} onPress={() => void loadReceipt(payment.id).then(setReceipt).catch((err) => setError(err instanceof Error ? err.message : "The receipt didn't load."))} style={{ marginLeft: 8 }}>
               <Text style={ui.link}>{payment.receiptSentAt ? "Resend receipt" : "Send receipt"}</Text>
             </Pressable>

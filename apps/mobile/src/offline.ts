@@ -45,7 +45,7 @@ async function dispatch(action: OfflineAction): Promise<void> {
     case "checklist":
       await api(`/jobs/${action.jobId}/checklist/${action.itemId}`, {
         method: "POST",
-        body: JSON.stringify({ completed: action.completed, reading: action.reading ?? null, note: action.note ?? null }),
+        body: JSON.stringify({ completed: action.completed, reading: action.reading ?? null, note: action.note ?? null, ...(action.value !== undefined ? { value: action.value } : {}) }),
       });
       return;
     case "photo":

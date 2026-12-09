@@ -8,6 +8,8 @@ export type OfflineAction =
       completed: boolean;
       reading?: string | null;
       note?: string | null;
+      /** Answer for text / pass-fail / select items (HCP-style checklist types). */
+      value?: string | string[] | null;
     }
   | {
       kind: "photo";

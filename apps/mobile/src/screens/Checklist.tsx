@@ -21,7 +21,15 @@ type Step = {
   reading: string | null;
   note: string | null;
   photoCount: number;
+  // HCP-style item types (Dec 9 2026). Older servers don't send these; treat as a plain checkbox.
+  type?: "check" | "text" | "pass_fail" | "single" | "multi" | "photo";
+  required?: boolean;
+  options?: string[];
+  section?: string | null;
+  value?: string | string[] | null;
+  done?: boolean;
 };
+const PASS_FAIL = [["pass", "Pass"], ["flag", "Flag"], ["fail", "Fail"]] as const;
 
 type JobPayload = {
   job: {
@@ -37,6 +45,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
   const [openId, setOpenId] = useState<string | null>(null);
   const [reading, setReading] = useState("");
   const [note, setNote] = useState("");
+  const [answer, setAnswer] = useState<string | string[] | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,6 +76,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
     setOpenId(step.id);
     setReading(step.reading ?? "");
     setNote(step.note ?? "");
+    setAnswer(step.value ?? null);
     setNotice("");
     setError("");
   }
@@ -141,10 +151,17 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
       setError("Enter the reading before completing this step.");
       return;
     }
-    if (step.requirePhoto && step.photoCount < 1) {
+    const type = step.type ?? "check";
+    if ((step.requirePhoto || type === "photo") && step.photoCount < 1) {
       setError("Add a photo before completing this step.");
       return;
     }
+    const hasAnswer = Array.isArray(answer) ? answer.length > 0 : typeof answer === "string" && answer.trim().length > 0;
+    if ((type === "text" || type === "pass_fail" || type === "single" || type === "multi") && !hasAnswer) {
+      setError(type === "text" ? "Type an answer first." : "Pick an answer first.");
+      return;
+    }
+    const value = type === "check" || type === "photo" ? undefined : typeof answer === "string" ? answer.trim() : answer;
     setBusy(true);
     setError("");
     const action = {
@@ -154,6 +171,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
       completed: true,
       reading: reading.trim() || null,
       note: note.trim() || null,
+      ...(value !== undefined ? { value } : {}),
     };
     try {
       const waiting = await queue.count();
@@ -167,7 +185,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
       const outcome = await runOrQueue(action, () =>
         api(`/jobs/${jobId}/checklist/${step.id}`, {
           method: "POST",
-          body: JSON.stringify({ completed: true, reading: reading.trim() || null, note: note.trim() || null }),
+          body: JSON.stringify({ completed: true, reading: reading.trim() || null, note: note.trim() || null, ...(value !== undefined ? { value } : {}) }),
         }).then(() => undefined),
       );
       if (outcome === "queued") {
@@ -185,7 +203,8 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
     }
   }
 
-  const done = steps.filter((step) => step.completed).length;
+  const done = steps.filter((step) => step.done ?? step.completed).length;
+  const requiredLeft = steps.filter((step) => step.required !== false && !(step.done ?? step.completed)).length;
 
   return (
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
@@ -194,7 +213,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
       </Pressable>
       <Text style={styles.title}>Checklist</Text>
       <Text style={styles.meta}>
-        {done} of {steps.length || 10} steps
+        {done} of {steps.length || 10} steps{steps.some((step) => step.required === false) ? ` · ${requiredLeft} required left` : ""}
       </Text>
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
@@ -206,8 +225,11 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
               <Text style={styles.stepLabel}>
                 {index + 1}. {step.label}
               </Text>
+              {step.section && (index === 0 || steps[index - 1]?.section !== step.section) ? <Text style={styles.section}>{step.section}</Text> : null}
               <Text style={styles.meta}>
-                {step.completed ? "Done" : "Open"}
+                {(step.done ?? step.completed) ? "Done" : "Open"}
+                {step.required === false ? " · optional" : ""}
+                {step.value ? ` · ${Array.isArray(step.value) ? step.value.join(", ") : step.value === "pass" ? "Pass" : step.value === "fail" ? "Fail" : step.value === "flag" ? "Flag" : step.value}` : ""}
                 {step.requirePhoto ? ` · ${step.photoCount} photo${step.photoCount === 1 ? "" : "s"}` : ""}
                 {step.reading ? ` · ${step.reading}${step.readingUnit ? ` ${step.readingUnit}` : ""}` : ""}
               </Text>
@@ -224,8 +246,28 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
                     onChangeText={setReading}
                   />
                 ) : null}
+                {step.type === "text" ? (
+                  <TextInput testID={`check-text-${step.id}`} style={[styles.input, { minHeight: 70, textAlignVertical: "top" }]} multiline placeholder="Answer" value={typeof answer === "string" ? answer : ""} onChangeText={setAnswer} />
+                ) : null}
+                {step.type === "pass_fail" || step.type === "single" || step.type === "multi" ? (
+                  <View style={[styles.row, { flexWrap: "wrap", marginTop: 8 }]}>
+                    {(step.type === "pass_fail" ? PASS_FAIL.map(([key, label]) => ({ key, label })) : (step.options ?? []).map((option) => ({ key: option, label: option }))).map((choice) => {
+                      const on = Array.isArray(answer) ? answer.includes(choice.key) : answer === choice.key;
+                      return (
+                        <Pressable
+                          key={choice.key}
+                          testID={`check-choice-${choice.key}`}
+                          onPress={() => setAnswer(step.type === "multi" ? (Array.isArray(answer) ? (on ? answer.filter((item) => item !== choice.key) : [...answer, choice.key]) : [choice.key]) : choice.key)}
+                          style={[styles.choice, on && styles.choiceOn]}
+                        >
+                          <Text style={on ? styles.choiceOnText : styles.secondaryText}>{choice.label}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
                 <TextInput style={styles.input} placeholder="Note for this step (optional)" value={note} onChangeText={setNote} />
-                {step.requirePhoto ? (
+                {step.requirePhoto || step.type === "photo" ? (
                   <View style={styles.row}>
                     <Pressable style={styles.secondary} disabled={busy} onPress={() => void capture(step, "camera")}>
                       <Text style={styles.secondaryText}>Take photo</Text>
@@ -235,8 +277,8 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
                     </Pressable>
                   </View>
                 ) : null}
-                <Pressable style={styles.primary} disabled={busy || step.completed} onPress={() => void complete(step)}>
-                  <Text style={styles.primaryText}>{step.completed ? "Completed" : busy ? "Saving…" : "Mark complete"}</Text>
+                <Pressable style={styles.primary} disabled={busy || (step.completed && (step.type ?? "check") === "check")} onPress={() => void complete(step)}>
+                  <Text style={styles.primaryText}>{step.completed && (step.type ?? "check") === "check" ? "Completed" : busy ? "Saving…" : step.completed ? "Save answer" : "Mark complete"}</Text>
                 </Pressable>
               </View>
             ) : null}
@@ -263,4 +305,8 @@ const styles = StyleSheet.create({
   secondaryText: { fontFamily: fonts.bold, color: colors.ink },
   error: { color: colors.attention, marginTop: 8, fontFamily: fonts.body },
   notice: { color: colors.complete, marginTop: 8, fontFamily: fonts.body },
+  section: { fontSize: 12, fontFamily: fonts.bold, color: colors.muted, textTransform: "uppercase", letterSpacing: 0.6, marginBottom: 4 },
+  choice: { borderWidth: 1.5, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8, backgroundColor: colors.paper },
+  choiceOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  choiceOnText: { fontFamily: fonts.bold, color: colors.onAccent },
 });

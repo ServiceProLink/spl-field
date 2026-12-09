@@ -25,7 +25,7 @@ export function MoreScreen({
 }: {
   roleLabel: string;
   business: RowSpec[];
-  onHelp: () => void;
+  onHelp?: () => void;
   onAbout: () => void;
   onLegal: () => void;
   onAccount: () => void;
@@ -43,7 +43,7 @@ export function MoreScreen({
     { key: "email", icon: "mail-outline", label: "Email support", sub: SUPPORT_EMAIL, onPress: () => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`), testID: "more-email-support" },
   ];
   const general: RowSpec[] = [
-    { key: "help", icon: "chatbubbles-outline", label: "Chat & help center", sub: "Ask SPL: how-to answers and your jobs", onPress: onHelp, testID: "more-ask" },
+    ...(onHelp ? [{ key: "help", icon: "chatbubbles-outline" as const, label: "Chat & help center", sub: "Ask SPL: how-to answers and your jobs", onPress: onHelp, testID: "more-ask" }] : []),
     ...(onSync ? [{ key: "sync", icon: "sync-outline" as const, label: "Sync now", sub: syncSub, onPress: () => void onSync(), testID: "more-sync" }] : []),
     ...support,
     { key: "about", icon: "information-circle-outline", label: "About", onPress: onAbout, testID: "more-about" },

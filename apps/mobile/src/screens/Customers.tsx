@@ -5,6 +5,8 @@ import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
 import { HousePhoto } from "../office/HousePhoto";
 import { AddressesCard } from "../office/P2Cards";
+import { CustomerExtrasCard } from "../office/CustomerExtras";
+import { AttachmentsCard } from "../office/Attachments";
 import { addressLine, customerName, type Customer } from "../office/types";
 import { ui } from "../office/ui";
 import { colors, fonts, listLayout } from "../theme";
@@ -226,6 +228,8 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
             {detailLine("Tags", customer.tags && customer.tags.length ? customer.tags.join(", ") : null)}
             {detailLine("Email notifications", customer.emailOptedOut ? "Off" : "On")}
           </View>
+          {canEdit ? <CustomerExtrasCard customerId={customer.id} firstName={customer.firstName} /> : null}
+          <AttachmentsCard kind="customer" ownerId={customer.id} />
           <Pressable style={ui.primary} onPress={() => onNewEstimate(customer.id)} testID="customer-new-estimate">
             <Text style={ui.primaryText}>+ New estimate for {customer.firstName}</Text>
           </Pressable>
