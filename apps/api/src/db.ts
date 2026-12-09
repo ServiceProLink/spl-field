@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { migrateParity } from "./parityDb";
 
 export type DB = DatabaseSync;
 
@@ -567,6 +568,7 @@ function migrateHcpGaps(db: DB): void {
   ensureColumn(db, "feedback", "source", "TEXT");
   ensureColumn(db, "feedback", "screenshot_path", "TEXT");
   ensureColumn(db, "feedback", "screenshot_type", "TEXT");
+  migrateParity(db);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

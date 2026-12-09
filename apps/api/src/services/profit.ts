@@ -294,8 +294,8 @@ export function expectedJobCosts(db: DB, companyId: string, jobId: string) {
     const hours = (new Date(job.scheduled_end).getTime() - new Date(job.scheduled_start).getTime()) / 3_600_000;
     const people = many<{ name: string; hourly_rate: number | null }>(
       db,
-      `SELECT u.name, u.hourly_rate FROM job_assignees a JOIN users u ON u.id = a.user_id WHERE a.job_id = ?
-       UNION SELECT u.name, u.hourly_rate FROM users u WHERE u.id = ? AND NOT EXISTS (SELECT 1 FROM job_assignees a WHERE a.job_id = ?)`,
+      `SELECT u.name, u.hourly_rate * (1 + COALESCE(u.burden_percent, 0) / 100.0) AS hourly_rate FROM job_assignees a JOIN users u ON u.id = a.user_id WHERE a.job_id = ?
+       UNION SELECT u.name, u.hourly_rate * (1 + COALESCE(u.burden_percent, 0) / 100.0) AS hourly_rate FROM users u WHERE u.id = ? AND NOT EXISTS (SELECT 1 FROM job_assignees a WHERE a.job_id = ?)`,
       jobId,
       job.assignee_user_id ?? "",
       jobId,

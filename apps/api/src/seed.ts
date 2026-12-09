@@ -436,7 +436,7 @@ export function copyDefaultChecklist(db: DB, jobId: string, areaType?: string | 
   if (!template) return;
   const items = db
     .prepare(
-      `SELECT step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit, position
+      `SELECT step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit, position, item_type, required, options_json, section
        FROM checklist_template_items WHERE template_id = ? ORDER BY position`,
     )
     .all(template.id) as {
@@ -448,13 +448,17 @@ export function copyDefaultChecklist(db: DB, jobId: string, areaType?: string | 
     reading_label: string | null;
     reading_unit: string | null;
     position: number;
+    item_type: string | null;
+    required: number | null;
+    options_json: string | null;
+    section: string | null;
   }[];
   for (const item of items) {
     run(
       db,
       `INSERT INTO job_checklist_items (
-        id, job_id, position, step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit, completed
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+        id, job_id, position, step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit, completed, item_type, required, options_json, section
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
       id("chk"),
       jobId,
       item.position,
@@ -465,6 +469,10 @@ export function copyDefaultChecklist(db: DB, jobId: string, areaType?: string | 
       item.require_reading,
       item.reading_label,
       item.reading_unit,
+      item.item_type ?? "check",
+      item.required ?? 1,
+      item.options_json ?? null,
+      item.section ?? null,
     );
   }
 }

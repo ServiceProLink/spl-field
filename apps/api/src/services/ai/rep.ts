@@ -1,3 +1,4 @@
+import { featureOn } from "../features";
 import { queueReviewDrafts, reviewDelayMs, reviewDraftSettings } from "../approvalDrafts";
 import { canDispatch, canManageWorkspace, dateKeyInZone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../../db";
@@ -895,6 +896,7 @@ export async function simulateNewLead(deps: AppDeps, user: SessionUser, input: R
  * customer has no phone or opted out of texts). It goes to the outbox; nothing is sent while outbound is off.
  */
 export function queueReviewRequests(deps: AppDeps, companyId: string): number {
+  if (!featureOn(deps.db, companyId, "review_requests")) return 0;
   // Gap 19: "Review request drafts" (Follow-ups) work without the AI flag and always wait for the office to approve.
   if (reviewDraftSettings(deps.db, companyId).reviewRequests) return queueReviewDrafts(deps, companyId);
   if (!aiFeaturesAvailable()) return 0;

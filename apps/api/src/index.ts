@@ -1,3 +1,5 @@
+import { runTaskReminders } from "./services/work";
+import { runPlanBilling } from "./services/plans";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { serve } from "@hono/node-server";
@@ -140,6 +142,20 @@ const demoReminderTimer = isDemoMode() && deps.ghl.mode === "mock" ? setInterval
   }
 }, 60_000) : null;
 demoReminderTimer?.unref?.();
+
+// HCP parity: task-due reminders (pushes to the team only) and service-plan billing. Plan auto-billing only moves
+// pretend money in demo mode; with real Stripe it just marks the charge "due" for the office.
+const parityTimer = setInterval(() => {
+  for (const company of deps.db.prepare(`SELECT id FROM companies`).all() as { id: string }[]) {
+    runTaskReminders(deps, company.id).catch((error: unknown) => console.error("Task reminders failed", error instanceof Error ? error.message : error));
+    try {
+      runPlanBilling(deps, company.id);
+    } catch (error) {
+      console.error("Plan billing failed", error instanceof Error ? error.message : error);
+    }
+  }
+}, 5 * 60_000);
+parityTimer.unref?.();
 
 // Mock billing only: day-31 first bill (or cancel) for trials that ended. Stripe-billed companies are handled by Stripe's webhook.
 const trialTimer = setInterval(() => {

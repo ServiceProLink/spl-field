@@ -15,6 +15,8 @@ import { sendJobMessage } from "./messages";
 import { pushAppointment, syncJobToGhl } from "./stageSync";
 import type { AppDeps, CustomerRow, JobRow, SessionUser } from "./types";
 import { ghlFor } from "./ghlConnect";
+import { checklistType, cleanAnswer, itemDone, parseOptions, parseValue } from "./checklistTypes";
+import { featureOn } from "./features";
 
 export const IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -115,6 +117,11 @@ function presentJob(row: Record<string, unknown>) {
     salesNotes: row.sales_notes ? String(row.sales_notes) : null,
     gateCode: row.gate_code ? String(row.gate_code) : null,
     monetaryValue: row.monetary_value == null ? null : Number(row.monetary_value),
+    arrivalStart: row.arrival_start ? String(row.arrival_start) : null,
+    arrivalEnd: row.arrival_end ? String(row.arrival_end) : null,
+    seriesId: row.series_id ? String(row.series_id) : null,
+    seriesIndex: row.series_index == null ? null : Number(row.series_index),
+    planId: row.plan_id ? String(row.plan_id) : null,
     address1: row.address1 ? String(row.address1) : null,
     city: row.city ? String(row.city) : null,
     state: row.state ? String(row.state) : null,
@@ -223,6 +230,12 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
       reading: item.reading_value ? String(item.reading_value) : null,
       note: item.note ? String(item.note) : null,
       photoCount: Number(item.photo_count ?? 0),
+      type: checklistType(item.item_type),
+      required: item.required === undefined || item.required === null ? true : Boolean(item.required),
+      options: parseOptions(item.options_json ?? null),
+      section: item.section ? String(item.section) : null,
+      value: parseValue((item.value_json as string | null) ?? null),
+      done: itemDone({ item_type: item.item_type as string, completed: Number(item.completed), value_json: item.value_json as string | null }, Number(item.photo_count ?? 0)),
     })),
     photos: photos.map((photo) => ({
       id: String(photo.id),
@@ -547,16 +560,21 @@ export async function markEnRoute(deps: AppDeps, user: SessionUser, jobId: strin
 }
 
 function incompleteSteps(db: DB, jobId: string): string[] {
-  const items = many<{ label: string; completed: number; require_photo: number; require_reading: number; reading_value: string | null; id: string }>(
+  // Settings > Features: "Required checklist items block Finish" off means nothing blocks.
+  const company = one<{ company_id: string }>(db, `SELECT company_id FROM jobs WHERE id = ?`, jobId);
+  if (company && !featureOn(db, company.company_id, "required_checklists")) return [];
+  const items = many<{ label: string; completed: number; require_photo: number; require_reading: number; reading_value: string | null; id: string; item_type: string | null; required: number | null; value_json: string | null }>(
     db,
-    `SELECT id, label, completed, require_photo, require_reading, reading_value FROM job_checklist_items WHERE job_id = ? ORDER BY position`,
+    `SELECT id, label, completed, require_photo, require_reading, reading_value, item_type, required, value_json FROM job_checklist_items WHERE job_id = ? ORDER BY position`,
     jobId,
   );
   const missing: string[] = [];
   for (const item of items) {
+    if (item.required === 0) continue;
     const photos = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM photos WHERE checklist_item_id = ?`, item.id);
-    if (!item.completed) missing.push(item.label);
-    else if (item.require_photo && (photos?.n ?? 0) === 0) missing.push(`${item.label} photo`);
+    const count = photos?.n ?? 0;
+    if (!itemDone(item, count)) missing.push(item.label);
+    else if (item.require_photo && count === 0) missing.push(`${item.label} photo`);
     else if (item.require_reading && !item.reading_value) missing.push(`${item.label} reading`);
   }
   return missing;
@@ -598,16 +616,38 @@ export async function completeJob(deps: AppDeps, user: SessionUser, jobId: strin
   return { job: getJobDetail(deps.db, user, jobId), sync, sms };
 }
 
-export function updateChecklistItem(deps: AppDeps, user: SessionUser, jobId: string, itemId: string, input: { completed?: boolean; reading?: string | null; note?: string | null }) {
+export function updateChecklistItem(deps: AppDeps, user: SessionUser, jobId: string, itemId: string, input: { completed?: boolean; reading?: string | null; note?: string | null; value?: unknown }) {
   const job = assertJobAccess(deps.db, user, jobId);
   if (job.status === "complete") throw new ApiError(409, "ALREADY_COMPLETE", "This job is already complete.");
-  const item = one<{ id: string; require_photo: number; require_reading: number; reading_value: string | null; step_key: string }>(
+  const item = one<{ id: string; require_photo: number; require_reading: number; reading_value: string | null; step_key: string; item_type: string | null; options_json: string | null; value_json: string | null }>(
     deps.db,
     `SELECT * FROM job_checklist_items WHERE id = ? AND job_id = ?`,
     itemId,
     job.id,
   );
   if (!item) throw new ApiError(404, "NOT_FOUND", "Checklist step not found.");
+  const type = checklistType(item.item_type);
+  if (input.value !== undefined && type !== "check" && type !== "photo") {
+    let answer: string | null;
+    try {
+      answer = cleanAnswer(type, parseOptions(item.options_json), input.value);
+    } catch (error) {
+      throw new ApiError(400, "BAD_ANSWER", error instanceof Error ? error.message : "That answer isn't valid.");
+    }
+    const at = deps.now().toISOString();
+    run(
+      deps.db,
+      `UPDATE job_checklist_items SET value_json = ?, completed = ?, completed_by = ?, completed_at = ?, note = COALESCE(?, note) WHERE id = ?`,
+      answer,
+      answer ? 1 : 0,
+      answer ? user.id : null,
+      answer ? at : null,
+      input.note === undefined ? null : input.note,
+      item.id,
+    );
+    run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ?`, at, job.id);
+    return getJobDetail(deps.db, user, job.id);
+  }
   const reading = input.reading === undefined ? item.reading_value : input.reading?.trim() || null;
   const completed = input.completed ?? false;
   if (completed && item.require_reading && !reading) {

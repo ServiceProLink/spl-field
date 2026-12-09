@@ -135,7 +135,7 @@ function present(row: ItemRow, withCost: boolean) {
   }
   return {
     id: row.id,
-    kind: row.kind === "material" ? "material" : "service",
+    kind: row.kind === "material" ? "material" : row.kind === "labor" ? "labor" : "service",
     category: row.category,
     categoryLabel: PRICE_BOOK_CATEGORIES.find((item) => item.key === row.category)?.label ?? "Other",
     name: row.name,
@@ -173,6 +173,8 @@ export function listPriceBook(db: DB, user: SessionUser, includeArchived = false
     items,
     services: items.filter((item) => item.kind === "service" && !item.archived),
     materials: items.filter((item) => item.kind === "material" && !item.archived),
+    // HCP labor rates: hourly items (e.g. "Tech labor $95/hr") added to jobs and estimates like any line.
+    labor: items.filter((item) => item.kind === "labor" && !item.archived),
     categories: PRICE_BOOK_CATEGORIES,
     units: PRICE_BOOK_UNITS,
     coverageUnits: COVERAGE_UNITS,
@@ -222,8 +224,8 @@ export function createPriceBookItem(db: DB, user: SessionUser, input: Record<str
   ensurePriceBook(db, user.companyId);
   const name = String(input.name ?? "").trim();
   if (!name) throw new ApiError(400, "NAME_REQUIRED", "Give the item a name.");
-  const kind = input.kind === "material" ? "material" : "service";
-  const unit = PRICE_BOOK_UNITS.includes(String(input.unit) as PriceBookUnit) ? String(input.unit) : "sq ft";
+  const kind = input.kind === "material" ? "material" : input.kind === "labor" ? "labor" : "service";
+  const unit = PRICE_BOOK_UNITS.includes(String(input.unit) as PriceBookUnit) ? String(input.unit) : kind === "labor" && PRICE_BOOK_UNITS.includes("hour" as PriceBookUnit) ? "hour" : "sq ft";
   const category = CATEGORY_KEYS.has(String(input.category)) ? String(input.category) : "other";
   const withCost = canSeeCosts(db, user);
   const last = one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) AS n FROM price_book_items WHERE company_id = ? AND kind = ?`, user.companyId, kind);
@@ -264,7 +266,7 @@ export function updatePriceBookItem(db: DB, user: SessionUser, itemId: string, i
   if (!name) throw new ApiError(400, "NAME_REQUIRED", "Give the item a name.");
   const unit = input.unit !== undefined && PRICE_BOOK_UNITS.includes(String(input.unit) as PriceBookUnit) ? String(input.unit) : row.unit;
   const category = input.category !== undefined && CATEGORY_KEYS.has(String(input.category)) ? String(input.category) : row.category;
-  const kind = input.kind === "material" || input.kind === "service" ? String(input.kind) : row.kind;
+  const kind = input.kind === "material" || input.kind === "service" || input.kind === "labor" ? String(input.kind) : row.kind;
   run(
     db,
     `UPDATE price_book_items SET kind = ?, category = ?, name = ?, description = ?, unit = ?, unit_price = ?, unit_cost = ?, options_json = ?, archived = ?, updated_at = ?,

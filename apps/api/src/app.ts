@@ -32,9 +32,13 @@ import { reports } from "./services/reports";
 import { SERVICE_TYPES } from "./services/serviceTypes";
 import { readFileSync } from "node:fs";
 import { INTAKE_MAX_BODY_BYTES, createIntakeLink, getIntakeDetail, inviteLanding, issueSignupIntakeLink, listIntakeAlerts, listIntakeLinks, openIntakeForm, readIntakeFile, refreshIntakeSession, reissueInvite, resendIntakeLink, revealEin, revokeIntakeLink, submitIntake } from "./services/intake";
+import { checklistType, parseOptions } from "./services/checklistTypes";
 import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, normalizePhone, type Role } from "@serviceprolink/shared";
 import { listTrash, previewDelete, purgeTrash, restoreTrash, trashRecord, type TrashKind } from "./services/trash";
 import { Hono } from "hono";
+import { registerFeatureGate, registerParityPublic, registerParityRoutes } from "./parityRoutes";
+import { autoInvoiceOnFinish } from "./services/work";
+import { companyFeatures } from "./services/features";
 import { cors } from "hono/cors";
 import { many, one, run } from "./db";
 import { loadUser, loadUserByEmail, requireDispatch } from "./services/access";
@@ -724,6 +728,8 @@ export function createApp(deps: AppDeps) {
     });
   }
 
+  registerParityPublic(app, deps, readJson);
+
   const authed = new Hono();
   authed.use("*", async (c, next) => {
     const header = c.req.header("authorization") ?? "";
@@ -775,6 +781,8 @@ export function createApp(deps: AppDeps) {
     await next();
   });
 
+  registerFeatureGate(authed, deps);
+
   authed.get("/auth/me", (c) => {
     const user = c.get("user");
     const company = one<{ id: string; name: string; timezone: string }>(deps.db, `SELECT id, name, timezone FROM companies WHERE id = ?`, user.companyId);
@@ -796,6 +804,8 @@ export function createApp(deps: AppDeps) {
       ghlMode: deps.ghl.mode,
       // The signed-in person's Team-page switches, so the phone can hide what the API will refuse anyway.
       permissions: effectivePermissions(deps.db, user),
+      // Settings > Features switches for this company (owner edits them).
+      companyFeatures: companyFeatures(deps.db, user.companyId),
       features: { ai: aiFeaturesAvailable(), ask: askMode() !== "off", askMode: askMode(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id), feedbackInbox: user.role === "owner" || isPlatformAdmin(deps.db, user.id) },
       access: companyAccess(deps.db, user.companyId, deps.now()),
       trial: canDispatch(user.role) ? trialForSession(deps.db, user.companyId, deps.now()) : null,
@@ -930,7 +940,9 @@ export function createApp(deps: AppDeps) {
     const body = await readJson(c);
     const result = await completeJob(deps, c.get("user"), c.req.param("id"), Boolean(body.override), body.notifyCustomer !== false);
     queueAiReviewRequests(deps, c.get("user").companyId);
-    return c.json(result);
+    // Features > "Send invoice when job is finished" (off by default). Never blocks finishing the job.
+    const autoInvoice = await autoInvoiceOnFinish(deps, c.get("user").companyId, c.req.param("id")).catch(() => null);
+    return c.json({ ...result, autoInvoice });
   });
 
   authed.post("/jobs/:id/sync", async (c) => {
@@ -947,6 +959,7 @@ export function createApp(deps: AppDeps) {
       completed: Boolean(body.completed),
       reading: body.reading === undefined ? undefined : body.reading == null ? null : String(body.reading),
       note: body.note === undefined ? undefined : body.note == null ? null : String(body.note),
+      value: body.value,
     });
     return c.json({ job });
   });
@@ -1224,7 +1237,7 @@ export function createApp(deps: AppDeps) {
         name: template.name,
         jobType: template.job_type,
         isDefault: Boolean(template.is_default),
-        items: many(deps.db, `SELECT id, position, step_key AS key, label, instructions, require_photo AS requirePhoto, require_reading AS requireReading, reading_label AS readingLabel, reading_unit AS readingUnit FROM checklist_template_items WHERE template_id = ? ORDER BY position`, template.id),
+        items: many<Record<string, unknown>>(deps.db, `SELECT id, position, step_key AS key, label, instructions, require_photo AS requirePhoto, require_reading AS requireReading, reading_label AS readingLabel, reading_unit AS readingUnit, item_type AS type, required, options_json, section FROM checklist_template_items WHERE template_id = ? ORDER BY position`, template.id).map((item) => ({ ...item, requirePhoto: Boolean(item.requirePhoto), requireReading: Boolean(item.requireReading), type: checklistType(item.type), required: item.required === null || item.required === undefined ? true : Boolean(item.required), options: parseOptions(item.options_json ?? null), options_json: undefined, section: item.section ?? null })),
       })),
     });
   });
@@ -1252,8 +1265,8 @@ export function createApp(deps: AppDeps) {
         if (!label) throw new ApiError(400, "LABEL_REQUIRED", "Every step needs a label.");
         run(
           deps.db,
-          `INSERT INTO checklist_template_items (id, template_id, position, step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO checklist_template_items (id, template_id, position, step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit, item_type, required, options_json, section)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           `titem_${crypto.randomUUID().slice(0, 8)}`,
           template.id,
           index + 1,
@@ -1264,6 +1277,10 @@ export function createApp(deps: AppDeps) {
           record.requireReading ? 1 : 0,
           record.readingLabel ? String(record.readingLabel) : null,
           record.readingUnit ? String(record.readingUnit) : null,
+          checklistType(record.type),
+          record.required === false ? 0 : 1,
+          JSON.stringify(parseOptions(record.options)),
+          record.section ? String(record.section).trim().slice(0, 80) || null : null,
         );
       });
       deps.db.exec("COMMIT");
@@ -2189,6 +2206,8 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/accounting/:provider/sync", async (c) => c.json(await syncAccounting(deps, c.get("user"), c.req.param("provider"))));
 
+  registerParityRoutes(authed, deps, readJson);
+
   app.route("/", authed);
   return app;
 }
@@ -2219,7 +2238,7 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<R
 
 /** Ordinary text fields are capped; file/image payload fields (CSV text, receipts, signatures, logos) are not. */
 const MAX_TEXT = 20_000;
-const LONG_OK = new Set(["text", "csv", "content", "receipt", "signatureData", "logoDataUrl", "dataBase64", "dataUrl", "data", "image", "photo", "files"]);
+const LONG_OK = new Set(["signature", "text", "csv", "content", "receipt", "signatureData", "logoDataUrl", "dataBase64", "dataUrl", "data", "image", "photo", "files"]);
 function findOverlong(value: unknown, key: string, depth = 0): string | null {
   if (LONG_OK.has(key) || depth > 8) return null;
   if (typeof value === "string") return value.length > MAX_TEXT ? key || "text" : null;

@@ -19,7 +19,10 @@ export type AlertTypeKey =
   | "estimate_declined"
   | "payment_received"
   | "crew_clock"
-  | "daily_summary";
+  | "daily_summary"
+  | "task_assigned"
+  | "task_due"
+  | "team_message";
 
 type Audience = "all" | "office";
 export const ALERT_TYPES: { key: AlertTypeKey; label: string; sub: string; audience: Audience }[] = [
@@ -34,6 +37,9 @@ export const ALERT_TYPES: { key: AlertTypeKey; label: string; sub: string; audie
   { key: "payment_received", label: "Payment received", sub: "A customer pays a deposit or invoice", audience: "office" },
   { key: "crew_clock", label: "Crew clock in and out", sub: "Someone on the crew clocks in or out", audience: "office" },
   { key: "daily_summary", label: "Daily schedule summary", sub: "One morning summary of today's jobs and estimates", audience: "office" },
+  { key: "task_assigned", label: "Task assigned to me", sub: "Someone gives you a task", audience: "all" },
+  { key: "task_due", label: "Task due today", sub: "A morning reminder for tasks due today", audience: "all" },
+  { key: "team_message", label: "Team chat", sub: "A new message in team chat", audience: "all" },
 ];
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;

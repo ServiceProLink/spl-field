@@ -484,13 +484,17 @@ function presentPayment(db: DB, row: PaymentRow, internal: boolean) {
   return {
     id: row.id,
     purpose: row.purpose,
-    purposeLabel: row.purpose === "deposit" ? "Deposit" : "Invoice payment",
+    purposeLabel: row.purpose === "deposit" ? "Deposit" : row.purpose === "refund" ? "Refund" : row.purpose === "plan" ? "Service plan" : "Invoice payment",
+    tipAmount: round2((row as PaymentRow & { tip_amount?: number }).tip_amount ?? 0),
+    signed: Boolean((row as PaymentRow & { signature_data?: string | null }).signature_data),
+    refundOf: (row as PaymentRow & { refund_of?: string | null }).refund_of ?? null,
+    refunded: round2(-(many<{ amount: number }>(db, `SELECT amount FROM payments WHERE refund_of = ? AND status = 'succeeded'`, row.id).reduce((sum, item) => sum + Number(item.amount), 0))),
     method: row.method,
     methodLabel: METHOD_LABEL[row.method] ?? row.method,
     provider: row.provider,
     amount: round2(row.amount),
     processingFee: round2(row.processing_fee ?? 0),
-    totalCharged: round2(row.amount + (row.processing_fee ?? 0)),
+    totalCharged: round2(row.amount + (row.processing_fee ?? 0) + Number((row as PaymentRow & { tip_amount?: number }).tip_amount ?? 0)),
     status: row.status,
     createdAt: row.created_at,
     payerName: row.payer_name,
@@ -1821,3 +1825,7 @@ export function editInvoice(db: DB, user: SessionUser, invoiceId: string, input:
   run(db, `UPDATE invoices SET title = ?, due_date = ?, payment_terms_days = ?, lines_json = ?, subtotal = ?, tax = ?, total = ?, updated_at = ? WHERE id = ?`, title, dueDate, termsDays, linesJson, subtotal, tax, total, new Date().toISOString(), row.id);
   return getInvoice(db, user, row.id);
 }
+
+// HCP parity (Dec 9 2026): field checkout, cards on file, refunds and auto-invoicing reuse these.
+export { accountRow, stripeForm, stripeJson, assertInvoiceAccess, assertOffice, feeFor, insertPayment, invoiceLedger, loadInvoice, markJobPaidIfSettled, onlineCharge, round2 as roundMoney };
+export type { InvoiceRow, PaymentRow };

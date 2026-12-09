@@ -8,6 +8,7 @@ import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, t
 import { decodePngDataUrl } from "./png";
 import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
+import { featureOn } from "./features";
 import { assertPipelineStage } from "./pipelineStages";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import type { AppDeps, SessionUser } from "./types";
@@ -131,7 +132,9 @@ export function permissionsFor(role: Role, json: string | null): Record<Permissi
 /** The signed-in person's switches: their role's defaults plus anything set on the Team page. Owners always have every switch. */
 export function effectivePermissions(db: DB, user: Pick<SessionUser, "id" | "role">): Record<Permission, boolean> {
   if (user.role === "owner") return defaultPermissions("owner");
-  const row = one<{ permissions_json: string | null }>(db, `SELECT permissions_json FROM users WHERE id = ?`, user.id);
+  const row = one<{ permissions_json: string | null; company_id: string }>(db, `SELECT permissions_json, company_id FROM users WHERE id = ?`, user.id);
+  // Settings > Features "Per-person permissions" off: everyone gets their role's defaults.
+  if (row && !featureOn(db, row.company_id, "permission_switches")) return defaultPermissions(user.role);
   return permissionsFor(user.role, row?.permissions_json ?? null);
 }
 

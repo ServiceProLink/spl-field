@@ -359,9 +359,9 @@ export function timesheet(deps: AppDeps, user: SessionUser, query: { week?: stri
     day: dateKeyInZone(new Date(row.clock_in), week.tz),
   }));
 
-  const people = many<{ id: string; name: string; role: string; hourly_rate: number | null; pay_type: string | null; active: number }>(
+  const people = many<{ id: string; name: string; role: string; hourly_rate: number | null; pay_type: string | null; active: number; burden_percent: number | null }>(
     deps.db,
-    `SELECT id, name, role, hourly_rate, pay_type, active FROM users WHERE company_id = ?${target ? " AND id = ?" : ""} ORDER BY name`,
+    `SELECT id, name, role, hourly_rate, pay_type, active, burden_percent FROM users WHERE company_id = ?${target ? " AND id = ?" : ""} ORDER BY name`,
     user.companyId,
     ...(target ? [target] : []),
   ).filter((person) => person.active || entries.some((entry) => entry.userId === person.id));
@@ -387,6 +387,8 @@ export function timesheet(deps: AppDeps, user: SessionUser, query: { week?: stri
         ...(finance
           ? {
               hourlyRate: rate,
+              burdenPercent: person.burden_percent ?? null,
+              loadedRate: rate === null ? null : round2(rate * (1 + Number(person.burden_percent ?? 0) / 100)),
               laborCost: round2(mine.filter((entry) => entry.status === "approved").reduce((sum, entry) => sum + ((entry as { laborCost?: number | null }).laborCost ?? (rate ?? 0) * entry.hours), 0)),
             }
           : {}),
@@ -768,7 +770,14 @@ export function setMemberPay(deps: AppDeps, user: SessionUser, memberId: string,
   }
   const payType = input.payType === "hourly" || input.payType === "salary" || input.payType === "none" ? input.payType : null;
   run(deps.db, `UPDATE users SET hourly_rate = ?, pay_type = COALESCE(?, pay_type) WHERE id = ?`, rate, payType, member.id);
-  return { ok: true, hourlyRate: rate };
+  let burden: number | null | undefined;
+  if (input.burdenPercent !== undefined) {
+    burden = input.burdenPercent === null || input.burdenPercent === "" ? null : Number(input.burdenPercent);
+    if (burden !== null && (!Number.isFinite(burden) || burden < 0 || burden > 200)) throw new ApiError(400, "BAD_BURDEN", "Employer costs must be between 0% and 200%.");
+    run(deps.db, `UPDATE users SET burden_percent = ? WHERE id = ?`, burden === null ? null : round2(burden), member.id);
+  }
+  const saved = one<{ burden_percent: number | null }>(deps.db, `SELECT burden_percent FROM users WHERE id = ?`, member.id);
+  return { ok: true, hourlyRate: rate, burdenPercent: saved?.burden_percent ?? null, loadedRate: rate === null ? null : round2(rate * (1 + Number(saved?.burden_percent ?? 0) / 100)) };
 }
 
 /* ---------------- labor cost (used by profit + reports) ---------------- */
@@ -777,9 +786,9 @@ export type LaborLine = { userId: string; userName: string; hours: number; rate:
 
 /** Approved hours x rate, grouped by job. Rate is the one copied at approval (falls back to the member's current rate). */
 export function approvedLabor(db: DB, companyId: string, now: Date) {
-  const rows = many<ShiftRow & { current_rate: number | null }>(
+  const rows = many<ShiftRow & { current_rate: number | null; burden_percent: number | null }>(
     db,
-    `SELECT s.*, u.name AS user_name, u.hourly_rate AS current_rate FROM time_shifts s JOIN users u ON u.id = s.user_id WHERE s.company_id = ? AND s.status = 'approved'`,
+    `SELECT s.*, u.name AS user_name, u.hourly_rate AS current_rate, u.burden_percent AS burden_percent FROM time_shifts s JOIN users u ON u.id = s.user_id WHERE s.company_id = ? AND s.status = 'approved'`,
     companyId,
   );
   const breaks = breaksFor(db, rows.map((row) => row.id));
@@ -788,7 +797,9 @@ export function approvedLabor(db: DB, companyId: string, now: Date) {
   const byUser = new Map<string, { name: string; hours: number }>();
   for (const row of rows) {
     const { hours } = shiftHours(row, breaks.get(row.id) ?? [], now);
-    const rate = row.hourly_rate ?? row.current_rate ?? null;
+    // Fully loaded rate (HCP): base hourly rate plus employer costs (burden %), when the owner set one.
+    const base = row.hourly_rate ?? row.current_rate ?? null;
+    const rate = base === null ? null : round2(base * (1 + Math.max(0, Number(row.burden_percent ?? 0)) / 100));
     const amount = round2(hours * (rate ?? 0));
     const user = byUser.get(row.user_id) ?? { name: row.user_name ?? "", hours: 0 };
     user.hours = round2(user.hours + hours);
@@ -830,4 +841,19 @@ export function hoursByUser(db: DB, companyId: string, from: string | null, to: 
     map.set(row.user_id, item);
   }
   return map;
+}
+
+/** Payroll hours export (CSV) for one week: regular, overtime, approved, rate, fully loaded rate. Managers only. */
+export function payrollCsv(deps: AppDeps, user: SessionUser, week: string | null): { filename: string; csv: string } {
+  if (!isManager(user)) throw new ApiError(403, "FORBIDDEN", "Only managers can export payroll hours.");
+  const sheet = timesheet(deps, user, { week, userId: null }) as unknown as { week: { start: string; label: string }; summary: { name: string; role: string; payType: string | null; total: number; approvedHours: number; overtime: number; hourlyRate?: number | null; loadedRate?: number | null; laborCost?: number }[] };
+  const esc = (value: unknown) => {
+    const text = value === null || value === undefined ? "" : String(value);
+    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const rows = [["Week of", "Name", "Role", "Pay type", "Total hours", "Regular hours", "Overtime hours", "Approved hours", "Hourly rate", "Loaded rate", "Approved labor cost"]];
+  for (const person of sheet.summary) {
+    rows.push([sheet.week.start, person.name, person.role, person.payType ?? "", String(person.total), String(round2(person.total - person.overtime)), String(person.overtime), String(person.approvedHours), person.hourlyRate == null ? "" : String(person.hourlyRate), person.loadedRate == null ? "" : String(person.loadedRate), person.laborCost == null ? "" : String(person.laborCost)]);
+  }
+  return { filename: `payroll-hours-${sheet.week.start}.csv`, csv: rows.map((row) => row.map(esc).join(",")).join("\n") + "\n" };
 }

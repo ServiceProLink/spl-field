@@ -11,6 +11,7 @@ import { sendJobMessage } from "./messages";
 import { recordCustomerSend } from "./office";
 import { logSync } from "./stageSync";
 import type { AppDeps, JobRow, SessionUser } from "./types";
+import { featureOn } from "./features";
 
 /**
  * Appointment reminders (automatic) and "On my way" (button).
@@ -161,6 +162,11 @@ function messageVars(db: DB, appt: Appointment, customer: CustomerInfo, techFirs
   const timeZone = companyTimezone(db, appt.companyId);
   const start = appt.start ? new Date(appt.start) : null;
   const end = appt.end ? new Date(appt.end) : null;
+  // Settings > Features "Arrival windows": a job's own window (e.g. 8-10 AM) replaces start/end in the text.
+  const window = appt.kind === "job" && featureOn(db, appt.companyId, "arrival_windows")
+    ? one<{ arrival_start: string | null; arrival_end: string | null }>(db, `SELECT arrival_start, arrival_end FROM jobs WHERE id = ?`, appt.id)
+    : undefined;
+  const windowText = window?.arrival_start && window.arrival_end ? arrivalWindow(new Date(window.arrival_start), new Date(window.arrival_end), timeZone) : null;
   return {
     "Customer First Name": customer.first_name?.trim() || "there",
     "Customer Display Name": `${customer.first_name ?? ""} ${customer.last_name ?? ""}`.trim(),
@@ -168,7 +174,7 @@ function messageVars(db: DB, appt: Appointment, customer: CustomerInfo, techFirs
     "Company Phone": company?.shop_phone ?? "",
     "Appointment Type": appt.kind === "estimate" ? "estimate" : "job",
     "Appointment Date": start ? formatDateInZone(start, timeZone) : "the scheduled day",
-    "Arrival Window": start ? arrivalWindow(start, end, timeZone) : "at the scheduled time",
+    "Arrival Window": windowText ?? (start ? arrivalWindow(start, end, timeZone) : "at the scheduled time"),
     "Service Address": appt.address || "your address",
     "Technician First Name": techFirst,
     "Estimate Number": appt.kind === "estimate" ? appt.number : "",
