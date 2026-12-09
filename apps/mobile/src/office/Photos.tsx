@@ -7,6 +7,7 @@ import { API_URL, ApiError, api, getToken } from "../api";
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 import { confirmAction, ui } from "./ui";
+import { FlagIssueSheet } from "./FlagIssueSheet";
 
 /**
  * Photos for every role. On a job: Before / During / Completed / Issue. On an estimate: Site / Measurement / Issue.
@@ -76,6 +77,8 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [viewing, setViewing] = useState<GalleryPhoto | null>(null);
+  // "Flag an issue" (Dec 9 2026): opens the photo issue form for this job, optionally with the photo being viewed.
+  const [flagIssue, setFlagIssue] = useState<{ photo: GalleryPhoto | null } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -192,11 +195,18 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
     <View testID="photo-section">
       <View style={[ui.between, { marginTop: 18 }]}>
         <Text style={[ui.section, { marginTop: 0 }]}>Photos{photos.length ? ` (${photos.length})` : ""}</Text>
+        <View style={{ flexDirection: "row", gap: 8 }}>
+        {target.kind === "job" ? (
+          <Pressable accessibilityRole="button" onPress={() => { setFlagIssue({ photo: null }); setNotice(""); }} testID="photos-flag-issue" style={[ui.secondaryFit, { marginTop: 0, paddingVertical: 8, paddingHorizontal: 12 }]}>
+            <Text style={[ui.secondaryText, { color: colors.attention }]}>Flag an issue</Text>
+          </Pressable>
+        ) : null}
         {!adding ? (
           <Pressable accessibilityRole="button" onPress={() => { setAdding(true); setNotice(""); }} testID="photos-add" style={[ui.secondaryFit, { marginTop: 0, paddingVertical: 8, paddingHorizontal: 14, alignSelf: "flex-start" }]}>
             <Text style={ui.secondaryText}>Add photos</Text>
           </Pressable>
         ) : null}
+        </View>
       </View>
       {notice ? <Text style={ui.notice} testID="photos-notice">{notice}</Text> : null}
       {adding ? (
@@ -270,11 +280,25 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
                   <Text style={{ color: colors.white, fontFamily: fonts.semibold }}>{viewing.showCustomer ? "✓ Shown on the customer's estimate (tap to hide)" : "Show on the customer's estimate"}</Text>
                 </Pressable>
               ) : null}
+              {target.kind === "job" ? (
+                <Pressable onPress={() => { const photo = viewing; setViewing(null); setFlagIssue({ photo }); }} accessibilityRole="button" testID="photo-flag-issue" style={[ui.secondary, { marginTop: 12, alignSelf: "stretch" }]}>
+                  <Text style={ui.secondaryText}>Flag an issue with this photo</Text>
+                </Pressable>
+              ) : null}
               <Pressable onPress={() => setViewing(null)} accessibilityRole="button" testID="photo-close" style={[ui.primary, { marginTop: 16 }]}><Text style={ui.primaryText}>Close</Text></Pressable>
             </>
           ) : null}
         </SystemSafeArea>
       </Modal>
+    {target.kind === "job" ? (
+      <FlagIssueSheet
+        visible={Boolean(flagIssue)}
+        job={{ id: target.id, label: "This job" }}
+        existingPhoto={flagIssue?.photo ? { id: flagIssue.photo.id, path: contentPath(target, flagIssue.photo) } : null}
+        onClose={() => setFlagIssue(null)}
+        onFlagged={() => { setFlagIssue(null); setNotice("Issue flagged for the office. You can see it under Photo issues."); }}
+      />
+    ) : null}
     </View>
   );
 }

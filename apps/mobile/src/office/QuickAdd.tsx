@@ -46,7 +46,7 @@ export function QuickAddButton({ onPress }: { onPress: () => void }) {
 }
 
 /** The Job / Estimate / Event / Customer chooser (HCP's +). Only the kinds the person may use are listed. */
-export function QuickAddSheet({ visible, kinds, prefill, onClose, onPick }: { visible: boolean; kinds: QuickAddKind[]; prefill?: SlotPrefill | null; onClose: () => void; onPick: (kind: QuickAddKind) => void }) {
+export function QuickAddSheet({ visible, kinds, prefill, onClose, onPick, onFeedback }: { visible: boolean; kinds: QuickAddKind[]; prefill?: SlotPrefill | null; onClose: () => void; onPick: (kind: QuickAddKind) => void; onFeedback?: () => void }) {
   const summary = prefillSummary(prefill);
   const shown = prefill?.day ? kinds.filter((kind) => kind !== "customer") : kinds;
   return (
@@ -68,6 +68,16 @@ export function QuickAddSheet({ visible, kinds, prefill, onClose, onPick }: { vi
                 </Pressable>
               ))}
               {shown.length === 0 ? <Text style={ui.meta}>Adding is turned off for your account.</Text> : null}
+              {onFeedback ? (
+                <Pressable accessibilityRole="button" testID="quick-add-feedback" onPress={onFeedback} style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 14, borderTopWidth: 1, borderTopColor: colors.line }}>
+                  <Ionicons name="chatbox-ellipses-outline" size={24} color={colors.ink} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontFamily: fonts.semibold, fontSize: 16, color: colors.ink }}>Send feedback</Text>
+                    <Text style={ui.hint}>Report a bug, share an idea or ask a question</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={20} color={colors.muted} />
+                </Pressable>
+              ) : null}
             </ScrollView>
             <Pressable accessibilityRole="button" onPress={onClose} style={ui.secondaryFit} testID="quick-add-cancel"><Text style={ui.secondaryText}>Cancel</Text></Pressable>
           </Pressable>

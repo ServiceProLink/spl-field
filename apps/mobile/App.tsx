@@ -16,7 +16,7 @@ import { AccountScreen } from "./src/screens/Account";
 import { AiDraftEstimateScreen } from "./src/screens/AiDraftEstimate";
 import { AskScreen } from "./src/screens/Ask";
 import { FieldEstimateScreen, FieldEstimatesScreen } from "./src/screens/FieldEstimates";
-import { PhotoIssuesScreen, type PhotoIssue } from "./src/screens/PhotoIssues";
+import { PhotoIssuesScreen } from "./src/screens/PhotoIssues";
 import { ChecklistScreen } from "./src/screens/Checklist";
 import { CustomerDetailScreen, CustomersScreen } from "./src/screens/Customers";
 import { CustomerFormScreen, type CustomerProfile } from "./src/screens/CustomerForm";
@@ -25,6 +25,7 @@ import { NewPipelineItemScreen } from "./src/screens/NewPipelineItem";
 import { SearchScreen } from "./src/screens/Search";
 import { QuickAddButton, QuickAddSheet, type SlotPrefill } from "./src/office/QuickAdd";
 import { EventSheet } from "./src/office/EventSheet";
+import { FeedbackSheet, screenLabel } from "./src/office/FeedbackSheet";
 import { EstimateDetailScreen } from "./src/screens/EstimateDetail";
 import { EstimatesScreen } from "./src/screens/Estimates";
 import { NewEstimateScreen } from "./src/screens/NewEstimate";
@@ -102,7 +103,7 @@ type Route =
   // Not office-only: a field tech opens their own job's invoice (the API checks the job is theirs).
   | { name: "invoice"; invoiceId?: string; jobId?: string; from: "invoices" | "job"; jobFrom?: From };
 
-const OFFICE_ROUTES = new Set<Route["name"]>(["home", "search", "customerForm", "create", "aiDraft", "issues", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings", "marketing", "followUps"]);
+const OFFICE_ROUTES = new Set<Route["name"]>(["home", "search", "customerForm", "create", "aiDraft", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings", "marketing", "followUps"]);
 
 /** Field view until /auth/me says otherwise (fail closed). Crew keep exactly the build 6 tabs: Jobs, Schedule, Account. */
 const FIELD_ACCESS = mobileAccess({ role: null });
@@ -144,6 +145,8 @@ export default function App() {
   const [alertCount, setAlertCount] = useState(0);
   // Quick-add (+): the Job / Estimate / Event / Customer chooser, and the New event sheet.
   const [quick, setQuick] = useState<{ prefill: SlotPrefill | null } | null>(null);
+  // In-app feedback: remembers the screen the person was on when they opened it.
+  const [feedback, setFeedback] = useState<{ screen: string; source: string } | null>(null);
   const [eventSheet, setEventSheet] = useState<{ prefill: SlotPrefill | null } | null>(null);
   // Bumped after an event is added so the Schedule reloads and opens on that day.
   const [scheduleKey, setScheduleKey] = useState(0);
@@ -361,7 +364,8 @@ export default function App() {
         { key: "customers", icon: "people-outline" as const, label: "Customers", sub: "Search, call, text, and start an estimate", onPress: () => setRoute({ name: "customers" }), testID: "more-customers" },
         ...(office ? [{ key: "followups", icon: "paper-plane-outline" as const, label: "Follow-ups", sub: followUpCount ? `${followUpCount} waiting for approval` : "Estimate follow-ups and invoice reminders", badge: followUpCount, onPress: () => setRoute({ name: "followUps" }), testID: "more-followups" }] : []),
         { key: "marketing", icon: "megaphone-outline" as const, label: "Marketing", sub: "Reviews, campaigns, booking, website and lead sources", onPress: () => setRoute({ name: "marketing" }), testID: "more-marketing" },
-        { key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Issue photos flagged by the field and estimators", badge: issueCount, onPress: () => setRoute({ name: "issues" }), testID: "more-issues" },
+        { key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Report and track problems on jobs with photos", badge: issueCount, onPress: () => setRoute({ name: "issues" }), testID: "more-issues" },
+        { key: "feedback", icon: "chatbox-ellipses-outline" as const, label: "Send feedback", sub: "Report a bug, share an idea or ask a question", onPress: () => setFeedback({ screen: screenLabel(safeRoute.name), source: "More" }), testID: "more-feedback" },
         ...(access.canEditSettings ? [{ key: "settings", icon: "settings-outline" as const, label: "Company settings", sub: "Business info, default deposit, discount types", onPress: () => setRoute({ name: "companySettings" }), testID: "more-settings" }] : []),
         ...(access.canEditTeam ? [{ key: "team", icon: "people-circle-outline" as const, label: "Team", sub: "Change roles and what each person can see", onPress: () => setRoute({ name: "team" }), testID: "more-team" }] : []),
       ]
@@ -369,6 +373,8 @@ export default function App() {
         { key: "alerts", icon: "notifications-outline" as const, label: "Alerts", sub: alertCount ? `${alertCount} new` : "New jobs and schedule changes", badge: alertCount, onPress: () => setRoute({ name: "alerts" }), testID: "account-alerts" },
         ...(timeClockOn ? [{ key: "time", icon: "time-outline" as const, label: "Time clock", sub: "Clock in and out, breaks and your timesheet", onPress: () => setRoute({ name: "timeClock" }), testID: "account-timeclock" }] : []),
         { key: "myEstimates", icon: "document-text-outline" as const, label: "My estimates", sub: "Estimates assigned to you. Add site photos and measurements", onPress: () => setRoute({ name: "myEstimates" }), testID: "account-estimates" },
+        { key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Report a problem on a job with photos, and see if it's fixed", onPress: () => setRoute({ name: "issues" }), testID: "account-issues" },
+        { key: "feedback", icon: "chatbox-ellipses-outline" as const, label: "Send feedback", sub: "Report a bug, share an idea or ask a question", onPress: () => setFeedback({ screen: screenLabel(safeRoute.name), source: "Account" }), testID: "account-feedback" },
       ];
 
   /** "Text" on a job opens that customer's thread (HCP-style: one thread per customer), tied to this job. */
@@ -551,9 +557,10 @@ export default function App() {
           ) : null}
           {safeRoute.name === "issues" ? (
             <PhotoIssuesScreen
-              onBack={() => setRoute({ name: "more" })}
+              onBack={() => setRoute(office ? { name: "more" } : { name: "account" })}
               onChanged={setIssueCount}
-              onOpen={(issue: PhotoIssue) => setRoute(issue.kind === "job" ? { name: "job", jobId: issue.targetId, from: "jobs" } : { name: "estimate", estimateId: issue.targetId, from: "estimates" })}
+              backLabel={office ? "More" : "Account"}
+              onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })}
             />
           ) : null}
           {safeRoute.name === "myEstimates" ? <FieldEstimatesScreen onBack={() => setRoute({ name: "account" })} onOpen={(estimateId) => setRoute({ name: "myEstimate", estimateId })} /> : null}
@@ -681,7 +688,8 @@ export default function App() {
         </View>
         {showQuickAdd ? <QuickAddButton onPress={() => setQuick({ prefill: null })} /> : null}
       </View>
-      <QuickAddSheet visible={Boolean(quick)} kinds={quickKinds} prefill={quick?.prefill ?? null} onClose={() => setQuick(null)} onPick={pickQuickAdd} />
+      <QuickAddSheet visible={Boolean(quick)} kinds={quickKinds} prefill={quick?.prefill ?? null} onClose={() => setQuick(null)} onPick={pickQuickAdd} onFeedback={() => { setQuick(null); setFeedback({ screen: screenLabel(safeRoute.name), source: "+ button" }); }} />
+      <FeedbackSheet visible={Boolean(feedback)} screen={feedback?.screen ?? ""} source={feedback?.source ?? ""} me={roleLabel ? { name: firstName || roleLabel, role: roleLabel } : null} onClose={() => setFeedback(null)} />
       {eventSheet ? (
         <EventSheet
           visible

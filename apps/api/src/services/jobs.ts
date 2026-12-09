@@ -335,6 +335,14 @@ export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines:
         typeof item.itemId === "string" && item.itemId && one(db, `SELECT id FROM price_book_items WHERE id = ? AND company_id = ?`, item.itemId, job?.company_id ?? user.companyId) ? item.itemId : null,
       );
     });
+    // Keep the job's value in step with its line items, so lists and profit see the same total as the Line items card.
+    if (lines.length) {
+      const sum = lines.reduce((acc: number, raw) => {
+        const item = raw as Record<string, unknown>;
+        return acc + (Number(item.qty) || 0) * (Number(item.unitPrice) || 0);
+      }, 0);
+      run(db, `UPDATE jobs SET monetary_value = ? WHERE id = ?`, Math.round(sum * 100) / 100, jobId);
+    }
   });
   return listJobLines(db, jobId);
 }

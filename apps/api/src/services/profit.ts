@@ -262,9 +262,60 @@ export function jobProfit(deps: AppDeps, user: SessionUser, jobId: string) {
   const pendingHours = many<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM time_shifts WHERE job_id = ? AND company_id = ? AND status IN ('open', 'closed')`, jobId, user.companyId)[0]?.n ?? 0;
   return {
     financials: fin ?? null,
+    expected: expectedJobCosts(deps.db, user.companyId, jobId),
     timeClock: { lines: timeClock?.lines ?? [], hours: timeClock?.hours ?? 0, amount: timeClock?.amount ?? 0, unapprovedEntries: Number(pendingHours) },
     costs: costs.map((row) => ({ id: row.id, kind: row.kind, description: row.description, qty: row.qty, unitCost: row.unit_cost, amount: row.amount, createdAt: row.created_at })),
     expenses,
+  };
+}
+
+/**
+ * Expected costs from the price book (Dec 9 2026): for each job line item linked to a price book item, qty x that item's
+ * unit cost (materials; the Fortress price book unit costs are material costs, labor not included). Expected labor is only
+ * filled when the scheduled time and the assigned crew's hourly pay rates are known: scheduled hours x sum of rates.
+ */
+export function expectedJobCosts(db: DB, companyId: string, jobId: string) {
+  const lines = many<{ name: string; qty: number; unit: string | null; unit_price: number; unit_cost: number | null; item_id: string | null }>(
+    db,
+    `SELECT l.name, l.qty, l.unit, l.unit_price, l.item_id, p.unit_cost FROM job_lines l LEFT JOIN price_book_items p ON p.id = l.item_id WHERE l.job_id = ? ORDER BY l.position`,
+    jobId,
+  );
+  const materials = lines.map((line) => {
+    const qty = Number(line.qty) || 0;
+    const unitCost = Number(line.unit_cost) || 0;
+    return { name: line.name, qty, unit: line.unit, unitCost, amount: round2(qty * unitCost), fromPriceBook: Boolean(line.item_id) && unitCost > 0 };
+  });
+  const revenueFromLines = round2(lines.reduce((sum, line) => sum + (Number(line.qty) || 0) * (Number(line.unit_price) || 0), 0));
+  const expectedMaterials = round2(materials.reduce((sum, line) => sum + line.amount, 0));
+
+  const job = one<{ scheduled_start: string | null; scheduled_end: string | null; assignee_user_id: string | null }>(db, `SELECT scheduled_start, scheduled_end, assignee_user_id FROM jobs WHERE id = ? AND company_id = ?`, jobId, companyId);
+  let labor: { hours: number; people: { name: string; hourlyRate: number }[]; amount: number } | null = null;
+  if (job?.scheduled_start && job.scheduled_end) {
+    const hours = (new Date(job.scheduled_end).getTime() - new Date(job.scheduled_start).getTime()) / 3_600_000;
+    const people = many<{ name: string; hourly_rate: number | null }>(
+      db,
+      `SELECT u.name, u.hourly_rate FROM job_assignees a JOIN users u ON u.id = a.user_id WHERE a.job_id = ?
+       UNION SELECT u.name, u.hourly_rate FROM users u WHERE u.id = ? AND NOT EXISTS (SELECT 1 FROM job_assignees a WHERE a.job_id = ?)`,
+      jobId,
+      job.assignee_user_id ?? "",
+      jobId,
+    ).filter((person) => person.hourly_rate != null && Number(person.hourly_rate) > 0);
+    if (hours > 0 && hours <= 24 * 14 && people.length) {
+      const rateSum = people.reduce((sum, person) => sum + Number(person.hourly_rate), 0);
+      labor = { hours: round2(hours), people: people.map((person) => ({ name: person.name, hourlyRate: Number(person.hourly_rate) })), amount: round2(hours * rateSum) };
+    }
+  }
+  const expectedLabor = labor?.amount ?? 0;
+  const expectedProfit = round2(revenueFromLines - expectedMaterials - expectedLabor);
+  return {
+    revenue: revenueFromLines,
+    materials,
+    expectedMaterials,
+    labor,
+    expectedLabor: labor ? expectedLabor : null,
+    expectedProfit,
+    expectedMargin: revenueFromLines > 0 ? Math.round((expectedProfit / revenueFromLines) * 1000) / 10 : null,
+    hasLines: lines.length > 0,
   };
 }
 

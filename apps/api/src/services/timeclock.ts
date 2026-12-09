@@ -178,14 +178,33 @@ export function clockStatus(deps: AppDeps, user: SessionUser) {
     week: { start: week.startKey, label: week.label },
     jobs,
     canManage: isManager(user),
+    // Office / owner: who is on the clock right now (HCP "who's clocked in").
+    clockedInNow: isManager(user) ? clockedInNow(deps.db, user.companyId, now) : [],
   };
+}
+
+function clockedInNow(db: DB, companyId: string, now: Date) {
+  const rows = many<ShiftRow>(db, `${SHIFT_SELECT} WHERE s.company_id = ? AND s.status = 'open' ORDER BY s.clock_in`, companyId);
+  const breaks = breaksFor(db, rows.map((row) => row.id));
+  return rows.map((row) => {
+    const list = breaks.get(row.id) ?? [];
+    return {
+      shiftId: row.id,
+      userId: row.user_id,
+      name: row.user_name ?? "",
+      clockIn: row.clock_in,
+      job: row.job_id ? { id: row.job_id, number: row.job_number ?? null, title: row.job_title ?? null } : null,
+      onBreak: list.some((item) => !item.ended_at),
+      minutes: Math.max(0, Math.round((now.getTime() - new Date(row.clock_in).getTime()) / 60_000)),
+    };
+  });
 }
 
 function jobChoices(db: DB, user: SessionUser, now: Date, tz: string) {
   const crewClause = isManager(user) ? "" : ` AND (${user.crewIds.length ? `j.crew_id IN (${user.crewIds.map(() => "?").join(",")}) OR ` : ""}${assigneeMatchSql("j")})`;
-  const rows = many<{ id: string; number: string; title: string; scheduled_start: string | null; status: string; first_name: string; last_name: string }>(
+  const rows = many<{ id: string; number: string; title: string; scheduled_start: string | null; scheduled_end: string | null; status: string; first_name: string; last_name: string; address1: string | null; city: string | null }>(
     db,
-    `SELECT j.id, j.number, j.title, j.scheduled_start, j.status, c.first_name, c.last_name FROM jobs j JOIN customers c ON c.id = j.customer_id
+    `SELECT j.id, j.number, j.title, j.scheduled_start, j.scheduled_end, j.status, c.first_name, c.last_name, COALESCE(j.address1, c.address1) AS address1, COALESCE(j.city, c.city) AS city FROM jobs j JOIN customers c ON c.id = j.customer_id
      WHERE j.company_id = ? AND j.status NOT IN ('complete', 'canceled')${crewClause} ORDER BY COALESCE(j.scheduled_start, '9999') LIMIT 60`,
     user.companyId,
     ...(isManager(user) ? [] : [...user.crewIds, user.id, user.id]),
@@ -197,6 +216,10 @@ function jobChoices(db: DB, user: SessionUser, now: Date, tz: string) {
     label: `${row.number} · ${row.first_name} ${row.last_name}`.trim(),
     today: row.scheduled_start ? dateKeyInZone(new Date(row.scheduled_start), tz) === today : false,
     status: row.status,
+    customerName: `${row.first_name ?? ""} ${row.last_name ?? ""}`.trim(),
+    address: [row.address1, row.city].filter(Boolean).join(", ") || null,
+    scheduledStart: row.scheduled_start,
+    scheduledEnd: row.scheduled_end,
   }));
 }
 

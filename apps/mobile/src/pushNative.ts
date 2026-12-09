@@ -53,3 +53,25 @@ export function onPushReceived(handler: (data: PushData) => void): () => void {
 export function setAppBadge(count: number): void {
   void Notifications.setBadgeCountAsync(Math.max(0, count)).catch(() => undefined);
 }
+
+export type PushPermission = "granted" | "denied" | "undetermined" | "unavailable";
+
+/** Notification permission on this phone, without asking for it. */
+export async function getPushPermission(): Promise<PushPermission> {
+  try {
+    const current = await Notifications.getPermissionsAsync();
+    return current.status === "granted" ? "granted" : current.status === "denied" ? "denied" : "undetermined";
+  } catch {
+    return "unavailable";
+  }
+}
+
+/** Asks for notification permission (shows the system prompt if it hasn't been answered). */
+export async function askPushPermission(): Promise<PushPermission> {
+  try {
+    const result = await Notifications.requestPermissionsAsync();
+    return result.status === "granted" ? "granted" : result.status === "denied" ? "denied" : "undetermined";
+  } catch {
+    return "unavailable";
+  }
+}

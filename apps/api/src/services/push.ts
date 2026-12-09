@@ -5,12 +5,13 @@ import { jobAssigneeIds } from "./assignees";
  * (that row is also the phone's "Alerts" list). Real device delivery through Expo only happens when
  * PUSH_MODE=expo on a non-demo install; otherwise rows are "logged" and nothing leaves the server.
  */
-import { canDispatch, formatDateInZone, formatTimeInZone } from "@serviceprolink/shared";
+import { canDispatch, coversDate, dateKeyInZone, formatDateInZone, formatTimeInZone, zonedParts } from "@serviceprolink/shared";
+import { alertTypesFor, companyZone, deviceTokens, loadPrefs, pushAllowed, savePrefs } from "./pushPrefs";
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import type { AppDeps, SessionUser } from "./types";
 
-export type PushKind = "job_assigned" | "job_rescheduled" | "job_soon" | "estimate_approved" | "payment_received" | "customer_message";
+export type PushKind = "job_assigned" | "job_rescheduled" | "job_soon" | "estimate_approved" | "payment_received" | "customer_message" | "new_lead" | "job_canceled" | "estimate_declined" | "crew_clock" | "daily_summary" | "test";
 const HOUR = 3_600_000;
 
 function zoneOf(db: DB, companyId: string): string {
@@ -61,13 +62,12 @@ export function unregisterPushToken(deps: AppDeps, user: SessionUser, input: Rec
 export function myAlerts(db: DB, user: SessionUser) {
   const rows = many<{ id: string; kind: PushKind; ref_id: string | null; title: string; body: string; status: string; created_at: string; read_at: string | null }>(
     db,
-    `SELECT id, kind, ref_id, title, body, status, created_at, read_at FROM push_log WHERE user_id = ? AND company_id = ? AND kind != 'customer_message' ORDER BY created_at DESC LIMIT 60`,
+    `SELECT id, kind, ref_id, title, body, status, created_at, read_at FROM push_log WHERE user_id = ? AND company_id = ? ORDER BY created_at DESC LIMIT 60`,
     user.id,
     user.companyId,
   );
-  // Customer texts have their own Inbox badge, so they don't also count as Alerts.
   return {
-    alerts: rows.map((row) => ({ id: row.id, kind: row.kind, refId: row.ref_id?.split("@")[0] ?? null, title: row.title, body: row.body, createdAt: row.created_at, read: Boolean(row.read_at) })),
+    alerts: rows.map((row) => ({ id: row.id, kind: row.kind, refId: row.ref_id?.split("@")[0] ?? null, title: row.title, body: row.body, createdAt: row.created_at, read: Boolean(row.read_at), status: row.status })),
     unread: rows.filter((row) => !row.read_at).length,
     devices: one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM push_tokens WHERE user_id = ?`, user.id)?.n ?? 0,
     delivery: pushDeliveryMode(),
@@ -81,8 +81,14 @@ export function markAlertsRead(deps: AppDeps, user: SessionUser) {
 
 /* ---------------- sending ---------------- */
 
-async function deliver(deps: AppDeps, logId: string, userId: string, title: string, body: string, data: Record<string, string>) {
-  const tokens = many<{ token: string }>(deps.db, `SELECT token FROM push_tokens WHERE user_id = ?`, userId).map((row) => row.token);
+async function deliver(deps: AppDeps, logId: string, userId: string, title: string, body: string, data: Record<string, string>, kind = "") {
+  const tokens = deviceTokens(deps.db, userId);
+  const owner = one<{ company_id: string }>(deps.db, `SELECT company_id FROM push_log WHERE id = ?`, logId);
+  const allowed = pushAllowed(deps.db, userId, owner?.company_id ?? "", kind, deps.now());
+  if (!allowed.ok) {
+    run(deps.db, `UPDATE push_log SET status = ?, detail = ? WHERE id = ?`, "muted", allowed.why, logId);
+    return;
+  }
   if (pushDeliveryMode() !== "expo" || !tokens.length) {
     run(deps.db, `UPDATE push_log SET status = ?, detail = ? WHERE id = ?`, "logged", tokens.length ? "Delivery is off on this install." : "No device registered.", logId);
     return;
@@ -119,7 +125,7 @@ export async function notifyUsers(deps: AppDeps, input: { companyId: string; use
       deps.now().toISOString(),
     );
     made += 1;
-    await deliver(deps, logId, userId, input.title, input.body, { kind: input.kind, refId: input.refId.split("@")[0], ...(input.data ?? {}) });
+    await deliver(deps, logId, userId, input.title, input.body, { kind: input.kind, refId: input.refId.split("@")[0], ...(input.data ?? {}) }, input.kind);
   }
   return made;
 }
@@ -230,5 +236,185 @@ export async function runPushWatch(deps: AppDeps, companyId: string): Promise<nu
       }
     }
   }
+  if (!first) {
+    made += await watchNewLeads(deps, companyId, since);
+    made += await watchDeclinedEstimates(deps, companyId, since);
+    made += await watchCanceledJobs(deps, companyId, since);
+    made += await watchCrewClock(deps, companyId, since);
+  }
+  made += await dailySummary(deps, companyId, tz, now);
   return made;
+}
+
+/* ---------------- Dec 9 2026: more alert types ---------------- */
+
+async function watchNewLeads(deps: AppDeps, companyId: string, since: string): Promise<number> {
+  const office = officeUsers(deps.db, companyId).map((row) => row.id);
+  if (!office.length) return 0;
+  const leads = many<{ id: string; number: string; first_name: string; last_name: string; source: string | null }>(
+    deps.db,
+    `SELECT id, number, first_name, last_name, source FROM leads WHERE company_id = ? AND created_at > ? ORDER BY created_at LIMIT 50`,
+    companyId,
+    since,
+  );
+  let made = 0;
+  for (const lead of leads) {
+    const who = `${lead.first_name ?? ""} ${lead.last_name ?? ""}`.trim() || "New lead";
+    made += await notifyUsers(deps, { companyId, userIds: office, kind: "new_lead", refId: lead.id, title: `New lead: ${who}`, body: `${lead.number}${lead.source ? ` · from ${lead.source}` : ""}` });
+  }
+  return made;
+}
+
+async function watchDeclinedEstimates(deps: AppDeps, companyId: string, since: string): Promise<number> {
+  const office = officeUsers(deps.db, companyId).map((row) => row.id);
+  const declined = many<{ id: string; number: string; assignee_user_id: string | null; first_name: string | null; last_name: string | null; reason: string | null }>(
+    deps.db,
+    `SELECT e.id, e.number, e.assignee_user_id, c.first_name, c.last_name, d.reason
+       FROM estimate_declines d JOIN estimates e ON e.id = d.estimate_id JOIN customers c ON c.id = e.customer_id
+      WHERE e.company_id = ? AND d.declined_at > ?`,
+    companyId,
+    since,
+  );
+  let made = 0;
+  for (const estimate of declined) {
+    const who = `${estimate.first_name ?? ""} ${estimate.last_name ?? ""}`.trim() || "The customer";
+    made += await notifyUsers(deps, {
+      companyId,
+      userIds: [...office, ...(estimate.assignee_user_id ? [estimate.assignee_user_id] : [])],
+      kind: "estimate_declined",
+      refId: estimate.id,
+      title: `Estimate declined: ${estimate.number}`,
+      body: `${who} declined the estimate.${estimate.reason ? ` Reason: ${estimate.reason.slice(0, 140)}` : ""}`,
+    });
+  }
+  return made;
+}
+
+/** A job moved to Recently deleted counts as canceled. The people who were on it come from the saved copy. */
+async function watchCanceledJobs(deps: AppDeps, companyId: string, since: string): Promise<number> {
+  const rows = many<{ id: string; record_id: string; label: string; payload_json: string | null }>(
+    deps.db,
+    `SELECT id, record_id, label, payload_json FROM trash WHERE company_id = ? AND kind = 'job' AND deleted_at > ? AND restored_at IS NULL`,
+    companyId,
+    since,
+  );
+  let made = 0;
+  for (const row of rows) {
+    const people = new Set<string>();
+    try {
+      const payload = JSON.parse(row.payload_json ?? "{}") as { rows?: { table: string; row: Record<string, unknown> }[]; links?: { table: string; row: Record<string, unknown> }[] };
+      for (const item of [...(payload.rows ?? []), ...(payload.links ?? [])]) {
+        if (item.table === "job_assignees" && typeof item.row.user_id === "string") people.add(item.row.user_id);
+        if (item.table === "jobs" && typeof item.row.assignee_user_id === "string") people.add(item.row.assignee_user_id);
+      }
+    } catch {
+      // No saved copy: only the office hears about it.
+    }
+    for (const person of officeUsers(deps.db, companyId)) people.add(person.id);
+    made += await notifyUsers(deps, { companyId, userIds: [...people], kind: "job_canceled", refId: row.record_id, title: "Job canceled", body: row.label });
+  }
+  return made;
+}
+
+/** Office hears when crew clock in or out (not their own clock). */
+async function watchCrewClock(deps: AppDeps, companyId: string, since: string): Promise<number> {
+  const office = officeUsers(deps.db, companyId).map((row) => row.id);
+  if (!office.length) return 0;
+  const shifts = many<{ id: string; user_id: string; name: string; clock_in: string; clock_out: string | null; job_number: string | null }>(
+    deps.db,
+    `SELECT s.id, s.user_id, u.name, s.clock_in, s.clock_out, j.number AS job_number
+       FROM time_shifts s JOIN users u ON u.id = s.user_id LEFT JOIN jobs j ON j.id = s.job_id
+      WHERE s.company_id = ? AND (s.clock_in > ? OR s.clock_out > ?)`,
+    companyId,
+    since,
+    since,
+  );
+  let made = 0;
+  for (const shift of shifts) {
+    const to = office.filter((personId) => personId !== shift.user_id);
+    const job = shift.job_number ? ` · ${shift.job_number}` : "";
+    if (shift.clock_in > since) made += await notifyUsers(deps, { companyId, userIds: to, kind: "crew_clock", refId: `${shift.id}:in`, title: `${shift.name} clocked in`, body: `Clocked in${job}.` });
+    if (shift.clock_out && shift.clock_out > since) made += await notifyUsers(deps, { companyId, userIds: to, kind: "crew_clock", refId: `${shift.id}:out`, title: `${shift.name} clocked out`, body: `Clocked out${job}.` });
+  }
+  return made;
+}
+
+const SUMMARY_HOUR = 7;
+
+/** One summary a day for the office, from 7 AM in the company's time zone (once per person per day). */
+async function dailySummary(deps: AppDeps, companyId: string, tz: string, now: Date): Promise<number> {
+  const parts = zonedParts(now, tz);
+  if (parts.hour < SUMMARY_HOUR || parts.hour >= SUMMARY_HOUR + 4) return 0;
+  const today = dateKeyInZone(now, tz);
+  const office = officeUsers(deps.db, companyId).map((row) => row.id);
+  let made = 0;
+  for (const personId of office) {
+    const sent = one<{ summary_sent_on: string | null }>(deps.db, `SELECT summary_sent_on FROM push_prefs WHERE user_id = ?`, personId);
+    if (sent?.summary_sent_on === today) continue;
+    const jobs = many<{ id: string; scheduled_start: string | null; scheduled_end: string | null }>(deps.db, `SELECT id, scheduled_start, scheduled_end FROM jobs WHERE company_id = ? AND scheduled_start IS NOT NULL AND status NOT IN ('complete', 'canceled')`, companyId)
+      .filter((job) => coversDate(job.scheduled_start, job.scheduled_end, today, tz));
+    const estimates = many<{ id: string; scheduled_start: string | null }>(deps.db, `SELECT id, scheduled_start FROM estimates WHERE company_id = ? AND scheduled_start IS NOT NULL`, companyId)
+      .filter((estimate) => coversDate(estimate.scheduled_start, null, today, tz));
+    const first = jobs.map((job) => job.scheduled_start as string).sort()[0];
+    const body = `${jobs.length} job${jobs.length === 1 ? "" : "s"} and ${estimates.length} estimate visit${estimates.length === 1 ? "" : "s"} today${first ? `. First job at ${formatTimeInZone(new Date(first), tz)}` : ""}.`;
+    made += await notifyUsers(deps, { companyId, userIds: [personId], kind: "daily_summary", refId: today, title: "Today's schedule", body });
+    deps.db.prepare(`INSERT INTO push_prefs (user_id, company_id, summary_sent_on, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET summary_sent_on = excluded.summary_sent_on`).run(personId, companyId, today, now.toISOString());
+  }
+  return made;
+}
+
+/* ---------------- notification settings (Dec 9 2026) ---------------- */
+
+/** GET /push/settings: this person's alert types (role-aware), quiet hours, and their phones. */
+export function pushSettings(db: DB, user: SessionUser) {
+  const prefs = loadPrefs(db, user.id);
+  const devices = many<{ token: string; platform: string | null; enabled: number }>(db, `SELECT token, platform, enabled FROM push_tokens WHERE user_id = ?`, user.id);
+  return {
+    types: alertTypesFor(user).map((item) => ({ key: item.key, label: item.label, sub: item.sub, enabled: prefs.types[item.key] !== false })),
+    quiet: prefs.quiet,
+    timezone: companyZone(db, user.companyId),
+    devices: devices.map((row) => ({ platform: row.platform, enabled: row.enabled === 1 })),
+    delivery: pushDeliveryMode(),
+    demo: process.env.DEMO_MODE === "1",
+  };
+}
+
+export function savePushSettings(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  savePrefs(deps.db, user, input, deps.now());
+  return pushSettings(deps.db, user);
+}
+
+/** Per-phone "Push on this phone": turns delivery to this one device on or off without unregistering it. */
+export function setDevicePush(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  const token = typeof input.token === "string" ? input.token.trim() : "";
+  const enabled = input.enabled !== false;
+  if (token) run(deps.db, `UPDATE push_tokens SET enabled = ?, updated_at = ? WHERE token = ? AND user_id = ?`, enabled ? 1 : 0, deps.now().toISOString(), token, user.id);
+  else run(deps.db, `UPDATE push_tokens SET enabled = ?, updated_at = ? WHERE user_id = ?`, enabled ? 1 : 0, deps.now().toISOString(), user.id);
+  return pushSettings(deps.db, user);
+}
+
+/** "Send test alert": one push to this person's phones (demo: real push only to the demo-internal phones when that switch is on). */
+export async function sendTestPush(deps: AppDeps, user: SessionUser) {
+  const tokens = deviceTokens(deps.db, user.id);
+  const logId = id("psh");
+  run(
+    deps.db,
+    `INSERT INTO push_log (id, company_id, user_id, kind, ref_id, title, body, status, created_at) VALUES (?, ?, ?, 'test', ?, ?, ?, 'queued', ?)`,
+    logId,
+    user.companyId,
+    user.id,
+    `test@${deps.now().toISOString()}`,
+    "SPL Field test",
+    "Notifications are working on this phone.",
+    deps.now().toISOString(),
+  );
+  await deliver(deps, logId, user.id, "SPL Field test", "Notifications are working on this phone.", { kind: "test" }, "test");
+  const row = one<{ status: string; detail: string | null }>(deps.db, `SELECT status, detail FROM push_log WHERE id = ?`, logId);
+  const demo = process.env.DEMO_MODE === "1";
+  const message =
+    !tokens.length ? "No phone is registered for notifications yet. Turn on Push on this phone first."
+      : row?.status === "sent" ? "Test alert sent to this phone."
+      : row?.status === "failed" ? `The test alert couldn't be delivered${row.detail ? ` (${row.detail})` : ""}.`
+      : demo ? "Test alert saved in your alerts below. Phone delivery is off for this demo install." : "Test alert saved in your alerts below. Phone delivery is off on this install.";
+  return { status: row?.status ?? "logged", message, devices: tokens.length };
 }

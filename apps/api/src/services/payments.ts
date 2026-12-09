@@ -753,10 +753,28 @@ function invoiceDraftForJob(db: DB, user: SessionUser, jobId: string): InvoiceDr
     tax = estimate.tax;
     total = estimate.total;
   } else {
-    const amount = round2(Number(job.monetary_value) || 0);
-    lines = [{ name: job.title, description: null, qty: 1, unit: "each", unitPrice: amount, total: amount }];
-    subtotal = amount;
-    total = amount;
+    // No estimate: bill the job's own line items (Dec 9 2026). Before this, a job made straight from the schedule was
+    // invoiced as one line named after the job title (often the customer's name) at the job value, which is $0 when unset.
+    const jobLines = many<{ name: string; description: string | null; color: string | null; unit: string | null; qty: number; unit_price: number }>(
+      db,
+      `SELECT name, description, color, unit, qty, unit_price FROM job_lines WHERE job_id = ? ORDER BY position`,
+      job.id,
+    );
+    if (jobLines.length) {
+      lines = jobLines.map((line) => {
+        const qty = Number(line.qty) || 0;
+        const unitPrice = round2(Number(line.unit_price) || 0);
+        const description = [line.description, line.color ? `Color: ${line.color}` : null].filter(Boolean).join(" · ") || null;
+        return { name: line.name, description, qty, unit: line.unit, unitPrice, total: round2(qty * unitPrice) };
+      });
+      subtotal = round2(lines.reduce((sum, line) => sum + line.total, 0));
+      total = subtotal;
+    } else {
+      const amount = round2(Number(job.monetary_value) || 0);
+      lines = [{ name: job.title, description: null, qty: 1, unit: "each", unitPrice: amount, total: amount }];
+      subtotal = amount;
+      total = amount;
+    }
   }
   return { jobId: job.id, customerId: job.customer_id, title: job.title, estimateId: estimateRow?.id ?? null, lines, subtotal, tax, total };
 }

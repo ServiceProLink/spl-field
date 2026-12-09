@@ -11,11 +11,14 @@ import { seedDemoAi, seedDemoProfit } from "./demoAiProfit";
 import { seedDemoTimeReports } from "./demoTimeReports";
 import { seedDemoCompanies } from "./demoCompanies";
 import { seedDemoThreads } from "./demoThreads";
+import { seedDemoPhotoIssues } from "./demoPhotoIssues";
+import { repairDemoJobLineInvoices } from "./demoJobLineRepair";
 import { adoptEnvGhlConnection } from "./services/ghlConnect";
 import { ensureSubscription, syncPlatformAdmins } from "./services/platform";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
 import { runAllAppointmentReminders } from "./services/appointmentReminders";
+import { runPushWatch } from "./services/push";
 import { backupDue, backupKey, lastBackupAt, runOffsiteBackup, s3BlobStore, s3ConfigFromEnv } from "./services/offsiteBackup";
 import { assertBillingConfigSafe } from "./services/stripeBilling";
 import { convertAllDueTrials } from "./services/trial";
@@ -110,6 +113,8 @@ try {
 
 // Demo message center: sample customer text threads (idempotent; never sent anywhere).
 if (isDemoMode()) seedDemoThreads(db, new Date());
+if (isDemoMode()) seedDemoPhotoIssues(db, new Date(), uploadDir);
+if (isDemoMode()) repairDemoJobLineInvoices(db);
 
 if (isDemoMode() && freshDatabase) {
   seedDemoProfit(db, new Date(), uploadDir);
@@ -129,6 +134,10 @@ const demoReminderTimer = isDemoMode() && deps.ghl.mode === "mock" ? setInterval
   runAllAppointmentReminders(deps).catch((error) => {
     console.error("Demo appointment reminders failed", error instanceof Error ? error.message : error);
   });
+  // Demo: team alerts (assigned, moved, leads, clock, daily summary) are checked every minute too. Nothing goes to customers.
+  for (const company of deps.db.prepare(`SELECT id FROM companies`).all() as { id: string }[]) {
+    runPushWatch(deps, company.id).catch((error: unknown) => console.error("Demo team alerts failed", error instanceof Error ? error.message : error));
+  }
 }, 60_000) : null;
 demoReminderTimer?.unref?.();
 

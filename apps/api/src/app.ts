@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { addCustomerAddress, companyJobTags, createAddonEstimate, customerPhotosForEstimate, deleteCustomerAddress, deleteEstimateTemplate, listCustomerAddresses, listEstimateTemplates, applyEstimateTemplate, saveEstimateTemplate, setJobTags, setPhotoCustomerVisible, useAddressOnJob } from "./services/p2extras";
 import { placeKey, rememberPlacePoint, resolveHousePoint } from "./services/housePoint";
 import { addVisit, deleteVisit, listVisits, updateVisit } from "./services/visits";
-import { markAlertsRead, myAlerts, registerPushToken, unregisterPushToken } from "./services/push";
+import { markAlertsRead, myAlerts, pushSettings, registerPushToken, savePushSettings, sendTestPush, setDevicePush, unregisterPushToken } from "./services/push";
 import { approveDraft, draftSettings, listApprovalDrafts, skipDraft, updateDraftSettings } from "./services/approvalDrafts";
 import { addCrewMember, createCrew, deleteCrew, listCrews, removeCrewMember, updateCrew } from "./services/crews";
 import { matchesCustomerSearch, normalizeSearch } from "./services/search";
@@ -73,9 +73,10 @@ import { readToken, signToken } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ask, askSuggestions } from "./services/ai/ask";
 import { listEstimatePhotos, listPhotoIssues, readEstimatePhoto, resolvePhotoIssue, saveEstimatePhoto } from "./services/photos";
+import { createPhotoIssue, getPhotoIssue, listPhotoIssueRecords, readPhotoIssueImage, resolvePhotoIssueRecord } from "./services/photoIssues";
 import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
 import { askMode } from "./services/capabilities";
-import { createFeedback, listFeedback, updateFeedback } from "./services/feedback";
+import { adminFeedbackScreenshot, adminListFeedback, feedbackScreenshotForUser, checkAdminFeedbackToken, createFeedback, listFeedback, updateFeedback } from "./services/feedback";
 import { checkFeedbackKey, createDemoFeedback, deleteDemoFeedback, demoFeedbackCsv, listDemoFeedback } from "./services/demoFeedback";
 import { aiProviderStatus } from "./services/ai/provider";
 import { assistStatus, saveEstimateDraft } from "./services/ai/assist";
@@ -1851,6 +1852,10 @@ export function createApp(deps: AppDeps) {
   authed.post("/push/unregister", async (c) => c.json(unregisterPushToken(deps, c.get("user"), await readJson(c))));
   authed.get("/alerts", (c) => c.json(myAlerts(deps.db, c.get("user"))));
   authed.post("/alerts/read", (c) => c.json(markAlertsRead(deps, c.get("user"))));
+  authed.get("/push/settings", (c) => c.json(pushSettings(deps.db, c.get("user"))));
+  authed.patch("/push/settings", async (c) => c.json(savePushSettings(deps, c.get("user"), await readJson(c))));
+  authed.post("/push/device", async (c) => c.json(setDevicePush(deps, c.get("user"), await readJson(c))));
+  authed.post("/push/test", async (c) => c.json(await sendTestPush(deps, c.get("user"))));
 
   // Estimate follow-ups and invoice reminders wait here for the office to approve (never auto-sent).
   authed.get("/approval-drafts", (c) => c.json(listApprovalDrafts(deps.db, c.get("user"), c.req.query("status") || "pending")));
@@ -1892,6 +1897,20 @@ export function createApp(deps: AppDeps) {
     return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
   });
   authed.get("/photo-issues", (c) => c.json(listPhotoIssues(deps.db, c.get("user"))));
+  // Photo issues v2 (Dec 9 2026)
+  authed.get("/photo-issue-records", (c) => c.json(listPhotoIssueRecords(deps, c.get("user"), c.req.query("status") ?? null)));
+  authed.post("/photo-issue-records", async (c) => c.json(createPhotoIssue(deps, c.get("user"), await readJson(c)), 201));
+  authed.get("/photo-issue-records/:id", (c) => c.json(getPhotoIssue(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/photo-issue-records/:id/resolve", async (c) => c.json(resolvePhotoIssueRecord(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  app.get("/photo-issue-images/:id/content", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const image = readPhotoIssueImage(deps.db, user, c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(image.path)), 200, { "Content-Type": image.contentType, "Cache-Control": "private, max-age=3600" });
+  });
   authed.post("/photo-issues/:kind/:id/resolve", (c) => {
     const kind = c.req.param("kind");
     if (kind !== "job" && kind !== "estimate") throw new ApiError(404, "NOT_FOUND", "Issue not found.");
@@ -2098,6 +2117,20 @@ export function createApp(deps: AppDeps) {
   authed.post("/feedback", async (c) => c.json(createFeedback(deps, c.get("user"), await readJson(c)), 201));
   authed.get("/feedback", (c) => c.json(listFeedback(deps.db, c.get("user"), { scope: c.req.query("scope"), status: c.req.query("status") })));
   authed.patch("/feedback/:id", async (c) => c.json(updateFeedback(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.get("/feedback/:id/screenshot", (c) => {
+    const shot = feedbackScreenshotForUser(deps.db, c.get("user"), c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(shot.path)), 200, { "Content-Type": shot.contentType, "Cache-Control": "private, no-store" });
+  });
+  // SPL admin poll (Dec 9 2026): all feedback, oldest first, after ?since=. Service token (Fly secret), not a user login.
+  app.get("/admin/feedback", (c) => {
+    checkAdminFeedbackToken({ authorization: c.req.header("authorization"), key: c.req.header("x-feedback-key") });
+    return c.json(adminListFeedback(deps.db, c.req.query("since") ?? null, Number(c.req.query("limit") ?? 200) || 200));
+  });
+  app.get("/admin/feedback/:id/screenshot", (c) => {
+    checkAdminFeedbackToken({ authorization: c.req.header("authorization"), key: c.req.header("x-feedback-key") });
+    const shot = adminFeedbackScreenshot(deps.db, c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(shot.path)), 200, { "Content-Type": shot.contentType, "Cache-Control": "private, no-store" });
+  });
 
   // GB-9 time clock. Anyone clocks their own time; managers (owner/dispatcher) approve and edit; pay rates are owner-only.
   authed.get("/time/clock", (c) => c.json(clockStatus(deps, c.get("user"))));

@@ -517,6 +517,56 @@ function migrateHcpGaps(db: DB): void {
   db.exec(`CREATE TABLE IF NOT EXISTS push_watch (company_id TEXT PRIMARY KEY, since TEXT NOT NULL)`);
   db.exec(`CREATE TABLE IF NOT EXISTS push_job_state (job_id TEXT PRIMARY KEY, company_id TEXT NOT NULL, recipients TEXT NOT NULL, start TEXT)`);
   ensureColumn(db, "push_log", "read_at", "TEXT");
+  // Notification settings (Dec 9 2026): per-person alert toggles and quiet hours, and a per-phone "push on this phone" switch.
+  db.exec(`CREATE TABLE IF NOT EXISTS push_prefs (
+    user_id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    prefs_json TEXT NOT NULL DEFAULT '{}',
+    quiet_enabled INTEGER NOT NULL DEFAULT 0,
+    quiet_start TEXT NOT NULL DEFAULT '21:00',
+    quiet_end TEXT NOT NULL DEFAULT '07:00',
+    summary_sent_on TEXT,
+    updated_at TEXT NOT NULL
+  )`);
+  ensureColumn(db, "push_tokens", "enabled", "INTEGER NOT NULL DEFAULT 1");
+  // Photo issues (Dec 9 2026): a flagged problem on a job with up to 3 photos, a category, urgency and an optional assignee.
+  db.exec(`CREATE TABLE IF NOT EXISTS photo_issues (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'other',
+    note TEXT NOT NULL DEFAULT '',
+    urgency TEXT NOT NULL DEFAULT 'normal',
+    assigned_user_id TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    flagged_by TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    resolved_by TEXT,
+    resolution_note TEXT
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS photo_issues_company ON photo_issues(company_id, status, created_at)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS photo_issue_images (
+    id TEXT PRIMARY KEY,
+    issue_id TEXT NOT NULL,
+    company_id TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'upload',
+    source_photo_id TEXT,
+    storage_path TEXT,
+    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+    sort INTEGER NOT NULL DEFAULT 0
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS photo_issue_images_issue ON photo_issue_images(issue_id, sort)`);
+  // In-app "Send feedback" (Dec 9 2026): category, screenshot and device/app details on the existing feedback inbox.
+  ensureColumn(db, "feedback", "category", "TEXT");
+  ensureColumn(db, "feedback", "route", "TEXT");
+  ensureColumn(db, "feedback", "app_version", "TEXT");
+  ensureColumn(db, "feedback", "update_id", "TEXT");
+  ensureColumn(db, "feedback", "device_model", "TEXT");
+  ensureColumn(db, "feedback", "os", "TEXT");
+  ensureColumn(db, "feedback", "source", "TEXT");
+  ensureColumn(db, "feedback", "screenshot_path", "TEXT");
+  ensureColumn(db, "feedback", "screenshot_type", "TEXT");
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

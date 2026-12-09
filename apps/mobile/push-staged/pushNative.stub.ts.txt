@@ -18,3 +18,11 @@ export function onPushReceived(_handler: (data: PushData) => void): () => void {
   return () => undefined;
 }
 export function setAppBadge(_count: number): void {}
+
+export type PushPermission = "granted" | "denied" | "undetermined" | "unavailable";
+export async function getPushPermission(): Promise<PushPermission> {
+  return "unavailable";
+}
+export async function askPushPermission(): Promise<PushPermission> {
+  return "unavailable";
+}
