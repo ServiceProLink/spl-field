@@ -32,6 +32,9 @@ export default function LeadsPage() {
   const [note, setNote] = useState("");
   const [editing, setEditing] = useState<Lead | null>(null);
   const { sources } = useLeadSources();
+  // Hide To estimate / To job when the role can't add jobs (the API refuses with 403) (QA R20).
+  const [canConvert, setCanConvert] = useState(true);
+  useEffect(() => { api<{ permissions?: Record<string, boolean>; user?: { permissions?: Record<string, boolean> } }>("/auth/me").then((me) => setCanConvert((me.permissions ?? me.user?.permissions)?.add_edit_jobs !== false)).catch(() => undefined); }, []);
   function load() { api<{ leads: Lead[] }>("/leads").then((data) => setLeads(data.leads)).catch(() => setLeads([])); }
   useEffect(load, []);
 
@@ -106,8 +109,8 @@ export default function LeadsPage() {
                 <td className="sticky right-0 bg-white px-2 py-1 text-right shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.15)]" data-testid={`lead-actions-${lead.id}`}>
                   {/* Two short rows so Edit and Delete stay on screen at 1280px (they were cut off past the table edge). */}
                   <div className="grid grid-cols-2 justify-items-end gap-x-1 whitespace-nowrap">
-                    <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to estimate" data-testid={`lead-convert-estimate-${lead.id}`} onClick={() => void convertLead(lead.id, "estimate")}>To estimate</button>
-                    <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to job" data-testid={`lead-convert-job-${lead.id}`} onClick={() => void convertLead(lead.id, "job")}>To job</button>
+                    {canConvert ? <><button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to estimate" data-testid={`lead-convert-estimate-${lead.id}`} onClick={() => void convertLead(lead.id, "estimate")}>To estimate</button>
+                    <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to job" data-testid={`lead-convert-job-${lead.id}`} onClick={() => void convertLead(lead.id, "job")}>To job</button></> : null}
                     <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" data-testid={`lead-edit-${lead.id}`} onClick={() => setEditing(lead)}>Edit</button>
                     <DeleteButton kind="lead" id={lead.id} noun="lead" variant="ghost" className="h-6 px-2 text-[11px] text-attention" onDeleted={() => { setEditing(null); load(); }} />
                   </div>
