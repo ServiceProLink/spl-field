@@ -217,7 +217,7 @@ export async function runPushWatch(deps: AppDeps, companyId: string): Promise<nu
     }
     const payments = many<{ id: string; amount: number; recorded_by: string | null; purpose: string; payer_name: string | null }>(
       db,
-      `SELECT id, amount, recorded_by, purpose, payer_name FROM payments WHERE company_id = ? AND status = 'succeeded' AND created_at > ?`,
+      `SELECT id, amount, recorded_by, purpose, payer_name FROM payments WHERE company_id = ? AND status = 'succeeded' AND amount > 0 AND created_at > ?`,
       companyId,
       since,
     );

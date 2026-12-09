@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { one, run } from "../src/db";
 import { foldMaterialLines } from "../src/services/materialLines";
+import { runPushWatch } from "../src/services/push";
 import { runDeliveryAlerts, runLateFees } from "../src/services/round2";
 import { auth, createContext, login } from "./helpers";
 
@@ -241,4 +242,17 @@ test("photo markup, team schedule for techs, leaderboard, language, delivery ale
     assert.equal(await runDeliveryAlerts(depsOf(ctx), "co_fortress"), 1);
     assert.equal(await runDeliveryAlerts(depsOf(ctx), "co_fortress"), 0);
   }
+});
+
+test("a refund doesn't push 'Payment received $-10.00' to the office (QA R20)", async () => {
+  const ctx = createContext();
+  const deps = depsOf(ctx);
+  await runPushWatch(deps, "co_fortress");
+  const later = new Date(Date.now() + 60_000).toISOString();
+  run(ctx.db, `INSERT INTO payments (id, company_id, invoice_id, purpose, method, provider, amount, status, created_at) VALUES ('pay_qa_refund', 'co_fortress', NULL, 'refund', 'card', 'demo', -10, 'succeeded', ?)`, later);
+  run(ctx.db, `INSERT INTO payments (id, company_id, invoice_id, purpose, method, provider, amount, status, created_at) VALUES ('pay_qa_paid', 'co_fortress', NULL, 'invoice', 'card', 'demo', 25, 'succeeded', ?)`, later);
+  await runPushWatch(deps, "co_fortress");
+  const titles = (one<{ t: string }>(ctx.db, `SELECT group_concat(title, '|') AS t FROM push_log WHERE kind = 'payment_received'`)?.t ?? "");
+  assert.ok(!/-10/.test(titles), titles);
+  assert.ok(/25\.00/.test(titles), "a real payment still alerts");
 });
