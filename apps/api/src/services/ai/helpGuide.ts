@@ -326,6 +326,28 @@ const BASE_ARTICLES: HelpArticle[] = [
     steps: ["Go to Settings > \"Recently deleted\".", "Find the item and click \"Restore\". It comes back with everything deleted with it.", "Owners can click \"Delete forever\" to remove it permanently."],
     notes: ["Crew see only items they deleted themselves."],
   },
+  // ---------- HCP parity (Dec 2026) ----------
+  {
+    id: "features",
+    title: "Turn app features on or off (save card, finger signature, tips, team chat…)",
+    area: "Settings",
+    href: "/settings/features",
+    audience: "office",
+    keywords: ["features", "turn on", "turn off", "enable", "disable", "save card", "card on file", "finger signature", "sign with finger", "tips", "tap to pay", "team chat", "tasks", "service plans", "customer portal", "calendar sync", "gps stamp", "arrival window", "recurring jobs", "auto invoice"],
+    steps: ["Go to Settings > \"Features\". On the phone it's More > \"Features\".", "Flip the switch next to a feature. It changes for everyone in your company on the web and in the phone app.", "Only the owner can change switches. Everyone else sees which ones are on."],
+    notes: ["Payment and automation features start off. Core features like recurring jobs, tasks and team chat start on.", "Tap to Pay needs Stripe Terminal before it can take real cards."],
+  },
+  {
+    id: "customer-portal",
+    title: "Customer portal: share a private link and see service requests",
+    area: "Customers",
+    href: "/settings/portal-requests",
+    alsoCovers: ["/portal/[token]"],
+    audience: "office",
+    keywords: ["customer portal", "portal link", "client hub", "customer login", "service request", "request service", "portal requests"],
+    steps: ["Turn on \"Customer portal\" in Settings > \"Features\".", "In the phone app open the customer and tap \"Share link\". The customer sees upcoming visits, estimates, invoices with pay buttons, and plans.", "Requests they send show up in Settings > \"Portal requests\". Click \"Mark handled\" when you've followed up."],
+    notes: ["Tap \"New link\" to stop an old link from working."],
+  },
   // ---------- Team ----------
   {
     id: "crews",

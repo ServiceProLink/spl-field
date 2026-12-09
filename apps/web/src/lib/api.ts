@@ -133,6 +133,7 @@ export function isPublicPath(path: string): boolean {
     path === "/delete-account" ||
     path.startsWith("/invite/") ||
     path.startsWith("/e/") ||
+    path.startsWith("/portal/") ||
     path.startsWith("/pay/") ||
     path.startsWith("/terms/")
   );

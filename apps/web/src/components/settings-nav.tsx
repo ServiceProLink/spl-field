@@ -21,6 +21,7 @@ export function SettingsNav() {
       <Item href="/settings" path={path}>Company info, logo, terms</Item>
       <Item href="/price-book" path={path}>Price book</Item>
       <Item href="/settings/lead-sources" path={path}>Lead sources</Item>
+      <Item href="/settings/features" path={path}>Features</Item>
       <Group title="Money" />
       <Item href="/settings/payments" path={path}>Payments{payDue ? <span className="ml-1 rounded-full bg-accent px-1.5 text-[10px] font-bold" data-testid="payments-nav-dot-mobile">set up</span> : null}</Item>
       <Item href="/settings/billing" path={path}>ServiceProLink plan</Item>
@@ -34,6 +35,7 @@ export function SettingsNav() {
       <Item href="/settings/notifications" path={path}>Notifications</Item>
       <Item href="/settings/ai-rep" path={path}>AI rep</Item>
       <Item href="/settings/outbox" path={path}>Outbox preview</Item>
+      <Item href="/settings/portal-requests" path={path}>Portal requests</Item>
       <Group title="Connections" />
       <Item href="/settings/gohighlevel" path={path}>GoHighLevel connection</Item>
       <Item href="/sync" path={path}>GoHighLevel sync log</Item>
@@ -53,6 +55,7 @@ export function SettingsNav() {
       <Item href="/settings" path={path}>Company info, logo, terms</Item>
       <Item href="/price-book" path={path}>Price book</Item>
       <Item href="/settings/lead-sources" path={path}>Lead sources</Item>
+      <Item href="/settings/features" path={path}>Features</Item>
       <Group title="Money" />
       <Item href="/settings/payments" path={path}>Payments{payDue ? <span className="ml-1 rounded-full bg-accent px-1.5 text-[10px] font-bold" data-testid="payments-nav-dot">set up</span> : null}</Item>
       <Item href="/settings/billing" path={path}>ServiceProLink plan</Item>
@@ -66,6 +69,7 @@ export function SettingsNav() {
       <Item href="/settings/notifications" path={path}>Notifications</Item>
       <Item href="/settings/ai-rep" path={path}>AI rep</Item>
       <Item href="/settings/outbox" path={path}>Outbox preview</Item>
+      <Item href="/settings/portal-requests" path={path}>Portal requests</Item>
       <Group title="Connections" />
       <Item href="/settings/gohighlevel" path={path}>GoHighLevel connection</Item>
       <Item href="/sync" path={path}>GoHighLevel sync log</Item>
