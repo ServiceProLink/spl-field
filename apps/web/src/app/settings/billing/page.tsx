@@ -119,7 +119,7 @@ export default function BillingPage() {
                     {data.trial.cancelScheduled ? (
                       <Button type="button" variant="outline" size="sm" data-testid="trial-resume" onClick={() => void act("/billing/resume", "Kept. Billing starts when the trial ends.")}>Keep my plan</Button>
                     ) : (
-                      <Button type="button" variant="outline" size="sm" data-testid="trial-cancel" onClick={() => void act("/billing/cancel", "Cancelled. You keep full access until the trial ends and won't be charged.")}>Cancel before the first bill</Button>
+                      <Button type="button" variant="outline" size="sm" data-testid="trial-cancel" onClick={() => { if (window.confirm("Cancel before the first bill? You keep full access until the trial ends and won't be charged.")) void act("/billing/cancel", "Cancelled. You keep full access until the trial ends and won't be charged."); }}>Cancel before the first bill</Button>
                     )}
                   </div>
                 ) : null}
@@ -159,8 +159,8 @@ export default function BillingPage() {
                   {paid ? "Plan active" : data.trial?.active ? (data.provider === "stripe_live" ? "Start plan (Stripe checkout, keeps your free days)" : data.provider === "stripe_test" ? "Start plan now (Stripe test checkout)" : "Start plan now, skip the rest of the trial (demo)") : data.provider === "stripe_live" ? "Start plan (Stripe checkout)" : data.provider === "stripe_test" ? "Start plan (Stripe test checkout)" : "Start plan (demo checkout)"}
                 </Button>
                 {data.provider === "stripe_test" || data.provider === "stripe_live" ? <Button type="button" variant="outline" onClick={() => void act("/billing/portal", "")}>Manage card and invoices</Button> : null}
-                {data.provider === "mock" && !data.trial ? <Button type="button" variant="ghost" size="sm" disabled={!sub || sub.status === "canceled"} onClick={() => void act("/billing/cancel", "Plan canceled. The company is read-only until the plan is restarted.")}>Cancel plan</Button> : null}
-                {DEMO_MODE && data.provider === "mock" ? <Button type="button" variant="outline" size="sm" disabled={!sub} onClick={() => void act("/billing/simulate-failed-payment", "Demo: simulated a failed card past the grace period.")}>Demo: simulate failed payment</Button> : null}
+                {data.provider === "mock" && !data.trial ? <Button type="button" variant="ghost" size="sm" disabled={!sub || sub.status === "canceled"} onClick={() => { if (window.confirm("Cancel the plan? The company becomes read-only for everyone until the plan is restarted.")) void act("/billing/cancel", "Plan canceled. The company is read-only until the plan is restarted."); }}>Cancel plan</Button> : null}
+                {DEMO_MODE && data.provider === "mock" ? <Button type="button" variant="outline" size="sm" disabled={!sub} onClick={() => { if (window.confirm("Simulate a failed card past the grace period? The company becomes read-only until the plan is restarted.")) void act("/billing/simulate-failed-payment", "Demo: simulated a failed card past the grace period."); }}>Demo: simulate failed payment</Button> : null}
               </div>
             ) : null}
             {!data.canManage ? <p className="mt-3 text-[11px] text-muted">Only an owner can change the plan.</p> : null}
