@@ -75,6 +75,11 @@ test("batch invoice: several jobs on one invoice, jobs then count as invoiced", 
   assert.ok(created.invoice.lines.some((l) => /Job /.test(l.description ?? "")));
   const after = await ok<{ jobs: { id: string }[] }>(await send(ctx, "GET", `/customers/${customerId}/uninvoiced-jobs`, owner.token));
   assert.ok(!after.jobs.some((j) => j.id === pick[1]!.id));
+  if (after.jobs[0]) {
+    run(ctx.db, `UPDATE jobs SET status = 'canceled' WHERE id = ?`, after.jobs[0].id);
+    const noCanceled = await ok<{ jobs: { id: string }[] }>(await send(ctx, "GET", `/customers/${customerId}/uninvoiced-jobs`, owner.token));
+    assert.ok(!noCanceled.jobs.some((j) => j.id === after.jobs[0]!.id), "canceled jobs aren't offered for batch invoicing (QA R20)");
+  }
   const forSecond = await ok<{ invoice: { id: string } | null }>(await send(ctx, "GET", `/jobs/${pick[1]!.id}/invoice`, owner.token));
   assert.equal(forSecond.invoice?.id, created.invoice.id, "the second job finds the batch invoice");
   assert.equal((await send(ctx, "POST", `/customers/${customerId}/batch-invoice`, owner.token, { jobIds: pick.map((j) => j.id) })).status, 409);
@@ -105,6 +110,23 @@ test("late fees: settings, automatic fee after grace, once only, waive, manual a
   assert.equal(one<{ total: number }>(ctx.db, `SELECT total FROM invoices WHERE id = ?`, inv.id)!.total, before, "a waived fee isn't added back");
   const manual = await ok<{ invoice: { total: number } }>(await send(ctx, "POST", `/invoices/${inv.id}/late-fee`, owner.token));
   assert.ok(manual.invoice.total > before);
+});
+
+test("late fees: a waived fee isn't added back on the timer with 'Every 30 days' either (QA R20)", async () => {
+  const ctx = createContext();
+  const owner = await login(ctx.app, OWNER);
+  const job = one<{ id: string }>(ctx.db, `SELECT id FROM jobs WHERE company_id = 'co_fortress' AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = jobs.id) LIMIT 1`)!;
+  run(ctx.db, `UPDATE jobs SET monetary_value = 1000 WHERE id = ?`, job.id);
+  const inv = (await ok<{ invoice: { id: string; total: number } }>(await send(ctx, "POST", `/jobs/${job.id}/invoice`, owner.token), 201)).invoice;
+  await setFeatures(ctx, owner.token, { late_fees: true });
+  await ok(await send(ctx, "PUT", "/settings/late-fees", owner.token, { kind: "flat", amount: 25, graceDays: 0, repeat: "monthly", maxFees: 3 }));
+  run(ctx.db, `UPDATE invoices SET sent_at = '2026-09-01T12:00:00.000Z', due_date = '2026-10-01' WHERE id = ?`, inv.id);
+  const before = one<{ total: number }>(ctx.db, `SELECT total FROM invoices WHERE id = ?`, inv.id)!.total;
+  assert.equal(runLateFees(depsOf(ctx), "co_fortress") >= 1, true);
+  assert.equal(one<{ total: number }>(ctx.db, `SELECT total FROM invoices WHERE id = ?`, inv.id)!.total, before + 25);
+  await ok(await send(ctx, "POST", `/invoices/${inv.id}/late-fee/waive`, owner.token));
+  runLateFees(depsOf(ctx), "co_fortress");
+  assert.equal(one<{ total: number }>(ctx.db, `SELECT total FROM invoices WHERE id = ?`, inv.id)!.total, before, "waived monthly fee came back");
 });
 
 test("merge customers: duplicates found, everything moves, old record goes to Recently deleted", async () => {
@@ -139,6 +161,10 @@ test("estimate checklists and checklist PDFs (signed 15-minute links)", async ()
   const tpl = one<{ id: string }>(ctx.db, `SELECT id FROM checklist_templates WHERE company_id = 'co_fortress' LIMIT 1`)!;
   const list = await ok<{ items: { id: string; type: string; done: boolean }[] }>(await send(ctx, "POST", `/estimates/${est.id}/checklist`, owner.token, { templateId: tpl.id }));
   assert.ok(list.items.length > 0);
+  const again = await send(ctx, "POST", `/estimates/${est.id}/checklist`, owner.token, { templateId: tpl.id });
+  assert.equal(again.status, 409, "adding the same checklist twice doesn't duplicate items (QA R20)");
+  const still = await ok<{ items: unknown[] }>(await send(ctx, "GET", `/estimates/${est.id}/checklist`, owner.token));
+  assert.equal(still.items.length, list.items.length);
   const first = list.items[0]!;
   const answered = await ok<{ items: { id: string; done: boolean }[] }>(await send(ctx, "PATCH", `/estimate-checklist-items/${first.id}`, owner.token, first.type === "check" ? { done: true } : { value: first.type === "pass_fail" ? "pass" : "ok" }));
   assert.equal(answered.items.find((i) => i.id === first.id)?.done, true);

@@ -155,6 +155,21 @@ type FieldMethod = "card_on_file" | "card" | "tap" | "reader";
  * POST /invoices/:id/field-charge. One card payment on an invoice from the phone.
  * Body: { method, amount?, tip?, signature?, cardId?, cardNumber?, expMonth?, expYear?, saveCard?, consent? }
  */
+/**
+ * What the card will actually be charged (QA R20, Dec 9 2026): amount + tip + the card fee when the company passes
+ * card fees on. The phone shows this in the "Charge the card?" prompt; before, it said "$115" and charged $118.30.
+ */
+export function fieldChargeQuote(deps: AppDeps, user: SessionUser, invoiceId: string, input: { amount?: unknown; tip?: unknown }) {
+  const row = loadInvoice(deps.db, user.companyId, invoiceId);
+  assertInvoiceAccess(deps.db, user, row.job_id, "take payments");
+  const ledger = invoiceLedger(deps.db, row);
+  const amount = roundMoney(Number(input.amount ?? ledger.balance));
+  if (!Number.isFinite(amount) || amount <= 0) throw new ApiError(400, "BAD_AMOUNT", "Enter an amount above $0.");
+  const tip = featureOn(deps.db, user.companyId, "tips") ? cleanTip(input.tip, amount) : 0;
+  const charge = onlineCharge(deps.db, user.companyId, "card", amount);
+  return { amount, tip, fee: charge.fee, feeRate: charge.rate, total: roundMoney(amount + charge.fee + tip) };
+}
+
 export async function fieldCharge(deps: AppDeps, user: SessionUser, invoiceId: string, input: Record<string, unknown>) {
   const row = loadInvoice(deps.db, user.companyId, invoiceId);
   assertInvoiceAccess(deps.db, user, row.job_id, "take payments");

@@ -132,7 +132,7 @@ export function uninvoicedJobs(db: DB, user: SessionUser, customerId: string) {
   assertOffice(user, "make invoices", db);
   requireFeature(db, user.companyId, "batch_invoicing");
   const jobs = many<{ id: string; number: string; title: string; status: string; completed_at: string | null; scheduled_start: string | null }>(db,
-    `SELECT id, number, title, status, completed_at, scheduled_start FROM jobs j WHERE company_id = ? AND customer_id = ?
+    `SELECT id, number, title, status, completed_at, scheduled_start FROM jobs j WHERE company_id = ? AND customer_id = ? AND status <> 'canceled'
        AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id) AND NOT EXISTS (SELECT 1 FROM invoice_jobs x WHERE x.job_id = j.id)
      ORDER BY COALESCE(completed_at, scheduled_start, created_at) DESC LIMIT 50`, user.companyId, customerId);
   return {
@@ -273,7 +273,9 @@ export function runLateFees(deps: AppDeps, companyId: string): number {
     if (!invoice.due_date || addDaysKey(invoice.due_date, settings.graceDays) >= today) continue;
     const fees = many<{ applied_at: string }>(deps.db, `SELECT applied_at FROM invoice_late_fees WHERE invoice_id = ? AND waived_at IS NULL ORDER BY applied_at`, invoice.id);
     const waived = one<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM invoice_late_fees WHERE invoice_id = ? AND waived_at IS NOT NULL`, invoice.id)?.n ?? 0;
-    if (waived > 0 && fees.length === 0 && settings.repeat === "once") continue; // the office waived it; don't add it back
+    // The office waived it: don't add it back on the timer (once or monthly). The waive prompt promises this.
+    // QA Dec 9 (R20): with "Every 30 days" a waived fee came back on the next 5-minute run.
+    if (waived > 0 && fees.length === 0) continue;
     if (fees.length >= settings.maxFees) continue;
     if (fees.length > 0 && (settings.repeat === "once" || addDaysKey(fees.at(-1)!.applied_at.slice(0, 10), 30) > today)) continue;
     try {
@@ -428,9 +430,12 @@ export function addEstimateChecklist(deps: AppDeps, user: SessionUser, estimateI
   const template = one<{ id: string }>(deps.db, `SELECT id FROM checklist_templates WHERE id = ? AND company_id = ?`, templateId, user.companyId);
   if (!template) throw new ApiError(404, "NOT_FOUND", "Pick a checklist.");
   const items = many<{ label: string; instructions: string; item_type: string | null; required: number | null; options_json: string | null; section: string | null }>(deps.db, `SELECT label, instructions, item_type, required, options_json, section FROM checklist_template_items WHERE template_id = ? ORDER BY position`, templateId);
+  const have = new Set(many<{ label: string }>(deps.db, `SELECT label FROM estimate_checklist_items WHERE estimate_id = ? AND company_id = ?`, estimateId, user.companyId).map((row) => row.label.trim().toLowerCase()));
+  const fresh = items.filter((item) => !have.has(String(item.label ?? "").trim().toLowerCase()));
+  if (items.length && !fresh.length) throw new ApiError(409, "ALREADY_ADDED", "That checklist is already on this estimate.");
   const start = one<{ n: number }>(deps.db, `SELECT COALESCE(MAX(position), -1) + 1 AS n FROM estimate_checklist_items WHERE estimate_id = ?`, estimateId)?.n ?? 0;
   tx(deps.db, () => {
-    items.forEach((item, index) => {
+    fresh.forEach((item, index) => {
       run(deps.db, `INSERT INTO estimate_checklist_items (id, company_id, estimate_id, position, label, instructions, item_type, required, options_json, section) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id("eck"), user.companyId, estimateId, start + index, item.label, item.instructions ?? "", checklistType(item.item_type) === "photo" ? "check" : checklistType(item.item_type), item.required ?? 0, item.options_json, item.section);
     });

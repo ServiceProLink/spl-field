@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import type { Hono } from "hono";
 import { calendarFeed, calendarLink, deleteTeamMessage, handlePortalRequest, listPortalRequests, markTeamRead, portalLink, portalRequest, postTeamMessage, publicPortal, teamMessages, teamUnread } from "./services/community";
 import { companyFeatures, presentFeatures, updateFeatures } from "./services/features";
-import { addCard, fieldCharge, listCards, refundPayment, removeCard, terminalConnectionToken } from "./services/fieldPay";
+import { addCard, fieldCharge, fieldChargeQuote, listCards, refundPayment, removeCard, terminalConnectionToken } from "./services/fieldPay";
 import { applyMarkup, attachmentLink, deleteAttachment, jobStamps, listAttachments, markupRules, readAttachmentByToken, recordStamp, saveAttachment, saveMarkupRules, teamLocations } from "./services/files";
 import { cancelPlan, listPlanTemplates, listPlans, savePlanTemplate, sellPlan, settlePlanCharge } from "./services/plans";
 import { payrollCsv } from "./services/timeclock";
@@ -68,6 +68,7 @@ export function registerParityRoutes(authed: Hono, deps: AppDeps, readJson: Read
   authed.get("/customers/:id/cards", (c) => c.json(listCards(deps.db, c.get("user"), c.req.param("id"))));
   authed.post("/customers/:id/cards", async (c) => c.json(addCard(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
   authed.delete("/cards/:id", (c) => c.json(removeCard(deps, c.get("user"), c.req.param("id"))));
+  authed.get("/invoices/:id/field-charge/quote", (c) => c.json(fieldChargeQuote(deps, c.get("user"), c.req.param("id"), { amount: c.req.query("amount"), tip: c.req.query("tip") })));
   authed.post("/invoices/:id/field-charge", async (c) => c.json(await fieldCharge(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/payments/terminal/connection-token", async (c) => c.json(await terminalConnectionToken(deps, c.get("user"))));
   authed.post("/payments/:id/refund", async (c) => c.json(refundPayment(deps, c.get("user"), c.req.param("id"), await readJson(c))));

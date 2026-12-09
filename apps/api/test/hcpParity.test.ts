@@ -95,6 +95,11 @@ test("field checkout (demo): saved card with consent, typed card, tap, tip + sig
   assert.equal(saved.card.last4, "4242");
   const signature = [{ points: [{ x: 1, y: 1 }, { x: 20, y: 30 }, { x: 40, y: 10 }] }];
   assert.equal((await send(ctx, "POST", `/invoices/${invoiceId}/field-charge`, dawn.token, { method: "card_on_file", cardId: saved.card.id, amount: 100 })).status, 400, "signature required when switched on");
+  // QA R20: the quote the phone shows before Charge matches what is charged (amount + tip + card fee when passed on).
+  const quote = await body<{ amount: number; tip: number; fee: number; total: number }>(await send(ctx, "GET", `/invoices/${invoiceId}/field-charge/quote?amount=100&tip=15`, dawn.token));
+  assert.equal(quote.amount, 100);
+  assert.equal(quote.tip, 15);
+  assert.ok(Math.abs(quote.total - (100 + 15 + quote.fee)) < 0.001);
   const paid = await body<{ ok: boolean; paymentId: string; invoice: { balance: number } }>(await send(ctx, "POST", `/invoices/${invoiceId}/field-charge`, dawn.token, { method: "card_on_file", cardId: saved.card.id, amount: 100, tip: 15, signature }));
   assert.equal(paid.ok, true);
   const pay = one<{ amount: number; tip_amount: number; signature_data: string | null; provider: string }>(ctx.db, `SELECT amount, tip_amount, signature_data, provider FROM payments WHERE id = ?`, paid.paymentId)!;
@@ -102,6 +107,8 @@ test("field checkout (demo): saved card with consent, typed card, tap, tip + sig
   assert.equal(pay.tip_amount, 15);
   assert.equal(pay.provider, "demo");
   assert.ok(pay.signature_data);
+  const charged = one<{ processing_fee: number }>(ctx.db, `SELECT processing_fee FROM payments WHERE id = ?`, paid.paymentId)!;
+  assert.equal(charged.processing_fee, quote.fee, "quoted card fee = charged card fee");
   const declined = await body<{ ok: boolean }>(await send(ctx, "POST", `/invoices/${invoiceId}/field-charge`, dawn.token, { method: "card", cardNumber: "4000000000000002", amount: 50, signature }));
   assert.equal(declined.ok, false);
   const tapped = await body<{ ok: boolean }>(await send(ctx, "POST", `/invoices/${invoiceId}/field-charge`, dawn.token, { method: "tap", amount: 50, signature }));
