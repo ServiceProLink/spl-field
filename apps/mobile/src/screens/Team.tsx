@@ -81,7 +81,7 @@ export function TeamScreen({ onBack, meId, isOwner }: { onBack: () => void; meId
     // Mirrors the API so the screen doesn't offer what the server will refuse.
     const lockedRole = (ownerTarget && !isOwner) || (self && !isOwner);
     return (
-      <ScrollView contentContainerStyle={ui.pad}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
         <Pressable onPress={() => setOpenId(null)}><Text style={ui.back}>‹ Team</Text></Pressable>
         <Text style={ui.title}>{open.name}</Text>
         <Text style={ui.meta}>{open.email}</Text>
@@ -123,7 +123,7 @@ export function TeamScreen({ onBack, meId, isOwner }: { onBack: () => void; meId
   }
 
   return (
-    <ScrollView contentContainerStyle={ui.pad}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
       <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
       <Text style={ui.title}>Team</Text>
       <Text style={ui.meta}>Change someone's role or what they can see. Same settings as the web Team page.</Text>

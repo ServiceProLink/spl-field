@@ -139,7 +139,7 @@ export function HomeScreen({
           </Pressable>
         </View>
       </View>
-      <ScrollView contentContainerStyle={ui.pad} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} testID="home-screen">
+      <ScrollView contentContainerStyle={[ui.pad, { paddingBottom: 110 }]} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} testID="home-screen">
         {error ? <Text style={ui.error}>{error}</Text> : null}
         {data ? (
           <>

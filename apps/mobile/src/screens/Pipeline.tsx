@@ -238,8 +238,8 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
           ) : null}
           <View style={[ui.row, { marginTop: 10 }]}>
             {BOARDS.map((item) => (
-              <Pressable key={item.key} testID={`board-${item.key}`} accessibilityRole="button" accessibilityState={{ selected: board === item.key }} onPress={() => { if (item.key !== board) { setBoard(item.key); setStage(""); } setMoving(null); }} style={[ui.chip, board === item.key && ui.chipOn]}>
-                <Text style={board === item.key ? ui.chipOnText : ui.chipText}>{item.label}</Text>
+              <Pressable key={item.key} testID={`board-${item.key}`} accessibilityRole="button" accessibilityState={{ selected: board === item.key }} onPress={() => { if (item.key !== board) { setBoard(item.key); setStage(""); } setMoving(null); }} style={[ui.chipDark, board === item.key && ui.chipOn]}>
+                <Text style={board === item.key ? ui.chipOnText : ui.chipDarkText}>{item.label}</Text>
               </Pressable>
             ))}
           </View>
@@ -265,7 +265,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
             keyExtractor={(item) => `${item.kind}:${item.id}`}
             keyboardShouldPersistTaps="handled"
             ListEmptyComponent={<Text style={ui.empty}>No one matches "{query.trim()}".</Text>}
-            contentContainerStyle={{ paddingBottom: 32 }}
+            contentContainerStyle={{ paddingBottom: 110 }}
             renderItem={({ item }) => (
               <View style={ui.card}>
                 <Pressable onPress={() => jumpTo(item)} testID={`search-result-${item.id}`} accessibilityRole="button">
@@ -288,8 +288,8 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
       <View style={{ backgroundColor: colors.navySoft, display: query.trim().length >= 2 ? "none" : "flex" }}>
         <ScrollView ref={chipRow as never} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}>
           {stages.map((name) => (
-            <Pressable key={name} testID={`stage-${name}`} onLayout={(event) => { chipX.current[name] = event.nativeEvent.layout.x; }} accessibilityRole="button" accessibilityState={{ selected: stage === name }} onPress={() => setStage(name)} style={[ui.chip, stage === name && ui.chipOn]}>
-              <Text style={stage === name ? ui.chipOnText : ui.chipText}>{name} · {counts[name] ?? 0}</Text>
+            <Pressable key={name} testID={`stage-${name}`} onLayout={(event) => { chipX.current[name] = event.nativeEvent.layout.x; }} accessibilityRole="button" accessibilityState={{ selected: stage === name }} onPress={() => setStage(name)} style={[ui.chipDark, stage === name && ui.chipOn]}>
+              <Text style={stage === name ? ui.chipOnText : ui.chipDarkText}>{name} · {counts[name] ?? 0}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -325,7 +325,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
           keyExtractor={(item) => `${item.kind}:${item.id}`}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
           ListEmptyComponent={loading ? undefined : <Text style={ui.empty}>Nothing in {stage}.</Text>}
-          contentContainerStyle={{ paddingBottom: 32 }}
+          contentContainerStyle={{ paddingBottom: 110 }}
           renderItem={({ item }) => (
             <View style={ui.card}>
               <Pressable

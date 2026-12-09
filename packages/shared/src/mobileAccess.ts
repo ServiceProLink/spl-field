@@ -360,3 +360,19 @@ export function pipelineMatches(query: string, parts: unknown[]): boolean {
   }
   return q.split(" ").every((word) => text.includes(word));
 }
+
+/**
+ * Quick-add "+" (Dec 9, 2026): what a person may start from the global + button or from tapping an empty schedule slot.
+ * Same rules the API enforces: jobs and estimates need "add / edit jobs", customers need "edit customers", events (blocked
+ * time) are office dispatch only. Field crew get none, so the + is hidden for them.
+ */
+export type QuickAddKind = "job" | "estimate" | "event" | "customer";
+export const QUICK_ADD_LABEL: Record<QuickAddKind, string> = { job: "New Job", estimate: "New Estimate", event: "New Event", customer: "New Customer" };
+export function quickAddKinds(access: Pick<MobileAccess, "canCreateEstimates" | "canDispatch" | "canEditCustomers">, scheduleOnly = false): QuickAddKind[] {
+  const kinds: QuickAddKind[] = [];
+  if (access.canCreateEstimates) kinds.push("job", "estimate");
+  if (access.canDispatch) kinds.push("event");
+  // A customer record has no date or person, so the schedule-slot chooser leaves it out.
+  if (!scheduleOnly && access.canEditCustomers) kinds.push("customer");
+  return kinds;
+}

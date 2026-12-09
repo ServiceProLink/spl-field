@@ -307,7 +307,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
 
   if (!invoice) {
     return (
-      <ScrollView contentContainerStyle={ui.pad}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
         <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
         <Text style={ui.title}>Invoice</Text>
         {error ? <Text style={ui.error}>{error}</Text> : null}

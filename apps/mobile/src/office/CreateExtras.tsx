@@ -45,6 +45,13 @@ export function linesPayload(lines: DraftLine[]) {
   return lines.map((line) => ({ itemId: line.itemId, name: line.name, kind: line.kind, unit: line.unit, description: line.description, qty: Number(line.qty) || 0, unitPrice: Number(line.unitPrice) || 0 }));
 }
 
+/** Starting values when a create form is opened from an empty schedule slot (or the Schedule "+ Add"): scheduled, that day, time and person. */
+export function prefillExtras(kind: "job" | "estimate" | "lead", prefill?: { day?: string; hour?: number; minute?: number; personId?: string | null } | null): CreateExtrasValue {
+  if (!prefill?.day || kind === "lead") return emptyExtras();
+  const people = prefill.personId ? [prefill.personId] : [];
+  return { ...emptyExtras(), schedule: true, day: prefill.day, hour: prefill.hour ?? 8, minute: prefill.minute ?? 0, hours: kind === "estimate" ? 1 : 4, assigneeUserId: people[0] ?? null, assigneeUserIds: people };
+}
+
 const HOURS = [1, 2, 4, 6, 8];
 
 /**
@@ -75,6 +82,7 @@ export function CreateExtras({ kind, value, onChange, testID = "create-extras" }
   const picked = value.assigneeUserIds?.length ? value.assigneeUserIds : value.assigneeUserId ? [value.assigneeUserId] : [];
   const today = dateKeyInZone(new Date(), zone);
   const days = Array.from({ length: 21 }, (_, index) => addDaysKey(today, index));
+  if (value.day && !days.includes(value.day)) days.unshift(value.day);
   const chip = (label: string, on: boolean, onPress: () => void, id: string) => (
     <Pressable key={id} testID={id} onPress={onPress} style={{ borderWidth: 1, borderColor: on ? colors.accent : colors.line, backgroundColor: on ? colors.accent : colors.panel, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 }}>
       <Text style={on ? ui.chipOnText : ui.secondaryText}>{label}</Text>

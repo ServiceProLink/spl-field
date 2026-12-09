@@ -80,7 +80,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
 
   if (!form || !saved) {
     return (
-      <ScrollView contentContainerStyle={ui.pad}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
         <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
         <Text style={ui.title}>Company settings</Text>
         {error ? <Text style={ui.error}>{error}</Text> : <Text style={ui.meta}>Loading…</Text>}

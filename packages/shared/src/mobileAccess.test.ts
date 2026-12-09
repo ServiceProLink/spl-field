@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { estimateBoardStage, estimateMatchesFilter, isEstimateExpired, FIELD_TABS, formatMoney, jobBoardStage, linesSubtotal, mobileAccess, OFFICE_TABS, PIPELINE_STAGES } from "./mobileAccess";
+import { estimateBoardStage, estimateMatchesFilter, isEstimateExpired, FIELD_TABS, formatMoney, jobBoardStage, linesSubtotal, mobileAccess, quickAddKinds, OFFICE_TABS, PIPELINE_STAGES } from "./mobileAccess";
 
 test("installers (crew lead / crew member) keep the build 6 tabs and no office tools", () => {
   for (const role of ["crew_lead", "crew_member"]) {
@@ -146,4 +146,14 @@ test("isEstimateExpired: only sent estimates past their date", () => {
   assert.equal(isEstimateExpired({ status: "awaiting_approval", expirationDate: "2026-12-07T00:00:00Z" }, "2026-12-07"), false);
   assert.equal(isEstimateExpired({ status: "scheduled", expirationDate: "2026-01-01" }, "2026-12-07"), false);
   assert.equal(isEstimateExpired({ status: "awaiting_approval", expirationDate: null }, "2026-12-07"), false);
+});
+
+test("quick-add + options follow the role and per-person switches", () => {
+  const owner = mobileAccess({ role: "owner", features: { office: true } });
+  assert.deepEqual(quickAddKinds(owner), ["job", "estimate", "event", "customer"]);
+  assert.deepEqual(quickAddKinds(owner, true), ["job", "estimate", "event"]);
+  for (const role of ["crew_lead", "crew_member"]) assert.deepEqual(quickAddKinds(mobileAccess({ role, features: { office: false } })), []);
+  const limited = mobileAccess({ role: "dispatcher", features: { office: true }, permissions: { add_edit_jobs: false, edit_customers: false } });
+  assert.deepEqual(quickAddKinds(limited), ["event"]);
+  assert.deepEqual(quickAddKinds(mobileAccess({ role: null })), []);
 });

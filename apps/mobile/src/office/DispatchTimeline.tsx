@@ -50,6 +50,8 @@ type Props = {
   onColorBy: (value: TimelineColorBy) => void;
   onOpen: (block: TimelineBlock) => void;
   onMove: (block: TimelineBlock, personId: string | null, startsAt: string, endsAt: string, fromPersonId?: string | null) => Promise<void>;
+  /** Tap on an empty time: the day, the half hour and the person whose lane it is (null for the Unassigned lane). */
+  onSlot?: (slot: { personId: string | null; personName: string; day: string; hour: number; minute: number }) => void;
 };
 
 export function DispatchTimeline({
@@ -67,6 +69,7 @@ export function DispatchTimeline({
   onColorBy,
   onOpen,
   onMove,
+  onSlot,
 }: Props) {
   const blocks = useMemo(() => calendarToBlocks({ jobs, estimates, events }), [jobs, estimates, events]);
   const scheduled = useMemo(() => blocks.filter((block) => block.start), [blocks]);
@@ -79,6 +82,7 @@ export function DispatchTimeline({
   const [dragging, setDragging] = useState<TimelineBlock | null>(null);
   const [ghost, setGhost] = useState<{ block: TimelineBlock; x: number; y: number } | null>(null);
   const [error, setError] = useState("");
+  const [showUnscheduled, setShowUnscheduled] = useState(false);
 
   function measureTrack(): Promise<{ x: number; y: number }> {
     return new Promise((resolve) => {
@@ -160,12 +164,12 @@ export function DispatchTimeline({
 
   return (
     <View style={{ flex: 1 }} testID="dispatch-timeline">
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 96 }} scrollEnabled={!dragging} nestedScrollEnabled>
       <View style={[ui.row, { flexWrap: "wrap", paddingHorizontal: 16, paddingTop: 10 }]}>
         {COLOR_OPTIONS.map((option) => chip(option.label, colorBy === option.key, () => onColorBy(option.key), `color-by-${option.key}`))}
       </View>
-      <Text style={[ui.hint, { marginTop: 6, paddingHorizontal: 16 }]}>Drag a visit to a new time or person. Tap one to open it.</Text>
+      <Text style={[ui.hint, { marginTop: 6, paddingHorizontal: 16 }]}>Tap an empty time to add a job, estimate or event. Drag a visit to move it. Tap one to open it.</Text>
       {error ? <Text style={[ui.error, { paddingHorizontal: 16 }]}>{error}</Text> : null}
-      <ScrollView style={{ flex: 1 }} scrollEnabled={!dragging} nestedScrollEnabled>
         <View style={{ flexDirection: "row", minHeight: headerH + gridH }}>
           <View style={{ width: TIMELINE_NAME_WIDTH, paddingTop: headerH }}>
             {layout.rows.map((row) => (
@@ -200,9 +204,17 @@ export function DispatchTimeline({
                     <View key={row.person.id} style={{ position: "absolute", left: 0, top, width: layout.trackWidth, height: row.height, borderBottomWidth: 1, borderBottomColor: colors.line }}>
                       {days.map((day, dayIndex) =>
                         TIMELINE_HOURS.map((hour) => (
-                          <View
+                          <Pressable
                             key={`${row.person.id}-${day}-${hour}`}
                             testID={`timeline-slot-${row.person.id}-${day}-${hour}`}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Add at ${hourLabel(hour)} on ${formatDayKey(day)}, ${row.person.name}`}
+                            disabled={!onSlot}
+                            onPress={(event) => {
+                              // The hour box is 56 wide: the left half is :00, the right half is :30.
+                              const minute = event.nativeEvent.locationX >= hourWidth / 2 ? 30 : 0;
+                              onSlot?.({ personId: row.person.id === TIMELINE_UNASSIGNED_ID ? null : row.person.id, personName: row.person.name, day, hour, minute });
+                            }}
                             style={{
                               position: "absolute",
                               left: dayIndex * TIMELINE_HOURS.length * hourWidth + (hour - TIMELINE_HOURS[0]!) * hourWidth,
@@ -227,16 +239,25 @@ export function DispatchTimeline({
         </View>
       </ScrollView>
       {unscheduled.length ? (
-        <View style={{ paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line }} testID="timeline-unscheduled">
-          <Text style={ui.section}>Needs scheduling · {unscheduled.length}</Text>
-          {unscheduled.map((block) => (
-            <View key={`${block.kind}:${block.id}`} {...panFor(block).panHandlers} style={{ marginTop: 8 }}>
-              <Pressable testID={`timeline-unscheduled-${block.kind}-${block.id}`} onPress={() => onOpen(block)} style={[ui.card, { marginTop: 0 }]}>
-                <Text style={ui.cardTitle}>{block.name}</Text>
-                <Text style={ui.meta}>{block.kind === "estimate" ? "Estimate" : "Job"}{block.number ? ` · ${block.number}` : ""} · drag onto the board to schedule</Text>
-              </Pressable>
-            </View>
-          ))}
+        // Collapsed by default and capped when open: with dozens of unscheduled jobs this list used to take the whole screen
+        // (it sat outside any scroll view), pushing the board off the bottom and leaving nothing to scroll.
+        <View style={{ borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.paper }} testID="timeline-unscheduled">
+          <Pressable onPress={() => setShowUnscheduled((value) => !value)} accessibilityRole="button" accessibilityState={{ expanded: showUnscheduled }} testID="timeline-unscheduled-toggle" style={[ui.between, { paddingHorizontal: 16, paddingVertical: 12 }]}>
+            <Text style={[ui.section, { marginTop: 0 }]}>Needs scheduling · {unscheduled.length}</Text>
+            <Text style={ui.link}>{showUnscheduled ? "Hide ▾" : "Show ▸"}</Text>
+          </Pressable>
+          {showUnscheduled ? (
+            <ScrollView style={{ maxHeight: 240 }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 12 }} nestedScrollEnabled keyboardShouldPersistTaps="handled">
+              {unscheduled.map((block) => (
+                <View key={`${block.kind}:${block.id}`} {...panFor(block).panHandlers} style={{ marginTop: 8 }}>
+                  <Pressable testID={`timeline-unscheduled-${block.kind}-${block.id}`} onPress={() => onOpen(block)} style={[ui.card, { marginTop: 0 }]}>
+                    <Text style={ui.cardTitle}>{block.name}</Text>
+                    <Text style={ui.meta}>{block.kind === "estimate" ? "Estimate" : "Job"}{block.number ? ` · ${block.number}` : ""} · tap to open, or drag onto the board</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </ScrollView>
+          ) : null}
         </View>
       ) : null}
       {ghost ? (

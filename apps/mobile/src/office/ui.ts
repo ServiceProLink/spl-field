@@ -29,9 +29,15 @@ export const ui = StyleSheet.create({
   cardTitle: { fontFamily: fonts.bold, fontSize: 16, color: colors.ink },
   row: { flexDirection: "row", gap: 8, alignItems: "center" },
   between: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
-  chip: { borderWidth: 1, borderColor: colors.navyMuted, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  // Chips on the light cards and forms: white pill, dark label. (Dec 9, 2026: these used to be white text on a see-through
+  // pill, built for the navy header, so on a white card every unselected chip looked empty. Only the selected chip, which has
+  // its own orange fill and dark text, showed a label.)
+  chip: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   chipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
-  chipText: { color: colors.white, fontFamily: fonts.semibold },
+  chipText: { color: colors.ink, fontFamily: fonts.semibold },
+  // Chips that sit on the navy header (Schedule, Estimates, Pipeline): see-through pill, white label.
+  chipDark: { borderWidth: 1, borderColor: colors.navyMuted, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
+  chipDarkText: { color: colors.white, fontFamily: fonts.semibold },
   chipOnText: { color: colors.onAccent, fontFamily: fonts.bold },
   search: { backgroundColor: colors.white, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, marginTop: 12, fontFamily: fonts.body, fontSize: 16 },
   input: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, padding: 12, marginTop: 6, fontFamily: fonts.body, fontSize: 16, color: colors.ink },

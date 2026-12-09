@@ -8,7 +8,8 @@ import { LeadCreateFields } from "../office/LeadExtras";
 import { ui } from "../office/ui";
 import { AddressSuggest } from "../office/AddressSuggest";
 import { HousePhoto } from "../office/HousePhoto";
-import { CreateExtras, emptyExtras, extrasTimes, linesPayload } from "../office/CreateExtras";
+import { CreateExtras, extrasTimes, linesPayload, prefillExtras } from "../office/CreateExtras";
+import { prefillSummary, type SlotPrefill } from "../office/QuickAdd";
 import { NotifyCustomerPrompt } from "../office/NotifyCustomerPrompt";
 import { companyTimeZone } from "../api";
 
@@ -31,8 +32,13 @@ export function NewPipelineItemScreen({
   onCreatedEstimate,
   onCreatedJob,
   onAiDraft,
+  prefill,
+  backLabel = "Pipeline",
 }: {
   kind: PipelineCreateKind;
+  /** Opened from an empty schedule slot: starts scheduled on that day, time and person. */
+  prefill?: SlotPrefill | null;
+  backLabel?: string;
   onBack: () => void;
   onCreatedLead: (leadId: string, status: string) => void;
   onCreatedEstimate: (estimateId: string) => void;
@@ -51,7 +57,7 @@ export function NewPipelineItemScreen({
   const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
   const [assigneeUserId, setAssigneeUserId] = useState<string | null>(null);
   const [tags, setTags] = useState("");
-  const [extras, setExtras] = useState(emptyExtras());
+  const [extras, setExtras] = useState(() => prefillExtras(kind, prefill));
   const [scheduledJob, setScheduledJob] = useState<string | null>(null);
 
   useEffect(() => {
@@ -118,9 +124,12 @@ export function NewPipelineItemScreen({
 
   return (
     <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
-      <Pressable onPress={onBack} testID="pipeline-new-back"><Text style={ui.back}>‹ Pipeline</Text></Pressable>
+      <Pressable onPress={onBack} testID="pipeline-new-back"><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
       <Text style={ui.title}>{TITLES[kind]}</Text>
       <Text style={ui.hint}>This won't text or email the customer.</Text>
+      {kind !== "lead" && prefill?.day ? (
+        <View style={ui.pill} testID="pipeline-prefill"><Text style={ui.pillText}>Scheduled for {prefillSummary(prefill)}</Text></View>
+      ) : null}
       {kind === "estimate" && onAiDraft && ask.status?.ai.canDraft ? (
         <Pressable style={[ui.secondaryFit, { alignSelf: "stretch" }]} onPress={onAiDraft} testID="pipeline-ai-draft" accessibilityRole="button">
           <Text style={ui.secondaryText}>Draft with AI instead</Text>

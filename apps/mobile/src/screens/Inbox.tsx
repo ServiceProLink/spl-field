@@ -84,7 +84,7 @@ export function InboxScreen({ onOpen, onUnread, onNew }: { onOpen: (customerId: 
 
   return (
     <ScrollView
-      contentContainerStyle={ui.pad}
+      contentContainerStyle={[ui.pad, { paddingBottom: 110 }]}
       testID="inbox-screen"
       keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}

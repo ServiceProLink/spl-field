@@ -188,7 +188,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
   const done = steps.filter((step) => step.completed).length;
 
   return (
-    <ScrollView contentContainerStyle={styles.pad}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
       <Pressable onPress={onBack}>
         <Text style={styles.back}>‹ Job</Text>
       </Pressable>

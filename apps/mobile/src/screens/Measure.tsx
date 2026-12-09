@@ -75,7 +75,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
 
   if (!center) {
     return (
-      <ScrollView contentContainerStyle={ui.pad}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
         <Pressable onPress={onBack}><Text style={ui.back}>‹ Estimate</Text></Pressable>
         <Text style={ui.title}>Measure from satellite</Text>
         <Text style={ui.meta}>Finding the property…</Text>

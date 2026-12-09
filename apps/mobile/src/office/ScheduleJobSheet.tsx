@@ -210,7 +210,7 @@ export function ScheduleJobSheet({
             </View>
           ) : null}
           {savedMessage ? null : !ready ? <Text style={ui.meta}>Loading…</Text> : (
-            <ScrollView keyboardShouldPersistTaps="handled">
+            <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
               <Text style={ui.section}>Day</Text>
               {row(days.map((key) => chip(key === today ? "Today" : formatDayKey(key), day === key, () => setDay(key), `schedule-day-${key}`)))}
 

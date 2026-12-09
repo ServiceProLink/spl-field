@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { SystemSafeArea } from "./src/components/SystemSafeArea";
 import { api, clearDeviceData, companyTimeZone, getToken, rememberCompanyTimeZone, setToken } from "./src/api";
-import { dateKeyInZone, MOBILE_TAB_LABEL, mobileAccess, type MobileAccess, type MobileAccessInput, type MobileTab } from "@serviceprolink/shared";
+import { dateKeyInZone, MOBILE_TAB_LABEL, mobileAccess, quickAddKinds, type MobileAccess, type MobileAccessInput, type MobileTab, type QuickAddKind } from "@serviceprolink/shared";
 import { flushQueue, queue } from "./src/offline";
 import { AccountScreen } from "./src/screens/Account";
 import { AiDraftEstimateScreen } from "./src/screens/AiDraftEstimate";
@@ -23,6 +23,8 @@ import { CustomerFormScreen, type CustomerProfile } from "./src/screens/Customer
 import { HomeScreen, type CreateAccess } from "./src/screens/Home";
 import { NewPipelineItemScreen } from "./src/screens/NewPipelineItem";
 import { SearchScreen } from "./src/screens/Search";
+import { QuickAddButton, QuickAddSheet, type SlotPrefill } from "./src/office/QuickAdd";
+import { EventSheet } from "./src/office/EventSheet";
 import { EstimateDetailScreen } from "./src/screens/EstimateDetail";
 import { EstimatesScreen } from "./src/screens/Estimates";
 import { NewEstimateScreen } from "./src/screens/NewEstimate";
@@ -58,7 +60,8 @@ type Route =
   | { name: "home" }
   | { name: "search" }
   | { name: "customerForm"; customer?: CustomerProfile }
-  | { name: "create"; kind: "job" | "estimate" | "lead" }
+  // prefill: opened from an empty schedule slot or the + button; back: the tab it was started from (Home when absent).
+  | { name: "create"; kind: "job" | "estimate" | "lead"; prefill?: SlotPrefill; back?: "home" | "schedule" | "inbox" | "pipeline" }
   | { name: "jobs" }
   | { name: "schedule" }
   | { name: "job"; jobId: string; from: From }
@@ -139,6 +142,12 @@ export default function App() {
   const [followUpCount, setFollowUpCount] = useState(0);
   const [timeClockOn, setTimeClockOn] = useState(false);
   const [alertCount, setAlertCount] = useState(0);
+  // Quick-add (+): the Job / Estimate / Event / Customer chooser, and the New event sheet.
+  const [quick, setQuick] = useState<{ prefill: SlotPrefill | null } | null>(null);
+  const [eventSheet, setEventSheet] = useState<{ prefill: SlotPrefill | null } | null>(null);
+  // Bumped after an event is added so the Schedule reloads and opens on that day.
+  const [scheduleKey, setScheduleKey] = useState(0);
+  const [scheduleFocus, setScheduleFocus] = useState<{ day: string | null; message: string }>({ day: null, message: "" });
 
   function adoptMe(me: Me) {
     rememberCompanyTimeZone(me.company?.timezone);
@@ -335,7 +344,8 @@ export default function App() {
             : safeRoute.name === "schedule" || fromOf === "schedule"
               ? "schedule"
               : "jobs";
-  const activeTabShown: Tab = office && (activeTab === "jobs" || safeRoute.name === "home" || safeRoute.name === "search" || safeRoute.name === "create") ? "home" : office && safeRoute.name === "customerForm" ? "more" : activeTab;
+  const createBack = safeRoute.name === "create" ? safeRoute.back : undefined;
+  const activeTabShown: Tab = office && createBack && createBack !== "home" && access.tabs.includes(createBack) ? createBack : office && (activeTab === "jobs" || safeRoute.name === "home" || safeRoute.name === "search" || safeRoute.name === "create") ? "home" : office && safeRoute.name === "customerForm" ? "more" : activeTab;
   const onListHome = safeRoute.name === "home" || safeRoute.name === "invoices" || safeRoute.name === "jobs" || safeRoute.name === "schedule" || safeRoute.name === "estimates" || safeRoute.name === "customers" || safeRoute.name === "pipeline";
   const backLabelFor = (from: From) => (from === "schedule" ? "Schedule" : from === "customers" ? "Customers" : from === "pipeline" ? "Pipeline" : from === "inbox" ? "Inbox" : "Jobs");
 
@@ -397,6 +407,20 @@ export default function App() {
     return null;
   };
 
+  // Global + (HCP style). Only on Home, Schedule, Inbox and Pipeline, and only for people who may add something.
+  const quickKinds = quickAddKinds(access);
+  const showQuickAdd = quickKinds.length > 0 && !quick && !eventSheet && (safeRoute.name === "home" || safeRoute.name === "inbox" || (safeRoute.name === "schedule" && access.canDispatch) || safeRoute.name === "pipeline");
+  const addFrom: "home" | "schedule" | "inbox" | "pipeline" = safeRoute.name === "schedule" ? "schedule" : safeRoute.name === "inbox" ? "inbox" : safeRoute.name === "pipeline" ? "pipeline" : "home";
+  function pickQuickAdd(kind: QuickAddKind) {
+    const prefill = quick?.prefill ?? null;
+    setQuick(null);
+    // The slot chooser is only opened from the schedule, so it goes back there.
+    const back = prefill?.day ? "schedule" : addFrom;
+    if (kind === "event") setEventSheet({ prefill });
+    else if (kind === "customer") setRoute({ name: "customerForm" });
+    else setRoute({ name: "create", kind, prefill: prefill ?? undefined, back });
+  }
+
   return (
     <SystemSafeArea style={styles.shell}>
       <StatusBar style="light" />
@@ -414,7 +438,7 @@ export default function App() {
               firstName={firstName}
               createAccess={createAccess}
               onSearch={() => setRoute({ name: "search" })}
-              onCreate={(kind) => setRoute(kind === "customer" ? { name: "customerForm" } : { name: "create", kind })}
+              onCreate={(kind) => setRoute(kind === "customer" ? { name: "customerForm" } : { name: "create", kind, back: "home" })}
               onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })}
               onOpenEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "estimates" })}
               onAllJobs={() => setRoute({ name: "jobs" })}
@@ -434,11 +458,13 @@ export default function App() {
           {safeRoute.name === "create" ? (
             <NewPipelineItemScreen
               kind={safeRoute.kind}
-              onBack={() => setRoute({ name: "home" })}
+              prefill={safeRoute.prefill}
+              backLabel={MOBILE_TAB_LABEL[safeRoute.back ?? "home"]}
+              onBack={() => setRoute((safeRoute.back ?? "home") === "home" ? { name: "home" } : safeRoute.back === "schedule" ? { name: "schedule" } : safeRoute.back === "inbox" ? { name: "inbox" } : { name: "pipeline" })}
               onAiDraft={() => setRoute({ name: "aiDraft" })}
               onCreatedLead={() => setRoute({ name: "pipeline" })}
-              onCreatedEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "estimates" })}
-              onCreatedJob={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })}
+              onCreatedEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: safeRoute.back === "schedule" ? "schedule" : "estimates" })}
+              onCreatedJob={(jobId) => setRoute({ name: "job", jobId, from: safeRoute.back === "schedule" ? "schedule" : "jobs" })}
             />
           ) : null}
           {safeRoute.name === "customerForm" && access.canEditCustomers ? (
@@ -451,6 +477,10 @@ export default function App() {
           {safeRoute.name === "jobs" ? <JobListScreen everyone={access.view === "office"} issueBanner={office ? { count: issueCount, onOpen: () => setRoute({ name: "issues" }) } : undefined} onOpen={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })} /> : null}
           {safeRoute.name === "schedule" && access.canDispatch ? (
             <DispatchScreen
+              key={`dispatch-${scheduleKey}`}
+              focusDay={scheduleFocus.day}
+              flash={scheduleFocus.message}
+              onAdd={(prefill) => setQuick({ prefill })}
               canText={access.canChat}
               onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "schedule" })}
               onOpenEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "schedule" })}
@@ -649,7 +679,22 @@ export default function App() {
             />
           ) : null}
         </View>
+        {showQuickAdd ? <QuickAddButton onPress={() => setQuick({ prefill: null })} /> : null}
       </View>
+      <QuickAddSheet visible={Boolean(quick)} kinds={quickKinds} prefill={quick?.prefill ?? null} onClose={() => setQuick(null)} onPick={pickQuickAdd} />
+      {eventSheet ? (
+        <EventSheet
+          visible
+          prefill={eventSheet.prefill}
+          onClose={() => setEventSheet(null)}
+          onDone={(message, day) => {
+            setEventSheet(null);
+            setScheduleFocus({ day, message });
+            setScheduleKey((key) => key + 1);
+            setRoute({ name: "schedule" });
+          }}
+        />
+      ) : null}
       <View style={styles.tabBar}>
         <View style={styles.tabRow} accessibilityRole="tablist">
         {access.tabs.map((key) => {

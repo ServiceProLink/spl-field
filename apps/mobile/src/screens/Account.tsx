@@ -28,7 +28,7 @@ export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, back
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.wrap}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.wrap}>
       <Pressable onPress={onBack}><Text style={styles.back}>‹ {backLabel}</Text></Pressable>
       <Text style={styles.title}>Account</Text>
       <View style={styles.links}>

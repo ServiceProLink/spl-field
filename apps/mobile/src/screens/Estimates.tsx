@@ -67,8 +67,8 @@ export function EstimatesScreen({ onOpen, onNew }: { onOpen: (estimateId: string
           <TextInput style={ui.search} placeholder="Search name, address, phone or EST-#" value={q} onChangeText={setQ} autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing" />
           <View style={[ui.row, { marginTop: 12, flexWrap: "wrap" }]}>
             {FILTERS.map((item) => (
-              <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: filter === item.key }} onPress={() => setFilter(item.key)} style={[ui.chip, filter === item.key && ui.chipOn]} testID={`estimates-tab-${item.key}`}>
-                <Text style={filter === item.key ? ui.chipOnText : ui.chipText}>{item.label}</Text>
+              <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: filter === item.key }} onPress={() => setFilter(item.key)} style={[ui.chipDark, filter === item.key && ui.chipOn]} testID={`estimates-tab-${item.key}`}>
+                <Text style={filter === item.key ? ui.chipOnText : ui.chipDarkText}>{item.label}</Text>
               </Pressable>
             ))}
           </View>
