@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import { SettingsNav } from "@/components/settings-nav";
+import { MarkupRules } from "@/components/markup-rules";
 import { API_URL, api, getToken } from "@/lib/api";
 import { DeleteButton } from "@/components/confirm-delete";
 import { money } from "@/lib/palette";
@@ -281,6 +282,7 @@ export default function PriceBookPage() {
           </select>
           <label className="flex items-center gap-1"><input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} /> Show archived</label>
         </div>
+        {book.canSeeCosts && book.canManage && tab === "cost" ? <MarkupRules onApplied={load} /> : null}
         {pending ? (
           <div className="mt-3 rounded-lg border border-accent bg-white p-3 text-xs" data-testid="import-preview">
             <p className="font-medium">Import preview: {pending.fileName}</p>

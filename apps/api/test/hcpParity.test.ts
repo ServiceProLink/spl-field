@@ -335,6 +335,10 @@ test("auto-invoice on Finish (off by default) and labor burden, markup rules, pa
   const adamId = one<{ id: string }>(ctx.db, `SELECT id FROM users WHERE email = ?`, ADAM)!.id;
   const pay = await body<{ loadedRate: number }>(await send(ctx, "PATCH", `/time/pay/${adamId}`, owner.token, { hourlyRate: 20, burdenPercent: 15 }));
   assert.equal(pay.loadedRate, 23);
+  // Saving only the burden keeps the hourly rate.
+  const burdenOnly = await body<{ hourlyRate: number; loadedRate: number }>(await send(ctx, "PATCH", `/time/pay/${adamId}`, owner.token, { burdenPercent: 25 }));
+  assert.equal(burdenOnly.hourlyRate, 20);
+  assert.equal(burdenOnly.loadedRate, 25);
   const csv = await send(ctx, "GET", "/time/payroll.csv", owner.token);
   assert.equal(csv.status, 200);
   assert.ok((await csv.text()).startsWith("Week of,Name,Role"));

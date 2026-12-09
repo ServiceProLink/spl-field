@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { DeleteButton } from "@/components/confirm-delete";
 import { money } from "@/lib/palette";
+import { downloadCsv } from "@/lib/csv";
 import { STATUS_CLASS, STATUS_LABEL, mapLink, type EditRequest, type JobChoice, type Shift, type Timesheet } from "@/lib/timeTypes";
 import { clockTime, dayLabel, fromZonedInput, hoursLabel, toZonedInput } from "@/lib/zoned";
 
@@ -20,6 +21,7 @@ export default function TimesheetsPage() {
   const [draft, setDraft] = useState<EditDraft | null>(null);
   const [history, setHistory] = useState<{ shiftId: string; items: History } | null>(null);
   const [rates, setRates] = useState<Record<string, string>>({});
+  const [burdens, setBurdens] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -28,6 +30,7 @@ export default function TimesheetsPage() {
       .then((data) => {
         setSheet(data);
         setRates(Object.fromEntries(data.summary.map((person) => [person.userId, person.hourlyRate == null ? "" : String(person.hourlyRate)])));
+        setBurdens(Object.fromEntries(data.summary.map((person) => [person.userId, person.burdenPercent == null ? "" : String(person.burdenPercent)])));
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Didn't load."));
     api<{ requests: EditRequest[] }>("/time/requests?status=pending").then((data) => setRequests(data.requests)).catch(() => undefined);
@@ -99,6 +102,7 @@ export default function TimesheetsPage() {
           <span className="min-w-[9rem] text-center font-medium">{sheet.week.label}</span>
           <Button type="button" size="sm" variant="outline" onClick={() => go(sheet.week.next)}>Next ›</Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => go("")}>This week</Button>
+          {sheet.canSeePay ? <Button type="button" size="sm" variant="outline" data-testid="payroll-csv" onClick={() => void downloadCsv(`week=${sheet.week.start}`, "/time/payroll.csv").catch(() => setError("The payroll export didn't download."))}>Payroll CSV</Button> : null}
         </div>
       </div>
       {error ? <p className="mt-2 rounded bg-red-50 px-3 py-2 text-xs text-attention">{error}</p> : null}
@@ -177,7 +181,7 @@ export default function TimesheetsPage() {
               {sheet.week.days.map((day) => <th key={day.key} className="text-right">{day.label.replace(/,.*/, "")}</th>)}
               <th className="text-right">Total</th>
               <th className="text-right">Approved</th>
-              {sheet.canSeePay ? <><th className="pl-4">Rate / hr</th><th className="text-right">Labor</th></> : null}
+              {sheet.canSeePay ? <><th className="pl-4">Rate / hr</th><th className="pl-2" title="Employer costs on top of pay: payroll taxes, workers' comp, benefits">Burden %</th><th className="text-right">Labor</th></> : null}
               <th className="px-3">Status</th>
               <th />
             </tr>
@@ -200,6 +204,10 @@ export default function TimesheetsPage() {
                       <>
                         <td className="pl-4">
                           <span className="inline-flex items-center gap-1">$<input aria-label={`Hourly rate for ${person.name}`} className="h-7 w-16 rounded border border-line px-1 text-right" inputMode="decimal" value={rates[person.userId] ?? ""} placeholder="—" onChange={(event) => setRates({ ...rates, [person.userId]: event.target.value })} onBlur={() => { const value = rates[person.userId] ?? ""; if (value === (person.hourlyRate == null ? "" : String(person.hourlyRate))) return; void call(`/time/pay/${person.userId}`, "PATCH", { hourlyRate: value === "" ? null : Number(value), payType: value === "" ? person.payType : "hourly" }, `Rate saved for ${person.name}. It applies the next time hours are approved`); }} /></span>
+                        </td>
+                        <td className="pl-2">
+                          <span className="inline-flex items-center gap-1"><input aria-label={`Burden percent for ${person.name}`} className="h-7 w-12 rounded border border-line px-1 text-right" inputMode="decimal" value={burdens[person.userId] ?? ""} placeholder="0" onChange={(event) => setBurdens({ ...burdens, [person.userId]: event.target.value })} onBlur={() => { const value = burdens[person.userId] ?? ""; if (value === (person.burdenPercent == null ? "" : String(person.burdenPercent))) return; void call(`/time/pay/${person.userId}`, "PATCH", { burdenPercent: value === "" ? null : Number(value) }, `Burden saved for ${person.name}. Job costs use the loaded rate`); }} />%</span>
+                          {person.loadedRate != null && person.burdenPercent ? <p className="text-[10px] text-muted">{money(person.loadedRate)}/hr loaded</p> : null}
                         </td>
                         <td className="text-right tabular-nums">{money(person.laborCost ?? 0)}</td>
                       </>

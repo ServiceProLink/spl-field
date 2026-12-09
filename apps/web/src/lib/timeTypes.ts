@@ -44,6 +44,8 @@ export type PersonWeek = {
   openCount: number;
   overtime: number;
   hourlyRate?: number | null;
+  burdenPercent?: number | null;
+  loadedRate?: number | null;
   laborCost?: number;
 };
 

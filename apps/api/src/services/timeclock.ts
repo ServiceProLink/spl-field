@@ -769,7 +769,12 @@ export function setMemberPay(deps: AppDeps, user: SessionUser, memberId: string,
     rate = round2(rate);
   }
   const payType = input.payType === "hourly" || input.payType === "salary" || input.payType === "none" ? input.payType : null;
-  run(deps.db, `UPDATE users SET hourly_rate = ?, pay_type = COALESCE(?, pay_type) WHERE id = ?`, rate, payType, member.id);
+  // Saving only the burden % must not wipe the hourly rate.
+  if (input.hourlyRate !== undefined) run(deps.db, `UPDATE users SET hourly_rate = ?, pay_type = COALESCE(?, pay_type) WHERE id = ?`, rate, payType, member.id);
+  else {
+    rate = one<{ hourly_rate: number | null }>(deps.db, `SELECT hourly_rate FROM users WHERE id = ?`, member.id)?.hourly_rate ?? null;
+    if (payType) run(deps.db, `UPDATE users SET pay_type = ? WHERE id = ?`, payType, member.id);
+  }
   let burden: number | null | undefined;
   if (input.burdenPercent !== undefined) {
     burden = input.burdenPercent === null || input.burdenPercent === "" ? null : Number(input.burdenPercent);
