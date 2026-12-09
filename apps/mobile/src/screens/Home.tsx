@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { dateKeyInZone, formatMoney, formatTimeInZone, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Modal, Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Modal, Pressable, RefreshControl, ScrollView, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";

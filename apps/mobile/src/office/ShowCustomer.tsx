@@ -1,6 +1,7 @@
 import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../i18n";
 import { SvgXml } from "react-native-svg";
 import { api } from "../api";
 import { ui } from "./ui";

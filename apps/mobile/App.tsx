@@ -7,7 +7,8 @@ import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
 import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Pressable, Share, StyleSheet, View } from "react-native";
+import { Text } from "./src/i18n";
 import { SystemSafeArea } from "./src/components/SystemSafeArea";
 import { api, clearDeviceData, companyTimeZone, getToken, rememberCompanyTimeZone, setToken } from "./src/api";
 import { dateKeyInZone, MOBILE_TAB_LABEL, mobileAccess, quickAddKinds, type MobileAccess, type MobileAccessInput, type MobileTab, type QuickAddKind } from "@serviceprolink/shared";
@@ -54,6 +55,9 @@ import { TasksScreen } from "./src/screens/Tasks";
 import { TeamChatScreen } from "./src/screens/TeamChat";
 import { ServicePlansScreen } from "./src/screens/ServicePlans";
 import { TeamLocationsScreen } from "./src/screens/TeamLocations";
+import { JobFieldsSettingsScreen, LateFeesScreen, LeaderboardScreen, ReportsScreen, TeamScheduleScreen } from "./src/screens/Round2Screens";
+import { loadSavedLanguage, setLanguage } from "./src/i18n";
+import { biometricEnabled, unlockWithBiometric } from "./src/biometric";
 import { setCompanyFeatures, useFeatures } from "./src/features";
 import { registerForPush } from "./src/push";
 import { onPushReceived, onPushTap, setAppBadge } from "./src/pushNative";
@@ -112,10 +116,16 @@ type Route =
   | { name: "teamChat" }
   | { name: "servicePlans" }
   | { name: "teamLocations" }
+  // HCP gaps round 2 (Dec 9 2026 afternoon).
+  | { name: "jobFields" }
+  | { name: "lateFees" }
+  | { name: "reports" }
+  | { name: "leaderboard" }
+  | { name: "teamSchedule" }
   // Not office-only: a field tech opens their own job's invoice (the API checks the job is theirs).
   | { name: "invoice"; invoiceId?: string; jobId?: string; from: "invoices" | "job"; jobFrom?: From };
 
-const OFFICE_ROUTES = new Set<Route["name"]>(["features", "servicePlans", "teamLocations", "home", "search", "customerForm", "create", "aiDraft", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings", "marketing", "followUps"]);
+const OFFICE_ROUTES = new Set<Route["name"]>(["jobFields", "lateFees", "reports", "features", "servicePlans", "teamLocations", "home", "search", "customerForm", "create", "aiDraft", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings", "marketing", "followUps"]);
 
 /** Field view until /auth/me says otherwise (fail closed). Crew keep exactly the build 6 tabs: Jobs, Schedule, Account. */
 const FIELD_ACCESS = mobileAccess({ role: null });
@@ -126,6 +136,7 @@ type Me = {
   features?: { office?: boolean; finance?: boolean; phase2?: boolean };
   permissions?: MobileAccessInput["permissions"];
   companyFeatures?: Record<string, boolean>;
+  language?: string;
 };
 const ROLE_LABEL: Record<string, string> = { owner: "Admin / Owner", dispatcher: "Office staff", crew_lead: "Field tech", crew_member: "Field tech" };
 
@@ -170,6 +181,7 @@ export default function App() {
   function adoptMe(me: Me) {
     rememberCompanyTimeZone(me.company?.timezone);
     setCompanyFeatures(me.companyFeatures);
+    setLanguage(me.language === "es" && me.companyFeatures?.spanish !== false ? "es" : "en");
     setTimeClockOn(Boolean(me.features?.phase2));
     void registerForPush();
     setAccess(mobileAccess({ role: me.user.role, features: me.features, permissions: me.permissions }));
@@ -203,7 +215,30 @@ export default function App() {
     setPending(await queue.count());
   }
 
+  // Fingerprint / face unlock: locked at start and whenever the app comes back from the background (when turned on).
+  const [locked, setLocked] = useState(false);
+  const [unlockError, setUnlockError] = useState("");
+  async function tryUnlock() {
+    setUnlockError("");
+    if (await unlockWithBiometric()) setLocked(false);
+    else setUnlockError("Didn't unlock. Try again.");
+  }
   useEffect(() => {
+    if (!signedIn || !features.biometric_unlock) return;
+    void biometricEnabled().then((on) => { if (on) { setLocked(true); void tryUnlock(); } });
+    let wasBackground = false;
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "background") wasBackground = true;
+      else if (state === "active" && wasBackground) {
+        wasBackground = false;
+        void biometricEnabled().then((on) => { if (on) { setLocked(true); void tryUnlock(); } });
+      }
+    });
+    return () => sub.remove();
+  }, [signedIn, features.biometric_unlock]);
+
+  useEffect(() => {
+    void loadSavedLanguage();
     getToken().then(async (token) => {
       if (!token) {
         setReady(true);
@@ -265,6 +300,7 @@ export default function App() {
       else if ((data.kind === "job_assigned" || data.kind === "job_rescheduled" || data.kind === "job_soon") && refId) setRoute({ name: "job", jobId: refId, from: "jobs" });
       else if (data.kind === "task_assigned" || data.kind === "task_due") setRoute({ name: "tasks" });
       else if (data.kind === "team_message") setRoute({ name: "teamChat" });
+      else if (data.kind === "delivery_failed" && customerId) setRoute({ name: "conversation", customerId, back: { name: "inbox" } });
       else if (data.kind) setRoute({ name: "alerts" });
     });
   }, [signedIn]);
@@ -354,7 +390,7 @@ export default function App() {
     ? "inbox"
     : safeRoute.name === "conversation"
       ? (safeRoute.back.name === "job" ? (office ? "home" : "jobs") : safeRoute.back.name === "estimate" ? "estimates" : office ? "more" : "account")
-      : safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate" || safeRoute.name === "timeClock" || safeRoute.name === "alerts" || (!office && (safeRoute.name === "tasks" || safeRoute.name === "teamChat")) || (!office && (safeRoute.name === "inbox" || fromOf === "inbox"))
+      : safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate" || safeRoute.name === "timeClock" || safeRoute.name === "alerts" || (!office && (safeRoute.name === "tasks" || safeRoute.name === "teamChat" || safeRoute.name === "leaderboard" || safeRoute.name === "teamSchedule")) || (!office && (safeRoute.name === "inbox" || fromOf === "inbox"))
       ? office ? "more" : "account"
       : safeRoute.name === "more" || safeRoute.name === "inbox" || fromOf === "inbox" || safeRoute.name === "issues" || safeRoute.name === "features" || safeRoute.name === "servicePlans" || safeRoute.name === "teamLocations" || safeRoute.name === "tasks" || safeRoute.name === "teamChat" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || safeRoute.name === "marketing" || safeRoute.name === "followUps" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
         ? "more"
@@ -398,6 +434,9 @@ export default function App() {
         ...tasksRow,
         ...chatRow,
         ...(features.service_plans && access.canManageInvoices ? [{ key: "plans", icon: "repeat-outline" as const, label: "Service plans", sub: "Maintenance plans, visits and billing", onPress: () => setRoute({ name: "servicePlans" }), testID: "more-plans" }] : []),
+        ...(features.mobile_reports ? [{ key: "reports", icon: "stats-chart-outline" as const, label: "Reports", sub: access.canSeeCosts ? "Sales, cost and profit, and the team leaderboard" : "Jobs, leads and win rate", onPress: () => setRoute({ name: "reports" }), testID: "more-reports" }] : []),
+        ...(features.job_fields && access.canEditSettings ? [{ key: "jobFields", icon: "list-outline" as const, label: "Job fields", sub: "Your own questions on every job", onPress: () => setRoute({ name: "jobFields" }), testID: "more-jobfields" }] : []),
+        ...(features.late_fees && access.canManageInvoices ? [{ key: "lateFees", icon: "alarm-outline" as const, label: "Late fees", sub: "Fee added to overdue invoices", onPress: () => setRoute({ name: "lateFees" }), testID: "more-latefees" }] : []),
         ...(features.gps_stamps && access.canEditTeam ? [{ key: "locations", icon: "location-outline" as const, label: "Team locations", sub: "Where each person last clocked in or started a job", onPress: () => setRoute({ name: "teamLocations" }), testID: "more-locations" }] : []),
         ...calendarRow,
         ...(features.photo_issues ? [{ key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Report and track problems on jobs with photos", badge: issueCount, onPress: () => setRoute({ name: "issues" }), testID: "more-issues" }] : []),
@@ -413,6 +452,8 @@ export default function App() {
         ...tasksRow,
         ...chatRow,
         ...calendarRow,
+        ...(features.techs_full_schedule ? [{ key: "teamSchedule", icon: "calendar-outline" as const, label: "Team schedule", sub: "Who's on what this week", onPress: () => setRoute({ name: "teamSchedule" }), testID: "account-teamschedule" }] : []),
+        ...(features.tech_leaderboard ? [{ key: "leaderboard", icon: "trophy-outline" as const, label: "Leaderboard", sub: "Jobs finished and hours, by person", onPress: () => setRoute({ name: "leaderboard" }), testID: "account-leaderboard" }] : []),
         ...(features.photo_issues ? [{ key: "issues", icon: "alert-circle-outline" as const, label: "Photo issues", sub: "Report a problem on a job with photos, and see if it's fixed", onPress: () => setRoute({ name: "issues" }), testID: "account-issues" }] : []),
         { key: "feedback", icon: "chatbox-ellipses-outline" as const, label: "Send feedback", sub: "Report a bug, share an idea or ask a question", onPress: () => setFeedback({ screen: screenLabel(safeRoute.name), source: "Account" }), testID: "account-feedback" },
       ];
@@ -465,6 +506,23 @@ export default function App() {
     if (kind === "event") setEventSheet({ prefill });
     else if (kind === "customer") setRoute({ name: "customerForm" });
     else setRoute({ name: "create", kind, prefill: prefill ?? undefined, back });
+  }
+
+  if (locked) {
+    return (
+      <SystemSafeArea style={[styles.center, { backgroundColor: colors.navy, padding: 24 }]}>
+        <StatusBar style="light" />
+        <Text style={{ color: colors.white, fontFamily: fonts.display, fontSize: 28 }}>SPL Field</Text>
+        <Text style={{ color: colors.navyMuted, fontFamily: fonts.body, marginTop: 8, textAlign: "center" }}>Use fingerprint or face to open the app.</Text>
+        <Pressable onPress={() => void tryUnlock()} style={{ backgroundColor: colors.accent, borderRadius: 10, paddingVertical: 14, paddingHorizontal: 32, marginTop: 24 }} testID="unlock">
+          <Text style={{ color: colors.onAccent, fontFamily: fonts.bold, fontSize: 16 }}>Unlock</Text>
+        </Pressable>
+        {unlockError ? <Text style={{ color: colors.white, marginTop: 12 }}>{unlockError}</Text> : null}
+        <Pressable onPress={() => { setLocked(false); void signOut(); }} style={{ marginTop: 28 }}>
+          <Text style={{ color: colors.navyMuted, fontFamily: fonts.semibold }}>Sign out instead</Text>
+        </Pressable>
+      </SystemSafeArea>
+    );
   }
 
   return (
@@ -691,6 +749,11 @@ export default function App() {
           {safeRoute.name === "tasks" && features.tasks ? <TasksScreen office={office} meId={me.id} backLabel={office ? "More" : "Account"} onBack={() => setRoute(office ? { name: "more" } : { name: "account" })} onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })} /> : null}
           {safeRoute.name === "teamChat" && features.team_chat ? <TeamChatScreen canModerate={access.canEditTeam} backLabel={office ? "More" : "Account"} onBack={() => { setTeamUnread(0); setRoute(office ? { name: "more" } : { name: "account" }); }} /> : null}
           {safeRoute.name === "servicePlans" && features.service_plans ? <ServicePlansScreen onBack={() => setRoute({ name: "more" })} onOpenCustomer={(customerId) => setRoute({ name: "customer", customerId })} /> : null}
+          {safeRoute.name === "jobFields" && features.job_fields && access.canEditSettings ? <JobFieldsSettingsScreen onBack={() => setRoute({ name: "more" })} /> : null}
+          {safeRoute.name === "lateFees" && features.late_fees ? <LateFeesScreen onBack={() => setRoute({ name: "more" })} /> : null}
+          {safeRoute.name === "reports" && features.mobile_reports ? <ReportsScreen canSeeCosts={access.canSeeCosts} leaderboardOn={features.tech_leaderboard} onBack={() => setRoute({ name: "more" })} onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })} /> : null}
+          {safeRoute.name === "leaderboard" && features.tech_leaderboard ? <LeaderboardScreen backLabel={office ? "More" : "Account"} onBack={() => setRoute(office ? { name: "more" } : { name: "account" })} /> : null}
+          {safeRoute.name === "teamSchedule" && features.techs_full_schedule ? <TeamScheduleScreen backLabel={office ? "More" : "Account"} onBack={() => setRoute(office ? { name: "more" } : { name: "account" })} onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "schedule" })} /> : null}
           {safeRoute.name === "teamLocations" && features.gps_stamps ? <TeamLocationsScreen onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "team" && access.canEditTeam ? <TeamScreen meId={me.id} isOwner={access.canGrantOwnerOnly} onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "customers" ? <CustomersScreen onOpen={(customerId) => setRoute({ name: "customer", customerId })} onNew={access.canEditCustomers ? () => setRoute({ name: "customerForm" }) : undefined} /> : null}

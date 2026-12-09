@@ -1,6 +1,8 @@
 import { ESTIMATE_STATUS_LABEL } from "@serviceprolink/shared";
+import { EstimateChecklistCard } from "../office/Round2Cards";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text } from "react-native";
+import { Pressable, ScrollView } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Estimate } from "../office/types";
 import { PhotoSection } from "../office/Photos";
@@ -54,6 +56,7 @@ export function FieldEstimateScreen({ estimateId, onBack, onQueued }: { estimate
           <Text style={ui.meta}>{estimate.number}{estimate.summary ? ` · ${estimate.summary}` : ""}</Text>
           {estimate.customer && addressLine(estimate.customer) ? <Text style={ui.body}>{addressLine(estimate.customer)}</Text> : null}
           <PhotoSection target={{ kind: "estimate", id: estimateId }} onQueued={onQueued} />
+          <EstimateChecklistCard estimateId={estimateId} />
         </>
       ) : null}
     </ScrollView>

@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useState } from "react";
-import { Linking, Platform, Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { Linking, Platform, Pressable, ScrollView, Switch, View } from "react-native";
+import { Text } from "../i18n";
 import { api } from "../api";
 import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";

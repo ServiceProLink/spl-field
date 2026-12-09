@@ -1,7 +1,8 @@
 import { formatMoney } from "@serviceprolink/shared";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
-import { Pressable, Share, Text, View } from "react-native";
+import { Pressable, Share, View } from "react-native";
+import { Text } from "../i18n";
 import { api } from "../api";
 import { useFeatures } from "../features";
 import { colors } from "../theme";

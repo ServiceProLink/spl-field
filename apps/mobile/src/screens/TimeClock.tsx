@@ -1,7 +1,8 @@
 import { stampLocation } from "../gps";
 import { Ionicons } from "@expo/vector-icons";
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { dateKeyInZone, formatDayKey, formatTimeInZone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
 import { api } from "../api";
 import { confirmAction, ui } from "../office/ui";

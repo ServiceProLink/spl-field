@@ -1,6 +1,7 @@
 import type { SignatureStroke } from "@serviceprolink/shared";
 import { useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api } from "../api";
 import { SignaturePad } from "../components/SignaturePad";
 import { useFeatures } from "../features";

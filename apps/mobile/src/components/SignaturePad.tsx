@@ -1,6 +1,7 @@
 import type { SignatureStroke } from "@serviceprolink/shared";
 import { useMemo, useRef, useState } from "react";
-import { PanResponder, Pressable, StyleSheet, Text, View } from "react-native";
+import { PanResponder, Pressable, StyleSheet, View } from "react-native";
+import { Text } from "../i18n";
 import Svg, { Polyline } from "react-native-svg";
 import { colors, fonts } from "../theme";
 

@@ -1,12 +1,15 @@
 import { displayPhone } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Switch, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Switch, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api } from "../api";
 import { AddressSuggest } from "../office/AddressSuggest";
 import { HousePhoto } from "../office/HousePhoto";
 import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";
+import { useFeatures } from "../features";
+import { contactsImportSupported, pickContact } from "../contactsImport";
 
 export type CustomerProfile = {
   id: string;
@@ -52,6 +55,8 @@ const fromProfile = (c?: CustomerProfile | null): Form => ({
 export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: CustomerProfile | null; onBack: () => void; onSaved: (customerId: string) => void }) {
   const editing = Boolean(customer?.id);
   const [form, setForm] = useState<Form>(fromProfile(customer));
+  const features = useFeatures();
+  const [importNote, setImportNote] = useState("");
   const [sources, setSources] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -113,10 +118,30 @@ export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: C
     </View>
   );
 
+  async function importContact() {
+    setImportNote("");
+    try {
+      const c = await pickContact();
+      if (!c) return;
+      setForm((prev) => ({
+        ...prev,
+        firstName: c.firstName || prev.firstName, lastName: c.lastName || prev.lastName, phone: c.phone ? displayPhone(c.phone) : prev.phone, email: c.email || prev.email,
+        address1: c.address1 || prev.address1, city: c.city || prev.city, state: c.state || prev.state, postalCode: c.postalCode || prev.postalCode, companyName: c.companyName || prev.companyName,
+      }));
+      setImportNote("Filled in from your contacts. Check it, then save.");
+    } catch (err) {
+      setImportNote(err instanceof Error ? err.message : "Contacts didn't open.");
+    }
+  }
+
   return (
     <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="customer-form">
       <Pressable onPress={onBack} testID="customer-form-back"><Text style={ui.back}>‹ {editing ? "Customer" : "Back"}</Text></Pressable>
       <Text style={ui.title}>{editing ? "Edit customer" : "New customer"}</Text>
+      {!editing && features.contacts_import && contactsImportSupported() ? (
+        <Pressable style={ui.secondaryFit} onPress={() => void importContact()} testID="customer-import-contact"><Text style={ui.secondaryText}>Import from contacts</Text></Pressable>
+      ) : null}
+      {importNote ? <Text style={ui.hint}>{importNote}</Text> : null}
       <Text style={ui.section}>Contact info</Text>
       {choice([["homeowner", "Homeowner"], ["business", "Business"]], form.customerType, (next) => set("customerType", next), "customer-type")}
       {field("First name", "firstName", { autoCapitalize: "words" })}

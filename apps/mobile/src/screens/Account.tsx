@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError } from "../api";
 import { colors, fonts } from "../theme";
+import { DeviceSettingsCard } from "../office/DeviceSettings";
 
 /** Account: privacy policy, terms, and in-app account deletion (App Store guideline 5.1.1(v), Play account deletion). */
 /** Public pages on serviceprolink.io (the store listings link to the same pages). */
@@ -31,6 +33,7 @@ export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, back
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.wrap}>
       <Pressable onPress={onBack}><Text style={styles.back}>‹ {backLabel}</Text></Pressable>
       <Text style={styles.title}>Account</Text>
+      <DeviceSettingsCard />
       <View style={styles.links}>
         <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(PRIVACY_URL)}><Text style={styles.link}>Privacy policy</Text></Pressable>
         <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(TERMS_URL)}><Text style={styles.link}>Terms</Text></Pressable>

@@ -1,6 +1,7 @@
 import { formatMoney } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { Text } from "../i18n";
 import { api } from "../api";
 import { ui } from "../office/ui";
 import { colors } from "../theme";

@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { addDaysKey, coversDate, dateKeyInZone, formatDayKey, formatTimeInZone, JOB_STATUS_LABEL, routeUrl } from "@serviceprolink/shared";
 import { useEffect, useMemo, useState } from "react";
-import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout } from "../theme";
 import type { CrewJob } from "./Jobs";

@@ -21,7 +21,8 @@ import {
   type TimelinePerson,
 } from "@serviceprolink/shared";
 import { useMemo, useRef, useState } from "react";
-import { PanResponder, Pressable, ScrollView, Text, View, type GestureResponderEvent, type PanResponderGestureState } from "react-native";
+import { PanResponder, Pressable, ScrollView, View, type GestureResponderEvent, type PanResponderGestureState } from "react-native";
+import { Text } from "../i18n";
 
 type MeasureTarget = { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => void };
 import { colors } from "../theme";

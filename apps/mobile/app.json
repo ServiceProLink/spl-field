@@ -2,7 +2,7 @@
   "expo": {
     "name": "SPL Field",
     "slug": "spl-field",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -21,7 +21,9 @@
           "UIInterfaceOrientationLandscapeLeft",
           "UIInterfaceOrientationLandscapeRight"
         ],
-        "NSLocationWhenInUseUsageDescription": "SPL Field records where you are when you clock in, clock out or start a job, if your company turns on GPS stamps. It does not track you in the background."
+        "NSLocationWhenInUseUsageDescription": "SPL Field records where you are when you clock in, clock out or start a job, if your company turns on GPS stamps. It does not track you in the background.",
+        "NSContactsUsageDescription": "SPL Field opens your contacts only when you tap Import from contacts, so you can fill in a new customer. Nothing else is read.",
+        "NSFaceIDUsageDescription": "SPL Field can use Face ID to unlock the app if you turn on Unlock with fingerprint or face in Account."
       }
     },
     "android": {
@@ -43,8 +45,7 @@
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.RECORD_AUDIO",
         "android.permission.ACCESS_BACKGROUND_LOCATION",
-        "android.permission.WRITE_CONTACTS",
-        "android.permission.READ_CONTACTS"
+        "android.permission.WRITE_CONTACTS"
       ]
     },
     "web": {
@@ -78,7 +79,19 @@
           "isIosBackgroundLocationEnabled": false
         }
       ],
-      "expo-document-picker"
+      "expo-document-picker",
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "SPL Field opens your contacts only when you tap Import from contacts, so you can fill in a new customer. Nothing else is read."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "SPL Field can use Face ID to unlock the app if you turn on Unlock with fingerprint or face in Account."
+        }
+      ]
     ],
     "splash": {
       "image": "./assets/splash-icon.png",

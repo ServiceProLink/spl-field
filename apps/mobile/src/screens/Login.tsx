@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { API_URL, ApiError } from "../api";
 import { colors, fonts } from "../theme";
 

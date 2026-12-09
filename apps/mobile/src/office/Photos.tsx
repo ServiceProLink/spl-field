@@ -1,7 +1,10 @@
 import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL, type EstimatePhotoCategory, type OfflineAction, type PhotoCategory } from "@serviceprolink/shared";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useState } from "react";
-import { Image, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Image, Modal, Platform, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { useFeatures } from "../features";
+import { MarkedPhoto, MarkupEditor, type Stroke } from "./PhotoMarkup";
+import { Text } from "../i18n";
 import { SystemSafeArea } from "../components/SystemSafeArea";
 import { API_URL, ApiError, api, getToken } from "../api";
 import { runOrQueue } from "../offline";
@@ -79,6 +82,11 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
   const [viewing, setViewing] = useState<GalleryPhoto | null>(null);
   // "Flag an issue" (Dec 9 2026): opens the photo issue form for this job, optionally with the photo being viewed.
   const [flagIssue, setFlagIssue] = useState<{ photo: GalleryPhoto | null } | null>(null);
+  // Photo markup (round 2): saved drawings by photo id, and the photo being marked up.
+  const features = useFeatures();
+  const { width: screenW, height: screenH } = useWindowDimensions();
+  const [markups, setMarkups] = useState<Record<string, Stroke[]>>({});
+  const [marking, setMarking] = useState<GalleryPhoto | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -100,6 +108,10 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (!features.photo_markup || !photos.length) return;
+    api<{ markups: Record<string, Stroke[]> }>(`/photo-markup/${target.kind}/lookup`, { method: "POST", body: JSON.stringify({ ids: photos.map((p) => p.id) }) }).then((d) => setMarkups(d.markups)).catch(() => undefined);
+  }, [photos, features.photo_markup, target.kind]);
 
   async function pick(source: "camera" | "library") {
     setError("");
@@ -261,6 +273,7 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
         {shown.map((photo) => (
           <Pressable key={photo.id} accessibilityRole="button" accessibilityLabel={`${label(photo)} photo`} onPress={() => setViewing(photo)} style={{ width: 104 }} testID="photo-thumb">
             <AuthImage path={contentPath(target, photo)} size={104} />
+            {markups[photo.id]?.length ? <View style={{ position: "absolute", top: 4, left: 4, backgroundColor: colors.accent, borderRadius: 8, paddingHorizontal: 5 }}><Text style={{ fontFamily: fonts.bold, fontSize: 11, color: colors.onAccent }}>✎</Text></View> : null}
             <Text numberOfLines={1} style={{ fontFamily: fonts.bold, fontSize: 11, marginTop: 4, color: photo.category === "issue" ? colors.attention : colors.accentText }}>{label(photo)}</Text>
             {photo.caption ? <Text numberOfLines={2} style={{ fontFamily: fonts.body, fontSize: 11, color: colors.muted }}>{photo.caption}</Text> : null}
           </Pressable>
@@ -271,13 +284,18 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
         <SystemSafeArea style={{ flex: 1, backgroundColor: "rgba(14,28,51,0.96)", padding: 16, justifyContent: "center" }}>
           {viewing ? (
             <>
-              <AuthImage path={contentPath(target, viewing)} contain />
+              {features.photo_markup && markups[viewing.id]?.length ? <MarkedPhoto path={contentPath(target, viewing)} strokes={markups[viewing.id]!} maxWidth={Math.min(screenW, 720) - 32} maxHeight={screenH * 0.55} /> : <AuthImage path={contentPath(target, viewing)} contain />}
               <Text style={{ color: colors.white, fontFamily: fonts.bold, marginTop: 12 }}>{label(viewing)}{viewing.resolvedAt ? " · handled" : ""}</Text>
               {viewing.caption ? <Text style={{ color: colors.white, fontFamily: fonts.body, marginTop: 4 }}>{viewing.caption}</Text> : null}
               <Text style={{ color: colors.navyMuted, fontFamily: fonts.body, marginTop: 4 }}>{[viewing.takenByName, new Date(viewing.createdAt).toLocaleString()].filter(Boolean).join(" · ")}</Text>
               {target.kind === "estimate" && viewing.category !== "issue" ? (
                 <Pressable accessibilityRole="button" testID="photo-show-customer" style={{ marginTop: 12 }} onPress={() => void api(`/photos/${viewing.id}/customer-visible`, { method: "PATCH", body: JSON.stringify({ visible: !viewing.showCustomer }) }).then(() => { const next = !viewing.showCustomer; setViewing({ ...viewing, showCustomer: next }); setPhotos((all) => all.map((item) => (item.id === viewing.id ? { ...item, showCustomer: next } : item))); }).catch(() => setLoadError("Only the office can choose photos for the customer's copy."))}>
                   <Text style={{ color: colors.white, fontFamily: fonts.semibold }}>{viewing.showCustomer ? "✓ Shown on the customer's estimate (tap to hide)" : "Show on the customer's estimate"}</Text>
+                </Pressable>
+              ) : null}
+              {features.photo_markup ? (
+                <Pressable onPress={() => { const photo = viewing; setViewing(null); setMarking(photo); }} accessibilityRole="button" testID="photo-markup" style={[ui.secondary, { marginTop: 12, alignSelf: "stretch" }]}>
+                  <Text style={ui.secondaryText}>{markups[viewing.id]?.length ? "Edit markup" : "Mark up"}</Text>
                 </Pressable>
               ) : null}
               {target.kind === "job" ? (
@@ -290,6 +308,19 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
           ) : null}
         </SystemSafeArea>
       </Modal>
+    {marking ? (
+      <MarkupEditor
+        visible
+        kind={target.kind}
+        photoId={marking.id}
+        path={contentPath(target, marking)}
+        initial={markups[marking.id] ?? []}
+        maxWidth={Math.min(screenW, 720) - 32}
+        maxHeight={screenH * 0.6}
+        onClose={() => { const photo = marking; setMarking(null); setViewing(photo); }}
+        onSaved={(strokes) => { const photo = marking; setMarkups((all) => ({ ...all, [photo.id]: strokes })); setMarking(null); setViewing(photo); setNotice("Markup saved. The original photo is unchanged."); }}
+      />
+    ) : null}
     {target.kind === "job" ? (
       <FlagIssueSheet
         visible={Boolean(flagIssue)}

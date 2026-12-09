@@ -1,6 +1,7 @@
 import { formatMoney, type SignatureStroke } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api } from "../api";
 import { SignaturePad } from "../components/SignaturePad";
 import { useFeatures } from "../features";

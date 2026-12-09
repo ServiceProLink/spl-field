@@ -1,6 +1,7 @@
 import { defaultMobilePermissions, MOBILE_PERMISSION_LABELS, OWNER_ONLY_PERMISSIONS, roleForChoice, TEAM_ROLE_CHOICES, teamRoleChoice, type MobilePermissionKey, type TeamRoleChoice } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { Pressable, ScrollView, Share, Switch, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { colors } from "../theme";
@@ -129,6 +130,7 @@ export function TeamScreen({ onBack, meId, isOwner }: { onBack: () => void; meId
       <Text style={ui.meta}>Change someone's role or what they can see. Same settings as the web Team page.</Text>
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {notice ? <Text style={ui.notice}>{notice}</Text> : null}
+      <InviteCard isOwner={isOwner} onInvited={() => void load()} />
       {members.map((member) => (
         <Pressable key={member.id} style={ui.card} onPress={() => edit(member)} testID={`member-${member.id}`} accessibilityRole="button">
           <View style={ui.between}>
@@ -139,5 +141,47 @@ export function TeamScreen({ onBack, meId, isOwner }: { onBack: () => void; meId
         </Pressable>
       ))}
     </ScrollView>
+  );
+}
+
+/** Invite someone from the phone (round 2): makes the invite and opens the share sheet with the link. SPL doesn't email it. */
+function InviteCard({ isOwner, onInvited }: { isOwner: boolean; onInvited: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("crew_member");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const roles = [["crew_member", "Field tech"], ["crew_lead", "Crew lead"], ["dispatcher", "Office staff"], ...(isOwner ? [["owner", "Admin / Owner"]] : [])];
+  async function invite() {
+    setBusy(true);
+    setError("");
+    try {
+      const d = await api<{ inviteUrl: string }>("/team/invite", { method: "POST", body: JSON.stringify({ name, email, role }) });
+      setOpen(false);
+      setName("");
+      setEmail("");
+      onInvited();
+      await Share.share({ message: `Hi ${name.split(/\s+/)[0]}, here's your invite to SPL Field. Open it to set your password (good for 7 days): ${d.inviteUrl}` });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "The invite didn't save.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!open) return <Pressable style={ui.secondaryFit} onPress={() => setOpen(true)} testID="team-invite-open"><Text style={ui.secondaryText}>+ Invite someone</Text></Pressable>;
+  return (
+    <View style={ui.card} testID="team-invite">
+      <Text style={ui.cardTitle}>Invite someone</Text>
+      <TextInput style={ui.input} placeholder="Name" value={name} onChangeText={setName} autoCapitalize="words" />
+      <TextInput style={ui.input} placeholder="Email (their sign-in)" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
+      <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 8 }]}>
+        {roles.map(([key, label]) => <Pressable key={key} onPress={() => setRole(key!)} style={[ui.chip, role === key && ui.chipOn]}><Text style={ui.chipText}>{label}</Text></Pressable>)}
+      </View>
+      <Text style={ui.hint}>You'll get a link to text or email them yourself. SPL doesn't send it.</Text>
+      {error ? <Text style={ui.error}>{error}</Text> : null}
+      <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void invite()} testID="team-invite-send"><Text style={ui.primaryText}>{busy ? "Saving…" : "Make invite link"}</Text></Pressable>
+      <Pressable onPress={() => setOpen(false)}><Text style={[ui.link, { textAlign: "center", marginTop: 12 }]}>Cancel</Text></Pressable>
+    </View>
   );
 }

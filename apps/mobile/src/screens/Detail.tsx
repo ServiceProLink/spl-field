@@ -1,4 +1,5 @@
 import { stampLocation } from "../gps";
+import { JobFieldsCard } from "../office/Round2Cards";
 import { JobExtrasCard } from "../office/JobExtras";
 import { AttachmentsCard } from "../office/Attachments";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -12,7 +13,8 @@ import { PhotoSection } from "../office/Photos";
 import { formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { JobProgress } from "../office/JobProgress";
 import { useEffect, useState } from "react";
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction } from "../office/ui";
@@ -217,6 +219,7 @@ export function JobDetailScreen({
       <JobProgress steps={jobProgressSteps(job, invoiceState, Boolean(onInvoice))} />
       <VisitsCard jobId={jobId} />
       {canSchedule ? <JobExtrasCard jobId={jobId} hasSchedule={Boolean(job.scheduledStart)} scheduledStart={job.scheduledStart} arrivalStart={(job as { arrivalStart?: string | null }).arrivalStart ?? null} arrivalEnd={(job as { arrivalEnd?: string | null }).arrivalEnd ?? null} onChanged={(message) => { setNotice(message); void load(); }} onError={setError} /> : null}
+      <JobFieldsCard jobId={jobId} />
       <AttachmentsCard kind="job" ownerId={jobId} />
       <ReceiptCard jobId={jobId} />
       {canSchedule ? <JobTagsCard jobId={jobId} tags={(job as { tags?: string[] }).tags ?? []} /> : null}

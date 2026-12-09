@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { dateKeyInZone, formatTimeInZone, JOB_LIST_TABS, JOB_STATUS_LABEL, jobMatchesTab, type JobListTab, type JobStatus } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, useWindowDimensions, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout, MAX_CONTENT_WIDTH } from "../theme";
 

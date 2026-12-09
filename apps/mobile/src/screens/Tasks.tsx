@@ -1,6 +1,7 @@
 import { addDaysKey, dateKeyInZone, formatDayKey } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { colors } from "../theme";

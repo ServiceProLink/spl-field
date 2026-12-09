@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Image, Text, View } from "react-native";
+import { Image, View } from "react-native";
+import { Text } from "../i18n";
 import { api } from "../api";
 import { colors } from "../theme";
 import { ui } from "./ui";

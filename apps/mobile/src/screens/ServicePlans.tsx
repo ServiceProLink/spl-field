@@ -1,6 +1,7 @@
 import { formatMoney } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { colors } from "../theme";

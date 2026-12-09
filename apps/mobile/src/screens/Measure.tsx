@@ -1,6 +1,7 @@
 import { geoAreaSqM, MEASURE_KINDS, roundSqFt, SQFT_PER_SQM, type GeoPoint, type MeasureKind } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Image, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
+import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { Text } from "../i18n";
 import Svg, { Circle, Polygon, Polyline } from "react-native-svg";
 import { api } from "../api";
 import type { EstimateLine } from "../office/types";

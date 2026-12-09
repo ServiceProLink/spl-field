@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, View } from "react-native";
+import { Text } from "../i18n";
 import { formatMoney } from "@serviceprolink/shared";
 import { api } from "../api";
 import { confirmAction, ui } from "./ui";

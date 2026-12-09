@@ -1,8 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { ChecklistPdfButton } from "../office/Round2Cards";
 import { photoCategoryForStep } from "@serviceprolink/shared";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useState } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError } from "../api";
 import { queue, runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
@@ -285,6 +287,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
           </View>
         );
       })}
+      <ChecklistPdfButton kind="job" ownerId={jobId} />
     </ScrollView>
   );
 }

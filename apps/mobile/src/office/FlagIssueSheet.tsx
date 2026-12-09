@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useState } from "react";
-import { Image, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { SystemSafeArea } from "../components/SystemSafeArea";
 import { api } from "../api";
 import { KeyboardScrollView } from "./KeyboardScroll";

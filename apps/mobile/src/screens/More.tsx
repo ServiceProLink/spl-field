@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, Text, View } from "react-native";
+import { Linking, Pressable, ScrollView, View } from "react-native";
+import { Text } from "../i18n";
 import { lastSyncedAt } from "../offline";
 import { footerLine, SUPPORT_EMAIL, SUPPORT_PHONE, supportTel } from "../appInfo";
 import { RowGroup, SectionHeader, type RowSpec } from "../office/ListRows";

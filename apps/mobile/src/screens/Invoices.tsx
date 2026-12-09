@@ -1,7 +1,9 @@
 import { dateKeyInZone, formatMoney, displayPhone, formatDayKey, invoiceIsPastDue } from "@serviceprolink/shared";
+import { LateFeeActions } from "../office/Round2Cards";
 import { PayQrButton } from "../office/ShowCustomer";
 import { useEffect, useState } from "react";
-import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, RefreshControl, ScrollView, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { CheckoutCard, RefundButton } from "../office/Checkout";
@@ -381,6 +383,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
         <View style={ui.between}><Text style={ui.body}>Paid</Text><Text style={ui.body}>{formatMoney(invoice.paid)}</Text></View>
         <View style={ui.between}><Text style={ui.cardTitle}>Balance due</Text><Text style={[ui.money, { color: invoice.balance > 0 ? colors.attention : colors.complete }]}>{formatMoney(invoice.balance)}</Text></View>
         {invoice.dueDate ? <Text style={ui.hint}>Due {dueLabel(invoice.dueDate)}</Text> : null}
+        {canManage ? <LateFeeActions invoiceId={invoice.id} balance={invoice.balance} hasLateFee={invoice.lines.some((line) => line.name === "Late fee")} onChanged={() => void load()} /> : null}
         {canManage && invoice.balance > 0 ? (
           <View style={{ marginTop: 10 }} testID="invoice-terms">
             <Text style={ui.label}>Payment terms</Text>

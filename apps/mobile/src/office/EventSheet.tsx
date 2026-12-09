@@ -1,6 +1,7 @@
 import { addDaysKey, dateKeyInZone, formatDayKey, zonedTimeToUtc } from "@serviceprolink/shared";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api, companyTimeZone } from "../api";
 import { SystemSafeArea } from "../components/SystemSafeArea";
 import { colors, fonts } from "../theme";

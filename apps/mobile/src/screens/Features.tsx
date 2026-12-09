@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, Switch, Text, View } from "react-native";
+import { Pressable, ScrollView, Switch, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError } from "../api";
 import { setCompanyFeatures } from "../features";
 import { ui } from "../office/ui";

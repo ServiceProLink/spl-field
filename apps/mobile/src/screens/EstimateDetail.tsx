@@ -1,9 +1,11 @@
 import { ApproveInPersonCard } from "../office/ApproveInPerson";
+import { EstimateChecklistCard } from "../office/Round2Cards";
 import { AttachmentsCard } from "../office/Attachments";
 import { ESTIMATE_STATUS_LABEL, dateKeyInZone, formatMoney, isEstimateExpired, linesSubtotal, displayPhone } from "@serviceprolink/shared";
 import { PhotoSection } from "../office/Photos";
 import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Linking, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError, companyTimeZone } from "../api";
 import { HousePhoto } from "../office/HousePhoto";
@@ -574,6 +576,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
       ) : null}
 
       <PhotoSection target={{ kind: "estimate", id: estimateId }} onQueued={onQueued} />
+      <EstimateChecklistCard estimateId={estimateId} />
 
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {notice ? <Text style={ui.notice}>{notice}</Text> : null}

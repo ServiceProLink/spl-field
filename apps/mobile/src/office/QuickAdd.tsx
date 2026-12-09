@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { formatDayKey, QUICK_ADD_LABEL, type QuickAddKind } from "@serviceprolink/shared";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, View } from "react-native";
+import { Text } from "../i18n";
 import { SystemSafeArea } from "../components/SystemSafeArea";
 import { colors, fonts } from "../theme";
 import { ui } from "./ui";

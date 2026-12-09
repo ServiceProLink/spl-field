@@ -1,7 +1,8 @@
 import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
 import { useEffect, useState } from "react";
-import { Linking, Pressable, Text, View } from "react-native";
+import { Linking, Pressable, View } from "react-native";
+import { Text } from "../i18n";
 import { api } from "../api";
 import { useFeatures } from "../features";
 import { colors } from "../theme";

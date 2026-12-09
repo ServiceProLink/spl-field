@@ -1,6 +1,7 @@
 import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, formatDayKey, formatTimeInZone, visitClock, zonedTimeToUtc } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, View } from "react-native";
+import { Text } from "../i18n";
 import { SystemSafeArea } from "../components/SystemSafeArea";
 import { api, companyTimeZone } from "../api";
 import { colors } from "../theme";

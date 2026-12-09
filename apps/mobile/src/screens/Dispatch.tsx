@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { addDaysKey, dateKeyInZone, DISPATCH_TIMES, DISPATCH_VIEWS, dispatchDay, formatDayKey, formatTimeInZone, isDispatchView, isTimelineColorBy, monthGrid, monthLabel, movedTimes, routeUrl, shiftMonth, stopAddress, timelineDateKeys, visitClock, visitCounts, weekKeys, type DispatchItem, type DispatchView, type TimelineBlock, type TimelineColorBy, type TimelineHours, displayPhone } from "@serviceprolink/shared";
 import { useEffect, useMemo, useState } from "react";
-import { Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Linking, Pressable, RefreshControl, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { DispatchTimeline } from "../office/DispatchTimeline";
 import { confirmAction, ui } from "../office/ui";

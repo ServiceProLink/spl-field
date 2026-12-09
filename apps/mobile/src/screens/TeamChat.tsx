@@ -1,6 +1,7 @@
 import { formatTimeInZone } from "@serviceprolink/shared";
 import { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Text } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { onPushReceived } from "../pushNative";
 import { confirmAction, ui } from "../office/ui";

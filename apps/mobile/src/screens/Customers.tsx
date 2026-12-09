@@ -1,6 +1,8 @@
 import { ESTIMATE_STATUS_LABEL, formatMoney, JOB_STATUS_LABEL, type JobStatus, displayPhone } from "@serviceprolink/shared";
+import { CustomerRound2Card } from "../office/Round2Cards";
 import { useEffect, useState } from "react";
-import { FlatList, Linking, Pressable, RefreshControl, ScrollView, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { FlatList, Linking, Pressable, RefreshControl, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { Text } from "../i18n";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
 import { HousePhoto } from "../office/HousePhoto";
@@ -229,6 +231,7 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
             {detailLine("Email notifications", customer.emailOptedOut ? "Off" : "On")}
           </View>
           {canEdit ? <CustomerExtrasCard customerId={customer.id} firstName={customer.firstName} /> : null}
+          {canEdit ? <CustomerRound2Card customerId={customer.id} customerName={`${customer.firstName} ${customer.lastName ?? ""}`.trim()} canMerge={canEdit} onMerged={() => void load()} onOpenInvoice={onOpenInvoice} /> : null}
           <AttachmentsCard kind="customer" ownerId={customer.id} />
           <Pressable style={ui.primary} onPress={() => onNewEstimate(customer.id)} testID="customer-new-estimate">
             <Text style={ui.primaryText}>+ New estimate for {customer.firstName}</Text>
