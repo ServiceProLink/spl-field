@@ -9,6 +9,22 @@ import { createEstimate, loadCompany, presentCompany } from "../office";
 import type { AppDeps, SessionUser } from "../types";
 import { aiProviderStatus, getAiProvider } from "./provider";
 import { recordAiUsage, withAiUsageLogging } from "./usage";
+import { dayStartIso } from "./assist";
+
+/**
+ * Cost guard for the AI rep: each inbound customer text can trigger one model rewrite, and customers (or a spammer) decide how many
+ * texts arrive, so Ask's AI_DAILY_QUESTION_CAP doesn't cover it. After AI_REP_DAILY_MODEL_CAP rewrites per company per day
+ * (default 200) the rep keeps working with its rule-based wording, at no cost.
+ */
+export function repDailyModelCap(): number {
+  const n = Number(process.env.AI_REP_DAILY_MODEL_CAP);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 200;
+}
+
+export function repModelCallsToday(db: DB, companyId: string, now: Date): number {
+  const zone = loadCompany(db, companyId).timezone || "America/Chicago";
+  return one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM ai_usage_events WHERE company_id = ? AND source = 'ai_rep' AND created_at >= ?`, companyId, dayStartIso(now, zone))?.n ?? 0;
+}
 import { conflictMessage, conflictsFor, explainTime, loadRouting, locate, normalizeRouting, parseRouteNote, rankSlots, routeNoteJson, type Nearby, type RoutingSettings } from "../routing";
 
 /**
@@ -560,10 +576,13 @@ async function say(deps: AppDeps, conversation: ConversationRow, settings: AiSet
   const provider = getAiProvider();
   const history = many<{ author: string; body: string }>(deps.db, `SELECT author, body FROM ai_messages WHERE conversation_id = ? ORDER BY created_at, rowid`, conversation.id);
   const company = loadCompany(deps.db, conversation.company_id);
-  const text = await withAiUsageLogging(
-    (usage) => recordAiUsage(deps.db, conversation.company_id, "ai_rep", usage, deps.now()),
-    () => provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history }),
-  );
+  const overCap = provider.live && repModelCallsToday(deps.db, conversation.company_id, deps.now()) >= repDailyModelCap();
+  const text = overCap
+    ? draft
+    : await withAiUsageLogging(
+        (usage) => recordAiUsage(deps.db, conversation.company_id, "ai_rep", usage, deps.now()),
+        () => provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history }),
+      );
   if (settings.replyMode === "approve") {
     // Office approves each reply: keep it as a draft in the conversation. Nothing reaches the outbox yet.
     const body = conversation.channel === "text" && first ? withStopFooter(text) : text;
