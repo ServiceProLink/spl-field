@@ -376,8 +376,10 @@ function quickReplies(db: DB, user: SessionUser, customer: CustomerBits, company
   ];
   const own = many<{ key: string; name: string; body: string }>(db, `SELECT key, name, body FROM message_templates WHERE company_id = ? AND automated = 0 ORDER BY name`, user.companyId);
   const render = (body: string) => renderTemplate(body, vars).replace(/[ \t]+([,.!?])/g, "$1").trim();
+  // A company's own template with the same name wins, so a thread never shows two "On my way" chips.
+  const ownLabels = new Set(own.map((item) => item.name.trim().toLowerCase()));
   return [
-    ...builtIns.map((item) => ({ key: item.key, label: item.label, body: render(item.body) })),
+    ...builtIns.filter((item) => !ownLabels.has(item.label.toLowerCase())).map((item) => ({ key: item.key, label: item.label, body: render(item.body) })),
     ...own.map((item) => ({ key: `tpl_${item.key}`, label: item.name, body: render(item.body).replace(`\n\n${SMS_OPT_OUT_FOOTER}`, "") })),
   ];
 }

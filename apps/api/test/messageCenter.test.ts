@@ -159,6 +159,12 @@ test("thread: unread counts, read on open, estimate/job texts in the same thread
   assert.ok(thread.templates[0].body.length > 0 && !thread.templates[0].body.includes("{"));
   assert.equal(thread.demo, true);
   assert.equal(thread.canSimulateReply, true);
+  // QA Dec 10: a company template with the same name as a built-in quick reply replaces it (no two "On my way" chips).
+  const labels: string[] = thread.templates.map((t: any) => String(t.label).toLowerCase());
+  assert.equal(new Set(labels).size, labels.length, `duplicate quick text labels: ${labels.join(", ")}`);
+  const omw = thread.templates.filter((t: any) => String(t.label).toLowerCase() === "on my way");
+  assert.equal(omw.length, 1);
+  assert.equal(omw[0].key, "tpl_on_my_way", "the company's own On my way text wins over the built-in");
   const reread = await ok(ctx, dawn.token, "GET", "/conversations");
   assert.equal(reread.conversations.find((c: any) => c.customerId === una).unread, 0);
   // Photo (MMS) send: saved with a public, unguessable link; first text gets the opt-out line, later ones don't.

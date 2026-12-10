@@ -40,6 +40,8 @@ export function ChecklistEditorScreen({ onBack, backLabel = "More" }: { onBack: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // Result of Save sits right under the Save button; the top of this long screen is off screen when you press it.
+  const [saveMsg, setSaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   function show(template: Template | undefined) {
     setTemplateId(template?.id ?? null);
@@ -66,6 +68,7 @@ export function ChecklistEditorScreen({ onBack, backLabel = "More" }: { onBack: 
     setSteps(next);
     setDirty(true);
     setNotice("");
+    setSaveMsg(null);
   }
   const patch = (index: number, change: Partial<Step>) => edit(steps.map((s, i) => (i === index ? { ...s, ...change } : s)));
   function move(index: number, by: -1 | 1) {
@@ -97,15 +100,17 @@ export function ChecklistEditorScreen({ onBack, backLabel = "More" }: { onBack: 
     if (!templateId) return;
     setBusy(true);
     setError("");
+    setSaveMsg(null);
     try {
       const result = await api<{ note?: string }>(`/checklist-templates/${templateId}`, {
         method: "PUT",
         body: JSON.stringify({ name, applyToOpenJobs: applyOpen, items: steps }),
       });
       await load(templateId);
-      setNotice(result.note ?? "Saved.");
+      setNotice("");
+      setSaveMsg({ ok: true, text: result.note ?? "Saved." });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed.");
+      setSaveMsg({ ok: false, text: err instanceof Error ? err.message : "Save failed." });
     } finally {
       setBusy(false);
     }
@@ -204,6 +209,7 @@ export function ChecklistEditorScreen({ onBack, backLabel = "More" }: { onBack: 
               <Pressable style={[ui.primary, (!dirty || busy) && ui.disabled]} disabled={!dirty || busy} onPress={() => void save()} testID="checklist-save">
                 <Text style={ui.primaryText}>Save checklist</Text>
               </Pressable>
+              {saveMsg ? <Text style={saveMsg.ok ? ui.notice : ui.error} testID="checklist-save-result">{saveMsg.text}</Text> : null}
             </>
           ) : null}
         </>
