@@ -70,6 +70,8 @@ export function migrate(db: DB): void {
   ensureColumn(db, "payments", "fee_rate", "TEXT");
   ensureColumn(db, "payments", "receipt_sent_at", "TEXT");
   ensureColumn(db, "payments", "receipt_sent_by", "TEXT");
+  // Stripe PaymentIntent behind a payment (Checkout sessions and saved-card charges), so refunds can be made and matched.
+  ensureColumn(db, "payments", "provider_intent", "TEXT");
   ensureColumn(db, "jobs", "assignee_user_id", "TEXT");
   ensureColumn(db, "jobs", "recurrence", "TEXT");
   ensureColumn(db, "companies", "ghl_direct_send", "INTEGER NOT NULL DEFAULT 0");

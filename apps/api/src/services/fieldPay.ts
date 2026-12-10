@@ -28,6 +28,8 @@ import {
   paymentMode,
   roundMoney,
   stripeForm,
+  stripeGetOnAccount,
+  StripeCardError,
   type PaymentRow,
 } from "./payments";
 import type { AppDeps, SessionUser } from "./types";
@@ -199,20 +201,34 @@ export async function fieldCharge(deps: AppDeps, user: SessionUser, invoiceId: s
     if (!card || card.provider !== "stripe" || !card.provider_ref || !card.provider_customer) throw new ApiError(404, "NOT_FOUND", "Saved card not found.");
     const account = accountRow(deps.db, user.companyId);
     if (!account?.account_id) throw new ApiError(409, "ONLINE_PAY_OFF", "Connect Stripe in Settings > Payments first.");
+    const cents = Math.round((amount + charge.fee + tip) * 100);
     const form = new URLSearchParams({
-      amount: String(Math.round((amount + charge.fee + tip) * 100)),
+      amount: String(cents),
       currency: "usd",
       customer: card.provider_customer,
       payment_method: card.provider_ref,
       off_session: "true",
       confirm: "true",
       "metadata[invoice_id]": row.id,
+      "metadata[spl_company_id]": user.companyId,
     });
-    const intent = await stripeForm<{ id: string; status: string }>("/v1/payment_intents", form, account.account_id);
-    providerRef = intent.id;
-    outcome = intent.status === "succeeded" ? "succeeded" : "failed";
+    // SPL's platform fee is collected on the charge itself (it was recorded but never sent to Stripe before).
+    const platformFee = feeFor(amount);
+    if (platformFee > 0) form.set("application_fee_amount", String(Math.round(platformFee * 100)));
+    // Same invoice, card, amount and attempt number = same key, so a double tap can't charge twice.
+    const attempt = many<{ id: string }>(deps.db, `SELECT id FROM payments WHERE invoice_id = ?`, row.id).length;
     cardId = card.id;
-    note = `${card.brand} ending ${card.last4} (saved card)`;
+    try {
+      const intent = await stripeForm<{ id: string; status: string }>("/v1/payment_intents", form, account.account_id, `spl_field_${row.id}_${card.id}_${cents}_${attempt}`);
+      providerRef = intent.id;
+      outcome = intent.status === "succeeded" ? "succeeded" : "failed";
+      note = `${card.brand} ending ${card.last4} (saved card)${intent.status === "requires_action" ? ". The bank wants the customer to confirm; send a pay link instead." : ""}`;
+    } catch (error) {
+      if (!(error instanceof StripeCardError)) throw error;
+      providerRef = error.paymentIntentId ?? `declined_${randomBytes(6).toString("hex")}`;
+      outcome = "failed";
+      note = `${card.brand} ending ${card.last4} (saved card). ${error.message}`;
+    }
   } else {
     if (mode !== "demo") throw new ApiError(409, "ONLINE_PAY_OFF", "Online payments are off on this server.");
     if (method === "card_on_file") {
@@ -279,20 +295,26 @@ export async function terminalConnectionToken(deps: AppDeps, user: SessionUser) 
   return { mode: "stripe" as const, secret: token.secret, locationId };
 }
 
-/** POST /payments/:id/refund { amount?, reason? }. Office only; demo and manual payments are refunded here. */
-export function refundPayment(deps: AppDeps, user: SessionUser, paymentId: string, input: Record<string, unknown>) {
+/** POST /payments/:id/refund { amount?, reason? }. Office only. Stripe payments are refunded through Stripe on the contractor's account. */
+export async function refundPayment(deps: AppDeps, user: SessionUser, paymentId: string, input: Record<string, unknown>) {
   requireFeature(deps.db, user.companyId, "refunds");
   assertOffice(user, "refund payments", deps.db);
   const payment = one<PaymentRow & { refund_of: string | null }>(deps.db, `SELECT * FROM payments WHERE id = ? AND company_id = ?`, paymentId, user.companyId);
   if (!payment) throw new ApiError(404, "NOT_FOUND", "Payment not found.");
   if (payment.status !== "succeeded" || payment.amount <= 0 || payment.refund_of) throw new ApiError(409, "NOT_REFUNDABLE", "Only a successful payment can be refunded.");
-  if (payment.provider === "stripe") throw new ApiError(409, "REFUND_IN_STRIPE", "Refund live card payments in your Stripe dashboard for now.");
   const already = -many<{ amount: number }>(deps.db, `SELECT amount FROM payments WHERE refund_of = ? AND status = 'succeeded'`, payment.id).reduce((sum, item) => sum + Number(item.amount), 0);
   const left = roundMoney(payment.amount - already);
   if (left <= 0) throw new ApiError(409, "ALREADY_REFUNDED", "This payment is already fully refunded.");
   const amount = roundMoney(Number(input.amount ?? left));
   if (!Number.isFinite(amount) || amount <= 0 || amount > left + 0.004) throw new ApiError(400, "BAD_AMOUNT", `Refund between $0.01 and $${left.toFixed(2)}.`);
   const reason = String(input.reason ?? "").trim().slice(0, 200);
+  let stripeRefund: { id: string; status: string; intent: string } | null = null;
+  if (payment.provider === "stripe") {
+    stripeRefund = await refundInStripe(deps, payment, amount, reason);
+    // Stripe's refund.created webhook can land before this line; then it's already on the invoice.
+    const recorded = one<{ id: string }>(deps.db, `SELECT id FROM payments WHERE provider = 'stripe' AND provider_ref = ?`, stripeRefund.id);
+    if (recorded) return { refundId: recorded.id, invoice: payment.invoice_id ? getInvoice(deps.db, user, payment.invoice_id) : null };
+  }
   const refundId = insertPayment(deps.db, {
     company_id: user.companyId,
     invoice_id: payment.invoice_id,
@@ -301,19 +323,43 @@ export function refundPayment(deps: AppDeps, user: SessionUser, paymentId: strin
     purpose: "refund",
     method: payment.method,
     provider: payment.provider,
-    provider_ref: null,
+    provider_ref: stripeRefund?.id ?? null,
     amount: -amount,
     application_fee: 0,
     status: "succeeded",
-    note: [payment.provider === "demo" ? "DEMO refund. No money moved." : "Refund recorded (give the money back outside SPL).", reason].filter(Boolean).join(" · "),
+    note: [
+      payment.provider === "demo" ? "DEMO refund. No money moved." : stripeRefund ? `Refunded to the customer through Stripe${stripeRefund.status === "pending" ? " (pending at the bank)" : ""}.` : "Refund recorded (give the money back outside SPL).",
+      reason,
+    ].filter(Boolean).join(" · "),
     payer_name: null,
     recorded_by: user.id,
     created_at: deps.now().toISOString(),
   });
-  run(deps.db, `UPDATE payments SET refund_of = ? WHERE id = ?`, payment.id, refundId);
+  run(deps.db, `UPDATE payments SET refund_of = ?, provider_intent = ? WHERE id = ?`, payment.id, stripeRefund?.intent ?? null, refundId);
   if (payment.invoice_id) {
     run(deps.db, `UPDATE jobs SET pipeline_stage = 'Invoice Sent' WHERE id = ? AND company_id = ? AND pipeline_stage = 'Paid'`, payment.job_id, user.companyId);
     return { refundId, invoice: getInvoice(deps.db, user, payment.invoice_id) };
   }
   return { refundId, invoice: null };
+}
+
+/** Refunds part or all of a Stripe payment on the contractor's connected account. Throws (nothing recorded) if Stripe refuses. */
+async function refundInStripe(deps: AppDeps, payment: PaymentRow & { provider_intent?: string | null }, amount: number, reason: string) {
+  if (paymentMode() !== "stripe") throw new ApiError(409, "STRIPE_OFF", "Stripe is not configured on this server, so this card payment can't be refunded here. Refund it in the Stripe dashboard.");
+  const account = accountRow(deps.db, payment.company_id);
+  if (!account?.account_id) throw new ApiError(409, "ONLINE_PAY_OFF", "Stripe isn't connected for this company anymore. Refund it in the Stripe dashboard.");
+  let intent = payment.provider_intent || (payment.provider_ref?.startsWith("pi_") ? payment.provider_ref : null);
+  if (!intent && payment.provider_ref?.startsWith("cs_")) {
+    const session = await stripeGetOnAccount<{ payment_intent?: string | null }>(`/v1/checkout/sessions/${encodeURIComponent(payment.provider_ref)}`, account.account_id);
+    intent = session.payment_intent ?? null;
+    if (intent) run(deps.db, `UPDATE payments SET provider_intent = ? WHERE id = ?`, intent, payment.id);
+  }
+  if (!intent) throw new ApiError(409, "REFUND_IN_STRIPE", "Couldn't find this payment in Stripe. Refund it in the Stripe dashboard.");
+  const cents = Math.round(amount * 100);
+  const count = many<{ id: string }>(deps.db, `SELECT id FROM payments WHERE refund_of = ?`, payment.id).length;
+  const form = new URLSearchParams({ payment_intent: intent, amount: String(cents), "metadata[spl_payment_id]": payment.id, "metadata[spl_company_id]": payment.company_id });
+  if (reason) form.set("metadata[reason]", reason.slice(0, 200));
+  const refund = await stripeForm<{ id: string; status: string }>("/v1/refunds", form, account.account_id, `spl_refund_${payment.id}_${cents}_${count}`);
+  if (refund.status === "failed" || refund.status === "canceled") throw new ApiError(402, "REFUND_FAILED", "Stripe couldn't refund this payment. Check the Stripe dashboard.");
+  return { id: refund.id, status: refund.status, intent };
 }
