@@ -22,6 +22,10 @@ export function migrate(db: DB): void {
   ensureColumn(db, "users", "must_change_password", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "users", "color", "TEXT");
   ensureColumn(db, "users", "permissions_json", "TEXT");
+  // Accounting: which external company the stored sync links belong to (a different company must start clean).
+  ensureColumn(db, "accounting_connections", "link_realm", "TEXT");
+  // Accounting: fingerprint of what was last sent, so a later edit is pushed as an update, not a second record.
+  ensureColumn(db, "accounting_links", "payload_hash", "TEXT");
   ensureColumn(db, "companies", "address1", "TEXT");
   ensureColumn(db, "companies", "city", "TEXT");
   ensureColumn(db, "companies", "state", "TEXT");
