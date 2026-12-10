@@ -133,6 +133,8 @@ export function ScheduleBoard() {
   const [span, setSpan] = useState<1 | 3 | 7>(1);
   const [timelineColor, setTimelineColor] = useState<TimelineColorBy>("employee");
   const [compact, setCompact] = useState(false);
+  // Must run on every render: it used to sit below the "Loading the schedule…" return, which crashed /schedule (React #310).
+  const myAccess = useMyAccess();
 
   async function load() {
     try {
@@ -229,7 +231,6 @@ export function ScheduleBoard() {
   }
 
   if (!date || !settings) return <p className="text-xs text-muted">Loading the schedule…</p>;
-  const myAccess = useMyAccess();
   // Dragging a block calls /calendar/move, which needs "Add and edit jobs" (Dec 10 2026).
   const officeRole = role === "owner" || role === "dispatcher";
   const canPlan = officeRole && (myAccess?.canEditEstimates ?? true);
