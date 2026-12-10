@@ -941,6 +941,7 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
     const sent = await recordCustomerSend(deps, {
       companyId: user.companyId,
       estimateId: null,
+      customerId: row.customer_id,
       channel: "email",
       to: built.email.to,
       subject: built.email.subject,
@@ -958,6 +959,7 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
     const sent = await recordCustomerSend(deps, {
       companyId: user.companyId,
       estimateId: null,
+      customerId: row.customer_id,
       channel: "text",
       to: built.text.to,
       subject: null,
@@ -1180,6 +1182,7 @@ type ReceiptContext = {
   amount: number;
   balance: number;
   methodLabel: string;
+  customerId: string | null;
 };
 
 function receiptContext(deps: AppDeps, payment: PaymentRow): ReceiptContext {
@@ -1209,6 +1212,7 @@ function receiptContext(deps: AppDeps, payment: PaymentRow): ReceiptContext {
   }
   const customer = customerId ? customerBrief(deps.db, customerId) : undefined;
   return {
+    customerId,
     payment,
     company,
     customer,
@@ -1303,6 +1307,7 @@ async function deliverReceipt(
     const sent = await recordCustomerSend(deps, {
       companyId: ctx.payment.company_id,
       estimateId: ctx.payment.estimate_id,
+      customerId: ctx.customerId,
       channel: "email",
       to: ctx.customer?.email ?? null,
       subject: draft.subject,
@@ -1321,6 +1326,7 @@ async function deliverReceipt(
     const sent = await recordCustomerSend(deps, {
       companyId: ctx.payment.company_id,
       estimateId: ctx.payment.estimate_id,
+      customerId: ctx.customerId,
       channel: "text",
       to: ctx.customer?.phone ?? null,
       subject: null,

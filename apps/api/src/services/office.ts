@@ -460,11 +460,24 @@ function appendCustomerLinks(body: string, estimateUrl: string, termsUrl: string
   return `${body.trim()}\n\n${extra.join("\n")}`;
 }
 
+export type OutboxStatus = "blocked" | "draft" | "sent" | "failed";
+
+/**
+ * Records one customer message in the outbox and, when the company's delivery is "direct" (GHL_ALLOW_OUTBOUND=1 and the
+ * company's own switch on), sends it through that company's GoHighLevel location: texts to the customer's GoHighLevel
+ * contact with the company's from-number, emails as a GoHighLevel Email to the same contact.
+ * The send happens BEFORE the row is written, so the outbox never says "sent" for something GoHighLevel refused.
+ * Team alerts (team: true) have no mail service, so they are saved, never marked sent.
+ */
 export async function recordCustomerSend(
   deps: AppDeps,
   input: {
     companyId: string;
     estimateId: string | null;
+    /** The customer the message is for. Falls back to the estimate's customer. */
+    customerId?: string | null;
+    /** Staff alert (to the company's own address), not a customer message. */
+    team?: boolean;
     channel: "text" | "email";
     to: string | null;
     subject: string | null;
@@ -475,10 +488,20 @@ export async function recordCustomerSend(
     reason?: string | null;
     forceStatus?: "blocked" | "draft" | "sent";
   },
-): Promise<{ id: string; status: "blocked" | "draft" | "sent"; body: string; reason: string | null }> {
+): Promise<{ id: string; status: OutboxStatus; body: string; reason: string | null }> {
   const delivery = ghlDelivery(deps.db, input.companyId);
-  const status = input.forceStatus ?? (delivery === "direct" ? "sent" : delivery);
-  const reason = input.reason ?? (status === "draft" ? "Stored as a draft. Direct GoHighLevel send is off for this company." : status === "blocked" ? "Outbound is off." : null);
+  let status: OutboxStatus = input.forceStatus ?? (delivery === "direct" ? "sent" : delivery);
+  let reason: string | null = input.reason ?? (status === "draft" ? "Stored as a draft. Direct GoHighLevel send is off for this company." : status === "blocked" ? "Outbound is off." : null);
+  if (status === "sent" && input.team) {
+    status = "draft";
+    reason = "Team email alerts have no mail service connected yet, so this was saved in the outbox only.";
+  } else if (status === "sent" && !input.forceStatus) {
+    const outcome = await deliverCustomerMessage(deps, input);
+    if (outcome) {
+      status = outcome.status;
+      reason = outcome.reason;
+    }
+  }
   const messageId = id("out");
   run(
     deps.db,
@@ -505,21 +528,61 @@ export async function recordCustomerSend(
       input.companyId,
       input.estimateId,
       input.actorId,
-      status === "blocked" ? "send_blocked" : status === "draft" ? "draft" : "sent",
-      `${input.channel === "email" ? "Email" : "Text"} ${status}. ${input.body}`,
+      status === "blocked" || status === "failed" ? "send_blocked" : status === "draft" ? "draft" : "sent",
+      `${input.channel === "email" ? "Email" : "Text"} ${status}.${status === "failed" && reason ? ` (${reason})` : ""} ${input.body}`,
       deps.now().toISOString(),
     );
   }
-  if (status === "sent" && input.channel === "text" && input.to) {
-    const connection = one<{ location_id: string }>(deps.db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, input.companyId);
-    await ghlFor(deps, input.companyId).sendSms({
-      locationId: connection?.location_id ?? "",
-      contactId: input.estimateId ?? "estimate",
-      message: input.body,
-      fromNumber: "",
-    });
-  }
   return { id: messageId, status, body: input.body, reason };
+}
+
+/** Sends through the company's own GoHighLevel location. Returns a failure/block outcome, or null when it went out. */
+async function deliverCustomerMessage(
+  deps: AppDeps,
+  input: { companyId: string; estimateId: string | null; customerId?: string | null; channel: "text" | "email"; to: string | null; subject: string | null; body: string; html: string | null },
+): Promise<{ status: OutboxStatus; reason: string } | null> {
+  const customerId =
+    input.customerId ??
+    (input.estimateId ? one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM estimates WHERE id = ? AND company_id = ?`, input.estimateId, input.companyId)?.customer_id : undefined);
+  const customer = customerId
+    ? one<{ id: string; ghl_contact_id: string | null; phone: string | null; email: string | null; sms_opted_out: number; phone_type: string | null }>(
+        deps.db,
+        `SELECT id, ghl_contact_id, phone, email, sms_opted_out, phone_type FROM customers WHERE id = ? AND company_id = ?`,
+        customerId,
+        input.companyId,
+      )
+    : undefined;
+  if (!customer) return { status: "failed", reason: "No customer is linked to this message, so it wasn't sent." };
+  // The mock client (tests / local) has no real contacts; it records the call against the customer id.
+  const contactId = customer.ghl_contact_id || (deps.ghl.mode === "mock" ? customer.id : "");
+  if (!contactId) return { status: "failed", reason: "This customer isn't linked to a GoHighLevel contact yet, so it wasn't sent." };
+  const connection = one<{ location_id: string; sms_from_number: string }>(deps.db, `SELECT location_id, sms_from_number FROM ghl_connections WHERE company_id = ?`, input.companyId);
+  try {
+    if (input.channel === "text") {
+      if (customer.sms_opted_out) return { status: "blocked", reason: "This number is opted out. Texting stays off until they reply START." };
+      if ((customer.phone_type ?? "mobile") !== "mobile") return { status: "blocked", reason: "Text is only sent to mobile numbers." };
+      await ghlFor(deps, input.companyId).sendSms({ locationId: connection?.location_id ?? "", contactId, message: input.body, fromNumber: connection?.sms_from_number ?? "" });
+    } else {
+      const to = (input.to ?? "").trim().toLowerCase();
+      if (!to) return { status: "blocked", reason: "No email address on the customer." };
+      const main = (customer.email ?? "").trim().toLowerCase();
+      await ghlFor(deps, input.companyId).sendEmail({
+        locationId: connection?.location_id ?? "",
+        contactId,
+        subject: input.subject ?? "",
+        html: input.html ?? escapeEmailHtml(input.body),
+        message: input.body,
+        ...(main && to !== main ? { emailTo: to } : {}),
+      });
+    }
+    return null;
+  } catch (error) {
+    return { status: "failed", reason: `GoHighLevel didn't accept it: ${error instanceof Error ? error.message : "send failed"}` };
+  }
+}
+
+function escapeEmailHtml(text: string): string {
+  return `<p>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>")}</p>`;
 }
 
 type EstimateRow = {
@@ -1424,6 +1487,7 @@ export function declinePublicEstimate(deps: AppDeps, token: string, input: Recor
       companyId: row.company_id,
       estimateId: row.id,
       channel: "email",
+      team: true,
       to: companyRow.support_email,
       subject: "Estimate decision",
       body: `${signer ?? "The customer"} declined the estimate.${reason ? ` Reason: ${reason}` : ""}`,
@@ -1512,6 +1576,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
       companyId: row.company_id,
       estimateId: row.id,
       channel: "email",
+      team: true,
       to: company.support_email,
       subject: "Estimate decision",
       body: appendCustomerLinks(`${signer || "A customer"} approved the estimate.`, estimateLink(deps, row.public_token), termsLink(deps, company.slug, terms.version)),

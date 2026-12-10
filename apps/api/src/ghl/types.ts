@@ -38,6 +38,17 @@ export type SmsInput = {
   attachments?: string[];
 };
 
+export type EmailInput = {
+  locationId: string;
+  contactId: string;
+  subject: string;
+  html: string;
+  /** Plain-text copy of the email. */
+  message: string;
+  /** Only when it differs from the contact's main email (GoHighLevel requires it to belong to the contact). */
+  emailTo?: string;
+};
+
 export type AppointmentUpdate = {
   locationId: string;
   appointmentId: string;
@@ -68,6 +79,8 @@ export interface GhlClient {
   addNote(input: { locationId: string; contactId: string; body: string }): Promise<void>;
   addTags(input: { locationId: string; contactId: string; tags: string[] }): Promise<void>;
   sendSms(input: SmsInput): Promise<{ messageId: string; conversationId: string }>;
+  /** Email through the company's own GoHighLevel location (its LC Email / mail provider). Same outbound gates as texts. */
+  sendEmail(input: EmailInput): Promise<{ messageId: string; conversationId: string }>;
   updateAppointment(input: AppointmentUpdate): Promise<void>;
   getContact(input: { locationId: string; contactId: string }): Promise<GhlContact | null>;
   getPipelines(input: { locationId: string }): Promise<{ id: string; name: string; stages: { id: string; name: string }[] }[]>;
