@@ -1,4 +1,4 @@
-import type { AppointmentUpdate, ContactUpdate, GhlCall, GhlClient, GhlContact, GhlCustomField, OpportunityUpdate, SmsInput } from "./types";
+import type { AppointmentUpdate, ContactUpdate, EmailInput, GhlCall, GhlClient, GhlContact, GhlCustomField, OpportunityUpdate, SmsInput } from "./types";
 
 export class MockGhlClient implements GhlClient {
   readonly mode = "mock" as const;
@@ -7,6 +7,7 @@ export class MockGhlClient implements GhlClient {
   notes: { locationId: string; contactId: string; body: string }[] = [];
   tags: { locationId: string; contactId: string; tags: string[] }[] = [];
   messages: (SmsInput & { messageId: string; conversationId: string })[] = [];
+  emails: (EmailInput & { messageId: string; conversationId: string })[] = [];
   appointments: AppointmentUpdate[] = [];
   contacts = new Map<string, GhlContact>();
   calls: GhlCall[] = [];
@@ -59,6 +60,14 @@ export class MockGhlClient implements GhlClient {
     const messageId = `msg_${this.messages.length + 1}`;
     const conversationId = `conv_${input.contactId}`;
     this.messages.push({ ...input, messageId, conversationId });
+    return { messageId, conversationId };
+  }
+
+  async sendEmail(input: EmailInput): Promise<{ messageId: string; conversationId: string }> {
+    this.hit("sendEmail", input);
+    const messageId = `email_${this.emails.length + 1}`;
+    const conversationId = `conv_${input.contactId}`;
+    this.emails.push({ ...input, messageId, conversationId });
     return { messageId, conversationId };
   }
 

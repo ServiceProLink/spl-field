@@ -133,7 +133,8 @@ export async function ingestWebhook(deps: AppDeps, rawBody: string, secretHeader
 
   const deliveryId = deliveryHeader?.trim() || createHash("sha256").update(rawBody).digest("hex");
   const seen = one<{ result_json: string }>(deps.db, `SELECT result_json FROM webhook_deliveries WHERE company_id = ? AND delivery_id = ?`, connection.company_id, deliveryId);
-  if (seen) return { status: 200, body: { duplicate: true, ...(JSON.parse(seen.result_json) as object) } };
+  // A replay reports duplicate: true even when the stored result has its own duplicate flag (inbound messages do).
+  if (seen) return { status: 200, body: { ...(JSON.parse(seen.result_json) as object), duplicate: true } };
 
   try {
     const result = await handle(deps, connection, body);

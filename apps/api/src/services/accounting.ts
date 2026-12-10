@@ -22,7 +22,7 @@ import type { AppDeps, SessionUser } from "./types";
 
 export const ACCOUNTING_PROVIDERS = ["quickbooks", "wave"] as const;
 export type AccountingProvider = (typeof ACCOUNTING_PROVIDERS)[number];
-type Entity = "customer" | "invoice" | "payment" | "expense";
+type Entity = "customer" | "invoice" | "payment" | "expense" | "product";
 
 const QBO_AUTHORIZE = "https://appcenter.intuit.com/connect/oauth2";
 const QBO_TOKEN = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer";
@@ -246,8 +246,10 @@ export async function finishAccountingOAuth(deps: AppDeps, kindRaw: string, quer
       const info = (await qbo({ token: tokens.access_token }, externalId, "GET", `companyinfo/${externalId}`)) as { CompanyInfo?: { CompanyName?: string } };
       externalName = info.CompanyInfo?.CompanyName ?? null;
     } else if (kind === "wave") {
-      const data = (await wave(tokens.access_token, `query { businesses(page: 1, pageSize: 20) { edges { node { id name isClassicAccounting } } } }`)) as { businesses?: { edges: { node: { id: string; name: string } }[] } };
-      const business = data.businesses?.edges?.[0]?.node;
+      const data = (await wave(tokens.access_token, `query { businesses(page: 1, pageSize: 20) { edges { node { id name isClassicAccounting } } } }`)) as { businesses?: { edges: { node: { id: string; name: string; isClassicAccounting?: boolean } }[] } };
+      // Prefer a business on Wave's current accounting (classic can't take expenses over the API).
+      const nodes = data.businesses?.edges?.map((edge) => edge.node) ?? [];
+      const business = nodes.find((node) => !node.isClassicAccounting) ?? nodes[0];
       externalId = business?.id ?? null;
       externalName = business?.name ?? null;
     }
@@ -467,6 +469,8 @@ export async function syncAccounting(deps: AppDeps, user: SessionUser, kindRaw: 
   if (syncing.has(lock)) throw new ApiError(409, "SYNC_RUNNING", `A ${PROVIDER_INFO[kind].name} sync is already running.`);
   syncing.add(lock);
   try {
+    // Connected back when this server had no keys: a live server must not keep writing pretend links; sign in for real first.
+    if (row.mode === "mock" && liveConfig(kind)) throw new ApiError(409, "RECONNECT", `Connect ${PROVIDER_INFO[kind].name} again to link your real books.`);
     const live = row.mode !== "mock" && Boolean(liveConfig(kind));
     // Links written while this was a mock connector are pretend ids. In live mode they must not count as "already sent".
     if (live) run(deps.db, `DELETE FROM accounting_links WHERE company_id = ? AND provider = ? AND external_id LIKE 'mock\\_%' ESCAPE '\\'`, user.companyId, kind);
@@ -499,7 +503,7 @@ export async function syncAccounting(deps: AppDeps, user: SessionUser, kindRaw: 
 }
 
 type SyncSet = ReturnType<typeof syncSet>;
-type Done = Record<Entity, Map<string, string>>;
+type Done = Record<Exclude<Entity, "product">, Map<string, string>>;
 type Result = { customers: number; invoices: number; payments: number; expenses: number; matched: number; updated: number; conflicts: number; skipped: number; refundsNotPushed: number; errors: string[] };
 
 
@@ -777,7 +781,8 @@ async function syncWave(deps: AppDeps, row: ConnectionRow, set: SyncSet, done: D
       result.errors.push(error instanceof Error ? error.message : "Customer failed.");
     }
   }
-  let productId: string | null = null;
+  // One "ServiceProLink Services" product per Wave business, remembered across syncs (each sync used to create another one).
+  let productId: string | null = linked(deps.db, companyId, "wave", "product").get(`spl-services:${businessId}`) ?? null;
   const product = async () => {
     if (productId) return productId;
     const accounts = (await wave(token, `query ($id: ID!) { business(id: $id) { accounts(types: [INCOME], page: 1, pageSize: 20) { edges { node { id name } } } } }`, { id: businessId })) as { business?: { accounts?: { edges: { node: { id: string } }[] } } };
@@ -787,7 +792,9 @@ async function syncWave(deps: AppDeps, row: ConnectionRow, set: SyncSet, done: D
     });
     const output = data.productCreate as { product?: { id: string } };
     check(output, "product");
-    return (productId = output.product?.id ?? "");
+    productId = output.product?.id ?? "";
+    if (productId) link(deps, companyId, "wave", "product", `spl-services:${businessId}`, productId);
+    return productId;
   };
   for (const invoice of set.invoices) {
     if (done.invoice.has(invoice.id)) continue;
@@ -797,7 +804,25 @@ async function syncWave(deps: AppDeps, row: ConnectionRow, set: SyncSet, done: D
       continue;
     }
     try {
-      const lines = (JSON.parse(invoice.lines_json || "[]") as { name?: string; total?: number }[]).filter((line) => Number(line.total) > 0);
+      // Positive lines are items; discount lines (negative) become Wave's one FIXED discount (Wave allows max 1 and no negative items);
+      // sales tax is a plain item (Wave sales taxes need tax ids per business), so the Wave total equals what the customer owes.
+      type SourceLine = { name?: string; description?: string; qty?: number; unitPrice?: number; total?: number };
+      const source = (JSON.parse(invoice.lines_json || "[]") as SourceLine[]).filter((line) => money(Number(line.total)) !== 0);
+      const label = (line: SourceLine) => [line.name, line.description].filter(Boolean).join(" - ").slice(0, 1000) || "Service";
+      const positive = source.filter((line) => Number(line.total) > 0);
+      const items = (positive.length ? positive : [{ name: invoice.title ?? invoice.number, total: money(invoice.total - invoice.tax) } as SourceLine]).map((line) => {
+        const total = money(Number(line.total));
+        const qty = Number(line.qty);
+        const unit = Number(line.unitPrice);
+        const exact = qty > 0 && money(qty * unit) === total;
+        return { description: label(line), qty: exact ? qty : 1, unit: exact ? unit : total, total };
+      });
+      if (invoice.tax > 0) items.push({ description: "Sales tax", qty: 1, unit: money(invoice.tax), total: money(invoice.tax) });
+      const negatives = source.filter((line) => Number(line.total) < 0);
+      let discount = money(-negatives.reduce((sum, line) => sum + Number(line.total), 0));
+      const drift = money(invoice.total - (items.reduce((sum, item) => sum + item.total, 0) - discount));
+      if (drift > 0) items.push({ description: "Adjustment", qty: 1, unit: drift, total: drift });
+      else if (drift < 0) discount = money(discount - drift);
       const productRef = await product();
       const data = await wave(token, `mutation ($input: InvoiceCreateInput!) { invoiceCreate(input: $input) { didSucceed inputErrors { message } invoice { id } } }`, {
         input: {
@@ -806,7 +831,8 @@ async function syncWave(deps: AppDeps, row: ConnectionRow, set: SyncSet, done: D
           invoiceNumber: invoice.number,
           invoiceDate: invoice.created_at.slice(0, 10),
           dueDate: invoice.due_date ?? undefined,
-          items: (lines.length ? lines : [{ name: invoice.title ?? invoice.number, total: invoice.total }]).map((line) => ({ productId: productRef, description: line.name, quantity: "1", unitPrice: String(line.total) })),
+          items: items.map((item) => ({ productId: productRef, description: item.description, quantity: String(item.qty), unitPrice: String(item.unit) })),
+          ...(discount > 0 ? { discounts: [{ discountType: "FIXED", amount: String(discount), name: (negatives.map((line) => line.name).filter(Boolean).join(", ") || "Discount").slice(0, 200) }] } : {}),
         },
       });
       const output = data.invoiceCreate as { invoice?: { id: string } };

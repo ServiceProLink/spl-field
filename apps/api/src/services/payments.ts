@@ -243,8 +243,8 @@ export async function connectPayments(deps: AppDeps, user: SessionUser) {
       identity: { country: "us", business_details: { registered_name: company.legal_name || company.name } },
       configuration: {
         merchant: {
-          // ACH (us_bank_account) is turned on in the connected account's payment method settings during go-live.
-          capabilities: { card_payments: { requested: true } },
+          // ACH is on by default for a company (accept_ach = 1), so request it up front; without it an ACH checkout has no method to show.
+          capabilities: { card_payments: { requested: true }, ach_debit_payments: { requested: true } },
         },
       },
       defaults: { currency: "usd", responsibilities: { fees_collector: "stripe", losses_collector: "stripe" }, locales: ["en-US"] },
@@ -941,6 +941,7 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
     const sent = await recordCustomerSend(deps, {
       companyId: user.companyId,
       estimateId: null,
+      customerId: row.customer_id,
       channel: "email",
       to: built.email.to,
       subject: built.email.subject,
@@ -958,6 +959,7 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
     const sent = await recordCustomerSend(deps, {
       companyId: user.companyId,
       estimateId: null,
+      customerId: row.customer_id,
       channel: "text",
       to: built.text.to,
       subject: null,
@@ -1180,6 +1182,7 @@ type ReceiptContext = {
   amount: number;
   balance: number;
   methodLabel: string;
+  customerId: string | null;
 };
 
 function receiptContext(deps: AppDeps, payment: PaymentRow): ReceiptContext {
@@ -1209,6 +1212,7 @@ function receiptContext(deps: AppDeps, payment: PaymentRow): ReceiptContext {
   }
   const customer = customerId ? customerBrief(deps.db, customerId) : undefined;
   return {
+    customerId,
     payment,
     company,
     customer,
@@ -1303,6 +1307,7 @@ async function deliverReceipt(
     const sent = await recordCustomerSend(deps, {
       companyId: ctx.payment.company_id,
       estimateId: ctx.payment.estimate_id,
+      customerId: ctx.customerId,
       channel: "email",
       to: ctx.customer?.email ?? null,
       subject: draft.subject,
@@ -1321,6 +1326,7 @@ async function deliverReceipt(
     const sent = await recordCustomerSend(deps, {
       companyId: ctx.payment.company_id,
       estimateId: ctx.payment.estimate_id,
+      customerId: ctx.customerId,
       channel: "text",
       to: ctx.customer?.phone ?? null,
       subject: null,
@@ -1646,13 +1652,31 @@ async function stripeJson<T>(method: "GET" | "POST", path: string, body?: unknow
   return data;
 }
 
-async function stripeForm<T>(path: string, form: URLSearchParams, connectedAccount: string): Promise<T> {
+async function stripeForm<T>(path: string, form: URLSearchParams, connectedAccount: string, idempotencyKey?: string): Promise<T> {
   const response = await fetch(`${STRIPE_API}${path}`, {
     method: "POST",
     // Stripe-Account makes this a direct charge on the contractor's own account.
-    headers: stripeHeaders({ "content-type": "application/x-www-form-urlencoded", "Stripe-Account": connectedAccount }),
+    // Idempotency-Key: a double tap or a retried request can't charge or refund twice.
+    headers: stripeHeaders({ "content-type": "application/x-www-form-urlencoded", "Stripe-Account": connectedAccount, ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) }),
     body: form.toString(),
   });
+  const data = (await response.json().catch(() => ({}))) as T & { error?: { message?: string; code?: string; decline_code?: string; type?: string; payment_intent?: { id?: string } } };
+  if (!response.ok) {
+    if (data.error?.type === "card_error") throw new StripeCardError(data.error.message || "Card declined.", data.error.payment_intent?.id ?? null);
+    throw new ApiError(502, "STRIPE_ERROR", data.error?.message || "Stripe request failed.");
+  }
+  return data;
+}
+
+/** A card decline from Stripe (HTTP 402, type card_error). Callers record a failed payment instead of erroring. */
+export class StripeCardError extends ApiError {
+  constructor(message: string, readonly paymentIntentId: string | null) {
+    super(402, "CARD_DECLINED", message);
+  }
+}
+
+async function stripeGetOnAccount<T>(path: string, connectedAccount: string): Promise<T> {
+  const response = await fetch(`${STRIPE_API}${path}`, { method: "GET", headers: stripeHeaders({ "Stripe-Account": connectedAccount }) });
   const data = (await response.json().catch(() => ({}))) as T & { error?: { message?: string } };
   if (!response.ok) throw new ApiError(502, "STRIPE_ERROR", data.error?.message || "Stripe request failed.");
   return data;
@@ -1678,6 +1702,7 @@ export function verifyStripeSignature(payload: string, header: string, secret: s
 
 type CheckoutSession = {
   id: string;
+  payment_intent?: string | null;
   amount_total: number | null;
   payment_status: string;
   metadata?: Record<string, string>;
@@ -1704,6 +1729,9 @@ export async function handleStripeWebhook(deps: AppDeps, payload: string, signat
       ? Number(deps.db.prepare(`UPDATE payment_accounts SET charges_enabled = ?, updated_at = ? WHERE account_id = ?`).run(object.charges_enabled ? 1 : 0, deps.now().toISOString(), event.account).changes)
       : 0;
     return { received: true, recorded: false, accountUpdated: changed > 0 };
+  }
+  if (event.type === "refund.created" || event.type === "refund.updated" || event.type === "charge.refund.updated") {
+    return recordStripeRefundEvent(deps, event.account, event.data.object as unknown as StripeRefund);
   }
   const handled = ["checkout.session.completed", "checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed"];
   if (!handled.includes(event.type)) return { received: true, recorded: false };
@@ -1746,8 +1774,62 @@ export async function handleStripeWebhook(deps: AppDeps, payload: string, signat
   });
   if (invoiceRow && !failed) markJobPaidIfSettled(deps.db, invoiceRow);
   if (!failed && meta.spl_purpose === "deposit" && meta.spl_estimate_id) autoCreateJobIfEnabled(deps, companyId, meta.spl_estimate_id, "deposit");
+  if (session.payment_intent) run(deps.db, `UPDATE payments SET provider_intent = ? WHERE id = ?`, session.payment_intent, paymentId);
   if (!failed) await maybeAutoSendReceipt(deps, paymentId);
   return { received: true, recorded: true };
+}
+
+type StripeRefund = { id: string; amount: number; status: string; payment_intent?: string | null; metadata?: Record<string, string> };
+
+/**
+ * refund.created / refund.updated / charge.refund.updated on a connected account: a refund made in the contractor's
+ * Stripe dashboard (or by SPL) shows on the invoice once. Matched by the refund id, then by the PaymentIntent.
+ */
+function recordStripeRefundEvent(deps: AppDeps, account: string | undefined, refund: StripeRefund) {
+  if (!account || !refund?.id) return { received: true, recorded: false };
+  const existing = one<{ id: string; status: string }>(deps.db, `SELECT id, status FROM payments WHERE provider = 'stripe' AND provider_ref = ?`, refund.id);
+  const dead = refund.status === "failed" || refund.status === "canceled";
+  if (existing) {
+    if (dead && existing.status !== "failed") run(deps.db, `UPDATE payments SET status = 'failed', note = COALESCE(note, '') || ' · Stripe refund ' || ? WHERE id = ?`, refund.status, existing.id);
+    return { received: true, recorded: false, refundUpdated: dead };
+  }
+  if (dead || !refund.payment_intent) return { received: true, recorded: false };
+  const original = one<PaymentRow & { refund_of: string | null }>(
+    deps.db,
+    `SELECT p.* FROM payments p JOIN payment_accounts a ON a.company_id = p.company_id
+     WHERE p.provider = 'stripe' AND p.status = 'succeeded' AND p.amount > 0 AND (p.provider_intent = ? OR p.provider_ref = ?) AND a.account_id = ? LIMIT 1`,
+    refund.payment_intent,
+    refund.payment_intent,
+    account,
+  );
+  if (!original) return { received: true, recorded: false };
+  const already = -many<{ amount: number }>(deps.db, `SELECT amount FROM payments WHERE refund_of = ? AND status = 'succeeded'`, original.id).reduce((sum, item) => sum + Number(item.amount), 0);
+  const left = round2(original.amount - already);
+  // A dashboard refund can include the customer's processing fee; only the part up to what's left applies to the balance.
+  const amount = Math.min(round2(refund.amount / 100), left);
+  if (amount <= 0) return { received: true, recorded: false };
+  const refundId = insertPayment(deps.db, {
+    company_id: original.company_id,
+    invoice_id: original.invoice_id,
+    estimate_id: original.estimate_id,
+    job_id: original.job_id,
+    purpose: "refund",
+    method: original.method,
+    provider: "stripe",
+    provider_ref: refund.id,
+    amount: -amount,
+    application_fee: 0,
+    processing_fee: 0,
+    fee_rate: null,
+    status: "succeeded",
+    note: `Refunded in Stripe${refund.status === "pending" ? " (pending)" : ""}.`,
+    payer_name: null,
+    recorded_by: null,
+    created_at: deps.now().toISOString(),
+  });
+  run(deps.db, `UPDATE payments SET refund_of = ?, provider_intent = ? WHERE id = ?`, original.id, refund.payment_intent, refundId);
+  if (original.invoice_id) run(deps.db, `UPDATE jobs SET pipeline_stage = 'Invoice Sent' WHERE id = ? AND company_id = ? AND pipeline_stage = 'Paid'`, original.job_id, original.company_id);
+  return { received: true, recorded: true, refund: true };
 }
 
 /** Internal ledger for reports and Ask. Office/owner only callers. Never sent to customers. */
@@ -1834,5 +1916,5 @@ export function editInvoice(db: DB, user: SessionUser, invoiceId: string, input:
 
 // HCP parity (Dec 9 2026): field checkout, cards on file, refunds and auto-invoicing reuse these.
 export { invoiceDraftForJob, nextInvoiceNumber, type InvoiceLine };
-export { accountRow, stripeForm, stripeJson, assertInvoiceAccess, assertOffice, feeFor, insertPayment, invoiceLedger, loadInvoice, markJobPaidIfSettled, onlineCharge, round2 as roundMoney };
+export { accountRow, stripeForm, stripeGetOnAccount, stripeJson, assertInvoiceAccess, assertOffice, feeFor, insertPayment, invoiceLedger, loadInvoice, markJobPaidIfSettled, onlineCharge, round2 as roundMoney };
 export type { InvoiceRow, PaymentRow };

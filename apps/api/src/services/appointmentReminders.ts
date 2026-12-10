@@ -353,7 +353,7 @@ export async function runAppointmentReminders(deps: AppDeps, companyId: string):
             totals.skipped += 1;
             continue;
           }
-          const out = await recordCustomerSend(deps, { companyId, estimateId: appt.kind === "estimate" ? appt.id : null, channel: "email", to: customer.email, subject: render(row.subject ?? "Reminder from {Company Name}", vars), body, html: null, attachmentName: null, actorId: null });
+          const out = await recordCustomerSend(deps, { companyId, estimateId: appt.kind === "estimate" ? appt.id : null, customerId: customer.id, channel: "email", to: customer.email, subject: render(row.subject ?? "Reminder from {Company Name}", vars), body, html: null, attachmentName: null, actorId: null });
           if (appt.kind === "job") run(deps.db, `UPDATE outbox_messages SET job_id = ? WHERE id = ?`, appt.id, out.id);
           finish(deps.db, reminderId, { status: out.status === "sent" ? "recorded" : out.status, body, to: customer.email, error: out.reason, messageId: out.id });
           totals.skipped += out.status === "sent" ? 0 : 1;

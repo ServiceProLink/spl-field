@@ -217,6 +217,9 @@ export async function createBillingCheckout(deps: AppDeps, user: SessionUser): P
           client_reference_id: user.companyId,
           setup_intent_data: { metadata: { spl_company_id: user.companyId } },
           metadata: { spl_company_id: user.companyId },
+          // With Stripe Tax on, the subscription created later (createTrialSubscription) needs the customer's address, or Stripe refuses it
+          // ("The customer's location isn't recognized", checked in test mode Dec 9 2026). Collect it with the card.
+          ...(automaticTaxOn() ? { billing_address_collection: "required", customer_update: { address: "auto", name: "auto" } } : {}),
           success_url: `${webBase(deps)}/settings/billing?checkout=done`,
           cancel_url: `${webBase(deps)}/settings/billing?checkout=canceled`,
         }
@@ -456,6 +459,10 @@ export async function handleBillingWebhook(deps: AppDeps, payload: string, signa
     companyId = companyForStripe(deps.db, { customer: typeof object.customer === "string" ? object.customer : null });
     if (companyId) {
       const amount = typeof object.amount_due === "number" ? object.amount_due : null;
+      if (event.type === "invoice.paid" && amount !== null && amount > 0) {
+        // A retry or new card paid the overdue bill: end the grace clock now instead of waiting on customer.subscription.updated.
+        run(deps.db, `UPDATE subscriptions SET status = 'active', updated_at = ? WHERE company_id = ? AND status = 'past_due' AND plan != 'partner'`, deps.now().toISOString(), companyId);
+      }
       if (event.type === "invoice.payment_failed") {
         // Grace starts at the first failure; later retries don't restart it.
         run(

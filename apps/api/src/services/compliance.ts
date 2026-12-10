@@ -11,7 +11,8 @@ export type TermsVersion = { id: string; version: number; body: string; savedBy:
  * The mock client is only called for a direct send.
  */
 export function ghlDelivery(db: DB, companyId: string): "blocked" | "draft" | "direct" {
-  if (process.env.GHL_ALLOW_OUTBOUND !== "1") return "blocked";
+  // The demo never sends, even if someone sets GHL_ALLOW_OUTBOUND there by mistake (same rule as globalOutboundOn).
+  if (process.env.GHL_ALLOW_OUTBOUND !== "1" || process.env.DEMO_MODE === "1") return "blocked";
   const row = one<{ ghl_direct_send: number }>(db, `SELECT ghl_direct_send FROM companies WHERE id = ?`, companyId);
   return row?.ghl_direct_send ? "direct" : "draft";
 }

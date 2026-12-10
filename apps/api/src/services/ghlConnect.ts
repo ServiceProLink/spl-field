@@ -92,6 +92,7 @@ function notConnected(): GhlClient {
     addNote: fail,
     addTags: fail,
     sendSms: fail,
+    sendEmail: fail,
     updateAppointment: fail,
     getContact: fail,
     getPipelines: fail,

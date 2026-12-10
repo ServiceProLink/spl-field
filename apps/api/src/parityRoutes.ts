@@ -71,7 +71,7 @@ export function registerParityRoutes(authed: Hono, deps: AppDeps, readJson: Read
   authed.get("/invoices/:id/field-charge/quote", (c) => c.json(fieldChargeQuote(deps, c.get("user"), c.req.param("id"), { amount: c.req.query("amount"), tip: c.req.query("tip") })));
   authed.post("/invoices/:id/field-charge", async (c) => c.json(await fieldCharge(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/payments/terminal/connection-token", async (c) => c.json(await terminalConnectionToken(deps, c.get("user"))));
-  authed.post("/payments/:id/refund", async (c) => c.json(refundPayment(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/payments/:id/refund", async (c) => c.json(await refundPayment(deps, c.get("user"), c.req.param("id"), await readJson(c))));
 
   // Jobs: duplicate, recurring series, arrival windows, templates, extra checklists.
   authed.post("/jobs/:id/duplicate", async (c) => c.json(duplicateJob(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));

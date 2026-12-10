@@ -1,5 +1,5 @@
 import { GHL_CUSTOM_FIELDS, type CustomFieldMap } from "@serviceprolink/shared";
-import { GhlRequestError, type AppointmentUpdate, type ContactUpdate, type GhlClient, type GhlContact, type GhlCustomField, type OpportunityUpdate, type SmsInput } from "./types";
+import { GhlRequestError, type AppointmentUpdate, type ContactUpdate, type EmailInput, type GhlClient, type GhlContact, type GhlCustomField, type OpportunityUpdate, type SmsInput } from "./types";
 
 type FetchImpl = typeof fetch;
 
@@ -160,6 +160,30 @@ export class LiveGhlClient implements GhlClient {
     const record = (payload ?? {}) as { messageId?: string; id?: string; conversationId?: string };
     return {
       messageId: record.messageId || record.id || `live_${Date.now()}`,
+      conversationId: record.conversationId || "",
+    };
+  }
+
+  async sendEmail(input: EmailInput): Promise<{ messageId: string; conversationId: string }> {
+    this.assertLocation(input.locationId);
+    this.assertNotSample(input.contactId, "email");
+    if (process.env.GHL_ALLOW_OUTBOUND !== "1") {
+      throw new GhlRequestError("Outbound SMS, email, and calls are disabled. ServiceProLink will not text, email, or call a GoHighLevel contact.", 403);
+    }
+    const payload = await this.request("/conversations/messages", {
+      method: "POST",
+      body: {
+        type: "Email",
+        contactId: input.contactId,
+        subject: input.subject,
+        html: input.html,
+        message: input.message,
+        ...(input.emailTo ? { emailTo: input.emailTo } : {}),
+      },
+    });
+    const record = (payload ?? {}) as { messageId?: string; emailMessageId?: string; id?: string; conversationId?: string };
+    return {
+      messageId: record.messageId || record.emailMessageId || record.id || `live_${Date.now()}`,
       conversationId: record.conversationId || "",
     };
   }

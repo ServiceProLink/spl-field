@@ -256,9 +256,16 @@ export async function approveDraft(deps: AppDeps, user: SessionUser, draftId: st
   const edited = typeof input.body === "string" ? input.body.trim() : "";
   if (typeof input.body === "string" && (!edited || edited.length > 1200)) throw new ApiError(400, "BAD_BODY", "The message needs words, under 1,200 characters.");
   const body = edited || row.body;
+  const customerId =
+    row.kind === "estimate_followup"
+      ? one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM estimates WHERE id = ? AND company_id = ?`, row.ref_id, user.companyId)?.customer_id
+      : row.kind === "invoice_reminder"
+        ? one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM invoices WHERE id = ? AND company_id = ?`, row.ref_id, user.companyId)?.customer_id
+        : one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM jobs WHERE id = ? AND company_id = ?`, row.ref_id, user.companyId)?.customer_id;
   const result = await recordCustomerSend(deps, {
     companyId: user.companyId,
     estimateId: row.kind === "estimate_followup" ? row.ref_id : null,
+    customerId: customerId ?? null,
     channel: row.channel,
     to: row.to_address,
     subject: row.subject,
