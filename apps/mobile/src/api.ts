@@ -1,7 +1,35 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://127.0.0.1:4310";
+/**
+ * "Try the demo" on the store app's sign-in screen (Dec 10 2026, GB-118): a demo session talks ONLY to the separate demo
+ * server (sample companies, DEMO_MODE=1: texts/emails mocked, Stripe test mode, nothing reaches a real customer). It never
+ * touches the live API or a real company. The choice is saved so a restart stays in the demo until Exit demo / Sign out.
+ */
+export const DEMO_API_URL = process.env.EXPO_PUBLIC_DEMO_API_URL || "https://spl-field-demo-api.fly.dev";
 const TOKEN_KEY = "spl.token";
+const SESSION_KEY = "spl.session.mode";
+let demoSession = false;
+
+/** The API this session talks to: the demo server during a "Try the demo" session, otherwise the build's API. */
+export function apiUrl(): string {
+  return demoSession ? DEMO_API_URL : API_URL;
+}
+
+/** True while someone is in "Try the demo" from the sign-in screen (sample data on the demo server). */
+export function isDemoSession(): boolean {
+  return demoSession;
+}
+
+export async function loadSessionMode(): Promise<void> {
+  demoSession = (await AsyncStorage.getItem(SESSION_KEY)) === "demo";
+}
+
+export async function setDemoSession(on: boolean): Promise<void> {
+  demoSession = on;
+  if (on) await AsyncStorage.setItem(SESSION_KEY, "demo");
+  else await AsyncStorage.removeItem(SESSION_KEY);
+}
 /** Office web app (privacy policy, terms, account deletion page). */
 export const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || "https://serviceprolink-web.fly.dev";
 
@@ -13,7 +41,11 @@ export async function setToken(token: string | null): Promise<void> {
   // New sign-in or sign-out: the next company zone comes from that session.
   forgetCompanyTimeZone();
   if (token) await AsyncStorage.setItem(TOKEN_KEY, token);
-  else await AsyncStorage.removeItem(TOKEN_KEY);
+  else {
+    await AsyncStorage.removeItem(TOKEN_KEY);
+    // Signed out (or the saved session expired): the next sign-in starts on the real server, never back in the demo.
+    await setDemoSession(false);
+  }
 }
 
 /**
@@ -23,6 +55,7 @@ export async function setToken(token: string | null): Promise<void> {
  */
 export async function clearDeviceData(): Promise<void> {
   forgetCompanyTimeZone();
+  demoSession = false;
   const keys = await AsyncStorage.getAllKeys();
   const ours = keys.filter((key) => key.startsWith("spl.") || key.startsWith("serviceprolink."));
   if (ours.length) await AsyncStorage.multiRemove(ours);
@@ -38,7 +71,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await getToken();
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, {
+    response = await fetch(`${apiUrl()}${path}`, {
       ...init,
       headers: {
         ...(init?.body ? { "content-type": "application/json" } : {}),

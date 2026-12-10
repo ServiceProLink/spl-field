@@ -29,8 +29,10 @@
       "env": {
         "EXPO_PUBLIC_API_URL": "https://serviceprolink-api.fly.dev",
         "EXPO_PUBLIC_DEMO_HINT": "0",
-        "EXPO_PUBLIC_WEB_URL": "https://serviceprolink-web.fly.dev"
-      }
+        "EXPO_PUBLIC_WEB_URL": "https://serviceprolink-web.fly.dev",
+        "EXPO_PUBLIC_DEMO_API_URL": "https://spl-field-demo-api.fly.dev"
+      },
+      "channel": "production"
     },
     "demo-testflight": {
       "extends": "production",

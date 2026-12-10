@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, AppState, Pressable, Share, StyleSheet, View } from "react-native";
 import { Text } from "./src/i18n";
 import { SystemSafeArea } from "./src/components/SystemSafeArea";
-import { api, clearDeviceData, companyTimeZone, getToken, rememberCompanyTimeZone, setToken } from "./src/api";
+import { api, clearDeviceData, companyTimeZone, getToken, isDemoSession, loadSessionMode, rememberCompanyTimeZone, setToken } from "./src/api";
 import { dateKeyInZone, MOBILE_TAB_LABEL, mobileAccess, quickAddKinds, type MobileAccess, type MobileAccessInput, type MobileTab, type QuickAddKind } from "@serviceprolink/shared";
 import { flushQueue, queue } from "./src/offline";
 import { AccountScreen } from "./src/screens/Account";
@@ -241,7 +241,7 @@ export default function App() {
 
   useEffect(() => {
     void loadSavedLanguage();
-    getToken().then(async (token) => {
+    loadSessionMode().then(() => getToken()).then(async (token) => {
       if (!token) {
         setReady(true);
         return;
@@ -531,6 +531,14 @@ export default function App() {
   return (
     <SystemSafeArea style={styles.shell}>
       <StatusBar style="light" />
+      {isDemoSession() ? (
+        <View style={styles.demoBar} testID="demo-bar">
+          <Text style={styles.demoBarText} numberOfLines={2}>Demo: sample data, nothing is sent</Text>
+          <Pressable onPress={() => void signOut()} style={styles.demoExit} accessibilityRole="button" testID="exit-demo">
+            <Text style={styles.demoExitText}>Exit demo</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {pending > 0 || syncNote ? (
         <Pressable style={styles.banner} onPress={() => void syncNow()} accessibilityRole="button">
           <Text style={styles.bannerText}>
@@ -851,6 +859,10 @@ const styles = StyleSheet.create({
   fill: { flex: 1 },
   content: { flex: 1, width: "100%", maxWidth: MAX_CONTENT_WIDTH, alignSelf: "center" },
   banner: { backgroundColor: colors.accent, paddingHorizontal: 16, paddingVertical: 10 },
+  demoBar: { flexDirection: "row", alignItems: "center", backgroundColor: colors.navySoft, paddingHorizontal: 16, paddingVertical: 8, gap: 12 },
+  demoBarText: { flex: 1, color: "#ffffff", fontFamily: fonts.bold, fontSize: 13 },
+  demoExit: { backgroundColor: colors.accent, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
+  demoExitText: { color: colors.onAccent, fontFamily: fonts.bold, fontSize: 13 },
   bannerText: { color: colors.onAccent, fontFamily: fonts.bold, textAlign: "center" },
   tabBar: { backgroundColor: colors.navy, borderTopWidth: 1, borderTopColor: "rgba(255,255,255,0.12)" },
   tabRow: { flexDirection: "row", width: "100%", maxWidth: 520, alignSelf: "center" },

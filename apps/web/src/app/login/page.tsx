@@ -8,6 +8,11 @@ import { API_URL, ApiError, DEMO_MODE, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL, enterD
 import { clearDemoSignedOut, isDemoSignedOut, markDemoSignedOut } from "@/lib/demo-sign-out";
 import { shouldAutoEnterDemo } from "@serviceprolink/shared";
 
+/** "Try the demo" on the real sign-in page opens the separate demo site (sample companies, nothing is sent). */
+const DEMO_WEB_URL = process.env.NEXT_PUBLIC_DEMO_WEB_URL || "https://spl-field-demo-web.fly.dev/login";
+
+const LIVE_WEB_URL = process.env.NEXT_PUBLIC_LIVE_WEB_URL || "https://serviceprolink-web.fly.dev/login";
+
 export default function LoginPage() {
   const router = useRouter();
   const [signupOpen, setSignupOpen] = useState<boolean | null>(null);
@@ -117,6 +122,7 @@ export default function LoginPage() {
               <Button className="mt-3 w-full" type="button" disabled={pending} onClick={() => void demo()}>
                 {pending ? "Opening the demo…" : "Enter demo"}
               </Button>
+              <p className="mt-3 text-xs text-muted">Have a real account? <a className="font-semibold text-accent" href={LIVE_WEB_URL} data-testid="demo-real-signin">Sign in at ServiceProLink</a></p>
             </div>
           ) : null}
           <div className="mt-8 space-y-4">
@@ -133,6 +139,20 @@ export default function LoginPage() {
               {pending ? "Signing in…" : "Sign in"}
             </Button>
           </div>
+          {!DEMO_MODE ? (
+            <div className="mt-6 grid gap-2" data-testid="login-paths">
+              <a className="block rounded-lg border border-line bg-white px-4 py-3 text-center hover:border-accent" href={DEMO_WEB_URL} data-testid="login-try-demo">
+                <span className="block font-semibold text-ink">Try the demo</span>
+                <span className="block text-xs text-muted">No account needed. Sample data, nothing is sent.</span>
+              </a>
+              {signupOpen ? (
+                <a className="block rounded-lg border border-line bg-white px-4 py-3 text-center hover:border-accent" href="/signup" data-testid="login-create-account">
+                  <span className="block font-semibold text-ink">Create account</span>
+                  <span className="block text-xs text-muted">New company? Start a free trial.</span>
+                </a>
+              ) : null}
+            </div>
+          ) : null}
           <p className="mt-6 text-center text-xs text-muted" data-testid="login-signup-line">
             {signupOpen === false ? (
               <>New contractor? {SIGNUP_CLOSED_TEXT} <a className="font-semibold text-accent" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.</>

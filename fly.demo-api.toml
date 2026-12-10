@@ -19,6 +19,10 @@ primary_region = "iad"
     timeout = "5s"
     path = "/health"
 
+# The nightly demo reset exits the process at 3 AM Central; always start it again.
+[[restart]]
+  policy = "always"
+
 [[vm]]
   size = "shared-cpu-1x"
   memory = "1gb"
@@ -35,6 +39,8 @@ primary_region = "iad"
   # Push alerts to TestFlight / Play internal test phones signed in to the demo (team users only, never customers).
   PUSH_MODE = "expo"
   PUSH_DEMO_INTERNAL = "1"
+  # Public demo (store app "Try the demo", Dec 10 2026): sample data goes back to the start every night at 3 AM Central.
+  DEMO_NIGHTLY_RESET = "1"
   PORT = "4310"
   PUBLIC_API_URL = "https://spl-field-demo-api.fly.dev"
   CORS_ORIGINS = "https://spl-field-demo-web.fly.dev"

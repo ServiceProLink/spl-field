@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Image, Modal, PanResponder, Platform, Pressable, View } from "react-native";
 import Svg, { Polyline } from "react-native-svg";
 import { SystemSafeArea } from "../components/SystemSafeArea";
-import { API_URL, api, getToken } from "../api";
+import { apiUrl, api, getToken } from "../api";
 import { Text } from "../i18n";
 import { colors, fonts } from "../theme";
 import { ui } from "./ui";
@@ -23,14 +23,14 @@ function useAuthSource(path: string) {
     void getToken().then(async (token) => {
       const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
       if (Platform.OS === "web") {
-        const res = await fetch(`${API_URL}${path}`, { headers }).catch(() => null);
+        const res = await fetch(`${apiUrl()}${path}`, { headers }).catch(() => null);
         const blob = res && res.ok ? await res.blob() : null;
         if (!blob || !live) return;
         made = URL.createObjectURL(blob);
         setSource({ uri: made });
         Image.getSize(made, (w, h) => live && setSize({ w, h }), () => live && setSize({ w: 4, h: 3 }));
       } else {
-        const uri = `${API_URL}${path}`;
+        const uri = `${apiUrl()}${path}`;
         setSource({ uri, headers });
         Image.getSizeWithHeaders(uri, headers, (w, h) => live && setSize({ w, h }), () => live && setSize({ w: 4, h: 3 }));
       }

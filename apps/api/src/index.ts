@@ -26,6 +26,7 @@ import { backupDue, backupKey, lastBackupAt, runOffsiteBackup, s3BlobStore, s3Co
 import { assertBillingConfigSafe } from "./services/stripeBilling";
 import { convertAllDueTrials } from "./services/trial";
 import type { AppDeps } from "./services/types";
+import { scheduleNightlyDemoReset } from "./demoNightlyReset";
 
 lockDownDemoEnv();
 assertBillingConfigSafe();
@@ -201,6 +202,9 @@ if (!isDemoMode() && backupStore && backupEncryption) {
 } else if (!isDemoMode()) {
   console.log("Off-host backups: off (bucket keys / BACKUP_ENCRYPTION_KEY not set)");
 }
+
+// Public demo: sample data goes back to the start every night at 3 AM Central (DEMO_MODE=1 + DEMO_NIGHTLY_RESET=1 only).
+scheduleNightlyDemoReset(db, databasePath);
 
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, (info) => {
   console.log(`ServiceProLink API on http://127.0.0.1:${info.port}`);

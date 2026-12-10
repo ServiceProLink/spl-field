@@ -6,7 +6,7 @@ import { useFeatures } from "../features";
 import { MarkedPhoto, MarkupEditor, type Stroke } from "./PhotoMarkup";
 import { Text, TextInput } from "../i18n";
 import { SystemSafeArea } from "../components/SystemSafeArea";
-import { API_URL, ApiError, api, getToken } from "../api";
+import { apiUrl, ApiError, api, getToken } from "../api";
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 import { confirmAction, ui } from "./ui";
@@ -48,7 +48,7 @@ export function AuthImage({ path, size, contain }: { path: string; size?: number
     if (Platform.OS !== "web" || !headers) return;
     let revoked = false;
     let made: string | null = null;
-    void fetch(`${API_URL}${path}`, { headers })
+    void fetch(`${apiUrl()}${path}`, { headers })
       .then((res) => (res.ok ? res.blob() : null))
       .then((blob) => {
         if (!blob || revoked) return;
@@ -63,7 +63,7 @@ export function AuthImage({ path, size, contain }: { path: string; size?: number
   }, [headers, path]);
   if (Platform.OS === "web") return blobUrl ? <Image source={{ uri: blobUrl }} style={[box, { backgroundColor: colors.line }]} resizeMode={contain ? "contain" : "cover"} accessibilityLabel="Job photo" /> : <View style={[box, { backgroundColor: colors.line }]} />;
   if (!headers) return <View style={[box, { backgroundColor: colors.line }]} />;
-  return <Image source={{ uri: `${API_URL}${path}`, headers }} style={[box, { backgroundColor: colors.line }]} resizeMode={contain ? "contain" : "cover"} accessibilityLabel="Job photo" />;
+  return <Image source={{ uri: `${apiUrl()}${path}`, headers }} style={[box, { backgroundColor: colors.line }]} resizeMode={contain ? "contain" : "cover"} accessibilityLabel="Job photo" />;
 }
 
 export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueued?: () => void }) {
