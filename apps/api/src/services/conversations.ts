@@ -204,6 +204,34 @@ export function markConversationRead(deps: AppDeps, user: SessionUser, customerI
   );
 }
 
+/** The newest texts in one customer's thread, oldest first, for the "AI suggest" helper. Company-scoped like the thread itself. */
+export function recentThread(db: DB, user: SessionUser, customerId: string, limit = 20) {
+  assertCustomerVisible(db, user, customerId);
+  const rows = many<{ direction: string; body: string; automated: number; source: string; template_key: string | null; created_at: string; status: string; media_json: string | null }>(
+    db,
+    `${ITEMS_CTE}
+     SELECT i.direction, i.body, i.automated, i.source, i.template_key, i.created_at, i.status, i.media_json
+     FROM items i WHERE i.customer_id = ? AND (i.body <> '' OR i.media_json IS NOT NULL)
+     ORDER BY i.created_at DESC, i.id DESC LIMIT ?`,
+    user.companyId,
+    user.companyId,
+    customerId,
+    Math.max(1, Math.min(40, Math.floor(limit))),
+  );
+  return rows.reverse().map((row) => ({
+    inbound: isInbound(row.direction),
+    body: row.body,
+    automated: Boolean(row.automated) || row.source !== "text",
+    hasMedia: parseMedia(row.media_json).length > 0,
+    createdAt: row.created_at,
+  }));
+}
+
+/** Why a text can't go to this customer right now (opted out, no mobile number, texting off), or null. Shared with sending. */
+export function textBlockReason(deps: AppDeps, user: SessionUser, customerId: string): string | null {
+  return sendBlockReason(deps, assertCustomerVisible(deps.db, user, customerId));
+}
+
 const SOURCE_LABEL: Record<string, string> = { estimate: "Estimate text", invoice: "Invoice / receipt text", outbox: "Automatic text" };
 const TEMPLATE_LABEL: Record<string, string> = {
   job_scheduled: "Job scheduled",
@@ -307,6 +335,8 @@ export function getConversation(deps: AppDeps, user: SessionUser, customerId: st
     blocked,
     demo,
     canSimulateReply: demoSimulationAllowed(),
+    // The app shows the AI suggest button only when the server has it (older servers don't).
+    aiSuggest: !blocked,
     note: demo
       ? "Demo: texts are saved here but never sent to a real phone. Use “Simulate customer reply” to test a reply and the push alert."
       : "Texts go out from your company's business number, not your cell.",

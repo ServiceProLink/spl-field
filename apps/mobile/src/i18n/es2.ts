@@ -1192,4 +1192,11 @@ export const ES_MORE: Record<string, string> = {
   "Former member": "Exmiembro",
   "Customer approved": "Cliente aprobó",
   "Won Job": "Trabajo ganado",
+  "AI suggest": "Sugerir con IA",
+  "Writing options…": "Escribiendo opciones…",
+  "Quick texts": "Mensajes rápidos",
+  "Tap one to edit it. Nothing sends until you tap Send.": "Toca uno para editarlo. Nada se envía hasta que toques Enviar.",
+  "Try again": "Intentar de nuevo",
+  "You're offline. Try again when you're back online.": "Sin conexión. Inténtalo de nuevo cuando vuelvas a tener conexión.",
+  "Couldn't come up with replies just now. Try again, or use a quick text.": "No se pudieron generar respuestas ahora. Inténtalo de nuevo o usa un mensaje rápido.",
 };
