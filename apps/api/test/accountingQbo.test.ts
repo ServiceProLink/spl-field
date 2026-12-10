@@ -53,7 +53,7 @@ function seedBooks(ctx: Ctx) {
 
 /** A fake QuickBooks company that remembers what was created. */
 function fakeIntuit(options: { expireFirstAccess?: boolean; throttleFirst?: boolean; refreshFails?: boolean } = {}) {
-  const store = { customers: [] as { Id: string; DisplayName: string }[], invoices: [] as { Id: string; DocNumber: string; CustomerRef: { value: string }; body: any }[], payments: [] as any[], purchases: [] as any[], items: [] as any[], refreshes: 0, rejected401: 0 };
+  const store = { customers: [] as { Id: string; DisplayName: string }[], invoices: [] as { Id: string; DocNumber: string; CustomerRef: { value: string }; body: any; sync?: number }[], payments: [] as any[], purchases: [] as any[], items: [] as any[], refreshes: 0, rejected401: 0, updates: 0 };
   let access = "access-1";
   let throttled = false;
   router = (call) => {
@@ -78,6 +78,21 @@ function fakeIntuit(options: { expireFirstAccess?: boolean; throttleFirst?: bool
     }
     const path = url.pathname.replace(`/v3/company/${REALM}/`, "");
     const body = call.body ? JSON.parse(call.body) : null;
+    const readInvoice = /^invoice\/(\w+)$/.exec(path);
+    if (readInvoice && call.method === "GET") {
+      const found = store.invoices.find((i) => i.Id === readInvoice[1]);
+      if (!found) return json({ Fault: { Error: [{ Message: "Object Not Found", Detail: "Object Not Found", code: "610" }] } }, 400);
+      return json({ Invoice: { ...found.body, Id: found.Id, SyncToken: String(found.sync ?? 0), Balance: found.body.Line.reduce((n: number, l: any) => n + l.Amount, 0) } });
+    }
+    if (path === "invoice" && body?.Id) {
+      const found = store.invoices.find((i) => i.Id === body.Id);
+      if (!found) throw new Error("update of unknown invoice");
+      if (String(found.sync ?? 0) !== String(body.SyncToken)) return json({ Fault: { Error: [{ Message: "Stale Object Error", code: "5010" }] } }, 400);
+      found.body = body;
+      found.sync = (found.sync ?? 0) + 1;
+      store.updates += 1;
+      return json({ Invoice: { ...body, Id: found.Id } });
+    }
     if (path.startsWith("companyinfo/")) return json({ CompanyInfo: { CompanyName: "Sandbox Company US 0944" } });
     if (path === "query") {
       const sql = url.searchParams.get("query") ?? "";
@@ -205,7 +220,7 @@ test("QBO sync maps customer, invoice (discount + tax), payment and expense, and
   seedBooks(ctx);
 
   const first = (await (await sync(ctx, owner.token)).json()) as { result: Record<string, any> };
-  assert.deepEqual({ ...first.result, mode: undefined }, { customers: 1, invoices: 1, payments: 1, expenses: 1, matched: 0, skipped: 0, errors: [], mode: undefined });
+  assert.deepEqual({ ...first.result, mode: undefined }, { customers: 1, invoices: 1, payments: 1, expenses: 1, matched: 0, updated: 0, conflicts: 0, skipped: 0, refundsNotPushed: 1, errors: [], mode: undefined });
 
   assert.equal(books.customers[0].DisplayName, "Jane the Boss O'Neil", "colon stripped from the QuickBooks name");
   const invoice = books.invoices[0].body;
@@ -344,4 +359,42 @@ test("Two syncs at once: the second is refused instead of double-posting", async
   seedBooks(ctx);
   const [a, b] = await Promise.all([sync(ctx, owner.token), sync(ctx, owner.token)]);
   assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+});
+
+test("QBO edit: a changed local invoice updates the linked QuickBooks invoice (same Id), unchanged ones are left alone", async () => {
+  const ctx = createContext();
+  const owner = await login(ctx.app, OWNER);
+  const books = fakeIntuit();
+  await connect(ctx, owner.token);
+  seedBooks(ctx);
+  await sync(ctx, owner.token);
+  assert.equal(books.invoices.length, 1);
+  const id = books.invoices[0].Id;
+  // add a line locally: 1926 -> 2126
+  const lines = JSON.stringify([
+    { name: "Garage flake floor", description: "Two car", qty: 2, unit: "each", unitPrice: 1000, total: 2000 },
+    { name: "Military discount", description: null, qty: 1, unit: null, unitPrice: -200, total: -200 },
+    { name: "Sealer", description: null, qty: 1, unit: null, unitPrice: 200, total: 200 },
+  ]);
+  ctx.db.prepare(`UPDATE invoices SET lines_json = ?, subtotal = 2000, total = 2126 WHERE id = 'inv_q1'`).run(lines);
+  const edited = (await (await sync(ctx, owner.token)).json()) as { result: Record<string, any> };
+  assert.deepEqual(edited.result.errors, []);
+  assert.equal(edited.result.updated, 1);
+  assert.equal(edited.result.invoices, 0);
+  assert.equal(books.invoices.length, 1, "no second invoice");
+  assert.equal(books.invoices[0].Id, id);
+  assert.equal(Math.round(books.invoices[0].body.Line.reduce((sum: number, line: any) => sum + line.Amount, 0) * 100), 212600);
+  const again = (await (await sync(ctx, owner.token)).json()) as { result: Record<string, any> };
+  assert.equal(again.result.updated + again.result.invoices, 0, "nothing to do the next time");
+});
+
+test("CSV export labels a refund as a refund, not a payment", async () => {
+  const ctx = createContext();
+  const owner = await login(ctx.app, OWNER);
+  seedBooks(ctx);
+  const csv = await (await ctx.app.request("/accounting/export.csv?period=all", { headers: auth(owner.token) })).text();
+  const refund = csv.split("\r\n").find((line) => line.includes("-50.00"));
+  assert.ok(refund, "refund row present");
+  assert.match(refund!, /,Refund,/);
+  assert.doesNotMatch(refund!, /Invoice payment/);
 });

@@ -400,17 +400,18 @@ function linked(db: DB, companyId: string, kind: AccountingProvider, entity: Ent
   return new Map(many<{ local_id: string; external_id: string }>(db, `SELECT local_id, external_id FROM accounting_links WHERE company_id = ? AND provider = ? AND entity = ?`, companyId, kind, entity).map((row) => [row.local_id, row.external_id]));
 }
 
-function link(deps: AppDeps, companyId: string, kind: AccountingProvider, entity: Entity, localId: string, externalId: string): void {
+function link(deps: AppDeps, companyId: string, kind: AccountingProvider, entity: Entity, localId: string, externalId: string, payloadHash: string | null = null): void {
   run(
     deps.db,
-    `INSERT INTO accounting_links (company_id, provider, entity, local_id, external_id, synced_at) VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(company_id, provider, entity, local_id) DO UPDATE SET external_id = excluded.external_id, synced_at = excluded.synced_at`,
+    `INSERT INTO accounting_links (company_id, provider, entity, local_id, external_id, synced_at, payload_hash) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(company_id, provider, entity, local_id) DO UPDATE SET external_id = excluded.external_id, synced_at = excluded.synced_at, payload_hash = COALESCE(excluded.payload_hash, accounting_links.payload_hash)`,
     companyId,
     kind,
     entity,
     localId,
     externalId,
     deps.now().toISOString(),
+    payloadHash,
   );
   if (entity === "expense") {
     const row = one<{ external_json: string }>(deps.db, `SELECT external_json FROM expenses WHERE id = ?`, localId);
@@ -449,7 +450,8 @@ function syncSet(db: DB, companyId: string) {
     `SELECT id, spent_on, vendor, category, amount, description, payment_method FROM expenses WHERE company_id = ? ORDER BY spent_on`,
     companyId,
   );
-  return { invoices, customers, payments, expenses };
+  const refunds = many<{ n: number }>(db, `SELECT COUNT(*) AS n FROM payments WHERE company_id = ? AND status = 'succeeded' AND (amount < 0 OR purpose = 'refund')`, companyId)[0]?.n ?? 0;
+  return { invoices, customers, payments, expenses, refunds };
 }
 
 
@@ -469,7 +471,7 @@ export async function syncAccounting(deps: AppDeps, user: SessionUser, kindRaw: 
     // Links written while this was a mock connector are pretend ids. In live mode they must not count as "already sent".
     if (live) run(deps.db, `DELETE FROM accounting_links WHERE company_id = ? AND provider = ? AND external_id LIKE 'mock\\_%' ESCAPE '\\'`, user.companyId, kind);
     const set = syncSet(deps.db, user.companyId);
-    const result = { customers: 0, invoices: 0, payments: 0, expenses: 0, matched: 0, skipped: 0, errors: [] as string[], mode: row.mode };
+    const result = { customers: 0, invoices: 0, payments: 0, expenses: 0, matched: 0, updated: 0, conflicts: 0, skipped: 0, refundsNotPushed: 0, errors: [] as string[], mode: row.mode };
     const done = { customer: linked(deps.db, user.companyId, kind, "customer"), invoice: linked(deps.db, user.companyId, kind, "invoice"), payment: linked(deps.db, user.companyId, kind, "payment"), expense: linked(deps.db, user.companyId, kind, "expense") };
 
     if (!live) {
@@ -487,6 +489,8 @@ export async function syncAccounting(deps: AppDeps, user: SessionUser, kindRaw: 
     } else {
       await syncWave(deps, row, set, done, result);
     }
+    // Refunds have no push yet (QuickBooks records them as refund receipts). Say so instead of silently leaving the books overstated.
+    if (live && kind === "quickbooks") result.refundsNotPushed = set.refunds;
     upsert(deps, user.companyId, kind, { last_sync_at: deps.now().toISOString(), last_sync_json: JSON.stringify(result), last_error: result.errors[0] ?? null });
     return { connector: present(deps, user.companyId, kind), result };
   } finally {
@@ -496,8 +500,56 @@ export async function syncAccounting(deps: AppDeps, user: SessionUser, kindRaw: 
 
 type SyncSet = ReturnType<typeof syncSet>;
 type Done = Record<Entity, Map<string, string>>;
-type Result = { customers: number; invoices: number; payments: number; expenses: number; matched: number; skipped: number; errors: string[] };
+type Result = { customers: number; invoices: number; payments: number; expenses: number; matched: number; updated: number; conflicts: number; skipped: number; refundsNotPushed: number; errors: string[] };
 
+
+function linkHashes(db: DB, companyId: string, kind: AccountingProvider, entity: Entity): Map<string, string | null> {
+  return new Map(many<{ local_id: string; payload_hash: string | null }>(db, `SELECT local_id, payload_hash FROM accounting_links WHERE company_id = ? AND provider = ? AND entity = ?`, companyId, kind, entity).map((row) => [row.local_id, row.payload_hash]));
+}
+
+type QboInvoice = { Id: string; SyncToken: string; TotalAmt?: number; DocNumber?: string; TxnDate?: string; DueDate?: string; CustomerRef?: { value?: string }; Line?: { Amount?: number; Description?: string; DetailType?: string; SalesItemLineDetail?: { ItemRef?: { value?: string }; Qty?: number; UnitPrice?: number } }[] };
+
+/** Does the QuickBooks copy already say what we would send? Compared on the fields we own. */
+function sameInvoice(remote: QboInvoice, body: { CustomerRef: { value: string }; DocNumber: string; DueDate?: string; Line: { Amount: number; Description: string; SalesItemLineDetail: { ItemRef: { value: string }; Qty: number; UnitPrice: number } }[] }): boolean {
+  if (remote.CustomerRef?.value !== body.CustomerRef.value || (remote.DocNumber ?? "") !== body.DocNumber) return false;
+  if ((remote.DueDate ?? undefined) !== (body.DueDate ?? undefined)) return false;
+  const theirs = (remote.Line ?? []).filter((line) => line.DetailType === "SalesItemLineDetail");
+  if (theirs.length !== body.Line.length) return false;
+  return theirs.every((line, index) => {
+    const ours = body.Line[index];
+    return money(Number(line.Amount)) === money(ours.Amount) && (line.Description ?? "") === ours.Description && Number(line.SalesItemLineDetail?.Qty ?? 1) === ours.SalesItemLineDetail.Qty && money(Number(line.SalesItemLineDetail?.UnitPrice ?? line.Amount)) === money(ours.SalesItemLineDetail.UnitPrice) && line.SalesItemLineDetail?.ItemRef?.value === ours.SalesItemLineDetail.ItemRef.value;
+  });
+}
+
+/**
+ * Push a local edit to the QuickBooks invoice that is already linked. Sparse update with the current SyncToken
+ * (retried once if someone saved it in QuickBooks at the same moment). Never touches an invoice that has payments
+ * applied in QuickBooks: that is reported as a conflict for a person to settle.
+ */
+async function updateQboInvoice(session: QboSession, realm: string, invoiceRef: string, body: any, number: string): Promise<"updated" | "unchanged" | "missing" | "conflict"> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let remote: QboInvoice;
+    try {
+      remote = ((await qbo(session, realm, "GET", `invoice/${encodeURIComponent(invoiceRef)}`)) as { Invoice: QboInvoice }).Invoice;
+    } catch (error) {
+      if (error instanceof QboError && (error.status === 400 || error.status === 404) && /not found|does not exist|Object Not Found/i.test(error.message)) return "missing";
+      throw error;
+    }
+    if (sameInvoice(remote, body)) return "unchanged";
+    const paid = money(Number(remote.TotalAmt ?? 0)) - money(Number((remote as QboInvoice & { Balance?: number }).Balance ?? remote.TotalAmt ?? 0));
+    const wanted = money(body.Line.reduce((sum: number, line: { Amount: number }) => sum + line.Amount, 0));
+    if (paid > 0.004 && wanted < paid - 0.004) throw new Error(`Invoice ${number} was edited below the ${paid.toFixed(2)} already paid in QuickBooks. Fix it in QuickBooks.`);
+    try {
+      await qbo(session, realm, "POST", "invoice", { ...body, Id: remote.Id, SyncToken: remote.SyncToken, sparse: true }, requestId("invoice-update", invoiceRef, { ...body, sync: remote.SyncToken }));
+      return "updated";
+    } catch (error) {
+      // 5010: stale object (edited in QuickBooks between our read and write). Read again once.
+      if (error instanceof QboError && error.faultCode === "5010" && attempt === 0) continue;
+      throw error;
+    }
+  }
+  return "conflict";
+}
 
 const quote = (value: string) => value.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 const money = (value: number) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -561,11 +613,12 @@ async function syncQuickBooks(deps: AppDeps, row: ConnectionRow, set: SyncSet, d
     return (itemId = created.Item.Id);
   };
 
+  const hashes = linkHashes(deps.db, companyId, "quickbooks", "invoice");
   for (const invoice of set.invoices) {
-    if (done.invoice.has(invoice.id)) continue;
+    const linkedRef = done.invoice.get(invoice.id);
     const customerRef = done.customer.get(invoice.customer_id);
     if (!customerRef) {
-      result.skipped += 1;
+      if (!linkedRef) result.skipped += 1;
       continue;
     }
     try {
@@ -595,17 +648,38 @@ async function syncQuickBooks(deps: AppDeps, row: ConnectionRow, set: SyncSet, d
           SalesItemLineDetail: { ItemRef: { value: item }, Qty: entry.qty, UnitPrice: entry.unit, TaxCodeRef: { value: "NON" } },
         })),
       };
+      const hash = createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 32);
+
+      if (linkedRef) {
+        // Already sent. Push an edit only when the local invoice changed since it was last sent.
+        if (hashes.get(invoice.id) === hash) continue;
+        const outcome = await updateQboInvoice(session, realm, linkedRef, body, invoice.number);
+        if (outcome === "updated") result.updated += 1;
+        if (outcome === "unchanged" || outcome === "updated") link(deps, companyId, "quickbooks", "invoice", invoice.id, linkedRef, hash);
+        if (outcome === "missing") result.errors.push(`Invoice ${invoice.number} was deleted in QuickBooks. Restore it there, or remove the link, before syncing again.`);
+        if (outcome === "conflict") result.conflicts += 1;
+        continue;
+      }
+
       // Already in QuickBooks (a lost response, or links cleared)? Link it instead of creating a second invoice.
-      const twin = await qboQuery<{ Id: string; CustomerRef?: { value?: string } }>(session, realm, `select Id, CustomerRef from Invoice where DocNumber = '${quote(body.DocNumber)}'`);
+      const twin = await qboQuery<{ Id: string; SyncToken: string; TotalAmt?: number; CustomerRef?: { value?: string } }>(session, realm, `select * from Invoice where DocNumber = '${quote(body.DocNumber)}'`);
       const same = twin.find((candidate) => candidate.CustomerRef?.value === customerRef);
       let invoiceRef = same?.Id;
-      if (invoiceRef) result.matched += 1;
-      else {
+      if (invoiceRef) {
+        result.matched += 1;
+        // The linked copy may be older than the local invoice (edited while the link was missing).
+        const outcome = await updateQboInvoice(session, realm, invoiceRef, body, invoice.number);
+        if (outcome === "updated") {
+          result.updated += 1;
+          result.matched -= 1;
+        }
+        if (outcome === "conflict") result.conflicts += 1;
+      } else {
         const created = (await qbo(session, realm, "POST", "invoice", body, requestId("invoice", invoice.id, body))) as { Invoice: { Id: string } };
         invoiceRef = created.Invoice.Id;
         result.invoices += 1;
       }
-      link(deps, companyId, "quickbooks", "invoice", invoice.id, invoiceRef);
+      link(deps, companyId, "quickbooks", "invoice", invoice.id, invoiceRef, hash);
       done.invoice.set(invoice.id, invoiceRef);
     } catch (error) {
       result.errors.push(error instanceof Error ? error.message : "Invoice failed.");
@@ -819,7 +893,8 @@ export function exportCsv(deps: AppDeps, user: SessionUser, query: { period?: st
     );
     for (const payment of payments) {
       if (!inside(payment.created_at)) continue;
-      rows.push({ date: payment.created_at.slice(0, 10), type: "Payment", reference: payment.invoice_number ?? payment.estimate_number ?? "", name: `${payment.first_name ?? ""} ${payment.last_name ?? ""}`.trim(), category: payment.purpose === "deposit" ? "Deposit" : "Invoice payment", description: `${payment.purpose === "deposit" ? "Deposit" : "Payment"} ${payment.invoice_number ?? payment.estimate_number ?? ""}`.trim(), amount: payment.amount, job: payment.job_id ? jobs.get(payment.job_id) ?? "" : "", method: payment.method, status: "succeeded" });
+      const refund = payment.purpose === "refund" || payment.amount < 0;
+      rows.push({ date: payment.created_at.slice(0, 10), type: refund ? "Refund" : "Payment", reference: payment.invoice_number ?? payment.estimate_number ?? "", name: `${payment.first_name ?? ""} ${payment.last_name ?? ""}`.trim(), category: refund ? "Refund" : payment.purpose === "deposit" ? "Deposit" : "Invoice payment", description: `${refund ? "Refund" : payment.purpose === "deposit" ? "Deposit" : "Payment"} ${payment.invoice_number ?? payment.estimate_number ?? ""}`.trim(), amount: payment.amount, job: payment.job_id ? jobs.get(payment.job_id) ?? "" : "", method: payment.method, status: "succeeded" });
     }
   }
   if (type === "all" || type === "expenses") {
