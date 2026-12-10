@@ -19,6 +19,11 @@ export default function TemplatesPage() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
+  // Only the office can edit message templates (the API refuses crew), so crew see them read-only (QA R20).
+  const [canEdit, setCanEdit] = useState(true);
+  useEffect(() => {
+    api<{ features?: { office?: boolean } }>("/auth/me").then((me) => setCanEdit(me.features?.office !== false)).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     api<{ templates: Template[] }>("/message-templates")
@@ -47,8 +52,8 @@ export default function TemplatesPage() {
           <section key={template.key} className="rounded-xl border border-line bg-panel p-4">
             <h2 className="display text-2xl">{template.name}</h2>
             <p className="text-sm text-muted">{NOTES[template.key]}</p>
-            <Textarea className="mt-3" value={template.body} onChange={(event) => setTemplates(templates.map((item) => (item.key === template.key ? { ...item, body: event.target.value } : item)))} />
-            <div className="mt-2 flex gap-2">
+            <Textarea className="mt-3" readOnly={!canEdit} value={template.body} onChange={(event) => setTemplates(templates.map((item) => (item.key === template.key ? { ...item, body: event.target.value } : item)))} />
+            {canEdit ? <div className="mt-2 flex gap-2">
               <Button size="sm" type="button" onClick={() => void save(template)}>
                 Save
               </Button>
@@ -57,7 +62,7 @@ export default function TemplatesPage() {
                   Restore approved wording
                 </Button>
               ) : null}
-            </div>
+            </div> : <p className="mt-2 text-[12px] text-muted">View only. Ask the office to change message templates.</p>}
           </section>
         ))}
       </div>

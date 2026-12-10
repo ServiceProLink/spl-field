@@ -4,15 +4,23 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DEMO_MODE, api } from "@/lib/api";
+import { webPageAccess } from "@serviceprolink/shared";
+import { createContext, useContext } from "react";
+
+type AccessInput = Parameters<typeof webPageAccess>[1];
+const SettingsAccessContext = createContext<AccessInput | null>(null);
 
 export function SettingsNav() {
   const path = usePathname();
   const [inbox, setInbox] = useState(false);
   const [payDue, setPayDue] = useState(false);
+  // Hide Settings menu entries for pages this role can't use (same rules as the page guard in the shell) (QA R20).
+  const [access, setAccess] = useState<AccessInput | null>(null);
   useEffect(() => {
-    api<{ features?: { feedbackInbox?: boolean }; payments?: { show?: boolean } | null }>("/auth/me").then((me) => { setInbox(Boolean(me.features?.feedbackInbox)); setPayDue(Boolean(me.payments?.show)); }).catch(() => setInbox(false));
+    api<{ user?: { role?: string }; features?: { feedbackInbox?: boolean; office?: boolean; finance?: boolean; platformAdmin?: boolean }; payments?: { show?: boolean } | null; permissions?: AccessInput["permissions"] }>("/auth/me").then((me) => { setInbox(Boolean(me.features?.feedbackInbox)); setPayDue(Boolean(me.payments?.show)); setAccess({ role: me.user?.role, features: me.features, permissions: me.permissions }); }).catch(() => setInbox(false));
   }, []);
   return (
+    <SettingsAccessContext.Provider value={access}>
     <>
       <details className="rounded-xl border border-line bg-white text-[14px] lg:hidden" data-testid="settings-nav-mobile">
         <summary className="cursor-pointer px-3 py-2.5 font-display text-base font-bold">Settings menu ▾</summary>
@@ -87,6 +95,7 @@ export function SettingsNav() {
       {inbox && DEMO_MODE ? <Item href="/feedback" path={path}>Demo feedback (testers)</Item> : null}
       </nav>
     </>
+    </SettingsAccessContext.Provider>
   );
 }
 
@@ -95,6 +104,9 @@ function Group({ title }: { title: string }) {
 }
 
 function Item({ href, path, children }: { href: string; path: string; children: React.ReactNode }) {
+  const access = useContext(SettingsAccessContext);
+  // Until /auth/me answers, keep entries hidden only if they'd be refused; unknown session shows them (office default is fine for a moment).
+  if (access && !webPageAccess(href, access).allowed) return null;
   const active = href === "/settings" ? path === "/settings" : path.startsWith(href);
   return (
     <Link className={`block rounded-lg px-2 py-1.5 ${active ? "bg-tint font-bold text-ink" : "hover:bg-search"}`} href={href} aria-current={active ? "page" : undefined}>

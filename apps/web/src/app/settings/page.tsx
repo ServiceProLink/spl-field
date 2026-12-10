@@ -54,6 +54,11 @@ export default function CompanySettingsPage() {
   const [message, setMessage] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Crew can see company info but the API refuses the save ("update company settings"), so show it read-only (QA R20).
+  const [canEdit, setCanEdit] = useState(true);
+  useEffect(() => {
+    api<{ permissions?: { update_company?: boolean } }>("/auth/me").then((me) => setCanEdit(me.permissions?.update_company !== false)).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     api<{ company: Company }>("/settings/company").then((data) => {
@@ -104,6 +109,8 @@ export default function CompanySettingsPage() {
             .finally(() => setSaving(false));
         }}
       >
+        {!canEdit ? <p className="mt-3 rounded border border-line bg-paper px-3 py-2 text-[12px]" role="note">View only. Ask the office to change company settings.</p> : null}
+        <fieldset disabled={!canEdit} className="contents">
         <h1 className="text-3xl">Company</h1>
         <p className="mt-1 text-[13px] text-muted">Your business details, what customers see on estimates, your deposit and discounts, and your terms. Make your changes, then press <b className="text-ink">Save changes</b> at the bottom.</p>
         <h2 className="mt-5 text-lg">Logo</h2>
@@ -219,9 +226,10 @@ export default function CompanySettingsPage() {
         </ul>
         <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-line bg-white/95 px-4 py-3 backdrop-blur" data-testid="company-save-bar">
           <span className={`text-[13px] font-semibold ${dirty ? "text-progress" : "text-muted"}`}>{dirty ? "You have unsaved changes." : "All changes saved."}</span>
-          <Button type="submit" size="lg" disabled={saving}>{saving ? "Saving…" : "Save changes"}</Button>
+          {canEdit ? <Button type="submit" size="lg" disabled={saving}>{saving ? "Saving…" : "Save changes"}</Button> : null}
         </div>
         <Toast message={message} onClose={() => setMessage("")} tone={/n't|too big|error/i.test(message) ? "error" : "ok"} />
+        </fieldset>
       </form>
     </div>
   );

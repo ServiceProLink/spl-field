@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { setCompanyTimeZone } from "@/lib/company-tz";
-import { JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
+import { JOB_STATUS_LABEL, webPageAccess, type JobStatus } from "@serviceprolink/shared";
 import { API_URL, DEMO_MODE, api, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
 import { initials } from "@/lib/palette";
 
@@ -101,6 +101,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   if (isPublicPath(path)) return <>{children}</>;
 
   const features = session?.features;
+  const accessInput = { role: session?.user.role, features: session?.features, permissions: session?.permissions };
   const nav = NAV.filter((item) => {
     const needs = (item as { needs?: string }).needs;
     if (!needs) return true;
@@ -114,7 +115,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
     if (needs === "office") return features.office;
     if (needs === "platformAdmin") return Boolean(features.platformAdmin);
     return true;
-  });
+  }).filter((item) => webPageAccess(item.href, accessInput).allowed);
+  const create = CREATE.filter((item) => webPageAccess(item.href, accessInput).allowed);
+  // Direct URL to a page this role can't use: friendly no-access view instead of a broken page full of 403s (QA R20).
+  const pageAccess = session ? webPageAccess(path, accessInput) : { allowed: true, need: null, reason: null };
 
   return (
     <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "64px 1fr" : "168px 1fr" }}>
@@ -132,7 +136,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </button>
           {createOpen && !collapsed ? (
             <div className="mt-1 rounded-lg border border-line bg-white py-1 text-ink shadow-sm">
-              {CREATE.map((item) => (
+              {create.map((item) => (
                 <Link key={item.label} href={item.href} className="block px-3 py-2 text-[13px] font-medium hover:bg-tint" onClick={() => setCreateOpen(false)}>
                   New {item.label.toLowerCase()}
                 </Link>
@@ -241,7 +245,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <div className="border-t border-line px-3 pb-3 pt-2" data-testid="mobile-menu">
               <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-muted">Create</p>
               <div className="grid grid-cols-3 gap-2">
-                {CREATE.map((item) => (
+                {create.map((item) => (
                   <Link key={item.label} href={item.href} className="rounded-lg bg-accent px-2 py-2 text-center text-[13px] font-bold" onClick={() => setMenuOpen(false)}>+ {item.label}</Link>
                 ))}
               </div>
@@ -308,8 +312,19 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <Link href="/settings/payments" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">{session.payments.pendingVerification ? "Check status" : "Set up payments"}</Link>
           </div>
         ) : null}
-        <main className="px-3 py-4 md:px-5">{children}</main>
+        <main className="px-3 py-4 md:px-5">{!session ? null : pageAccess.allowed ? children : <NoPageAccess reason={pageAccess.reason} />}</main>
       </div>
+    </div>
+  );
+}
+
+/** Shown instead of a page the signed-in role isn't allowed to use (the API would refuse its data with 403). */
+function NoPageAccess({ reason }: { reason: string | null }) {
+  return (
+    <div className="mx-auto mt-10 max-w-lg rounded-xl border border-line bg-white p-6 text-center" data-testid="no-page-access" role="status">
+      <h1 className="display text-2xl">You don&apos;t have access to this page</h1>
+      <p className="mt-2 text-sm text-muted">{reason ?? "Your role doesn't include this page."}</p>
+      <Link href="/" className="mt-4 inline-block rounded-lg bg-accent px-4 py-2 text-[13px] font-bold text-white">Go to Home</Link>
     </div>
   );
 }

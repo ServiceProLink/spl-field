@@ -28,7 +28,11 @@ export function refreshLeadSources() {
 export function useTeamMembers(): Member[] {
   const [members, setMembers] = useState<Member[]>([]);
   useEffect(() => {
-    teamCache ??= api<{ users: Member[] }>("/users").then((data) => data.users.filter((user) => user.active)).catch(() => []);
+    // GET /users is office-only; field crew skip the call so the page doesn't log a 403 (QA R20).
+    teamCache ??= api<{ features?: { office?: boolean } }>("/auth/me")
+      .then((me) => (me.features?.office === false ? { users: [] as Member[] } : api<{ users: Member[] }>("/users")))
+      .then((data) => data.users.filter((user) => user.active))
+      .catch(() => []);
     void teamCache.then(setMembers);
   }, []);
   return members;

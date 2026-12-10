@@ -116,7 +116,8 @@ export default function EstimateDetailPage() {
   const [book, setBook] = useState<Book>({ services: [], materials: [] });
   const [message, setMessage] = useState("");
   const [omwOpen, setOmwOpen] = useState(false);
-  const omwStatus = useOnMyWay("estimate", params.id);
+  // Only ask for On my way once the estimate itself loaded (crew get 404 for estimates that aren't theirs) (QA R20).
+  const omwStatus = useOnMyWay("estimate", estimate?.id);
   const [linesSaving, setLinesSaving] = useState(false);
   // True while line edits are on screen but not saved, so a reload after another change doesn't wipe them.
   const linesDirty = useRef(false);

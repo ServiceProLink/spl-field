@@ -32,9 +32,10 @@ export default function LeadsPage() {
   const [note, setNote] = useState("");
   const [editing, setEditing] = useState<Lead | null>(null);
   const { sources } = useLeadSources();
-  // Hide To estimate / To job when the role can't add jobs (the API refuses with 403) (QA R20).
+  // Lead convert, edit and delete are office-only in the API ("Only the office can ..."), even though crew have add/edit jobs
+  // turned on for their own jobs. Hide those buttons for field crew (QA R20).
   const [canConvert, setCanConvert] = useState(true);
-  useEffect(() => { api<{ permissions?: Record<string, boolean>; user?: { permissions?: Record<string, boolean> } }>("/auth/me").then((me) => setCanConvert((me.permissions ?? me.user?.permissions)?.add_edit_jobs !== false)).catch(() => undefined); }, []);
+  useEffect(() => { api<{ features?: { office?: boolean } }>("/auth/me").then((me) => setCanConvert(me.features?.office !== false)).catch(() => undefined); }, []);
   function load() { api<{ leads: Lead[] }>("/leads").then((data) => setLeads(data.leads)).catch(() => setLeads([])); }
   useEffect(load, []);
 
@@ -111,8 +112,10 @@ export default function LeadsPage() {
                   <div className="grid grid-cols-2 justify-items-end gap-x-1 whitespace-nowrap">
                     {canConvert ? <><button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to estimate" data-testid={`lead-convert-estimate-${lead.id}`} onClick={() => void convertLead(lead.id, "estimate")}>To estimate</button>
                     <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to job" data-testid={`lead-convert-job-${lead.id}`} onClick={() => void convertLead(lead.id, "job")}>To job</button></> : null}
+                    {canConvert ? <>
                     <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" data-testid={`lead-edit-${lead.id}`} onClick={() => setEditing(lead)}>Edit</button>
                     <DeleteButton kind="lead" id={lead.id} noun="lead" variant="ghost" className="h-6 px-2 text-[11px] text-attention" onDeleted={() => { setEditing(null); load(); }} />
+                    </> : null}
                   </div>
                 </td>
               </tr>

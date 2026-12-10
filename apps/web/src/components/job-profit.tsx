@@ -20,7 +20,16 @@ export function JobProfitPanel({ jobId }: { jobId: string }) {
   const [message, setMessage] = useState("");
 
   const load = useCallback(() => {
-    api<Data>(`/jobs/${jobId}/profit`).then(setData).catch(() => setAllowed(false));
+    // Check cost/profit access first so people without it don't make a request the API refuses (403) (QA R20).
+    api<{ features?: { finance?: boolean } }>("/auth/me")
+      .then((me) => {
+        if (me.features?.finance === false) {
+          setAllowed(false);
+          return;
+        }
+        return api<Data>(`/jobs/${jobId}/profit`).then(setData).catch(() => setAllowed(false));
+      })
+      .catch(() => setAllowed(false));
   }, [jobId]);
   useEffect(() => {
     load();

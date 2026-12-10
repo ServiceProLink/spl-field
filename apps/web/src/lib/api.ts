@@ -105,6 +105,8 @@ export type Session = {
   company: { id?: string; name: string; timezone: string };
   ghlMode: "mock" | "live";
   features?: { ai: boolean; ask?: boolean; askMode?: "full" | "help" | "off"; phase2?: boolean; finance: boolean; office: boolean; platformAdmin?: boolean; feedbackInbox?: boolean };
+  /** The signed-in person's Team-page switches (from GET /auth/me). Used only to hide what the API would refuse. */
+  permissions?: Partial<Record<import("@serviceprolink/shared").MobilePermissionKey, boolean>>;
   access?: Access;
   /** Office roles only, while the company is on the free trial. */
   trial?: { started: boolean; active: boolean; daysLeft: number; endsAt: string | null; cardRequired: boolean; cardOnFile: boolean; cancelScheduled: boolean } | null;

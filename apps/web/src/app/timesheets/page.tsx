@@ -143,8 +143,10 @@ export default function TimesheetsPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
           <h2 className="text-sm font-medium">Team hours</h2>
           <div className="flex gap-2">
+            {sheet.canManage ? <>
             <Button type="button" size="sm" variant="outline" onClick={() => setDraft({ shiftId: null, userId: sheet.summary[0]?.userId ?? "", clockIn: "", clockOut: "", breakMinutes: "0", jobId: "", reason: "" })}>Add time</Button>
             <Button type="button" size="sm" disabled={!sheet.totals.pending} onClick={() => void call("/time/approve", "POST", { week: sheet.week.start }, "Week approved")}>Approve all ({sheet.totals.pending})</Button>
+            </> : null}
           </div>
         </div>
         {draft ? (
