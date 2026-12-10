@@ -96,3 +96,17 @@ export function photoCategoryForStep(stepKey: string): "before" | "during" | "af
   if (stepKey === "after_photos" || stepKey === "walkthrough") return "after";
   return "during";
 }
+
+/**
+ * Wording for the job screens. When the owner switches "Techs must finish the checklist" off, the checklist is optional:
+ * the button says so and unfinished steps become a soft note instead of a block.
+ */
+export function checklistStatus(input: { required: boolean; complete: number; total: number }): { buttonSuffix: string; softNote: string | null; progress: string } {
+  const total = Math.max(0, input.total);
+  const left = Math.max(0, total - Math.max(0, input.complete));
+  return {
+    progress: `${Math.min(input.complete, total)}/${total}`,
+    buttonSuffix: input.required ? "" : " (optional)",
+    softNote: !input.required && left > 0 ? `The checklist is optional. ${left} of ${total} step${total === 1 ? "" : "s"} not done. You can still complete the job.` : null,
+  };
+}

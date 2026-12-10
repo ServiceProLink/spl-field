@@ -10,7 +10,7 @@ import { ReceiptCard } from "../office/ReceiptCard";
 import { AddonEstimateButton, AddressesCard, JobTagsCard } from "../office/P2Cards";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { PhotoSection } from "../office/Photos";
-import { formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
+import { checklistStatus, formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { JobProgress } from "../office/JobProgress";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
@@ -48,6 +48,8 @@ type DetailJob = {
   salesNotes: string | null;
   customer: { id?: string; firstName: string; lastName: string; phone: string | null; smsOptedOut: boolean };
   checklist: { total: number; complete: number };
+  // Owner switch "Techs must finish the checklist". Older servers don't send it (treated as required).
+  checklistRequired?: boolean;
   timeEntries: { id: string; clockOut: string | null; userId: string }[];
   lastSync: { warning?: string; status: string; detail?: { warning?: string } | null } | null;
   lines?: { id: string; kind: string; name: string; description: string | null; color?: string | null; notes?: string | null; unit: string | null; qty: number; unit_price?: number; unitPrice?: number }[];
@@ -192,6 +194,7 @@ export function JobDetailScreen({
   }
 
   if (!job) return <Text style={styles.pad}>{error || "Loading job…"}</Text>;
+  const checklistInfo = checklistStatus({ required: job.checklistRequired !== false, complete: job.checklist.complete, total: job.checklist.total });
   const address = [job.address1, job.city, job.state, job.postalCode].filter(Boolean).join(", ");
   const openClock = job.timeEntries.some((entry) => !entry.clockOut);
 
@@ -268,7 +271,7 @@ export function JobDetailScreen({
       </View>
       <Pressable style={styles.primary} onPress={onChecklist}>
         <Text style={styles.primaryText}>
-          Checklist {job.checklist.complete}/{job.checklist.total}
+          Checklist{checklistInfo.buttonSuffix} {job.checklist.complete}/{job.checklist.total}
         </Text>
       </Pressable>
       <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} jobId={job.id} canEdit={canSeePrices} onSaved={() => void load()} />
@@ -324,6 +327,7 @@ export function JobDetailScreen({
       ) : null}
       {job.status === "in_progress" ? (
         <>
+          {checklistInfo.softNote ? <Text style={[styles.meta, { marginTop: 8 }]} testID="checklist-soft-note">{checklistInfo.softNote}</Text> : null}
           {/* Gap 20: same "Notify customer" choice HCP has on Finish. Off = no "job complete" text. */}
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 8 }} testID="notify-on-finish">
             <Text style={{ flex: 1, color: "#334" }}>Text the customer that the job is done</Text>

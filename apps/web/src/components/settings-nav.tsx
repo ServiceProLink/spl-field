@@ -47,6 +47,7 @@ export function SettingsNav() {
       <Item href="/settings/lead-sources" path={path}>Lead sources</Item>
       <Item href="/settings/features" path={path}>Features</Item>
       <Item href="/settings/job-fields" path={path}>Job fields</Item>
+      <Item href="/checklists" path={path}>Job checklist</Item>
       <Item href="/settings/late-fees" path={path}>Late fees</Item>
       <Group title="Money" />
       <Item href="/settings/payments" path={path}>Payments{payDue ? <span className="ml-1 rounded-full bg-accent px-1.5 text-[10px] font-bold" data-testid="payments-nav-dot-mobile">set up</span> : null}</Item>
@@ -83,6 +84,7 @@ export function SettingsNav() {
       <Item href="/settings/lead-sources" path={path}>Lead sources</Item>
       <Item href="/settings/features" path={path}>Features</Item>
       <Item href="/settings/job-fields" path={path}>Job fields</Item>
+      <Item href="/checklists" path={path}>Job checklist</Item>
       <Item href="/settings/late-fees" path={path}>Late fees</Item>
       <Group title="Money" />
       <Item href="/settings/payments" path={path}>Payments{payDue ? <span className="ml-1 rounded-full bg-accent px-1.5 text-[10px] font-bold" data-testid="payments-nav-dot">set up</span> : null}</Item>

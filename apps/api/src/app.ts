@@ -33,6 +33,7 @@ import { SERVICE_TYPES } from "./services/serviceTypes";
 import { readFileSync } from "node:fs";
 import { INTAKE_MAX_BODY_BYTES, createIntakeLink, getIntakeDetail, inviteLanding, issueSignupIntakeLink, listIntakeAlerts, listIntakeLinks, openIntakeForm, readIntakeFile, refreshIntakeSession, reissueInvite, resendIntakeLink, revealEin, revokeIntakeLink, submitIntake } from "./services/intake";
 import { checklistType, parseOptions } from "./services/checklistTypes";
+import { checklistRequired, cleanSteps, replaceTemplateSteps, syncOpenJobs } from "./services/checklistEdit";
 import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, normalizePhone, type Role } from "@serviceprolink/shared";
 import { listTrash, previewDelete, purgeTrash, restoreTrash, trashRecord, type TrashKind } from "./services/trash";
 import { Hono } from "hono";
@@ -1238,10 +1239,14 @@ export function createApp(deps: AppDeps) {
   authed.get("/checklist-templates", (c) => {
     const templates = many<{ id: string; name: string; job_type: string | null; is_default: number }>(
       deps.db,
-      `SELECT id, name, job_type, is_default FROM checklist_templates WHERE company_id = ?`,
+      `SELECT id, name, job_type, is_default FROM checklist_templates WHERE company_id = ? ORDER BY is_default DESC, name`,
       c.get("user").companyId,
     );
+    const viewer = c.get("user");
     return c.json({
+      checklistRequired: checklistRequired(deps.db, viewer.companyId),
+      canEdit: canManageWorkspace(viewer.role),
+      canEditRequirement: viewer.role === "owner",
       templates: templates.map((template) => ({
         id: template.id,
         name: template.name,
@@ -1256,49 +1261,35 @@ export function createApp(deps: AppDeps) {
     const user = c.get("user");
     if (!canManageWorkspace(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit checklists.");
     const body = await readJson(c);
-    const template = one<{ id: string }>(deps.db, `SELECT id FROM checklist_templates WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
+    const template = one<{ id: string; job_type: string | null; is_default: number }>(deps.db, `SELECT id, job_type, is_default FROM checklist_templates WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
     if (!template) throw new ApiError(404, "NOT_FOUND", "Checklist not found.");
     const items = Array.isArray(body.items) ? body.items : null;
     if (!items?.length) throw new ApiError(400, "EMPTY_CHECKLIST", "A checklist needs at least one step.");
+    if (items.length > 60) throw new ApiError(400, "TOO_MANY_STEPS", "A checklist can have up to 60 steps.");
+    const steps = cleanSteps(items);
     const now = deps.now().toISOString();
+    let applied: ReturnType<typeof syncOpenJobs> | null = null;
     deps.db.exec("BEGIN");
     try {
       if (typeof body.name === "string" && body.name.trim()) {
-        run(deps.db, `UPDATE checklist_templates SET name = ?, updated_at = ? WHERE id = ?`, body.name.trim(), now, template.id);
+        run(deps.db, `UPDATE checklist_templates SET name = ?, updated_at = ? WHERE id = ?`, body.name.trim().slice(0, 80), now, template.id);
       } else {
         run(deps.db, `UPDATE checklist_templates SET updated_at = ? WHERE id = ?`, now, template.id);
       }
-      run(deps.db, `DELETE FROM checklist_template_items WHERE template_id = ?`, template.id);
-      items.forEach((item, index) => {
-        const record = item as Record<string, unknown>;
-        const label = String(record.label ?? "").trim();
-        if (!label) throw new ApiError(400, "LABEL_REQUIRED", "Every step needs a label.");
-        run(
-          deps.db,
-          `INSERT INTO checklist_template_items (id, template_id, position, step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit, item_type, required, options_json, section)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          `titem_${crypto.randomUUID().slice(0, 8)}`,
-          template.id,
-          index + 1,
-          String(record.key ?? label.toLowerCase().replace(/[^a-z0-9]+/g, "_")).slice(0, 40),
-          label,
-          String(record.instructions ?? ""),
-          record.requirePhoto ? 1 : 0,
-          record.requireReading ? 1 : 0,
-          record.readingLabel ? String(record.readingLabel) : null,
-          record.readingUnit ? String(record.readingUnit) : null,
-          checklistType(record.type),
-          record.required === false ? 0 : 1,
-          JSON.stringify(parseOptions(record.options)),
-          record.section ? String(record.section).trim().slice(0, 80) || null : null,
-        );
-      });
+      replaceTemplateSteps(deps.db, template.id, steps);
+      if (body.applyToOpenJobs === true) applied = syncOpenJobs(deps.db, user.companyId, template, steps);
       deps.db.exec("COMMIT");
     } catch (error) {
       deps.db.exec("ROLLBACK");
       throw error;
     }
-    return c.json({ ok: true, note: "Jobs already created keep the checklist they were given." });
+    return c.json({
+      ok: true,
+      appliedToOpenJobs: applied,
+      note: applied
+        ? `Saved. Updated ${applied.jobsUpdated} open job${applied.jobsUpdated === 1 ? "" : "s"}; anything already checked off stayed.`
+        : "Saved for new jobs. Jobs already created keep the checklist they were given.",
+    });
   });
 
   authed.get("/settings/booking-channels", (c) => {

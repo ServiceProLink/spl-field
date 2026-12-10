@@ -38,6 +38,7 @@ type JobPayload = {
     id: string;
     number: string;
     status: string;
+    checklistRequired?: boolean;
     checklistItems: Step[];
   };
 };
@@ -52,12 +53,14 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
+  const [required, setRequired] = useState(true);
 
   async function load() {
     try {
       const data = await api<JobPayload>(`/jobs/${jobId}`);
       setSteps(data.job.checklistItems);
       setStatus(data.job.status);
+      setRequired(data.job.checklistRequired !== false);
       await AsyncStorage.setItem(`spl.cache.job.${jobId}`, JSON.stringify(data.job));
       setError("");
     } catch (err) {
@@ -213,10 +216,11 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
       <Pressable onPress={onBack}>
         <Text style={styles.back}>‹ Job</Text>
       </Pressable>
-      <Text style={styles.title}>Checklist</Text>
+      <Text style={styles.title}>Checklist{!required ? " (optional)" : ""}</Text>
       <Text style={styles.meta}>
         {done} of {steps.length || 10} steps{steps.some((step) => step.required === false) ? ` · ${requiredLeft} required left` : ""}
       </Text>
+      {!required ? <Text style={styles.meta} testID="checklist-optional-note">The checklist is optional. Use it as a guide. You can complete the job without finishing every step.</Text> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
       {steps.map((step, index) => {

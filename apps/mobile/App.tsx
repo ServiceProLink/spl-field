@@ -51,6 +51,7 @@ import { FollowUpsScreen } from "./src/screens/FollowUps";
 import { TimeClockScreen } from "./src/screens/TimeClock";
 import { AlertsScreen } from "./src/screens/Alerts";
 import { FeaturesScreen } from "./src/screens/Features";
+import { ChecklistEditorScreen } from "./src/screens/ChecklistEditor";
 import { TasksScreen } from "./src/screens/Tasks";
 import { TeamChatScreen } from "./src/screens/TeamChat";
 import { ServicePlansScreen } from "./src/screens/ServicePlans";
@@ -112,6 +113,7 @@ type Route =
   | { name: "alerts" }
   // HCP parity (Dec 9 2026). Each is also behind a company feature switch.
   | { name: "features" }
+  | { name: "checklistEditor" }
   | { name: "tasks" }
   | { name: "teamChat" }
   | { name: "servicePlans" }
@@ -125,7 +127,7 @@ type Route =
   // Not office-only: a field tech opens their own job's invoice (the API checks the job is theirs).
   | { name: "invoice"; invoiceId?: string; jobId?: string; from: "invoices" | "job"; jobFrom?: From };
 
-const OFFICE_ROUTES = new Set<Route["name"]>(["jobFields", "lateFees", "reports", "features", "servicePlans", "teamLocations", "home", "search", "customerForm", "create", "aiDraft", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings", "marketing", "followUps"]);
+const OFFICE_ROUTES = new Set<Route["name"]>(["jobFields", "lateFees", "reports", "features", "checklistEditor", "servicePlans", "teamLocations", "home", "search", "customerForm", "create", "aiDraft", "estimates", "estimate", "newEstimate", "customers", "customer", "pipeline", "more", "team", "invoices", "priceBook", "companySettings", "marketing", "followUps"]);
 
 /** Field view until /auth/me says otherwise (fail closed). Crew keep exactly the build 6 tabs: Jobs, Schedule, Account. */
 const FIELD_ACCESS = mobileAccess({ role: null });
@@ -392,7 +394,7 @@ export default function App() {
       ? (safeRoute.back.name === "job" ? (office ? "home" : "jobs") : safeRoute.back.name === "estimate" ? "estimates" : office ? "more" : "account")
       : safeRoute.name === "account" || safeRoute.name === "accountDetails" || safeRoute.name === "about" || safeRoute.name === "legal" || safeRoute.name === "legalDoc" || safeRoute.name === "ask" || safeRoute.name === "myEstimates" || safeRoute.name === "myEstimate" || safeRoute.name === "timeClock" || safeRoute.name === "alerts" || (!office && (safeRoute.name === "tasks" || safeRoute.name === "teamChat" || safeRoute.name === "leaderboard" || safeRoute.name === "teamSchedule")) || (!office && (safeRoute.name === "inbox" || fromOf === "inbox"))
       ? office ? "more" : "account"
-      : safeRoute.name === "more" || safeRoute.name === "inbox" || fromOf === "inbox" || safeRoute.name === "issues" || safeRoute.name === "features" || safeRoute.name === "servicePlans" || safeRoute.name === "teamLocations" || safeRoute.name === "tasks" || safeRoute.name === "teamChat" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || safeRoute.name === "marketing" || safeRoute.name === "followUps" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
+      : safeRoute.name === "more" || safeRoute.name === "inbox" || fromOf === "inbox" || safeRoute.name === "issues" || safeRoute.name === "features" || safeRoute.name === "checklistEditor" || safeRoute.name === "servicePlans" || safeRoute.name === "teamLocations" || safeRoute.name === "tasks" || safeRoute.name === "teamChat" || safeRoute.name === "team" || safeRoute.name === "invoices" || safeRoute.name === "priceBook" || safeRoute.name === "companySettings" || safeRoute.name === "marketing" || safeRoute.name === "followUps" || (safeRoute.name === "invoice" && safeRoute.from === "invoices") || safeRoute.name === "customers" || safeRoute.name === "customer" || (safeRoute.name === "aiDraft" && Boolean(safeRoute.customerId)) || fromOf === "customers" || fromOf === "customer"
         ? "more"
         : safeRoute.name === "pipeline" || fromOf === "pipeline"
           ? "pipeline"
@@ -443,6 +445,7 @@ export default function App() {
         { key: "feedback", icon: "chatbox-ellipses-outline" as const, label: "Send feedback", sub: "Report a bug, share an idea or ask a question", onPress: () => setFeedback({ screen: screenLabel(safeRoute.name), source: "More" }), testID: "more-feedback" },
         ...(access.canEditSettings ? [{ key: "settings", icon: "settings-outline" as const, label: "Company settings", sub: "Business info, default deposit, discount types", onPress: () => setRoute({ name: "companySettings" }), testID: "more-settings" }] : []),
         ...(access.canEditSettings ? [{ key: "features", icon: "toggle-outline" as const, label: "Features", sub: "Turn app features on or off for your company", onPress: () => setRoute({ name: "features" }), testID: "more-features" }] : []),
+        ...(access.canEditSettings ? [{ key: "checklistEditor", icon: "checkbox-outline" as const, label: "Job checklist", sub: "Edit the steps and choose if techs must finish them", onPress: () => setRoute({ name: "checklistEditor" }), testID: "more-checklist" }] : []),
         ...(access.canEditTeam ? [{ key: "team", icon: "people-circle-outline" as const, label: "Team", sub: "Change roles and what each person can see", onPress: () => setRoute({ name: "team" }), testID: "more-team" }] : []),
       ]
     : [
@@ -746,6 +749,7 @@ export default function App() {
             />
           ) : null}
           {safeRoute.name === "features" && access.canEditSettings ? <FeaturesScreen onBack={() => setRoute({ name: "more" })} /> : null}
+          {safeRoute.name === "checklistEditor" && access.canEditSettings ? <ChecklistEditorScreen onBack={() => setRoute({ name: "more" })} /> : null}
           {safeRoute.name === "tasks" && features.tasks ? <TasksScreen office={office} meId={me.id} backLabel={office ? "More" : "Account"} onBack={() => setRoute(office ? { name: "more" } : { name: "account" })} onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "jobs" })} /> : null}
           {safeRoute.name === "teamChat" && features.team_chat ? <TeamChatScreen canModerate={access.canEditTeam} backLabel={office ? "More" : "Account"} onBack={() => { setTeamUnread(0); setRoute(office ? { name: "more" } : { name: "account" }); }} /> : null}
           {safeRoute.name === "servicePlans" && features.service_plans ? <ServicePlansScreen onBack={() => setRoute({ name: "more" })} onOpenCustomer={(customerId) => setRoute({ name: "customer", customerId })} /> : null}

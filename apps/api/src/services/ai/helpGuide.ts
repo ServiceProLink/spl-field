@@ -348,6 +348,16 @@ const BASE_ARTICLES: HelpArticle[] = [
     notes: ["Turn custom job fields on or off in Settings > Features."],
   },
   {
+    id: "job-checklist-edit",
+    title: "Job checklist: edit the steps and make it optional for techs",
+    area: "Settings",
+    href: "/checklists",
+    audience: "office",
+    keywords: ["job checklist", "checklist", "checklist steps", "optional checklist", "require checklist", "techs must finish", "edit checklist", "reorder steps"],
+    steps: ["Go to Settings > \"Job checklist\". On the phone it's More > \"Job checklist\".", "Rename a step, change its instructions, mark it \"Required\" or optional, add a step with \"Add step\", remove one, or move steps up and down. Tap \"Save checklist\".", "To let techs finish a job without doing the checklist, turn off \"Techs must finish the checklist\" at the top. The checklist stays on the job as an optional guide.", "Leave \"Also update jobs that are open right now\" on to push your changes to open jobs. Steps a tech already checked off, read or photographed stay."],
+    notes: ["Only the owner can change the \"Techs must finish the checklist\" switch (it's the same switch as in Settings > Features). Crew can't edit the checklist."],
+  },
+  {
     id: "late-fees",
     title: "Late fees on overdue invoices",
     area: "Invoices",

@@ -17,7 +17,7 @@ export const FEATURES = [
   { key: "auto_invoice", label: "Auto-send invoice on Finish", description: "When a job is finished, create the invoice and send it to the customer.", group: "Payments", defaultOn: false },
   { key: "estimate_signature", label: "Finger signature on estimates", description: "Customer signs with a finger on the phone to approve an estimate in person.", group: "Estimates", defaultOn: true },
   { key: "require_estimate_signature", label: "Require a signature to approve", description: "In-person approvals can't be saved without the customer's signature.", group: "Estimates", defaultOn: false },
-  { key: "required_checklists", label: "Required checklist items block Finish", description: "A job can't be finished until its required checklist items are done.", group: "Jobs and scheduling", defaultOn: true },
+  { key: "required_checklists", label: "Techs must finish the checklist", description: "On: required steps must be done before Finish. Off: the checklist is optional for techs.", group: "Jobs and scheduling", defaultOn: true },
   { key: "arrival_windows", label: "Arrival windows", description: "Give customers a window (like 8-10 AM) instead of an exact start time.", group: "Jobs and scheduling", defaultOn: false },
   { key: "recurring_jobs", label: "Recurring jobs", description: "Repeat a job daily, weekly, monthly or yearly, and edit one visit or the series.", group: "Jobs and scheduling", defaultOn: true },
   { key: "service_plans", label: "Service plans", description: "Sell maintenance plans with included visits and automatic billing.", group: "Jobs and scheduling", defaultOn: false },

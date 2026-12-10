@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { JOB_STATUS_LABEL, displayPhone, formatTimeInZone, zonedTimeToUtc, type JobStatus } from "@serviceprolink/shared";
+import { JOB_STATUS_LABEL, checklistStatus, displayPhone, formatTimeInZone, zonedTimeToUtc, type JobStatus } from "@serviceprolink/shared";
 import { Button } from "@/components/ui/button";
 import { API_URL, api, getToken, type Crew, type Job } from "@/lib/api";
 import { money } from "@/lib/palette";
@@ -24,6 +24,7 @@ const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
 type JobLine = { id?: string; kind: string; name: string; description?: string | null; color?: string | null; notes?: string | null; unit?: string | null; qty: number; unitPrice: number; itemId?: string | null; total?: number };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; description: string | null; options: string[] };
 type Detail = Job & {
+  checklistRequired?: boolean;
   checklistItems: { id: string; label: string; completed: boolean; reading: string | null; photoCount: number; requirePhoto: boolean }[];
   photos: { id: string; category: string; takenBy?: string | null }[];
   notes: { id: string; body: string; authorName: string | null; authorId?: string | null }[];
@@ -258,7 +259,15 @@ export default function JobPage() {
             </div>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
-            <p className="font-semibold">Checklist {job.checklist.complete}/{job.checklist.total}</p>
+            {(() => {
+              const status = checklistStatus({ required: job.checklistRequired !== false, complete: job.checklist.complete, total: job.checklist.total });
+              return (
+                <>
+                  <p className="font-semibold">Checklist{status.buttonSuffix} {status.progress}</p>
+                  {status.softNote ? <p className="mt-1 text-muted" data-testid="checklist-soft-note">{status.softNote}</p> : null}
+                </>
+              );
+            })()}
             <ul className="mt-2 space-y-1">
               {job.checklistItems.map((item) => (
                 <li key={item.id}>{item.completed ? "Done" : "Open"} · {item.label}{item.photoCount ? ` · ${item.photoCount} photo` : ""}</li>

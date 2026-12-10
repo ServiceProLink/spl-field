@@ -214,6 +214,8 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
   const assigneeNames = new Map(many<{ id: string; name: string }>(db, `SELECT id, name FROM users WHERE company_id = ?`, String(row.company_id)).map((person) => [person.id, person.name]));
   return {
     ...presentJob(row),
+    // Owner switch (Settings > Features "Techs must finish the checklist"). Off = the checklist is optional and never blocks Finish.
+    checklistRequired: featureOn(db, String(row.company_id), "required_checklists"),
     assigneeUserIds: assigneeIds,
     assignees: assigneeIds.map((personId) => ({ id: personId, name: assigneeNames.get(personId) ?? "" })),
     checklistItems: items.map((item) => ({
@@ -583,6 +585,11 @@ function incompleteSteps(db: DB, jobId: string): string[] {
   return [...missing, ...fieldsMissing];
 }
 
+function skippedChecklistSteps(db: DB, jobId: string): string[] {
+  const items = many<{ id: string; label: string; completed: number; item_type: string | null; value_json: string | null }>(db, `SELECT id, label, completed, item_type, value_json FROM job_checklist_items WHERE job_id = ? ORDER BY position`, jobId);
+  return items.filter((item) => !itemDone(item, (one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM photos WHERE checklist_item_id = ?`, item.id)?.n ?? 0))).map((item) => item.label);
+}
+
 export async function completeJob(deps: AppDeps, user: SessionUser, jobId: string, override = false, notifyCustomer = true) {
   const job = assertJobAccess(deps.db, user, jobId);
   if (job.status === "complete") return { job: getJobDetail(deps.db, user, jobId), sync: null, sms: null };
@@ -594,6 +601,8 @@ export async function completeJob(deps: AppDeps, user: SessionUser, jobId: strin
     throw new ApiError(400, "CHECKLIST_INCOMPLETE", `Finish these steps before completing the job: ${missing.join(", ")}.`, { steps: missing });
   }
   if (missing.length && override) requireDispatch(user);
+  // Checklist switched to optional: finishing with steps left is allowed; remember which ones were left so the office can see it.
+  const skipped = !featureOn(deps.db, job.company_id, "required_checklists") ? skippedChecklistSteps(deps.db, job.id) : [];
   const now = deps.now();
   const stage = stageAfterCrewStatus(job.pipeline_stage, "complete");
   run(
@@ -605,7 +614,7 @@ export async function completeJob(deps: AppDeps, user: SessionUser, jobId: strin
     now.toISOString(),
     job.id,
   );
-  event(deps.db, user, job, "completed", job.status, "complete", override && missing.length ? `Office override. Open steps: ${missing.join(", ")}` : null, now);
+  event(deps.db, user, job, "completed", job.status, "complete", override && missing.length ? `Office override. Open steps: ${missing.join(", ")}` : skipped.length ? `Finished with the optional checklist not done: ${skipped.join(", ")}` : null, now);
   const sync = await syncJobToGhl(deps, job.id, "completed");
   const fresh = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;
   // Gap 20: "Notify customer" on Finish (HCP has the same checkbox). Off = no "job complete" text at all.
