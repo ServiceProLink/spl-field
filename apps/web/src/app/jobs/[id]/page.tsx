@@ -323,12 +323,13 @@ export default function JobPage() {
           <p className="text-[11px] text-muted">Invoice and Pay stay in the office system. Only the On my way button texts the customer, after you confirm.</p>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Schedule and crew</h2>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {crews.map((crew) => (
+            {!office ? <p className="mt-2" data-testid="job-crew-readonly">{job.crew?.name ?? "No crew set"}</p> : null}
+            <div className={office ? "mt-2 flex flex-wrap gap-2" : "hidden"}>
+              {office ? crews.map((crew) => (
                 <Button key={crew.id} size="sm" variant={job.crew?.id === crew.id ? "default" : "outline"} type="button" onClick={() => void api(`/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ crewId: crew.id }) }).then(load)}>
                   {crew.name}
                 </Button>
-              ))}
+              )) : null}
             </div>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">

@@ -41,6 +41,11 @@ export default function InvoiceDetailPage() {
   const [message, setMessage] = useState("");
   const [sent, setSent] = useState<SendResult | null>(null);
   const [manual, setManual] = useState({ method: "check", amount: "", checkNumber: "", note: "" });
+  // Sending the Pay now link is office-only (the API answers 403 to field crew), so only the office sees that card.
+  const [office, setOffice] = useState(true);
+  useEffect(() => {
+    api<{ features?: { office?: boolean } }>("/auth/me").then((me) => setOffice(me.features?.office !== false)).catch(() => undefined);
+  }, []);
 
   function load() {
     api<{ invoice: Invoice }>(`/invoices/${params.id}`).then((data) => setInvoice(data.invoice)).catch((err) => setMessage(err instanceof Error ? err.message : "Invoice didn't load."));
@@ -167,7 +172,7 @@ export default function InvoiceDetailPage() {
           </ul>
         </section>
         <div className="space-y-3">
-          <section className="rounded-lg border border-line bg-white p-4 text-[12px]">
+          {office ? <section className="rounded-lg border border-line bg-white p-4 text-[12px]" data-testid="invoice-send-card">
             <h2 className="text-sm font-medium">Send Pay now link</h2>
             <p className="mt-1 text-[11px] text-muted">Texts and emails the customer a link to the branded pay page.{DEMO_MODE ? " In this demo nothing is sent: messages land in the outbox preview." : " While outbound is off, messages stay in the outbox."}</p>
             <Button className="mt-2" type="button" disabled={invoice.balance <= 0} onClick={() => void api<SendResult>(`/invoices/${invoice.id}/send`, { method: "POST", body: JSON.stringify({ text: true, email: true }) }).then((data) => { setSent(data); load(); }).catch((err) => setMessage(err instanceof Error ? err.message : "Couldn't send."))}>
@@ -181,7 +186,7 @@ export default function InvoiceDetailPage() {
                 <Link className="text-[11px] text-accent" href="/settings/outbox">Open outbox preview</Link>
               </div>
             ) : null}
-          </section>
+          </section> : null}
           <section className="rounded-lg border border-line bg-white p-4 text-[12px]">
             <h2 className="text-sm font-medium">Record cash or check</h2>
             {invoice.balance <= 0 ? <p className="mt-1 text-[11px] text-muted">Paid in full.</p> : (

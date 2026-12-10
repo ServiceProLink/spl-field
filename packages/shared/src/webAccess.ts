@@ -37,6 +37,8 @@ const WEB_PAGE_RULES: { prefix: string; need: WebPageNeed }[] = [
   { prefix: "/settings/gohighlevel", need: "office" },
   { prefix: "/settings/integrations", need: "office" },
   { prefix: "/settings/late-fees", need: "office" },
+  { prefix: "/settings/lead-sources", need: "office" },
+  { prefix: "/settings/notifications", need: "office" },
   { prefix: "/settings/outbox", need: "office" },
   { prefix: "/settings/payments", need: "office" },
   { prefix: "/settings/portal-requests", need: "office" },
