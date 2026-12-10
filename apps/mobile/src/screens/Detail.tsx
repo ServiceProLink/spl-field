@@ -70,6 +70,7 @@ export function JobDetailScreen({
   canText = true,
   onQueued,
   canSchedule = false,
+  canEditJobs = true,
   onOpenEstimate,
 }: {
   jobId: string;
@@ -90,6 +91,8 @@ export function JobDetailScreen({
   onQueued: () => void;
   /** Office / owner: show Schedule / Reschedule. */
   canSchedule?: boolean;
+  /** "Add and edit jobs" switch (Dec 10 2026): off hides Schedule / Reschedule, which saves through PATCH /jobs/:id. */
+  canEditJobs?: boolean;
   /** Office: open the add-on estimate just started for this job. */
   onOpenEstimate?: (estimateId: string) => void;
 }) {
@@ -210,7 +213,7 @@ export function JobDetailScreen({
         <Text style={styles.back}>‹ {backLabel}</Text>
       </Pressable>
       <Text style={styles.kicker}>{job.scheduledStart ? formatTimeInZone(new Date(job.scheduledStart), zone) : "Unscheduled"} · {JOB_STATUS_LABEL[job.status]}</Text>
-      {canSchedule && job.status !== "complete" ? (
+      {canSchedule && canEditJobs && job.status !== "complete" ? (
         <Pressable style={[styles.secondary, { alignSelf: "flex-start", marginTop: 8, paddingHorizontal: 16 }]} onPress={() => setScheduling(true)} testID="job-schedule">
           <Text style={styles.secondaryText}>{job.scheduledStart ? "Reschedule" : "Schedule"}</Text>
         </Pressable>

@@ -181,9 +181,8 @@ test("notes, photos, time entries, price book, events, leads, lead sources: edit
   assert.equal((await send(ctx, "POST", `/trash/${await trashIdFor(ctx, dawn.token, jobId)}/restore`, dawn.token)).status, 200);
   assert.equal((await send(ctx, "POST", `/trash/${noteTrash}/restore`, dawn.token)).status, 200);
 
-  // Crew sees only what they deleted themselves.
-  const crewTrash = (await json(await send(ctx, "GET", "/trash", crew.token))).items as { kind: string }[];
-  assert.ok(crewTrash.length >= 1 && crewTrash.every((item) => item.kind === "note"));
+  // Dec 10 2026 (Michael): Recently deleted is office-only, so field crew can't open the list at all.
+  assert.equal((await send(ctx, "GET", "/trash", crew.token)).status, 403);
 
   // Time entry: office only, audited.
   const now = ctx.now.value.getTime();

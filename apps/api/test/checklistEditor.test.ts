@@ -161,3 +161,37 @@ test("apply to open jobs never touches completed jobs or another company's jobs"
   assert.equal(one<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM job_checklist_items WHERE job_id = ?`, jobId)?.n, 10, "completed job keeps its checklist");
   assert.equal(one<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM checklist_template_items i JOIN checklist_templates t ON t.id = i.template_id WHERE t.company_id <> 'co_fortress'`)?.n, otherBefore, "other companies' checklists untouched");
 });
+
+test("per-step Required is owner-only: dispatcher can rename/add/remove/reorder but can't change required/optional", async () => {
+  const ctx = createContext();
+  const owner = await login(ctx.app, OWNER);
+  const dawn = await login(ctx.app, "dmenke2222@gmail.com");
+  const o = await defaultTemplate(ctx, owner.token);
+  const id = o.template.id;
+  const base = o.template.items.map((i) => ({ key: i.key, label: i.label, required: i.required, requirePhoto: i.requirePhoto }));
+  // Owner makes step 2 optional.
+  const ownerEdit = base.map((i, n) => (n === 1 ? { ...i, required: false } : i));
+  assert.equal((await send(ctx, "PUT", `/checklist-templates/${id}`, owner.token, { items: ownerEdit })).status, 200);
+  // Dispatcher renames, reorders and adds a step, keeping required flags as they are.
+  const renamed = ownerEdit.map((i, n) => (n === 0 ? { ...i, label: "Before photos (dispatcher)" } : i));
+  const reordered = [renamed[1]!, renamed[0]!, ...renamed.slice(2), { key: "disp_new", label: "Dispatcher new step", required: true }];
+  const dOk = await send(ctx, "PUT", `/checklist-templates/${id}`, dawn.token, { items: reordered });
+  assert.equal(dOk.status, 200, await dOk.clone().text());
+  const after = await defaultTemplate(ctx, owner.token);
+  assert.equal(after.template.items[1]!.label, "Before photos (dispatcher)");
+  assert.equal(after.template.items[0]!.required, false, "owner's optional step stays optional");
+  // Dispatcher tries to flip required on an existing step -> 403, nothing changes.
+  const flip = after.template.items.map((i, n) => (n === 0 ? { ...i, required: true } : { key: i.key, label: i.label, required: i.required }));
+  const bad = await send(ctx, "PUT", `/checklist-templates/${id}`, dawn.token, { items: flip });
+  assert.equal(bad.status, 403);
+  // Dispatcher tries to add an optional step -> 403.
+  const addOptional = [...after.template.items.map((i) => ({ key: i.key, label: i.label, required: i.required })), { key: "disp_opt", label: "Optional add", required: false }];
+  assert.equal((await send(ctx, "PUT", `/checklist-templates/${id}`, dawn.token, { items: addOptional })).status, 403);
+  const final = await defaultTemplate(ctx, owner.token);
+  assert.equal(final.template.items[0]!.required, false);
+  assert.equal(final.template.items.length, after.template.items.length);
+  // Dispatcher leaving `required` out keeps the stored value instead of resetting it to required.
+  const noFlag = final.template.items.map((i) => ({ key: i.key, label: i.label }));
+  assert.equal((await send(ctx, "PUT", `/checklist-templates/${id}`, dawn.token, { items: noFlag })).status, 200);
+  assert.equal((await defaultTemplate(ctx, owner.token)).template.items[0]!.required, false);
+});

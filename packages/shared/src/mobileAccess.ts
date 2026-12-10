@@ -64,6 +64,8 @@ export type MobileAccess = {
   canTakePayments: boolean;
   /** Unit cost, job cost and profit. Owner always; others only when turned on per person. */
   canSeeCosts: boolean;
+  /** Delete customers, estimates, jobs and invoices (office with "Delete and cancel jobs"). Dec 10 2026. */
+  canDeleteJobs: boolean;
 };
 
 export const FIELD_TABS: readonly MobileTab[] = ["jobs", "schedule", "account"];
@@ -125,6 +127,7 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
       canManageInvoices: false,
       canTakePayments: Boolean(role) && p.see_prices,
       canSeeCosts: false,
+      canDeleteJobs: false,
     };
   }
   return {
@@ -148,6 +151,7 @@ export function mobileAccess(input: MobileAccessInput): MobileAccess {
     canManageInvoices: p.see_prices,
     canTakePayments: p.see_prices,
     canSeeCosts: owner || Boolean(input.features?.finance),
+    canDeleteJobs: p.delete_jobs,
   };
 }
 

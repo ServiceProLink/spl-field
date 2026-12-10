@@ -24,7 +24,7 @@ import { ShowCustomerCard } from "../office/ShowCustomer";
  * PATCH /estimates/:id, GET send-preview, POST send, POST won all 403 for crew.
  * Cost and profit show only for people who see costs (the API scrubs them for everyone else anyway).
  */
-export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false, canSchedule = false, onQueued, onMessage }: { estimateId: string; onBack: () => void; backLabel?: string; /** Opens the customer's text thread (message center). */ onMessage?: (customerId: string) => void; canSeePrices?: boolean; canSeeCosts?: boolean; /** Office / owner: offer "Schedule job" after winning. */ canSchedule?: boolean; onQueued?: () => void }) {
+export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false, canSchedule = false, canEditJobs = true, onQueued, onMessage }: { estimateId: string; onBack: () => void; backLabel?: string; /** Opens the customer's text thread (message center). */ onMessage?: (customerId: string) => void; canSeePrices?: boolean; canSeeCosts?: boolean; /** "Add and edit jobs" switch (Dec 10 2026): off hides option / line / deposit edits that save through PATCH /estimates/:id. */ canEditJobs?: boolean; /** Office / owner: offer "Schedule job" after winning. */ canSchedule?: boolean; onQueued?: () => void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
   const [sendBy, setSendBy] = useState({ email: true, text: true });
@@ -325,7 +325,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
   const liveDeposit = estimate.depositPercent != null ? round2(Math.max(liveTotal, 0) * (estimate.depositPercent / 100)) : round2(Number(estimate.depositAmount) || 0);
   const live = { subtotal: liveSubtotal, discount: liveDiscount, tax: liveTax, total: liveTotal, deposit: liveDeposit };
   // Prices hidden for this person: line items are read-only (the API refuses price edits too).
-  const editLines = !won && canSeePrices;
+  const editLines = !won && canSeePrices && canEditJobs;
   const filtered = book.filter((item) => !bookQ.trim() || item.name.toLowerCase().includes(bookQ.trim().toLowerCase()));
 
   return (
@@ -356,7 +356,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
           <Text style={ui.meta}>
             {estimate.expirationDate ? `Expires ${new Date(`${estimate.expirationDate.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : "No expiration"}
           </Text>
-          {([["30 days", 30], ["90 days", 90], ["No expiration", null]] as [string, number | null][]).map(([label, days]) => (
+          {(canEditJobs ? [["30 days", 30], ["90 days", 90], ["No expiration", null]] as [string, number | null][] : []).map(([label, days]) => (
             <Pressable key={label} accessibilityRole="button" disabled={busy === "expiration"} onPress={() => void setExpiration(days)} testID={`estimate-expire-${days ?? "none"}`} style={{ borderWidth: 1, borderColor: "#d5dce6", borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
               <Text style={ui.hint}>{label}</Text>
             </Pressable>
@@ -390,13 +390,13 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
                 <Text style={ui.secondaryText}>{option.name}{canSeePrices && option.totals ? ` · ${formatMoney(option.totals.total)}` : ""}{estimate.chosenOptionId === option.id && estimate.options.length > 1 && (estimate.status === "customer_approved" || won) ? " ✓" : ""}</Text>
               </Pressable>
             ))}
-            {canSeePrices && !won && !approved ? (
+            {canSeePrices && canEditJobs && !won && !approved ? (
               <Pressable testID="option-add" disabled={Boolean(busy)} onPress={() => void optionChange({ addOption: true }, "Option added.", estimate.options.length)} style={[ui.secondaryFit, { marginTop: 0, paddingHorizontal: 14 }]}>
                 <Text style={ui.secondaryText}>+ Option</Text>
               </Pressable>
             ) : null}
           </View>
-          {canSeePrices && !won && !approved && estimate.options[optionIndex] ? (
+          {canSeePrices && canEditJobs && !won && !approved && estimate.options[optionIndex] ? (
             renaming !== null ? (
               <View style={[ui.row, { marginTop: 6 }]}>
                 <TextInput testID="option-name" style={[ui.input, { flex: 1, marginTop: 0 }]} value={renaming} onChangeText={setRenaming} />
@@ -568,7 +568,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
       {canSeePrices ? (
         <EstimatePricing
           estimate={estimate}
-          locked={won || approved}
+          locked={won || approved || !canEditJobs}
           canSeeCosts={canSeeCosts}
           onChanged={(next, message) => { adopt(next); setNotice(message); setError(""); }}
           onError={(message) => { setError(message); setNotice(""); }}
@@ -595,7 +595,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
                 {([["one", "One option"], ["multiple", "Several options"]] as const).map(([value, label]) => {
                   const on = (estimate.customerCanApprove === "multiple" ? "multiple" : "one") === value;
                   return (
-                    <Pressable key={value} disabled={Boolean(busy)} style={on ? ui.chipOn : ui.chip} testID={`can-approve-${value}`} onPress={() => void api<{ estimate: Estimate }>(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ customerCanApprove: value }) }).then((data) => adopt(data.estimate, optionIndex, { lines: false })).catch((err) => setError(err instanceof Error ? err.message : "Didn't save."))}>
+                    <Pressable key={value} disabled={Boolean(busy) || !canEditJobs} style={on ? ui.chipOn : ui.chip} testID={`can-approve-${value}`} onPress={() => void api<{ estimate: Estimate }>(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ customerCanApprove: value }) }).then((data) => adopt(data.estimate, optionIndex, { lines: false })).catch((err) => setError(err instanceof Error ? err.message : "Didn't save."))}>
                       <Text style={on ? ui.chipOnText : ui.chipText}>{label}</Text>
                     </Pressable>
                   );

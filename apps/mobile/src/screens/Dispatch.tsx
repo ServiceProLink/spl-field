@@ -27,7 +27,7 @@ type Crew = { id: string; name: string };
 const VIEW_KEY = "spl.dispatch.view";
 type OnMyWay = { to: string | null; customerName: string; body: string; draft?: string; footer?: string; maxLength?: number; blocked: string | null };
 
-export function DispatchScreen({ onOpenJob, onOpenEstimate, onAdd, focusDay = null, flash = "", canText = true }: { onOpenJob: (id: string) => void; onOpenEstimate: (id: string) => void; /** Opens the Job / Estimate / Event chooser, prefilled with whatever was tapped. */ onAdd: (prefill: SlotPrefill) => void; /** Day to open on (after adding something on it). */ focusDay?: string | null; flash?: string; canText?: boolean }) {
+export function DispatchScreen({ onOpenJob, onOpenEstimate, onAdd, focusDay = null, flash = "", canText = true, canEditJobs = true }: { onOpenJob: (id: string) => void; onOpenEstimate: (id: string) => void; /** Opens the Job / Estimate / Event chooser, prefilled with whatever was tapped. */ onAdd: (prefill: SlotPrefill) => void; /** Day to open on (after adding something on it). */ focusDay?: string | null; flash?: string; canText?: boolean; /** "Add and edit jobs" switch (Dec 10 2026): off hides Reassign / move and timeline drag. */ canEditJobs?: boolean }) {
   const [zone, setZone] = useState("America/Chicago");
   const [dateKey, setDateKey] = useState<string | null>(focusDay);
   const [data, setData] = useState<Calendar | null>(null);
@@ -214,7 +214,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, onAdd, focusDay = nu
           {item.kind === "job" && item.crewId ? <Text style={ui.hint}>Crew: {crews.find((crew) => crew.id === item.crewId)?.name ?? "—"}</Text> : null}
         </Pressable>
         <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]}>
-          <Pressable onPress={() => (open ? (setEditing(null), setDraft(null)) : startEdit(item))} testID={`change-${item.id}`}><Text style={ui.link}>{open ? "Close" : "Reassign / move"}</Text></Pressable>
+          {canEditJobs ? <Pressable onPress={() => (open ? (setEditing(null), setDraft(null)) : startEdit(item))} testID={`change-${item.id}`}><Text style={ui.link}>{open ? "Close" : "Reassign / move"}</Text></Pressable> : null}
           {item.scheduledStart && item.status !== "complete" && item.status !== "in_progress" ? (
             <Pressable onPress={() => (showOmw ? setOmw(null) : void openOmw(item))} testID={`omw-${item.id}`}><Text style={[ui.link, { marginLeft: 16 }]}>{showOmw ? "Close" : "On my way"}</Text></Pressable>
           ) : null}
@@ -368,7 +368,8 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, onAdd, focusDay = nu
               onColorBy={(value) => void saveColorBy(value)}
               onOpen={openTimelineBlock}
               onMove={moveFromTimeline}
-              onSlot={(slot) => onAdd(slot)}
+              canEdit={canEditJobs}
+              onSlot={canEditJobs ? (slot) => onAdd(slot) : undefined}
             />
           ) : null}
         </View>

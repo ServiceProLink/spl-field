@@ -10,6 +10,7 @@ import { colorForName, initials, money, prettyDate } from "@/lib/palette";
 import { DispatchTimeline, timelineDays, type TimelineColorBy } from "@/components/dispatch-timeline";
 import { NotifyCustomerPrompt } from "@/components/notify-customer-prompt";
 import { companyTz, useCompanyTimeZone, zoneName } from "@/lib/company-tz";
+import { useMyAccess } from "@/lib/my-access";
 
 type View = "timeline" | "schedule" | "dispatch" | "day" | "workweek" | "week" | "month" | "list" | "threeday" | "scheduleweek";
 const VIEWS: { id: View; label: string }[] = [
@@ -228,7 +229,10 @@ export function ScheduleBoard() {
   }
 
   if (!date || !settings) return <p className="text-xs text-muted">Loading the schedule…</p>;
-  const canPlan = role === "owner" || role === "dispatcher";
+  const myAccess = useMyAccess();
+  // Dragging a block calls /calendar/move, which needs "Add and edit jobs" (Dec 10 2026).
+  const officeRole = role === "owner" || role === "dispatcher";
+  const canPlan = officeRole && (myAccess?.canEditEstimates ?? true);
   const nowHour = hourOf(new Date().toISOString());
   const columns = view === "dispatch" ? visiblePeople : view === "week" || view === "month" ? [] : [{ id: "unassigned", name: "Unassigned", color: "#94a3b8" }, ...visiblePeople];
   const placed = new Map<string, { lane: number; lanes: number }>();
@@ -282,7 +286,7 @@ export function ScheduleBoard() {
           </label>
           )}
           <select className="h-8 rounded-full border border-line bg-white px-3 text-[11px]" aria-label="Calendar view" value={view} onChange={(event) => chooseView(event.target.value as View)}>
-            {VIEWS.filter((item) => item.id !== "timeline" || canPlan).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            {VIEWS.filter((item) => item.id !== "timeline" || officeRole).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
           </select>
           <IconButton label="Calendar settings" onClick={() => setGear(true)}><GearIcon /></IconButton>
         </div>
@@ -311,7 +315,7 @@ export function ScheduleBoard() {
               <p className="text-[10px] font-semibold uppercase text-muted">Drag and drop on the calendar</p>
               <div className="mt-2 flex gap-2 overflow-x-auto">
                 {unscheduled.map((block) => (
-                  <button key={block.id} draggable className="rounded-md border border-line bg-paper px-2 py-1 text-left text-[11px]" type="button" onDragStart={(event) => event.dataTransfer.setData("text/plain", `${block.kind}:${block.id}`)}>
+                  <button key={block.id} draggable={canPlan} className="rounded-md border border-line bg-paper px-2 py-1 text-left text-[11px]" type="button" onDragStart={(event) => event.dataTransfer.setData("text/plain", `${block.kind}:${block.id}`)}>
                     <strong>{block.name}</strong>
                     <span className="block text-muted">{block.kind}</span>
                   </button>
@@ -351,7 +355,7 @@ export function ScheduleBoard() {
                   </div>
                 ))}
                 {hoursShown.map((hour) => (
-                  <HourRow key={hour} hour={hour} columns={columns} date={date} blocks={blocks} nowHour={nowHour} settings={settings} color={color} placed={placed} onSlot={setSlot} onMove={move} />
+                  <HourRow key={hour} hour={hour} columns={columns} date={date} blocks={blocks} nowHour={nowHour} settings={settings} color={color} placed={placed} onSlot={canPlan ? setSlot : () => undefined} onMove={move} canEdit={canPlan} />
                 ))}
               </div>
             </div>
@@ -547,7 +551,8 @@ function GearIcon() {
   );
 }
 
-function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed, onSlot, onMove }: {
+function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed, onSlot, onMove, canEdit = true }: {
+  canEdit?: boolean;
   hour: number;
   columns: Person[];
   date: string;
@@ -574,8 +579,9 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
             key={`${person.id}-${hour}`}
             className={`relative min-h-12 border-l border-t border-line ${outside ? "bg-paper" : ""}`}
             onClick={(event) => onSlot({ personId: person.id === "unassigned" ? "" : person.id, hour, day: date, x: event.clientX, y: event.clientY })}
-            onDragOver={(event) => event.preventDefault()}
+            onDragOver={(event) => { if (canEdit) event.preventDefault(); }}
             onDrop={(event) => {
+              if (!canEdit) return;
               const raw = event.dataTransfer.getData("text/plain");
               const [kind, id] = raw.split(":");
               const block = blocks.find((item) => item.kind === kind && item.id === id);
@@ -593,7 +599,7 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
                 <Link
                   key={block.id}
                   href={block.href}
-                  draggable
+                  draggable={canEdit}
                   title={block.hold ? `${block.name}: pending confirmation (AI hold, office to confirm)` : block.name}
                   onDragStart={(event) => event.dataTransfer.setData("text/plain", `${block.kind}:${block.id}`)}
                   onClick={(event) => event.stopPropagation()}

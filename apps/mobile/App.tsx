@@ -589,6 +589,7 @@ export default function App() {
               flash={scheduleFocus.message}
               onAdd={(prefill) => setQuick({ prefill })}
               canText={access.canChat}
+              canEditJobs={access.canEditEstimates}
               onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "schedule" })}
               onOpenEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "schedule" })}
             />
@@ -597,6 +598,7 @@ export default function App() {
           {safeRoute.name === "job" ? (
             <JobDetailScreen
               canSchedule={office}
+              canEditJobs={access.canEditEstimates}
               onOpenEstimate={(estimateId) => setRoute({ name: "estimate", estimateId, from: "estimates" })}
               jobId={safeRoute.jobId}
               backLabel={backLabelFor(safeRoute.from)}
@@ -681,6 +683,7 @@ export default function App() {
             <EstimateDetailScreen
               estimateId={safeRoute.estimateId}
               canSchedule={office}
+              canEditJobs={access.canEditEstimates}
               canSeePrices={access.canSeePrices}
               canSeeCosts={access.canSeeCosts}
               onQueued={() => void refreshPending()}

@@ -8,6 +8,7 @@ import { BUILD_TAG } from "@/lib/build-tag";
 import { DragTrace } from "@/lib/drag-trace";
 import { initials, money, prettyDate } from "@/lib/palette";
 import { pipelineMatches } from "@serviceprolink/shared";
+import { useMyAccess } from "@/lib/my-access";
 
 type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; archivedReason?: "manual" | "older_than_60_days" | null; notes: string | null; ai?: { conversationId: string; status: string; label: string } | null };
 type Estimate = { id: string; number: string; status: string; total: number; jobId?: string | null; createdAt: string; pipelineStage?: string | null; customer: { firstName: string; lastName: string } | null; leadSource: string | null; scheduledStart: string | null; assignee: { name: string } | null; wonAt?: string | null; updatedAt?: string | null };
@@ -42,6 +43,8 @@ export default function PipelinePage() {
   const [estimates, setEstimates] = useState<Estimate[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [office, setOffice] = useState(true);
+  const myAccess = useMyAccess();
+  const canEditEstimates = myAccess?.canEditEstimates ?? true;
   const [winning, setWinning] = useState<{ id: string; number: string; customerName: string; total: number } | null>(null);
   const [movingBack, setMovingBack] = useState<{ id: string; number: string; target: string } | null>(null);
   const [notice, setNotice] = useState("");
@@ -343,7 +346,8 @@ export default function PipelinePage() {
     // The drop column is read where the pointer is released, or else the last column hovered,
     // so a release that arrives as pointercancel / lostpointercapture / mouseup (Windows precision
     // touchpads, pens, touch screens) or with odd coordinates still lands where the card was shown.
-    if (!office) {
+    if (!office || (tab === "estimates" && !canEditEstimates)) {
+      // Moving an estimate card is PATCH /estimates/:id, which needs "Add and edit jobs" (Dec 10 2026).
       if (DEMO_MODE) new DragTrace({ board: tab, card: card.number, from: card.stage, pointerType: event.pointerType }).send({ result: "skipped:not-office-user" });
       return;
     }
@@ -547,7 +551,7 @@ export default function PipelinePage() {
                         <p className="mt-1">{money(card.value)}{(card as { ai?: string | null }).ai ? <span className="ml-1 rounded-full bg-tint px-1.5 py-0.5 text-[9px] font-semibold text-accent">AI · {(card as { ai?: string | null }).ai}</span> : null}</p>
                         <p className="text-[10px] text-muted">{card.source || "No source"} · {ageLabel(card.created)} · {card.assignee || "Unassigned"}</p>
                       </Link>
-                      {office ? (
+                      {office && !(tab === "estimates" && !canEditEstimates) ? (
                         <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-line pt-2" onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}>
                           <button type="button" className="h-7 rounded-full bg-accent px-3 text-[11px] font-semibold text-white" aria-expanded={picking === card.id} aria-label={`Move ${card.number}`} data-testid="move-button" onClick={() => setPicking(picking === card.id ? null : card.id)}>Move</button>
                           <select aria-label={`Move ${card.number} to stage`} className="h-7 min-w-0 flex-1 rounded-full border border-line bg-white px-2 text-[11px]" value={card.stage} onChange={(event) => void moveCard(tab, card.id, event.target.value)}>

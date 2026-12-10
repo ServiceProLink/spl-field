@@ -191,8 +191,8 @@ export default function ChecklistsPage() {
                   <Textarea aria-label={`Step ${index + 1} instructions`} value={item.instructions} onChange={(event) => update(index, { instructions: event.target.value })} />
                   <div className="flex flex-wrap gap-4 text-sm">
                     <label className="flex items-center gap-2">
-                      <input type="checkbox" checked={item.required !== false} onChange={(event) => update(index, { required: event.target.checked })} />
-                      Required
+                      <input type="checkbox" checked={item.required !== false} disabled={!canSwitch} data-testid={`checklist-step-required-${index}`} onChange={(event) => update(index, { required: event.target.checked })} />
+                      Required{canEdit && !canSwitch ? <span className="text-xs text-muted">(owner only)</span> : null}
                     </label>
                     <label className="flex items-center gap-2">
                       <input type="checkbox" checked={Boolean(item.requirePhoto)} onChange={(event) => update(index, { requirePhoto: event.target.checked })} />

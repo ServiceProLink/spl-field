@@ -8,7 +8,7 @@ const dispatcherCosts = { role: "dispatcher", features: { office: true, finance:
 const crew = { role: "crew_member", features: { office: false, finance: false } };
 
 test("office pages are closed to crew, open to owner and dispatcher", () => {
-  for (const path of ["/ai-rep", "/settings/ai-rep", "/follow-ups", "/onboarding", "/reporting", "/sync", "/team", "/settings/roles", "/settings/billing", "/settings/gohighlevel", "/settings/integrations", "/settings/late-fees", "/settings/lead-sources", "/settings/notifications", "/settings/outbox", "/settings/payments", "/settings/portal-requests", "/settings/reminders", "/jobs/new", "/estimates/new", "/events/new"]) {
+  for (const path of ["/ai-rep", "/settings/ai-rep", "/follow-ups", "/onboarding", "/reporting", "/sync", "/team", "/settings/roles", "/settings/billing", "/settings/gohighlevel", "/settings/integrations", "/settings/late-fees", "/settings/lead-sources", "/settings/notifications", "/settings/features", "/settings/job-fields", "/settings/trash", "/settings/outbox", "/settings/payments", "/settings/portal-requests", "/settings/reminders", "/jobs/new", "/estimates/new", "/events/new"]) {
     assert.equal(webPageAccess(path, crew).allowed, false, path);
     assert.equal(webPageAccess(path, dispatcher).allowed, true, path);
     assert.equal(webPageAccess(path, owner).allowed, true, path);
@@ -50,4 +50,9 @@ test("new customer follows the Edit customers switch for crew", () => {
 test("unknown roles fail closed; query strings ignored", () => {
   assert.equal(webPageAccess("/profit", { role: "weird" }).allowed, false);
   assert.equal(webPageAccess("/follow-ups?status=all", crew).allowed, false);
+});
+
+test("Crews settings stays visible to crew (view-only); Features, Job fields and Recently deleted are office-only", () => {
+  assert.equal(webPageAccess("/settings/crews", crew).allowed, true);
+  for (const path of ["/settings/features", "/settings/job-fields", "/settings/trash"]) assert.equal(webPageAccess(path, crew).allowed, false, path);
 });

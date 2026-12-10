@@ -39,6 +39,10 @@ const WEB_PAGE_RULES: { prefix: string; need: WebPageNeed }[] = [
   { prefix: "/settings/late-fees", need: "office" },
   { prefix: "/settings/lead-sources", need: "office" },
   { prefix: "/settings/notifications", need: "office" },
+  // Dec 10 2026 (Michael): Features, Job fields and Recently deleted are hidden from field crew. Crews stays visible, view-only.
+  { prefix: "/settings/features", need: "office" },
+  { prefix: "/settings/job-fields", need: "office" },
+  { prefix: "/settings/trash", need: "office" },
   { prefix: "/settings/outbox", need: "office" },
   { prefix: "/settings/payments", need: "office" },
   { prefix: "/settings/portal-requests", need: "office" },

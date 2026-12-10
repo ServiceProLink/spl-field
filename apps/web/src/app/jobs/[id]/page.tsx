@@ -18,6 +18,7 @@ import { AddressMap } from "@/components/address-map";
 import { HousePhoto } from "@/components/house-photo";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
+import { useMyAccess } from "@/lib/my-access";
 
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
 
@@ -60,6 +61,10 @@ export default function JobPage() {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [office, setOffice] = useState(false);
+  // Team-page switches: a dispatcher whose "Add and edit jobs" / "Delete and cancel jobs" is off doesn't see those controls (Dec 10 2026).
+  const myAccess = useMyAccess();
+  const canEditJobs = office && (myAccess?.canEditEstimates ?? true);
+  const canDeleteJobs = office && (myAccess?.canDeleteJobs ?? true);
   const [saved, setSaved] = useState("");
   const [notifyFinish, setNotifyFinish] = useState(true);
   const [notifyPrompt, setNotifyPrompt] = useState<{ body: string; to: string | null; blocked: string | null; note: string | null } | null>(null);
@@ -145,8 +150,8 @@ export default function JobPage() {
   const searchParams = useSearchParams();
   const wantsSchedule = searchParams?.get("schedule") === "1";
   useEffect(() => {
-    if (wantsSchedule && office) setEditing(true);
-  }, [wantsSchedule, office]);
+    if (wantsSchedule && canEditJobs) setEditing(true);
+  }, [wantsSchedule, canEditJobs]);
 
   if (!job) return <p className="text-xs text-muted">{error ? <>{error} <Link className="text-accent" href="/jobs">Back to jobs</Link></> : "Loading job…"}</p>;
   const active = stepIndex(job.status, Boolean(job.scheduledStart));
@@ -157,11 +162,11 @@ export default function JobPage() {
       <p className="text-xs text-muted">Jobs &gt; {job.number}</p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-medium">Job for {job.customer.firstName} {job.customer.lastName}</h1>
-        {office ? (
+        {canEditJobs || canDeleteJobs ? (
           <div className="flex gap-2">
-            {!editing ? <Button type="button" size="sm" variant={job.scheduledStart ? "outline" : "default"} onClick={() => { setEditing(true); setSaved(""); }} data-testid="job-schedule-button">{job.scheduledStart ? "Reschedule" : "Schedule job"}</Button> : null}
-            {!editing ? <Button type="button" size="sm" variant="outline" onClick={() => { setEditing(true); setSaved(""); }}>Edit job</Button> : null}
-            <DeleteButton kind="job" id={job.id} noun="job" onDeleted={() => router.push("/jobs")} />
+            {canEditJobs && !editing ? <Button type="button" size="sm" variant={job.scheduledStart ? "outline" : "default"} onClick={() => { setEditing(true); setSaved(""); }} data-testid="job-schedule-button">{job.scheduledStart ? "Reschedule" : "Schedule job"}</Button> : null}
+            {canEditJobs && !editing ? <Button type="button" size="sm" variant="outline" onClick={() => { setEditing(true); setSaved(""); }}>Edit job</Button> : null}
+            {canDeleteJobs ? <DeleteButton kind="job" id={job.id} noun="job" onDeleted={() => router.push("/jobs")} /> : null}
           </div>
         ) : null}
       </div>
@@ -248,13 +253,13 @@ export default function JobPage() {
           {job.address1 ? <HousePhoto className="mt-2" address={[job.address1, job.city, job.state, job.postalCode].filter(Boolean).join(", ")} /> : null}
           <section className="space-y-2 rounded-lg border border-line bg-white p-3 text-xs">
             <label className="grid gap-1"><span className="font-semibold">Lead source</span>
-              <SourceSelect value={job.leadSource} disabled={!office} onChange={(value) => void patchJob({ leadSource: value || null }, "Lead source saved.")} />
+              <SourceSelect value={job.leadSource} disabled={!canEditJobs} onChange={(value) => void patchJob({ leadSource: value || null }, "Lead source saved.")} />
             </label>
             <label className="grid gap-1"><span className="font-semibold">Service type</span>
-              <ServiceTypeSelect value={job.serviceType} disabled={!office} onChange={(value) => void patchJob({ serviceType: value || null }, "Service type saved.")} />
+              <ServiceTypeSelect value={job.serviceType} disabled={!canEditJobs} onChange={(value) => void patchJob({ serviceType: value || null }, "Service type saved.")} />
             </label>
             <div className="grid gap-1"><span className="font-semibold">Assigned to</span>
-              {office ? <MemberMultiSelect value={job.assigneeUserIds ?? (job.assigneeUserId ? [job.assigneeUserId] : [])} onChange={(ids) => void patchJob({ assigneeUserIds: ids }, "Assigned people saved.")} /> : <span>{(job.assignees ?? []).map((person) => person.name).join(", ") || job.assigneeName || "Unassigned"}</span>}
+              {canEditJobs ? <MemberMultiSelect value={job.assigneeUserIds ?? (job.assigneeUserId ? [job.assigneeUserId] : [])} onChange={(ids) => void patchJob({ assigneeUserIds: ids }, "Assigned people saved.")} /> : <span data-testid="job-assignees-readonly">{(job.assignees ?? []).map((person) => person.name).join(", ") || job.assigneeName || "Unassigned"}</span>}
               <span className="text-[11px] text-muted">The first person picked is the job lead for reporting. Everyone picked sees the job and gets the alert.</span>
             </div>
           </section>
@@ -323,9 +328,9 @@ export default function JobPage() {
           <p className="text-[11px] text-muted">Invoice and Pay stay in the office system. Only the On my way button texts the customer, after you confirm.</p>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Schedule and crew</h2>
-            {!office ? <p className="mt-2" data-testid="job-crew-readonly">{job.crew?.name ?? "No crew set"}</p> : null}
-            <div className={office ? "mt-2 flex flex-wrap gap-2" : "hidden"}>
-              {office ? crews.map((crew) => (
+            {!canEditJobs ? <p className="mt-2" data-testid="job-crew-readonly">{job.crew?.name ?? "No crew set"}</p> : null}
+            <div className={canEditJobs ? "mt-2 flex flex-wrap gap-2" : "hidden"}>
+              {canEditJobs ? crews.map((crew) => (
                 <Button key={crew.id} size="sm" variant={job.crew?.id === crew.id ? "default" : "outline"} type="button" onClick={() => void api(`/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ crewId: crew.id }) }).then(load)}>
                   {crew.name}
                 </Button>
@@ -336,6 +341,7 @@ export default function JobPage() {
             <h2 className="text-sm font-medium">Line items</h2>
             <p className="mt-1 text-[11px] text-muted">Pick a price-book item or type a name. Changes save automatically.</p>
             {lines.length === 0 ? <p className="mt-2 rounded bg-paper px-2 py-2 text-muted">No line items yet. Add one below.</p> : null}
+            <fieldset disabled={!canEditJobs} className="contents">
             <ul className="mt-2 space-y-2">
               {lines.map((line, index) => (
                 <li key={`${line.name}-${index}`} className="grid gap-1 rounded border border-line p-2 sm:grid-cols-6">
@@ -347,7 +353,8 @@ export default function JobPage() {
                 </li>
               ))}
             </ul>
-            {office ? (
+            </fieldset>
+            {canEditJobs ? (
               <div className="mt-3 flex flex-wrap items-end gap-2">
                 <label className="grid gap-1">From the price book
                   <select aria-label="Add a job line from the price book" className="h-8 min-w-52 rounded-full border border-line bg-white px-2" value={pickId} onChange={(event) => setPickId(event.target.value)}>

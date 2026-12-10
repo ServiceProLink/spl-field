@@ -176,8 +176,8 @@ export function ChecklistEditorScreen({ onBack, backLabel = "More" }: { onBack: 
               <TextInput style={ui.input} value={step.label} editable={canEdit} onChangeText={(v) => patch(index, { label: v })} placeholder="Step name" />
               <TextInput style={[ui.input, { minHeight: 64 }]} multiline value={step.instructions} editable={canEdit} onChangeText={(v) => patch(index, { instructions: v })} placeholder="Instructions for the tech" />
               <View style={[ui.between, { marginTop: 10 }]}>
-                <Text style={ui.body}>Required step</Text>
-                <Switch value={step.required !== false} disabled={!canEdit} onValueChange={(v) => patch(index, { required: v })} trackColor={{ true: colors.accent, false: colors.line }} thumbColor={colors.white} accessibilityLabel={`Step ${index + 1} required`} />
+                <Text style={ui.body}>Required step{canEdit && !data?.canEditRequirement ? " (owner only)" : ""}</Text>
+                <Switch value={step.required !== false} disabled={!canEdit || !data?.canEditRequirement} onValueChange={(v) => patch(index, { required: v })} trackColor={{ true: colors.accent, false: colors.line }} thumbColor={colors.white} accessibilityLabel={`Step ${index + 1} required`} />
               </View>
               <View style={ui.between}>
                 <Text style={ui.body}>Photo required</Text>

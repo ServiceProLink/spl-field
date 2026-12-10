@@ -3,6 +3,10 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
+import { useMyAccess } from "@/lib/my-access";
+
+/** Deleting these needs the "Delete and cancel jobs" switch (API: trash.ts assertCanDelete). */
+const NEEDS_DELETE_JOBS: DeleteKind[] = ["customer", "estimate", "job", "invoice"];
 
 export type DeleteKind = "customer" | "estimate" | "job" | "invoice" | "lead" | "event" | "price_book_item" | "expense" | "note" | "photo" | "time_shift" | "lead_source";
 
@@ -56,6 +60,9 @@ export function DeleteButton({
   children?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const access = useMyAccess();
+  // Dec 10 2026: hide Delete for someone whose "Delete and cancel jobs" switch is off (the API refuses it anyway).
+  if (NEEDS_DELETE_JOBS.includes(kind) && access && !access.canDeleteJobs) return null;
   return (
     <>
       <Button type="button" size={size} variant={variant} className={`${variant === "outline" ? "border-attention text-attention hover:bg-[#fdecec]" : ""} ${className}`} onClick={() => setOpen(true)} aria-label={`Delete ${noun ?? kind.replace(/_/g, " ")}`}>

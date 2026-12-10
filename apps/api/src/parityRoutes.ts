@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import type { Hono } from "hono";
 import { calendarFeed, calendarLink, deleteTeamMessage, handlePortalRequest, listPortalRequests, markTeamRead, portalLink, portalRequest, postTeamMessage, publicPortal, teamMessages, teamUnread } from "./services/community";
 import { companyFeatures, presentFeatures, updateFeatures } from "./services/features";
+import { requireDispatch } from "./services/access";
 import { addCard, fieldCharge, fieldChargeQuote, listCards, refundPayment, removeCard, terminalConnectionToken } from "./services/fieldPay";
 import { applyMarkup, attachmentLink, deleteAttachment, jobStamps, listAttachments, markupRules, readAttachmentByToken, recordStamp, saveAttachment, saveMarkupRules, teamLocations } from "./services/files";
 import { cancelPlan, listPlanTemplates, listPlans, savePlanTemplate, sellPlan, settlePlanCharge } from "./services/plans";
@@ -61,7 +62,10 @@ export function registerFeatureGate(authed: Hono, deps: AppDeps) {
 
 export function registerParityRoutes(authed: Hono, deps: AppDeps, readJson: ReadJson) {
   // Features page (owner edits; everyone can read so the app can hide what's off).
-  authed.get("/settings/features", (c) => c.json(presentFeatures(deps.db, c.get("user"))));
+  authed.get("/settings/features", (c) => {
+    requireDispatch(c.get("user")); // Dec 10 2026: Features is office-only (the phone reads companyFeatures from /auth/me)
+    return c.json(presentFeatures(deps.db, c.get("user")));
+  });
   authed.patch("/settings/features", async (c) => c.json(updateFeatures(deps, c.get("user"), await readJson(c))));
 
   // Cards on file, field checkout, Tap to Pay, refunds.
@@ -149,7 +153,10 @@ export function registerRound2Public(app: Hono, deps: AppDeps) {
 /** Round 2 routes (Dec 9 2026 afternoon). */
 export function registerRound2Routes(authed: Hono<any>, deps: AppDeps, readJson: ReadJson) {
   // Custom job fields.
-  authed.get("/job-fields", (c) => c.json(listJobFieldDefs(deps.db, c.get("user"))));
+  authed.get("/job-fields", (c) => {
+    requireDispatch(c.get("user")); // Dec 10 2026: Job fields settings is office-only (job values use /jobs/:id/fields)
+    return c.json(listJobFieldDefs(deps.db, c.get("user")));
+  });
   authed.post("/job-fields", async (c) => c.json(saveJobFieldDef(deps, c.get("user"), await readJson(c)), 201));
   authed.put("/job-fields/:id", async (c) => c.json(saveJobFieldDef(deps, c.get("user"), await readJson(c), c.req.param("id"))));
   authed.delete("/job-fields/:id", (c) => c.json(archiveJobFieldDef(deps, c.get("user"), c.req.param("id"))));

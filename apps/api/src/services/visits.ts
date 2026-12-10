@@ -4,6 +4,7 @@
  * (calendar id "<jobId>~<visitId>"), each with its own time, person and crew.
  */
 import { canDispatch } from "@serviceprolink/shared";
+import { hasPermission } from "./office";
 import { id, many, one, run, type DB } from "../db";
 import { assertJobAccess } from "./access";
 import { ApiError } from "./errors";
@@ -64,7 +65,8 @@ export function listVisits(db: DB, user: SessionUser, jobId: string) {
     status: row.status,
   }));
   const all = [first, ...rest].map((visit, index, list) => ({ ...visit, label: `Visit ${index + 1} of ${list.length}` }));
-  return { visits: all, canEdit: canDispatch(user.role) };
+  // Visits are added/changed through endpoints that need "Add and edit jobs" (Dec 10 2026).
+  return { visits: all, canEdit: canDispatch(user.role) && hasPermission(db, user, "add_edit_jobs") };
 }
 
 function times(input: Record<string, unknown>) {

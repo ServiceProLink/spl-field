@@ -53,6 +53,8 @@ type Props = {
   onMove: (block: TimelineBlock, personId: string | null, startsAt: string, endsAt: string, fromPersonId?: string | null) => Promise<void>;
   /** Tap on an empty time: the day, the half hour and the person whose lane it is (null for the Unassigned lane). */
   onSlot?: (slot: { personId: string | null; personName: string; day: string; hour: number; minute: number }) => void;
+  /** False when the person's "Add and edit jobs" switch is off: blocks can't be dragged (Dec 10 2026). */
+  canEdit?: boolean;
 };
 
 export function DispatchTimeline({
@@ -71,6 +73,7 @@ export function DispatchTimeline({
   onOpen,
   onMove,
   onSlot,
+  canEdit = true,
 }: Props) {
   const blocks = useMemo(() => calendarToBlocks({ jobs, estimates, events }), [jobs, estimates, events]);
   const scheduled = useMemo(() => blocks.filter((block) => block.start), [blocks]);
@@ -117,7 +120,7 @@ export function DispatchTimeline({
   function panFor(block: TimelineBlock, fromRowId?: string) {
     return PanResponder.create({
       onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, gesture) => Math.abs(gesture.dx) + Math.abs(gesture.dy) > 8,
+      onMoveShouldSetPanResponder: (_, gesture) => canEdit && Math.abs(gesture.dx) + Math.abs(gesture.dy) > 8,
       onPanResponderGrant: (event) => {
         setDragging(block);
         setGhost({ block, x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
@@ -169,7 +172,7 @@ export function DispatchTimeline({
       <View style={[ui.row, { flexWrap: "wrap", paddingHorizontal: 16, paddingTop: 10 }]}>
         {COLOR_OPTIONS.map((option) => chip(option.label, colorBy === option.key, () => onColorBy(option.key), `color-by-${option.key}`))}
       </View>
-      <Text style={[ui.hint, { marginTop: 6, paddingHorizontal: 16 }]}>Tap an empty time to add a job, estimate or event. Drag a visit to move it. Tap one to open it.</Text>
+      <Text style={[ui.hint, { marginTop: 6, paddingHorizontal: 16 }]}>{canEdit ? "Tap an empty time to add a job, estimate or event. Drag a visit to move it. Tap one to open it." : "Tap one to open it."}</Text>
       {error ? <Text style={[ui.error, { paddingHorizontal: 16 }]}>{error}</Text> : null}
         <View style={{ flexDirection: "row", minHeight: headerH + gridH }}>
           <View style={{ width: TIMELINE_NAME_WIDTH, paddingTop: headerH }}>

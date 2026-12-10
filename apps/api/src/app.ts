@@ -1267,6 +1267,21 @@ export function createApp(deps: AppDeps) {
     if (!items?.length) throw new ApiError(400, "EMPTY_CHECKLIST", "A checklist needs at least one step.");
     if (items.length > 60) throw new ApiError(400, "TOO_MANY_STEPS", "A checklist can have up to 60 steps.");
     const steps = cleanSteps(items);
+    // Dec 10 2026 (Michael): only the owner decides whether a step is required or optional. Everyone else who can edit
+    // the checklist (dispatchers) keeps each existing step's required flag and new steps are added as required.
+    if (user.role !== "owner") {
+      const stored = new Map(
+        many<{ key: string; required: number | null }>(deps.db, `SELECT step_key AS key, required FROM checklist_template_items WHERE template_id = ?`, template.id)
+          .map((row) => [row.key, row.required === null || row.required === undefined ? true : Boolean(row.required)]),
+      );
+      steps.forEach((step, index) => {
+        const keep = stored.has(step.key) ? stored.get(step.key)! : true;
+        const raw = (items[index] ?? {}) as Record<string, unknown>;
+        const sent = raw.required !== undefined && raw.required !== null;
+        if (sent && step.required !== keep) throw new ApiError(403, "OWNER_ONLY", "Only the owner can change whether a checklist step is required.");
+        step.required = keep;
+      });
+    }
     const now = deps.now().toISOString();
     let applied: ReturnType<typeof syncOpenJobs> | null = null;
     deps.db.exec("BEGIN");
@@ -1825,7 +1840,10 @@ export function createApp(deps: AppDeps) {
   trashRoute("/photos/:id", "photo");
   trashRoute("/time/shifts/:id", "time_shift");
   trashRoute("/lead-sources/:id", "lead_source");
-  authed.get("/trash", (c) => c.json({ items: listTrash(deps.db, c.get("user")) }));
+  authed.get("/trash", (c) => {
+    requireDispatch(c.get("user")); // Dec 10 2026: Recently deleted is office-only. Undo right after a delete still uses POST /trash/:id/restore.
+    return c.json({ items: listTrash(deps.db, c.get("user")) });
+  });
   authed.post("/trash/:id/restore", (c) => c.json(restoreTrash(deps.db, c.get("user"), c.req.param("id"))));
   authed.delete("/trash/:id", (c) => c.json(purgeTrash(deps.db, c.get("user"), c.req.param("id"))));
   authed.patch("/notes/:id", async (c) => c.json({ note: editNote(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));

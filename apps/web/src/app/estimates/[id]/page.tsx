@@ -20,6 +20,7 @@ import { ColorTypeahead } from "@/components/color-typeahead";
 import { JobTypePicker } from "@/components/job-type-picker";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
+import { useMyAccess } from "@/lib/my-access";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null; notes?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -147,6 +148,10 @@ export default function EstimateDetailPage() {
   const [manual, setManual] = useState({ method: "cash", amount: "", checkNumber: "" });
   const [missing, setMissing] = useState(false);
   const [office, setOffice] = useState(false);
+  // Team-page switches (Dec 10 2026): hide estimate edit controls when "Add and edit jobs" is off, Delete when "Delete and cancel jobs" is off.
+  const myAccess = useMyAccess();
+  const canEditJobs = office && (myAccess?.canEditEstimates ?? true);
+  const canDeleteJobs = office && (myAccess?.canDeleteJobs ?? true);
   const [movingBack, setMovingBack] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; name: string } | null>(null);
@@ -387,7 +392,7 @@ export default function EstimateDetailPage() {
           <span className="text-[11px] text-muted">Status {estimate.status.replaceAll("_", " ")}</span>
           <Link className="rounded-full border border-accent px-3 py-1 text-[11px] text-accent" href={`/estimates/${estimate.id}/present`}>Review & send</Link>
           {office && !estimate.jobId ? <MarkWonButton estimate={{ id: estimate.id, number: estimate.number, customerName: customer ? `${customer.firstName} ${customer.lastName}` : undefined, total: estimate.total }} onChanged={load} /> : null}
-          {office ? <DeleteButton kind="estimate" id={estimate.id} noun="estimate" onDeleted={() => router.push("/estimates")} /> : null}
+          {canDeleteJobs ? <DeleteButton kind="estimate" id={estimate.id} noun="estimate" onDeleted={() => router.push("/estimates")} /> : null}
         </div>
       </div>
       {estimate.jobId ? (
@@ -416,9 +421,9 @@ export default function EstimateDetailPage() {
         {estimate.options.map((option) => (
           <button key={option.id} className={`rounded-t px-3 py-1 text-[12px] ${option.id === optionId ? "bg-white font-semibold text-accent" : "text-muted"}`} type="button" onClick={() => { if (option.id === optionId) return; void (linesDirty.current ? saveLines(false) : Promise.resolve(true)).then((ok) => { if (!ok) return; linesDirty.current = false; setOptionId(option.id); setLines(option.lines); }); }}>{option.name}</button>
         ))}
-        <button className="px-3 py-1 text-[12px] text-accent" type="button" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ addOption: true }) }).then(load)}>Add option</button>
-        {optionId ? <button className="px-2 py-1 text-[12px] text-muted hover:text-ink" type="button" onClick={() => { const option = estimate.options.find((item) => item.id === optionId); if (option) setRenaming({ id: option.id, name: option.name }); }}>Rename</button> : null}
-        {optionId && estimate.options.length > 1 ? <button className="px-2 py-1 text-[12px] text-attention" type="button" onClick={() => { const option = estimate.options.find((item) => item.id === optionId); if (option) setConfirmRemove({ id: option.id, name: option.name }); }}>Remove option</button> : null}
+        {canEditJobs ? <button className="px-3 py-1 text-[12px] text-accent" type="button" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ addOption: true }) }).then(load)}>Add option</button> : null}
+        {canEditJobs && optionId ? <button className="px-2 py-1 text-[12px] text-muted hover:text-ink" type="button" onClick={() => { const option = estimate.options.find((item) => item.id === optionId); if (option) setRenaming({ id: option.id, name: option.name }); }}>Rename</button> : null}
+        {canEditJobs && optionId && estimate.options.length > 1 ? <button className="px-2 py-1 text-[12px] text-attention" type="button" onClick={() => { const option = estimate.options.find((item) => item.id === optionId); if (option) setConfirmRemove({ id: option.id, name: option.name }); }}>Remove option</button> : null}
       </div>
       {renaming ? (
         <form className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-white p-2 text-[12px]" onSubmit={(event) => { event.preventDefault(); void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ renameOption: renaming }) }).then(() => { setRenaming(null); load(); }).catch((err: Error) => setMessage(err.message)); }}>
@@ -459,10 +464,10 @@ export default function EstimateDetailPage() {
           </section>
           <section className="space-y-2 rounded-lg border border-line bg-white p-3 text-[12px]">
             <label className="grid gap-1"><span className="font-medium">Estimator</span>
-              <MemberSelect label="Estimator" value={estimate.assignee?.id ?? ""} onChange={(value) => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ assigneeUserId: value || null }) }).then(() => { setMessage(value ? "Estimator saved. Reporting tracks their win rate." : "Estimator removed."); load(); }).catch((err: Error) => setMessage(err.message))} />
+              <MemberSelect label="Estimator" disabled={!canEditJobs} value={estimate.assignee?.id ?? ""} onChange={(value) => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ assigneeUserId: value || null }) }).then(() => { setMessage(value ? "Estimator saved. Reporting tracks their win rate." : "Estimator removed."); load(); }).catch((err: Error) => setMessage(err.message))} />
             </label>
             <label className="grid gap-1"><span className="font-medium">Lead source</span>
-              <SourceSelect value={estimate.leadSource} onChange={(value) => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ leadSource: value || null }) }).then(() => { setMessage("Lead source saved."); load(); }).catch((err: Error) => setMessage(err.message))} />
+              <SourceSelect disabled={!canEditJobs} value={estimate.leadSource} onChange={(value) => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ leadSource: value || null }) }).then(() => { setMessage("Lead source saved."); load(); }).catch((err: Error) => setMessage(err.message))} />
             </label>
           </section>
         </aside>
@@ -539,13 +544,13 @@ export default function EstimateDetailPage() {
           <section className="rounded-lg border border-line bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-medium">{estimate.number}</h2>
-              <p className="text-[11px]">Expires {estimate.expirationDate ? prettyDate(estimate.expirationDate) : "none"} · <label className="inline-flex items-center gap-1">Customer can approve <select aria-label="Customer can approve" data-testid="estimate-can-approve" className="h-6 rounded border border-line bg-white px-1 text-[11px]" value={estimate.customerCanApprove === "multiple" ? "multiple" : "one"} onChange={(event) => patchEstimate({ customerCanApprove: event.target.value }, event.target.value === "multiple" ? "The customer can tick several options." : "The customer picks one option.")}><option value="one">only one option</option><option value="multiple">several options</option></select></label>{estimate.termsVersion ? <> · <Link href={`/terms/${estimate.termsSlug}/v/${estimate.termsVersion.version}`}>Terms version {estimate.termsVersion.version}</Link>{estimate.termsVersion.newer ? " (a newer version exists)" : ""}</> : null}</p>
+              <p className="text-[11px]">Expires {estimate.expirationDate ? prettyDate(estimate.expirationDate) : "none"} · <label className="inline-flex items-center gap-1">Customer can approve <select aria-label="Customer can approve" disabled={!canEditJobs} data-testid="estimate-can-approve" className="h-6 rounded border border-line bg-white px-1 text-[11px]" value={estimate.customerCanApprove === "multiple" ? "multiple" : "one"} onChange={(event) => patchEstimate({ customerCanApprove: event.target.value }, event.target.value === "multiple" ? "The customer can tick several options." : "The customer picks one option.")}><option value="one">only one option</option><option value="multiple">several options</option></select></label>{estimate.termsVersion ? <> · <Link href={`/terms/${estimate.termsSlug}/v/${estimate.termsVersion.version}`}>Terms version {estimate.termsVersion.version}</Link>{estimate.termsVersion.newer ? " (a newer version exists)" : ""}</> : null}</p>
             </div>
-            <div className="mt-3 flex gap-3 text-[11px]">
+            {canEditJobs ? <div className="mt-3 flex gap-3 text-[11px]">
               {(["simple", "side", "stacked"] as const).map((layout) => (
                 <button key={layout} className={estimate.layout === layout ? "font-semibold text-accent" : ""} type="button" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ layout }) }).then(load)}>{layout}</button>
               ))}
-            </div>
+            </div> : null}
             <p className="mt-3 text-[12px]">{estimate.summary}</p>
             <div className="mt-3" data-testid="job-type-section">
               <JobTypePicker
@@ -564,7 +569,7 @@ export default function EstimateDetailPage() {
                 <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
               </div>
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+            {canEditJobs ? <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
               <select aria-label="Add from price book" className="h-8 max-w-full rounded-full border border-accent bg-white px-2" value={pickId} onChange={(event) => { setPickId(event.target.value); setPickOption(""); }}>
                 <option value="">Add from price book…</option>
                 {(["services", "materials"] as const).map((group) => (
@@ -595,7 +600,8 @@ export default function EstimateDetailPage() {
               </label>
               <Button type="button" size="sm" disabled={!picked} onClick={() => { addPicked(); }}>Add line</Button>
               <Link className="text-accent" href="/price-book">Edit price book</Link>
-            </div>
+            </div> : null}
+            <fieldset disabled={!canEditJobs} className="contents">
             <div className="mt-2 overflow-x-auto">
             <table className="w-full min-w-[520px] text-left text-[12px]">
               <thead className="text-[10px] uppercase text-muted">
@@ -650,9 +656,10 @@ export default function EstimateDetailPage() {
               </tbody>
             </table>
             </div>
+            </fieldset>
             {linesNote ? <p className={`mt-2 text-[12px] ${linesNote.ok ? "text-accent" : "text-attention"}`} role={linesNote.ok ? "status" : "alert"} data-testid="lines-note">{linesNote.text}</p> : null}
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" disabled={linesSaving} onClick={() => void saveLines().then((saved) => { if (saved) load(); })}>{linesSaving ? "Saving…" : "Save lines"}</Button>
+              {canEditJobs ? <Button type="button" variant="outline" disabled={linesSaving} onClick={() => void saveLines().then((saved) => { if (saved) load(); })}>{linesSaving ? "Saving…" : "Save lines"}</Button> : null}
               {!sent ? (
                 <Button type="button" disabled={linesSaving} onClick={() => {
                   void saveLines().then((saved) => { if (saved) router.push(`/estimates/${estimate.id}/present`); });
@@ -668,7 +675,7 @@ export default function EstimateDetailPage() {
             <div className="mt-4 space-y-1 text-right text-[12px]">
               <p>Subtotal {money(liveSubtotal)}</p>
               <p data-testid="estimate-discount-line">{liveDiscount > 0 ? <>{estimate.discountName || "Discount"}{percentOff ? ` (${percentOff}%${estimate.discountCap ? `, max ${money(estimate.discountCap)}` : ""})` : ""} -{money(liveDiscount)}</> : "No discount"}</p>
-              {office && !approved ? (
+              {canEditJobs && !approved ? (
                 <div className="mt-2 rounded border border-line bg-paper p-2 text-left" data-testid="estimate-discount-editor">
                   <p className="text-[11px] font-medium">Discount</p>
                   <p className="mt-0.5 text-[10px] text-muted">Pick a saved type or type any name, then a percent or a dollar amount. An optional cap applies to percents. The customer sees the name on the estimate.</p>
@@ -726,11 +733,11 @@ export default function EstimateDetailPage() {
                 <p className="font-medium">Deposit at approval {depositInfo && depositInfo.amount > 0 ? <PaymentBadge status={depositInfo.status} /> : null}</p>
                 <div className="flex items-center gap-1">
                   <span className="text-muted">$</span>
-                  <input aria-label="Deposit amount" className="h-8 w-24 rounded border border-line px-2" inputMode="decimal" value={deposit} onChange={(event) => setDeposit(event.target.value)} />
+                  <input aria-label="Deposit amount" disabled={!canEditJobs} className="h-8 w-24 rounded border border-line px-2" inputMode="decimal" value={deposit} onChange={(event) => setDeposit(event.target.value)} />
                   {[0, 25, 50].map((pct) => (
-                    <button key={pct} type="button" className={`rounded-full px-2 py-0.5 text-[10px] ${estimate.depositPercent === pct ? "bg-accent text-white" : "bg-tint"}`} onClick={() => patchEstimate(pct === 0 ? { depositPercent: null, depositAmount: 0 } : { depositPercent: pct }, pct === 0 ? "No deposit on this estimate." : `Deposit set to ${pct}% of the option total.`)}>{pct === 0 ? "None" : `${pct}%`}</button>
+                    <button key={pct} type="button" disabled={!canEditJobs} className={`rounded-full px-2 py-0.5 text-[10px] disabled:opacity-50 ${estimate.depositPercent === pct ? "bg-accent text-white" : "bg-tint"}`} onClick={() => patchEstimate(pct === 0 ? { depositPercent: null, depositAmount: 0 } : { depositPercent: pct }, pct === 0 ? "No deposit on this estimate." : `Deposit set to ${pct}% of the option total.`)}>{pct === 0 ? "None" : `${pct}%`}</button>
                   ))}
-                  <Button type="button" size="sm" variant="outline" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ depositAmount: Number(deposit) || 0 }) }).then(() => { setMessage("Deposit saved. The customer pays it on the approval page."); load(); })}>Save deposit</Button>
+                  {canEditJobs ? <Button type="button" size="sm" variant="outline" onClick={() => void api(`/estimates/${estimate.id}`, { method: "PATCH", body: JSON.stringify({ depositAmount: Number(deposit) || 0 }) }).then(() => { setMessage("Deposit saved. The customer pays it on the approval page."); load(); })}>Save deposit</Button> : null}
                 </div>
               </div>
               <p className="mt-1 text-[11px] text-muted" data-testid="estimate-deposit-mode">{estimate.depositPercent != null ? `${estimate.depositPercent}% of the option total the customer picks (this option: ${money(liveDeposit)}). ` : ""}Optional. The customer is asked to pay it online right after approving. {depositInfo && depositInfo.amount > 0 ? `Paid ${money(depositInfo.paid)} of ${money(depositInfo.amount)}.` : "No deposit set."}</p>
