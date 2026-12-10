@@ -1,6 +1,6 @@
 import { formatMoney } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, Switch, View } from "react-native";
+import { Pressable, RefreshControl, Switch, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
@@ -131,21 +131,21 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
         <Text style={ui.label}>Description (shows on estimates)</Text>
         <TextInput style={[ui.input, { minHeight: 70, textAlignVertical: "top" }]} multiline value={draft.description} onChangeText={(description) => setDraft({ ...draft, description })} />
         <Text style={ui.label}>Category</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 4 }}>
           {(book?.categories ?? []).map((cat) => (
             <Pressable key={cat.key} onPress={() => setDraft({ ...draft, category: cat.key })} style={[ui.chip, draft.category === cat.key && ui.chipOn]}>
               <Text style={draft.category === cat.key ? ui.chipOnText : ui.secondaryText}>{cat.label}</Text>
             </Pressable>
           ))}
-        </ScrollView>
+        </View>
         <Text style={ui.label}>Unit</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 4 }}>
           {(book?.units ?? []).map((unit) => (
             <Pressable key={unit} onPress={() => setDraft({ ...draft, unit })} style={[ui.chip, draft.unit === unit && ui.chipOn]}>
               <Text style={draft.unit === unit ? ui.chipOnText : ui.secondaryText}>{unit}</Text>
             </Pressable>
           ))}
-        </ScrollView>
+        </View>
         <Text style={ui.label}>Customer price (per {draft.unit})</Text>
         <TextInput testID="pb-price" style={ui.input} keyboardType="decimal-pad" value={draft.unitPrice} onChangeText={(unitPrice) => setDraft({ ...draft, unitPrice })} />
         {canSeeCosts ? (
@@ -242,7 +242,7 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
               </Pressable>
             ))}
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 8 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 8 }}>
             <Pressable testID="pb-cat-all" onPress={() => setCategory("all")} style={chip(category === "all")}>
               <Text style={chipText(category === "all")}>All categories ({live.length})</Text>
             </Pressable>
@@ -251,7 +251,7 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
                 <Text style={chipText(category === cat.key)}>{cat.label} ({cat.count})</Text>
               </Pressable>
             ))}
-          </ScrollView>
+          </View>
           {!loading && items.length === 0 ? <Text style={ui.empty}>Nothing matches.</Text> : null}
           {items.map((item) => (
             <Pressable key={item.id} style={ui.card} onPress={() => edit(item)} testID={`pb-item-${item.id}`}>

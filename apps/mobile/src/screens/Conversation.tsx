@@ -264,13 +264,13 @@ export function ConversationScreen({
           ) : null}
         </View>
         {thread.jobs.length ? (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }} contentContainerStyle={{ gap: 6 }}>
+          <View style={{ marginTop: 6, flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
             {thread.jobs.slice(0, 6).map((job) => (
               <Pressable key={job.id} onPress={onOpenJob ? () => onOpenJob(job.id) : undefined} style={[styles.jobPill, job.id === jobId && styles.jobPillOn]}>
                 <Text style={styles.jobPillText} numberOfLines={1}>{job.number} · {job.title}</Text>
               </Pressable>
             ))}
-          </ScrollView>
+          </View>
         ) : null}
       </View>
 

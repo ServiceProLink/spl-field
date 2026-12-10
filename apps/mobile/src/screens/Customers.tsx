@@ -1,7 +1,7 @@
 import { ESTIMATE_STATUS_LABEL, formatMoney, JOB_STATUS_LABEL, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { CustomerRound2Card } from "../office/Round2Cards";
 import { useEffect, useState } from "react";
-import { FlatList, Linking, Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
+import { FlatList, Linking, Pressable, RefreshControl, useWindowDimensions, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError } from "../api";
@@ -197,13 +197,13 @@ export function CustomerDetailScreen({ customerId, onBack, onOpenEstimate, onOpe
           ))}
         </View>
       ) : null}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[ui.row, { marginTop: 12 }]} testID="customer-tabs">
+      <View style={[ui.row, { marginTop: 12, flexWrap: "wrap" }]} testID="customer-tabs">
         {tabs.map(([key, label]) => (
           <Pressable key={key} testID={`customer-tab-${key}`} accessibilityRole="button" accessibilityState={{ selected: tab === key }} onPress={() => setTab(key)} style={{ borderWidth: 1.5, borderColor: tab === key ? colors.accent : colors.line, backgroundColor: tab === key ? colors.tint : colors.panel, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 7 }}>
             <Text style={ui.secondaryText}>{label}</Text>
           </Pressable>
         ))}
-      </ScrollView>
+      </View>
       {tab === "profile" ? (
         <>
           <View style={ui.card}>

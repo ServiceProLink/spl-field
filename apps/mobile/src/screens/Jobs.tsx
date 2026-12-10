@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { dateKeyInZone, formatTimeInZone, JOB_LIST_TABS, JOB_STATUS_LABEL, jobMatchesTab, type JobListTab, type JobStatus } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout, MAX_CONTENT_WIDTH } from "../theme";
@@ -75,15 +75,13 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
           <Text style={styles.title}>{scope === "today" ? "Today" : scope === "open" ? "Open jobs" : "Jobs"}</Text>
           <Text style={styles.date}>{dateLine}</Text>
           <TextInput testID="jobs-search" style={styles.search} placeholder="Search jobs" placeholderTextColor="rgba(255,255,255,0.55)" value={q} onChangeText={setQ} autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing" />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} style={{ marginHorizontal: -16 }}>
-            <View style={{ width: 8 }} />
+          <View style={[styles.row, { flexWrap: "wrap" }]}>
             {JOB_LIST_TABS.map((tab) => (
               <Pressable key={tab.key} testID={`jobs-tab-${tab.key}`} accessibilityRole="button" accessibilityState={{ selected: scope === tab.key }} onPress={() => setScope(tab.key)} style={[styles.chip, scope === tab.key && styles.chipOn]}>
                 <Text style={scope === tab.key ? styles.chipOnText : styles.chipText}>{tab.label}</Text>
               </Pressable>
             ))}
-            <View style={{ width: 8 }} />
-          </ScrollView>
+          </View>
         </View>
       </View>
       <View style={[styles.inner, styles.listArea, { maxWidth }]}>
