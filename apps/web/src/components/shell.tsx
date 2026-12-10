@@ -132,7 +132,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
         {!collapsed ? <CompanySwitcher session={session} /> : <div className="h-3" />}
-        <div className="px-2">
+        {create.length ? <div className="px-2">
           <button className="flex h-10 w-full items-center justify-center rounded-lg bg-accent text-[13px] font-bold text-white hover:bg-accent-deep" type="button" onClick={() => setCreateOpen((value) => !value)} aria-expanded={createOpen}>
             {collapsed ? "+" : "+ Create"}
           </button>
@@ -145,7 +145,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               ))}
             </div>
           ) : null}
-        </div>
+        </div> : null}
         <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-2">
           {nav.map((item) => {
             const active = item.href === "/" ? path === "/" : path.startsWith(item.href);
@@ -245,12 +245,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
           {menuOpen ? (
             <div className="border-t border-line px-3 pb-3 pt-2" data-testid="mobile-menu">
-              <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-muted">Create</p>
-              <div className="grid grid-cols-3 gap-2">
+              {create.length ? <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wide text-muted">Create</p> : null}
+              {create.length ? <div className="grid grid-cols-3 gap-2">
                 {create.map((item) => (
                   <Link key={item.label} href={item.href} className="rounded-lg bg-accent px-2 py-2 text-center text-[13px] font-bold" onClick={() => setMenuOpen(false)}>+ {item.label}</Link>
                 ))}
-              </div>
+              </div> : null}
               <p className="px-1 pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-muted">Go to</p>
               <div className="grid grid-cols-2 gap-2">
                 {nav.map((item) => {
