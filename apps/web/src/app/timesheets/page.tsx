@@ -229,7 +229,7 @@ export default function TimesheetsPage() {
                           <tbody>
                             {mine.map((entry) => (
                               <Fragment key={entry.id}>
-                                <EntryLine entry={entry} tz={tz} canSeePay={sheet.canSeePay} canApprove={entry.userId !== sheet.viewer.id || sheet.viewer.canApproveOwn}
+                                <EntryLine entry={entry} tz={tz} canManage={sheet.canManage} canSeePay={sheet.canSeePay} canApprove={entry.userId !== sheet.viewer.id || sheet.viewer.canApproveOwn}
                                   onApprove={() => void call("/time/approve", "POST", { shiftIds: [entry.id] }, "Entry approved")}
                                   onUnapprove={() => void call(`/time/shifts/${entry.id}/unapprove`, "POST", {}, "Approval removed")}
                                   onEdit={() => setDraft({ shiftId: entry.id, userId: entry.userId, clockIn: toZonedInput(entry.clockIn, tz), clockOut: toZonedInput(entry.clockOut, tz), breakMinutes: String(entry.breakMinutes), jobId: "__keep", reason: "" })}
@@ -269,7 +269,7 @@ function Badge({ className, children }: { className: string; children: React.Rea
   return <span className={`mr-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${className}`}>{children}</span>;
 }
 
-function EntryLine({ entry, tz, canSeePay, canApprove, onApprove, onUnapprove, onEdit, onHistory, onDeleted }: { entry: Shift; tz: string; canSeePay: boolean; canApprove: boolean; onApprove: () => void; onUnapprove: () => void; onEdit: () => void; onHistory: () => void; onDeleted: () => void }) {
+function EntryLine({ entry, tz, canManage, canSeePay, canApprove, onApprove, onUnapprove, onEdit, onHistory, onDeleted }: { entry: Shift; tz: string; canManage: boolean; canSeePay: boolean; canApprove: boolean; onApprove: () => void; onUnapprove: () => void; onEdit: () => void; onHistory: () => void; onDeleted: () => void }) {
   const inMap = mapLink(entry.location?.in);
   const outMap = mapLink(entry.location?.out);
   return (
@@ -289,9 +289,9 @@ function EntryLine({ entry, tz, canSeePay, canApprove, onApprove, onUnapprove, o
       <td className="whitespace-nowrap text-right">
         {entry.status === "closed" && canApprove ? <button type="button" className="mr-2 text-accent" onClick={onApprove}>Approve</button> : null}
         {entry.status === "approved" && canApprove ? <button type="button" className="mr-2 text-muted" onClick={onUnapprove}>Unapprove</button> : null}
-        <button type="button" className="mr-2 text-accent" onClick={onEdit}>Edit</button>
+        {canManage ? <button type="button" className="mr-2 text-accent" onClick={onEdit}>Edit</button> : null}
         <button type="button" className="text-muted" onClick={onHistory}>History</button>
-        {entry.status !== "open" ? <DeleteButton kind="time_shift" id={entry.id} noun="time entry" variant="ghost" className="ml-1 h-5 px-2 text-[11px] text-attention" onDeleted={onDeleted} /> : null}
+        {canManage && entry.status !== "open" ? <DeleteButton kind="time_shift" id={entry.id} noun="time entry" variant="ghost" className="ml-1 h-5 px-2 text-[11px] text-attention" onDeleted={onDeleted} /> : null}
       </td>
     </tr>
   );

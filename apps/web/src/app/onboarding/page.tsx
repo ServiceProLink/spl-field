@@ -62,7 +62,10 @@ export default function OnboardingPage() {
     }
   }
 
-  const steps = status?.steps ?? [];
+  // Data import is owner-only in the API (GET /import), so office staff don't get the import step (QA R20 web crawl, Dec 9 2026).
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => { api<{ user?: { role?: string } }>("/auth/me").then((me) => setIsOwner(me.user?.role === "owner")).catch(() => undefined); }, []);
+  const steps = (status?.steps ?? []).filter((step) => step.key !== "import" || isOwner);
   return (
     <div className="mx-auto max-w-4xl">
       <h1 className="text-2xl font-medium">Set up {company?.name ?? "your company"}</h1>
@@ -212,11 +215,14 @@ export default function OnboardingPage() {
               <p className="text-[11px] text-muted">Skipping is fine: estimates still work, they just have no online pay button until Stripe is ready.</p>
             </div>
           ) : null}
-          {active === "import" ? (
+          {active === "import" && isOwner ? (
             <div className="mt-3 space-y-3">
               <DataImport compact onImported={() => load(false)} />
               <Button type="button" variant="ghost" onClick={() => void act(() => api("/onboarding/import", { method: "POST" }), "Skipped. Import any time from Settings → Import your data.")}>Skip, I'm starting fresh</Button>
             </div>
+          ) : null}
+          {active === "import" && !isOwner ? (
+            <p className="mt-3 rounded-md bg-paper p-3 text-[12px] text-muted">Only the company owner can import data.</p>
           ) : null}
           {message ? <p className="mt-3 text-xs" data-testid="onboarding-message">{message}</p> : null}
         </section>
