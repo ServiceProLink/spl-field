@@ -22,6 +22,8 @@ export function migrate(db: DB): void {
   ensureColumn(db, "users", "must_change_password", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "users", "color", "TEXT");
   ensureColumn(db, "users", "permissions_json", "TEXT");
+  // Accounting: which external company the stored sync links belong to (a different company must start clean).
+  ensureColumn(db, "accounting_connections", "link_realm", "TEXT");
   ensureColumn(db, "companies", "address1", "TEXT");
   ensureColumn(db, "companies", "city", "TEXT");
   ensureColumn(db, "companies", "state", "TEXT");
