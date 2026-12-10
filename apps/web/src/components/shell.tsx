@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { setCompanyTimeZone } from "@/lib/company-tz";
-import { JOB_STATUS_LABEL, webPageAccess, type JobStatus } from "@serviceprolink/shared";
+import { JOB_STATUS_LABEL, mobileAccess, webPageAccess, type JobStatus } from "@serviceprolink/shared";
 import { API_URL, DEMO_MODE, api, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
 import { initials } from "@/lib/palette";
 
@@ -116,7 +116,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
     if (needs === "platformAdmin") return Boolean(features.platformAdmin);
     return true;
   }).filter((item) => webPageAccess(item.href, accessInput).allowed);
-  const create = CREATE.filter((item) => webPageAccess(item.href, accessInput).allowed);
+  // "New lead" opens /leads, which every role can view, but POST /leads is office-only, so hide it for field crew.
+  const officeUser = !session || mobileAccess(accessInput).view === "office";
+  const create = CREATE.filter((item) => webPageAccess(item.href, accessInput).allowed && (item.label !== "Lead" || officeUser));
   // Direct URL to a page this role can't use: friendly no-access view instead of a broken page full of 403s (QA R20).
   const pageAccess = session ? webPageAccess(path, accessInput) : { allowed: true, need: null, reason: null };
 

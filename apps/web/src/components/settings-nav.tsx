@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DEMO_MODE, api } from "@/lib/api";
 import { webPageAccess } from "@serviceprolink/shared";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useRef } from "react";
 
 type AccessInput = Parameters<typeof webPageAccess>[1];
 const SettingsAccessContext = createContext<AccessInput | null>(null);
@@ -19,7 +19,23 @@ export function SettingsNav() {
   useEffect(() => {
     api<{ user?: { role?: string }; features?: { feedbackInbox?: boolean; office?: boolean; finance?: boolean; platformAdmin?: boolean }; payments?: { show?: boolean } | null; permissions?: AccessInput["permissions"] }>("/auth/me").then((me) => { setInbox(Boolean(me.features?.feedbackInbox)); setPayDue(Boolean(me.payments?.show)); setAccess({ role: me.user?.role, features: me.features, permissions: me.permissions }); }).catch(() => setInbox(false));
   }, []);
+  // Hide a group heading ("Money", "Connections" ...) when every entry under it is hidden for this role (QA R20).
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    for (const group of el.querySelectorAll<HTMLElement>("[data-settings-group]")) {
+      let next = group.nextElementSibling;
+      let any = false;
+      while (next && !next.hasAttribute("data-settings-group")) {
+        if (next.tagName === "A") { any = true; break; }
+        next = next.nextElementSibling;
+      }
+      group.style.display = any ? "" : "none";
+    }
+  });
   return (
+    <div ref={root} className="contents">
     <SettingsAccessContext.Provider value={access}>
     <>
       <details className="rounded-xl border border-line bg-white text-[14px] lg:hidden" data-testid="settings-nav-mobile">
@@ -96,11 +112,13 @@ export function SettingsNav() {
       </nav>
     </>
     </SettingsAccessContext.Provider>
+    </div>
   );
 }
 
+/** Group headings are hidden by CSS when every entry under them is hidden for this role (QA R20). */
 function Group({ title }: { title: string }) {
-  return <p className="px-2 pb-0.5 pt-3 text-[10px] font-bold uppercase tracking-wide text-muted">{title}</p>;
+  return <p data-settings-group="" className="px-2 pb-0.5 pt-3 text-[10px] font-bold uppercase tracking-wide text-muted">{title}</p>;
 }
 
 function Item({ href, path, children }: { href: string; path: string; children: React.ReactNode }) {
