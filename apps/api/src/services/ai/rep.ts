@@ -8,8 +8,7 @@ import { ApiError } from "../errors";
 import { createEstimate, loadCompany, presentCompany } from "../office";
 import type { AppDeps, SessionUser } from "../types";
 import { aiProviderStatus, getAiProvider } from "./provider";
-import { recordAiUsage, withAiUsageLogging } from "./usage";
-import { dayStartIso } from "./assist";
+import { dayStartIso, recordAiUsage, withAiUsageLogging } from "./usage";
 
 /**
  * Cost guard for the AI rep: each inbound customer text can trigger one model rewrite, and customers (or a spammer) decide how many

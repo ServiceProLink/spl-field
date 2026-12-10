@@ -118,3 +118,14 @@ export function emitAiUsage(usage: LlmUsage): void {
   const log = usageStore.getStore();
   if (log && usage.promptTokens + usage.completionTokens > 0) log(usage);
 }
+
+/** Start of "today" in the company's time zone, as a UTC ISO string. */
+export function dayStartIso(now: Date, zone: string): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      .formatToParts(now)
+      .map((part) => [part.type, part.value]),
+  ) as Record<string, string>;
+  const seconds = (Number(parts.hour) % 24) * 3600 + Number(parts.minute) * 60 + Number(parts.second);
+  return new Date(now.getTime() - seconds * 1000 - now.getUTCMilliseconds()).toISOString();
+}

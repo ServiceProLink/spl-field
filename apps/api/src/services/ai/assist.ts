@@ -27,16 +27,8 @@ export function dailyCap(): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 50;
 }
 
-/** Start of "today" in the company's time zone, as a UTC ISO string. */
-export function dayStartIso(now: Date, zone: string): string {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone: zone, hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" })
-      .formatToParts(now)
-      .map((part) => [part.type, part.value]),
-  ) as Record<string, string>;
-  const seconds = (Number(parts.hour) % 24) * 3600 + Number(parts.minute) * 60 + Number(parts.second);
-  return new Date(now.getTime() - seconds * 1000 - now.getUTCMilliseconds()).toISOString();
-}
+export { dayStartIso } from "./usage";
+import { dayStartIso } from "./usage";
 
 export function questionsToday(db: DB, companyId: string, now: Date): number {
   const zone = loadCompany(db, companyId).timezone || "America/Chicago";
