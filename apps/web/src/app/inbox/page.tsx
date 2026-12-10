@@ -27,8 +27,10 @@ type Thread = {
   blocked: string | null;
   demo: boolean;
   canSimulateReply: boolean;
+  aiSuggest?: boolean;
   note: string;
 };
+type Suggestion = { id: string; label: string; text: string };
 
 const nameOf = (c: { firstName: string; lastName: string; phone?: string | null }) => `${c.firstName} ${c.lastName}`.trim() || (c.phone ? displayPhone(c.phone) : "Customer");
 const when = (iso: string) => {
@@ -51,6 +53,11 @@ function InboxInner() {
   const [busy, setBusy] = useState(false);
   const [photos, setPhotos] = useState<{ name: string; contentType: string; dataBase64: string }[]>([]);
   const end = useRef<HTMLDivElement>(null);
+  // "AI suggest": three reply options. Picking one only fills the box; nothing is sent from here.
+  const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState("");
+  const [showQuick, setShowQuick] = useState(false);
 
   const loadList = useCallback(async () => {
     try {
@@ -81,6 +88,7 @@ function InboxInner() {
     const poll = setInterval(() => void loadThread(), 8000);
     return () => { clearTimeout(first); clearInterval(poll); };
   }, [loadThread]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setSuggestions(null); setSuggestError(""); setShowQuick(false); }, [selected]);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [thread?.messages.length]);
 
   async function send() {
@@ -94,6 +102,19 @@ function InboxInner() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Text didn't send.");
     } finally { setBusy(false); }
+  }
+
+  async function suggest() {
+    if (!selected || suggesting) return;
+    setSuggesting(true); setSuggestError(""); setSuggestions([]);
+    try {
+      const result = await api<{ suggestions: Suggestion[] }>(`/customers/${selected}/conversation/suggest`, { method: "POST", body: JSON.stringify({}) });
+      setSuggestions(result.suggestions);
+    } catch (err) {
+      setSuggestions(null);
+      const status = (err as { status?: number })?.status;
+      setSuggestError(err instanceof Error && (status === 429 || status === 409 || status === 403) ? err.message : "Couldn't come up with replies just now. Try again, or use a quick text.");
+    } finally { setSuggesting(false); }
   }
 
   async function simulate() {
@@ -174,7 +195,37 @@ function InboxInner() {
                 {thread.canSimulateReply ? <button type="button" onClick={() => void simulate()} className="mb-2 rounded-full border border-dashed border-accent px-3 py-1 text-[12px] font-semibold" data-testid="web-simulate-reply">Simulate customer reply (demo)</button> : null}
                 {thread.canSend ? (
                   <>
-                    <div className="mb-2 flex flex-wrap gap-1">{thread.templates.map((t) => <button key={t.key} type="button" onClick={() => setBody(t.body)} className="rounded-full bg-search px-2.5 py-1 text-[11px] font-semibold">{t.label}</button>)}</div>
+                    {thread.aiSuggest ? (
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <button type="button" onClick={() => void suggest()} disabled={suggesting} className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1.5 text-[12px] font-bold disabled:opacity-60" data-testid="web-ai-suggest">
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9L12 2zm7 11l.9 2.6 2.6.9-2.6.9L19 20l-.9-2.6-2.6-.9 2.6-.9L19 13zM5 14l.7 2 2 .7-2 .7L5 19.4l-.7-2-2-.7 2-.7L5 14z" /></svg>
+                          {suggesting ? "Writing options…" : "AI suggest"}
+                        </button>
+                        <button type="button" onClick={() => setShowQuick((on) => !on)} className="text-[12px] font-semibold text-muted hover:text-ink" data-testid="web-quick-toggle">Quick texts {showQuick ? "▴" : "▾"}</button>
+                      </div>
+                    ) : null}
+                    {suggestions ? (
+                      <div className="mb-2 rounded-lg border border-line bg-search/40 p-2" data-testid="web-ai-panel">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <p className="text-[11px] text-muted">{suggesting ? "Writing options…" : "Click one to edit it. Nothing sends until you press Send."}</p>
+                          <button type="button" onClick={() => { setSuggestions(null); setSuggestError(""); }} className="text-[13px] text-muted" aria-label="Close suggestions">✕</button>
+                        </div>
+                        <div className="grid gap-1.5 md:grid-cols-3">
+                          {suggesting ? <p className="col-span-3 py-2 text-[12px] text-muted">One moment…</p> : null}
+                          {suggestions.map((item) => (
+                            <button key={item.id} type="button" onClick={() => { setBody(item.text); setSuggestions(null); setSuggestError(""); }} className="rounded-lg border border-accent bg-white p-2 text-left hover:bg-tint" data-testid={`web-ai-suggestion-${item.id}`}>
+                              <span className="block text-[10px] font-bold uppercase tracking-wide text-muted">{item.label}</span>
+                              <span className="mt-0.5 block text-[13px] leading-snug">{item.text}</span>
+                            </button>
+                          ))}
+                        </div>
+                        {!suggesting && suggestions.length ? <button type="button" onClick={() => void suggest()} className="mt-1.5 text-[12px] font-semibold text-muted hover:text-ink" data-testid="web-ai-retry">↻ Try again</button> : null}
+                      </div>
+                    ) : null}
+                    {suggestError ? (
+                      <div className="mb-2 rounded-lg border border-line p-2 text-[12px]"><span className="text-red-700">{suggestError}</span> <button type="button" onClick={() => void suggest()} className="ml-1 font-semibold text-muted hover:text-ink">↻ Try again</button></div>
+                    ) : null}
+                    {showQuick || !thread.aiSuggest ? <div className="mb-2 flex flex-wrap gap-1">{thread.templates.map((t) => <button key={t.key} type="button" onClick={() => setBody(t.body)} className="rounded-full bg-search px-2.5 py-1 text-[11px] font-semibold">{t.label}</button>)}</div> : null}
                     {photos.length ? <div className="mb-2 flex gap-2 text-[11px]">{photos.map((p, i) => <button key={i} type="button" onClick={() => setPhotos((list) => list.filter((_, j) => j !== i))} className="rounded border border-line px-2 py-1">{p.name} ✕</button>)}</div> : null}
                     <div className="flex items-end gap-2">
                       <label className="cursor-pointer rounded-md border border-line px-2 py-2 text-[12px]">Photo<input type="file" accept="image/jpeg,image/png,image/webp,image/heic" className="hidden" multiple onChange={(e) => addFiles(e.target.files)} /></label>

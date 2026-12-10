@@ -85,15 +85,13 @@ class OpenAiCompatibleProvider implements AiProvider {
     const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
-      body: JSON.stringify({
-        model: this.model,
-        temperature: 0.2,
-        ...(maxTokens ? { max_tokens: maxTokens } : {}),
-        messages,
-        ...(tools?.length ? { tools: tools.map((tool) => ({ type: "function", function: tool })), tool_choice: "auto" } : {}),
-      }),
+      body: JSON.stringify(chatRequestBody(this.model, messages, tools, maxTokens)),
       signal: AbortSignal.timeout(20_000),
     });
+    return this.readResponse(response);
+  }
+
+  private async readResponse(response: Response) {
     if (!response.ok) throw new Error(`LLM request failed (${response.status}).`);
     const data = (await response.json()) as {
       model?: string;
@@ -155,6 +153,23 @@ class OpenAiCompatibleProvider implements AiProvider {
       return fallback(input);
     }
   }
+}
+
+/**
+ * The chat/completions body. AI_REASONING_EFFORT (optional, e.g. "none", "low", "medium") is for OpenAI reasoning models such as
+ * gpt-6-luna: when it's set we send reasoning_effort, leave out temperature (reasoning models reject it) and use
+ * max_completion_tokens. Tool calling on chat/completions needs reasoning_effort "none" on those models. When it's unset the
+ * request is unchanged (temperature 0.2, max_tokens), which is what xAI grok and other OpenAI-style providers expect.
+ */
+export function chatRequestBody(model: string, messages: unknown[], tools?: ToolSpec[], maxTokens?: number): Record<string, unknown> {
+  const effort = process.env.AI_REASONING_EFFORT?.trim().toLowerCase();
+  return {
+    model,
+    ...(effort ? { reasoning_effort: effort } : { temperature: 0.2 }),
+    ...(maxTokens ? { [effort ? "max_completion_tokens" : "max_tokens"]: maxTokens } : {}),
+    messages,
+    ...(tools?.length ? { tools: tools.map((tool) => ({ type: "function", function: tool })), tool_choice: "auto" } : {}),
+  };
 }
 
 export function aiProviderStatus(): { provider: "demo" | "openai_compatible"; live: boolean; model: string | null; note: string } {

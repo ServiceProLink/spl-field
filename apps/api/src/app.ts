@@ -115,6 +115,7 @@ import {
 } from "./services/profit";
 import { canSeeCosts } from "./services/priceBook";
 import { ingestWebhook } from "./services/webhooks";
+import { suggestTextReplies } from "./services/ai/textSuggest";
 import { getConversation as getCustomerThread, listConversations, markConversationRead, readMessageMedia, sendConversationMessage, simulateCustomerReply } from "./services/conversations";
 import { listTermsVersions } from "./services/compliance";
 import { locateAddress } from "./services/locate";
@@ -1018,6 +1019,12 @@ export function createApp(deps: AppDeps) {
   authed.post("/customers/:id/conversation/messages", async (c) => {
     const message = await sendConversationMessage(deps, c.get("user"), c.req.param("id"), await readJson(c));
     return c.json({ message }, 201);
+  });
+  // "AI suggest": three reply options for this thread. Never sends; same permission and visibility as texting the customer.
+  authed.post("/customers/:id/conversation/suggest", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    const body = await readJson(c);
+    return c.json(await suggestTextReplies(deps, c.get("user"), c.req.param("id"), body as Record<string, unknown>));
   });
   // Demo only (404 on live): pretend the customer replied, to test the thread and the push alert.
   authed.post("/customers/:id/conversation/simulate-reply", async (c) => {

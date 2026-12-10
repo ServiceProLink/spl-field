@@ -41,8 +41,11 @@ type Thread = {
   blocked: string | null;
   demo: boolean;
   canSimulateReply: boolean;
+  /** Present when the server has the AI suggest feature. */
+  aiSuggest?: boolean;
   note: string;
 };
+type Suggestion = { id: string; label: string; text: string };
 type Photo = { uri: string; base64: string; contentType: string };
 
 function dayLabel(iso: string): string {
@@ -80,6 +83,11 @@ export function ConversationScreen({
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [busy, setBusy] = useState(false);
   const [keyboardPad, setKeyboardPad] = useState(0);
+  // "AI suggest": three reply options. Tapping one only fills the box; nothing is ever sent from here.
+  const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestError, setSuggestError] = useState("");
+  const [showQuick, setShowQuick] = useState(false);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scroller = useRef<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -184,6 +192,39 @@ export function ConversationScreen({
     }
   }
 
+  async function suggest() {
+    if (suggesting) return;
+    setSuggesting(true);
+    setSuggestError("");
+    setSuggestions([]);
+    try {
+      const result = await api<{ suggestions: Suggestion[] }>(`/customers/${customerId}/conversation/suggest`, {
+        method: "POST",
+        body: JSON.stringify({ jobId: jobId ?? undefined, estimateId: estimateId ?? undefined }),
+      });
+      setSuggestions(result.suggestions);
+      setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 50);
+    } catch (err) {
+      setSuggestions(null);
+      setSuggestError(
+        err instanceof ApiError && err.status === 0
+          ? "You're offline. Try again when you're back online."
+          : err instanceof ApiError && (err.status === 429 || err.status === 409 || err.status === 403)
+            ? err.message
+            : "Couldn't come up with replies just now. Try again, or use a quick text.",
+      );
+    } finally {
+      setSuggesting(false);
+    }
+  }
+
+  function chooseSuggestion(item: Suggestion) {
+    setBody(item.text);
+    setSuggestions(null);
+    setSuggestError("");
+    setNotice("");
+  }
+
   async function simulate() {
     setError("");
     try {
@@ -277,6 +318,46 @@ export function ConversationScreen({
         ) : null}
         {thread.canSend ? (
           <>
+            {thread.aiSuggest ? (
+              <View style={styles.aiRow}>
+                <Pressable onPress={() => void suggest()} disabled={suggesting} style={[styles.aiButton, suggesting && { opacity: 0.6 }]} accessibilityLabel="AI suggest" testID="conversation-ai-suggest">
+                  {suggesting ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Ionicons name="sparkles" size={16} color={colors.onAccent} />}
+                  <Text style={styles.aiButtonText}>{suggesting ? "Writing options…" : "AI suggest"}</Text>
+                </Pressable>
+                <Pressable onPress={() => setShowQuick((on) => !on)} style={styles.quickToggle} accessibilityLabel="Quick texts" testID="conversation-quick-toggle" hitSlop={6}>
+                  <Ionicons name="flash-outline" size={14} color={colors.accentText} />
+                  <Text style={styles.quickToggleText}>Quick texts</Text>
+                  <Ionicons name={showQuick ? "chevron-up" : "chevron-down"} size={14} color={colors.accentText} />
+                </Pressable>
+              </View>
+            ) : null}
+            {suggestions ? (
+              <View style={styles.aiPanel} testID="conversation-ai-panel">
+                <View style={styles.aiPanelHead}>
+                  <Text style={styles.aiPanelTitle}>{suggesting ? "Writing options…" : "Tap one to edit it. Nothing sends until you tap Send."}</Text>
+                  <Pressable onPress={() => { setSuggestions(null); setSuggestError(""); }} accessibilityLabel="Close suggestions" hitSlop={8}><Ionicons name="close" size={18} color={colors.muted} /></Pressable>
+                </View>
+                {suggesting ? <ActivityIndicator color={colors.accent} style={{ marginVertical: 10 }} /> : null}
+                <ScrollView style={{ maxHeight: 250 }} nestedScrollEnabled keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 6 }}>
+                {suggestions.map((item) => (
+                  <Pressable key={item.id} onPress={() => chooseSuggestion(item)} style={styles.aiOption} testID={`ai-suggestion-${item.id}`} accessibilityLabel={`Use suggestion: ${item.label}`}>
+                    <Text style={styles.aiOptionLabel}>{item.label}</Text>
+                    <Text style={styles.aiOptionText}>{item.text}</Text>
+                  </Pressable>
+                ))}
+                </ScrollView>
+                {!suggesting && suggestions.length ? (
+                  <Pressable onPress={() => void suggest()} style={styles.aiRetry} testID="ai-try-again"><Ionicons name="refresh" size={14} color={colors.accentText} /><Text style={styles.aiRetryText}>Try again</Text></Pressable>
+                ) : null}
+              </View>
+            ) : null}
+            {suggestError ? (
+              <View style={styles.aiPanel}>
+                <Text style={styles.error}>{suggestError}</Text>
+                <Pressable onPress={() => void suggest()} style={styles.aiRetry} testID="ai-try-again"><Ionicons name="refresh" size={14} color={colors.accentText} /><Text style={styles.aiRetryText}>Try again</Text></Pressable>
+              </View>
+            ) : null}
+            {showQuick || !thread.aiSuggest ? (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 6, paddingVertical: 6 }}>
               {jobId ? (
                 <>
@@ -290,6 +371,7 @@ export function ConversationScreen({
                 </Pressable>
               ))}
             </ScrollView>
+            ) : null}
             {photos.length ? (
               <View style={{ flexDirection: "row", gap: 8, marginBottom: 6 }}>
                 {photos.map((photo, index) => (
@@ -362,6 +444,19 @@ const styles = StyleSheet.create({
   composer: { borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.panel, paddingHorizontal: 10, paddingTop: 4, paddingBottom: 8 },
   simulate: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", borderWidth: 1, borderStyle: "dashed", borderColor: colors.accent, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5, marginTop: 6 },
   simulateText: { color: colors.accentText, fontFamily: fonts.semibold, fontSize: 13 },
+  aiRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, gap: 8 },
+  aiButton: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: colors.accent, borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
+  aiButtonText: { color: colors.onAccent, fontFamily: fonts.bold, fontSize: 14 },
+  quickToggle: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 6 },
+  quickToggleText: { color: colors.accentText, fontFamily: fonts.semibold, fontSize: 13 },
+  aiPanel: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, borderRadius: 12, padding: 10, marginBottom: 6, gap: 6 },
+  aiPanelHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  aiPanelTitle: { flex: 1, color: colors.muted, fontFamily: fonts.body, fontSize: 12 },
+  aiOption: { borderWidth: 1, borderColor: colors.accent, backgroundColor: colors.white, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
+  aiOptionLabel: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 11, textTransform: "uppercase", letterSpacing: 0.4, marginBottom: 2 },
+  aiOptionText: { color: colors.ink, fontFamily: fonts.body, fontSize: 15, lineHeight: 20 },
+  aiRetry: { flexDirection: "row", alignItems: "center", gap: 4, alignSelf: "flex-start", paddingVertical: 4 },
+  aiRetryText: { color: colors.accentText, fontFamily: fonts.semibold, fontSize: 13 },
   quick: { borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 },
   quickJob: { borderColor: colors.accent, backgroundColor: colors.tint },
   quickText: { color: colors.ink, fontFamily: fonts.semibold, fontSize: 13 },
