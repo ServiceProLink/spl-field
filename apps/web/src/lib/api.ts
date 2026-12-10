@@ -182,6 +182,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 /** Whether public self-serve signup is open (API /public/plans). Live is invite-only; the demo is open. null while loading. */
 export const SIGNUP_CLOSED_TEXT = "ServiceProLink is invite-only right now. To get started, contact us at";
 export const SUPPORT_EMAIL = "admin@serviceprolink.io";
+export const SUPPORT_PHONE = "(844) 484-3800";
+export const SUPPORT_PHONE_TEL = "+18444843800";
+export const DEMO_WEB_URL = process.env.NEXT_PUBLIC_DEMO_WEB_URL || "https://spl-field-demo-web.fly.dev/login";
 export async function fetchSignupOpen(): Promise<boolean> {
   try {
     const response = await fetch(`${API_URL}/public/plans`);

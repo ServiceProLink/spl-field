@@ -4,12 +4,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { API_URL, ApiError, DEMO_MODE, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL, enterDemo, fetchSignupOpen, fetchWithTimeout } from "@/lib/api";
+import { API_URL, ApiError, DEMO_MODE, DEMO_WEB_URL, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_PHONE_TEL, enterDemo, fetchSignupOpen, fetchWithTimeout } from "@/lib/api";
 import { clearDemoSignedOut, isDemoSignedOut, markDemoSignedOut } from "@/lib/demo-sign-out";
 import { shouldAutoEnterDemo } from "@serviceprolink/shared";
 
 /** "Try the demo" on the real sign-in page opens the separate demo site (sample companies, nothing is sent). */
-const DEMO_WEB_URL = process.env.NEXT_PUBLIC_DEMO_WEB_URL || "https://spl-field-demo-web.fly.dev/login";
 
 const LIVE_WEB_URL = process.env.NEXT_PUBLIC_LIVE_WEB_URL || "https://serviceprolink-web.fly.dev/login";
 
@@ -145,17 +144,15 @@ export default function LoginPage() {
                 <span className="block font-semibold text-ink">Try the demo</span>
                 <span className="block text-xs text-muted">No account needed. Sample data, nothing is sent.</span>
               </a>
-              {signupOpen ? (
-                <a className="block rounded-lg border border-line bg-white px-4 py-3 text-center hover:border-accent" href="/signup" data-testid="login-create-account">
-                  <span className="block font-semibold text-ink">Create account</span>
-                  <span className="block text-xs text-muted">New company? Start a free trial.</span>
-                </a>
-              ) : null}
+<a className="block rounded-lg border border-line bg-white px-4 py-3 text-center hover:border-accent" href="/signup" data-testid="login-create-account">
+                <span className="block font-semibold text-ink">Create account</span>
+                <span className="block text-xs text-muted">{signupOpen === false ? "New company? Contact us to get set up." : "New company? Start a free trial."}</span>
+              </a>
             </div>
           ) : null}
           <p className="mt-6 text-center text-xs text-muted" data-testid="login-signup-line">
             {signupOpen === false ? (
-              <>New contractor? {SIGNUP_CLOSED_TEXT} <a className="font-semibold text-accent" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.</>
+              <>New contractor? {SIGNUP_CLOSED_TEXT} <a className="font-semibold text-accent" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> or <a className="font-semibold text-accent" href={`tel:${SUPPORT_PHONE_TEL}`}>{SUPPORT_PHONE}</a>.</>
             ) : (
               <>New contractor? <a className="font-semibold text-accent" href="/signup">Start your free month</a></>
             )}
