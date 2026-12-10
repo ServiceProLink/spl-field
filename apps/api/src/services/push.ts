@@ -20,8 +20,15 @@ function zoneOf(db: DB, companyId: string): string {
   return conn?.timezone || row?.timezone || "America/Chicago";
 }
 
+type PushFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<Response>;
+let testTransport: PushFetch | null = null;
+/** Tests only: a fake Expo push service. With it set, tests follow the same PUSH_MODE / DEMO_MODE rules as a real install. */
+export function setPushTestTransport(impl: PushFetch | null): void {
+  testTransport = impl;
+}
+
 export function pushDeliveryMode(): "expo" | "log" {
-  if (process.env.NODE_ENV === "test" || process.env.PUSH_MODE !== "expo") return "log";
+  if ((process.env.NODE_ENV === "test" && !testTransport) || process.env.PUSH_MODE !== "expo") return "log";
   // Demo: only when PUSH_DEMO_INTERNAL=1 too (TestFlight "SPL Internal" phones signed in to the demo). Never customers: alerts go to team users only.
   if (process.env.DEMO_MODE === "1") return process.env.PUSH_DEMO_INTERNAL === "1" ? "expo" : "log";
   return "expo";
@@ -94,12 +101,32 @@ async function deliver(deps: AppDeps, logId: string, userId: string, title: stri
     return;
   }
   try {
-    const response = await fetch("https://exp.host/--/api/v2/push/send", {
+    const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
+    // Only needed if "Enhanced push security" is turned on for the Expo project.
+    const accessToken = process.env.EXPO_PUSH_ACCESS_TOKEN?.trim();
+    if (accessToken) headers.authorization = `Bearer ${accessToken}`;
+    const send = testTransport ?? ((url: string, init: Parameters<PushFetch>[1]) => fetch(url, init));
+    const response = await send("https://exp.host/--/api/v2/push/send", {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify(tokens.map((to) => ({ to, title, body, data, sound: "default" }))),
+      headers,
+      body: JSON.stringify(tokens.map((to) => ({ to, title, body, data, sound: "default", priority: "high" }))),
+      signal: AbortSignal.timeout(10_000),
     });
-    run(deps.db, `UPDATE push_log SET status = ?, detail = ? WHERE id = ?`, response.ok ? "sent" : "failed", response.ok ? null : `Expo ${response.status}`, logId);
+    if (!response.ok) {
+      run(deps.db, `UPDATE push_log SET status = 'failed', detail = ? WHERE id = ?`, `Expo ${response.status}`, logId);
+      return;
+    }
+    // Expo answers 200 even when every phone was refused; the real result is one ticket per token, in order.
+    // (Missing FCM/APNs credentials show up here as InvalidCredentials, an uninstalled app as DeviceNotRegistered.)
+    const payload = (await response.json().catch(() => ({}))) as { data?: { status?: string; message?: string; details?: { error?: string } }[] };
+    const tickets = Array.isArray(payload.data) ? payload.data : [];
+    const delivered = tickets.filter((ticket) => ticket?.status === "ok").length;
+    tickets.forEach((ticket, index) => {
+      if (ticket?.status === "error" && ticket.details?.error === "DeviceNotRegistered" && tokens[index]) run(deps.db, `DELETE FROM push_tokens WHERE token = ?`, tokens[index]);
+    });
+    const errors = [...new Set(tickets.filter((ticket) => ticket?.status === "error").map((ticket) => ticket.details?.error || ticket.message || "error"))];
+    if (delivered > 0 || !tickets.length) run(deps.db, `UPDATE push_log SET status = 'sent', detail = ? WHERE id = ?`, errors.length ? `Some phones refused: ${errors.join(", ")}`.slice(0, 200) : null, logId);
+    else run(deps.db, `UPDATE push_log SET status = 'failed', detail = ? WHERE id = ?`, `Expo refused: ${errors.join(", ")}`.slice(0, 200), logId);
   } catch (error) {
     run(deps.db, `UPDATE push_log SET status = 'failed', detail = ? WHERE id = ?`, error instanceof Error ? error.message.slice(0, 200) : "send failed", logId);
   }
@@ -403,7 +430,7 @@ export async function sendTestPush(deps: AppDeps, user: SessionUser) {
     logId,
     user.companyId,
     user.id,
-    `test@${deps.now().toISOString()}`,
+    `test@${deps.now().toISOString()}@${logId}`, // unique per tap (two taps in the same millisecond used to 500 on the unique index)
     "SPL Field test",
     "Notifications are working on this phone.",
     deps.now().toISOString(),
