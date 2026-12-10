@@ -16,3 +16,4 @@ export * from "./jobTypes";
 export * from "./features";
 export * from "./recurrence";
 export * from "./webAccess";
+export * from "./demoSignOut";

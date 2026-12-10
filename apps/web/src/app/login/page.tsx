@@ -5,6 +5,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { API_URL, ApiError, DEMO_MODE, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL, enterDemo, fetchSignupOpen, fetchWithTimeout } from "@/lib/api";
+import { clearDemoSignedOut, isDemoSignedOut, markDemoSignedOut } from "@/lib/demo-sign-out";
+import { shouldAutoEnterDemo } from "@serviceprolink/shared";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -22,6 +24,7 @@ export default function LoginPage() {
     setError("");
     try {
       await enterDemo(new URLSearchParams(window.location.search).get("as"));
+      clearDemoSignedOut();
       router.replace("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "The demo is not available right now.");
@@ -31,7 +34,11 @@ export default function LoginPage() {
 
   useEffect(() => {
     // ?manual=1 shows the normal sign-in (used to demo the company picker).
-    if (DEMO_MODE && new URLSearchParams(window.location.search).get("manual") !== "1") void demo();
+    // ?signedout=1 (or the tab's signed-out mark) means the user pressed Sign out: stay on the sign-in page.
+    const params = new URLSearchParams(window.location.search);
+    const signedOut = params.get("signedout") === "1" || isDemoSignedOut();
+    if (signedOut) markDemoSignedOut();
+    if (shouldAutoEnterDemo({ demoMode: DEMO_MODE, manual: params.get("manual") === "1", signedOut })) void demo();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -60,6 +67,7 @@ export default function LoginPage() {
       }
       if (!response.ok || !data.token) throw new ApiError(data.error?.message || "Sign-in failed.", response.status);
       localStorage.setItem("spl.token", data.token);
+      clearDemoSignedOut();
       router.replace(data.mustChangePassword || data.user?.mustChangePassword ? "/account/password" : "/");
     } catch (err) {
       setError(err instanceof DOMException && err.name === "AbortError" ? "The server didn't answer in time (it may be waking up). Wait a few seconds and try again." : err instanceof Error ? err.message : "Sign-in failed.");

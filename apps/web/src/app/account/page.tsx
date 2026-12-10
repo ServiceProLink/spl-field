@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { DEMO_MODE, api, type Session } from "@/lib/api";
+import { signOutToLogin } from "@/lib/demo-sign-out";
 
 export default function AccountPage() {
   const [session, setSession] = useState<Session | null>(null);
@@ -21,8 +22,7 @@ export default function AccountPage() {
     setMessage("");
     try {
       await api("/account/delete", { method: "POST", body: JSON.stringify({ password, confirm }) });
-      localStorage.removeItem("spl.token");
-      window.location.href = "/login?manual=1";
+      signOutToLogin();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "That didn't work.");
     }
@@ -33,7 +33,7 @@ export default function AccountPage() {
       const data = await api<{ purgeAfter: string }>("/company/close", { method: "POST", body: JSON.stringify({ password: closePassword, confirmName: closeName }) });
       setCloseMessage(`Closed. Everyone is signed out and all data is deleted on ${new Date(data.purgeAfter).toLocaleDateString()}.`);
       localStorage.removeItem("spl.token");
-      setTimeout(() => { window.location.href = "/login?manual=1"; }, 2500);
+      setTimeout(() => signOutToLogin(), 2500);
     } catch (err) {
       setCloseMessage(err instanceof Error ? err.message : "That didn't work.");
     }

@@ -7,6 +7,7 @@ import { setCompanyTimeZone } from "@/lib/company-tz";
 import { JOB_STATUS_LABEL, mobileAccess, webPageAccess, type JobStatus } from "@serviceprolink/shared";
 import { API_URL, DEMO_MODE, api, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
 import { initials } from "@/lib/palette";
+import { isDemoSignedOut, signOutToLogin } from "@/lib/demo-sign-out";
 
 const NAV = [
   { href: "/", label: "Home" },
@@ -53,10 +54,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => setMenuOpen(false), [path]);
 
+  // Back/forward can restore a page from the browser's back-forward cache with the old signed-in screen.
+  // If the token is gone by then, go to the sign-in page instead of showing the restored dashboard.
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted && !isPublicPath(window.location.pathname) && !getToken()) {
+        window.location.replace(isDemoSignedOut() ? "/login?signedout=1" : "/login");
+      }
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
+
   useEffect(() => {
     if (isPublicPath(path)) return;
     if (!getToken()) {
-      router.replace("/login");
+      router.replace(isDemoSignedOut() ? "/login?signedout=1" : "/login");
       return;
     }
     api<Session>("/auth/me")
@@ -65,7 +78,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         if (me.company?.timezone) setCompanyTimeZone(me.company.timezone);
         if (me.user.mustChangePassword && path !== "/account/password") router.replace("/account/password");
       })
-      .catch(() => router.replace("/login"));
+      .catch(() => router.replace(isDemoSignedOut() ? "/login?signedout=1" : "/login"));
     api<{ jobs: Job[] }>("/jobs")
       .then((data) => setJobs(data.jobs))
       .catch(() => setJobs([]));
@@ -163,10 +176,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <button
             className="mt-2 text-[12px] font-semibold text-[#ffa463] hover:text-white"
             type="button"
-            onClick={() => {
-              localStorage.removeItem("spl.token");
-              router.replace("/login");
-            }}
+            onClick={() => signOutToLogin()}
           >
             Sign out
           </button>
@@ -266,7 +276,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 <span><b>{session?.user.name || ""}</b> <span className="text-muted">{roleLabel(session?.user.role)}</span></span>
                 <span className="flex gap-3">
                   <Link href="/account" className="font-semibold text-accent" onClick={() => setMenuOpen(false)}>My account</Link>
-                  <button type="button" className="font-semibold text-attention" onClick={() => { localStorage.removeItem("spl.token"); router.replace("/login"); }}>Sign out</button>
+                  <button type="button" className="font-semibold text-attention" onClick={() => signOutToLogin()}>Sign out</button>
                 </span>
               </div>
             </div>

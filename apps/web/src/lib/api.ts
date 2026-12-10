@@ -1,4 +1,5 @@
 import type { JobStatus } from "@serviceprolink/shared";
+import { markDemoSignedOut } from "@/lib/demo-sign-out";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4310";
 /** Public demo build only. Live images build with this unset. */
@@ -170,7 +171,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
   if (response.status === 401 && !path.startsWith("/auth/login")) {
     localStorage.removeItem("spl.token");
-    if (window.location.pathname !== "/login") window.location.href = "/login";
+    // Demo: a dead session must not bounce straight back into the demo from /login.
+    if (DEMO_MODE) markDemoSignedOut();
+    if (window.location.pathname !== "/login") window.location.href = DEMO_MODE ? "/login?signedout=1" : "/login";
   }
   if (!response.ok) throw new ApiError(data.error?.message || "Request failed.", response.status);
   return data as T;
