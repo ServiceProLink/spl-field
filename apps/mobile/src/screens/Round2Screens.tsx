@@ -5,6 +5,7 @@ import { api, ApiError, companyTimeZone } from "../api";
 import { Text, TextInput } from "../i18n";
 import { colors, fonts } from "../theme";
 import { confirmAction, ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 
 /** HCP gaps round 2 (Dec 9 2026): settings and report screens reached from More / Account. */
 const errText = (err: unknown, fallback: string) => (err instanceof ApiError && err.status === 0 ? "Offline." : err instanceof Error && err.message ? err.message : fallback);
@@ -46,7 +47,7 @@ export function JobFieldsSettingsScreen({ onBack }: { onBack: () => void }) {
     await load();
   }
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
       <Text style={ui.title}>Job fields</Text>
       <Text style={ui.meta}>Your own questions on every job, like gate type, square feet or HOA approval. Required fields must be filled before Finish.</Text>
@@ -84,7 +85,7 @@ export function JobFieldsSettingsScreen({ onBack }: { onBack: () => void }) {
         </View>
       )}
       {error ? <Text style={ui.error}>{error}</Text> : null}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }
 
@@ -115,7 +116,7 @@ export function LateFeesScreen({ onBack }: { onBack: () => void }) {
     }
   }
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
       <Text style={ui.title}>Late fees</Text>
       <Text style={ui.meta}>Added to sent invoices that are still unpaid after the due date plus the grace days. The fee shows on the invoice; SPL doesn't text or email the customer about it. You can waive a fee on any invoice.</Text>
@@ -148,7 +149,7 @@ export function LateFeesScreen({ onBack }: { onBack: () => void }) {
       ) : null}
       {notice ? <Text style={ui.notice}>{notice}</Text> : null}
       {error ? <Text style={ui.error}>{error}</Text> : null}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }
 

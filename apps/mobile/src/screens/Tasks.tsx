@@ -4,6 +4,7 @@ import { Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction, ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 
 /**
@@ -84,7 +85,7 @@ export function TasksScreen({ onBack, backLabel, office, meId, onOpenJob }: { on
   const dueChoices: [string, string | null][] = [["No date", null], ["Today", today], ["Tomorrow", addDaysKey(today, 1)], ["Next week", addDaysKey(today, 7)]];
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)); }} />}>
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); void load().finally(() => setRefreshing(false)); }} />}>
       <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
       <View style={ui.between}>
         <Text style={ui.title}>Tasks</Text>
@@ -142,6 +143,6 @@ export function TasksScreen({ onBack, backLabel, office, meId, onOpenJob }: { on
           </View>
         );
       })}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

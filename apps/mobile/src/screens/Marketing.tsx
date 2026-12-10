@@ -3,6 +3,7 @@ import { Linking, Pressable, ScrollView, Switch, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api } from "../api";
 import { ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 
 type Tab = "dashboard" | "campaigns" | "reviews" | "booking" | "website" | "sources";
@@ -281,7 +282,7 @@ export function MarketingScreen({ onBack }: { onBack: () => void }) {
   const site = overview?.website;
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="marketing-screen">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="marketing-screen">
       <Pressable onPress={onBack} testID="marketing-back">
         <Text style={ui.back}>‹ More</Text>
       </Pressable>
@@ -529,6 +530,6 @@ export function MarketingScreen({ onBack }: { onBack: () => void }) {
           ))}
         </View>
       ) : null}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

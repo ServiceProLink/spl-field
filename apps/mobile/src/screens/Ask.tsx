@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
+import { useKeyboardLift } from "../office/KeyboardLift";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { useAskStatus } from "../office/aiStatus";
@@ -28,6 +29,8 @@ export function AskScreen({ onBack, backLabel, resolveHref }: { onBack: () => vo
   const [turns, setTurns] = useState<Turn[]>([]);
   const nextId = useRef(1);
   const scroller = useRef<any>(null);
+  const container = useRef<any>(null);
+  const lift = useKeyboardLift(container, () => scroller.current?.scrollToEnd?.({ animated: true }));
 
   async function send(raw: string) {
     const question = raw.trim();
@@ -66,7 +69,7 @@ export function AskScreen({ onBack, backLabel, resolveHref }: { onBack: () => vo
   const chips = (status?.suggestions ?? []).slice(0, 8);
 
   return (
-    <View style={{ flex: 1 }}>
+    <View ref={container} collapsable={false} style={{ flex: 1, paddingBottom: lift }}>
       <ScrollView ref={scroller} contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="ask-screen">
         <Pressable onPress={onBack} testID="ask-back"><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
         <Text style={ui.title}>Ask SPL</Text>

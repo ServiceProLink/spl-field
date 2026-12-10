@@ -4,6 +4,7 @@ import { Pressable, ScrollView, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 
 /**
@@ -69,7 +70,7 @@ export function ServicePlansScreen({ onBack, onOpenCustomer }: { onBack: () => v
   const due = plans.filter((p) => p.dueForBilling).length;
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
       <Text style={ui.title}>Service plans</Text>
       <Text style={ui.meta}>{plans.filter((p) => p.status === "active").length} active{due ? ` · ${due} due for billing` : ""}</Text>
@@ -155,6 +156,6 @@ export function ServicePlansScreen({ onBack, onOpenCustomer }: { onBack: () => v
           ))}
         </>
       )}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

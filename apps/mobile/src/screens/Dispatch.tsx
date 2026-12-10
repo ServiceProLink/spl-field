@@ -6,6 +6,7 @@ import { Text, TextInput } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { DispatchTimeline } from "../office/DispatchTimeline";
 import { confirmAction, ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import type { SlotPrefill } from "../office/QuickAdd";
 import { NotifyCustomerPrompt } from "../office/NotifyCustomerPrompt";
 import { colors, listLayout } from "../theme";
@@ -375,7 +376,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, onAdd, focusDay = nu
         </View>
       ) : (
       // Week and month: the header scrolls away with the list, so the whole screen height is for the days.
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 110 }} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} testID="dispatch-scroll">
+      <KeyboardScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 110 }} keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} testID="dispatch-scroll">
         {hero}
         <View style={[ui.pad, { width: "100%", maxWidth, alignSelf: "center", paddingBottom: 0 }]}>
         {error ? <Text style={ui.error}>{error}</Text> : null}
@@ -455,7 +456,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, onAdd, focusDay = nu
           </>
         ) : null}
         </View>
-      </ScrollView>
+      </KeyboardScrollView>
       )}
     </View>
   );

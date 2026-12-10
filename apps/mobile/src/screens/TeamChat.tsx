@@ -1,10 +1,11 @@
 import { formatTimeInZone } from "@serviceprolink/shared";
 import { useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { onPushReceived } from "../pushNative";
 import { confirmAction, ui } from "../office/ui";
+import { useKeyboardLift } from "../office/KeyboardLift";
 import { colors, fonts } from "../theme";
 
 /** HCP-style team chat (Dec 9 2026): one company-wide thread for the team. Never reaches customers. */
@@ -17,6 +18,9 @@ export function TeamChatScreen({ onBack, backLabel, canModerate }: { onBack: () 
   const [busy, setBusy] = useState(false);
   const [zone, setZone] = useState("America/Chicago");
   const scroll = useRef<{ scrollToEnd: (options?: { animated?: boolean }) => void } | null>(null);
+  const container = useRef<any>(null);
+  // The keyboard no longer covers the message box, and the list stays scrolled to the newest message while typing.
+  const lift = useKeyboardLift(container, () => scroll.current?.scrollToEnd({ animated: true }));
 
   async function load() {
     try {
@@ -65,7 +69,7 @@ export function TeamChatScreen({ onBack, backLabel, canModerate }: { onBack: () 
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <View ref={container} collapsable={false} style={{ flex: 1, paddingBottom: lift }} testID="team-chat-screen">
       <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
         <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
         <Text style={ui.title}>Team chat</Text>
@@ -85,11 +89,11 @@ export function TeamChatScreen({ onBack, backLabel, canModerate }: { onBack: () 
         ))}
       </ScrollView>
       <View style={[ui.row, { padding: 12, borderTopWidth: 1, borderTopColor: colors.line, backgroundColor: colors.paper }]}>
-        <TextInput testID="team-chat-input" style={[ui.input, { flex: 1, marginTop: 0 }]} placeholder="Message the team" value={text} onChangeText={setText} multiline maxLength={2000} />
+        <TextInput testID="team-chat-input" onFocus={() => setTimeout(() => scroll.current?.scrollToEnd({ animated: true }), 300)} style={[ui.input, { flex: 1, marginTop: 0 }]} placeholder="Message the team" value={text} onChangeText={setText} multiline maxLength={2000} />
         <Pressable style={[ui.primary, { marginTop: 0, paddingHorizontal: 16 }, (busy || !text.trim()) && ui.disabled]} disabled={busy || !text.trim()} onPress={() => void send()} testID="team-chat-send">
           <Text style={ui.primaryText}>Send</Text>
         </Pressable>
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }

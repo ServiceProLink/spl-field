@@ -4,6 +4,7 @@ import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { setCompanyFeatures, featureOn } from "../features";
 import { ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 
 /**
@@ -120,7 +121,7 @@ export function ChecklistEditorScreen({ onBack, backLabel = "More" }: { onBack: 
   const required = data ? data.checklistRequired : featureOn("required_checklists");
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
       <Text style={ui.title}>Job checklist</Text>
       <Text style={ui.meta}>The steps techs follow on every job. Change them here and choose whether techs have to finish them.</Text>
@@ -214,6 +215,6 @@ export function ChecklistEditorScreen({ onBack, backLabel = "More" }: { onBack: 
           ) : null}
         </>
       ) : null}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

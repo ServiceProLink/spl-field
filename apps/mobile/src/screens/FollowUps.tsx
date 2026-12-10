@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Switch, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api } from "../api";
 import { confirmAction, ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 
 /**
@@ -96,7 +97,7 @@ export function FollowUpsScreen({ onBack, onOpenEstimate, onOpenInvoice, onOpenJ
   }
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="followups-screen">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled" testID="followups-screen">
       <Pressable onPress={onBack} testID="followups-back">
         <Text style={ui.back}>‹ More</Text>
       </Pressable>
@@ -186,6 +187,6 @@ export function FollowUpsScreen({ onBack, onOpenEstimate, onOpenInvoice, onOpenJ
           </View>
         );
       })}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

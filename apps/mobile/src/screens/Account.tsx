@@ -8,6 +8,7 @@ import { DeviceSettingsCard } from "../office/DeviceSettings";
 /** Account: privacy policy, terms, and in-app account deletion (App Store guideline 5.1.1(v), Play account deletion). */
 /** Public pages on serviceprolink.io (the store listings link to the same pages). */
 import { PRIVACY_URL, TERMS_URL } from "../appInfo";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 export { PRIVACY_URL, TERMS_URL };
 
 export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, backLabel = "Jobs" }: { onBack: () => void; onDeleted: () => void; onSignOut: () => void; unsynced?: number; backLabel?: string }) {
@@ -30,7 +31,7 @@ export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, back
   }
 
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.wrap}>
+    <KeyboardScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.wrap}>
       <Pressable onPress={onBack}><Text style={styles.back}>‹ {backLabel}</Text></Pressable>
       <Text style={styles.title}>Account</Text>
       <DeviceSettingsCard />
@@ -56,7 +57,7 @@ export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, back
       <Pressable style={[styles.danger, (pending || confirm.trim().toUpperCase() !== "DELETE") && styles.disabled]} onPress={() => void remove()} disabled={pending || confirm.trim().toUpperCase() !== "DELETE"}>
         <Text style={styles.dangerText}>{pending ? "Deleting…" : "Delete my account"}</Text>
       </Pressable>
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }
 

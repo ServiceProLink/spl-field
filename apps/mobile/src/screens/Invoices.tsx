@@ -8,6 +8,7 @@ import { api, ApiError, companyTimeZone } from "../api";
 import { SendReceiptCard, loadReceipt, type ReceiptPreview } from "../office/SendReceipt";
 import { CheckoutCard, RefundButton } from "../office/Checkout";
 import { confirmAction, ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 
 /**
@@ -310,7 +311,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
 
   if (!invoice) {
     return (
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
+      <KeyboardScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
         <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
         <Text style={ui.title}>Invoice</Text>
         {error ? <Text style={ui.error}>{error}</Text> : null}
@@ -322,7 +323,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
             </Pressable>
           </>
         ) : !error ? <Text style={ui.meta}>Loading…</Text> : null}
-      </ScrollView>
+      </KeyboardScrollView>
     );
   }
 
@@ -331,7 +332,7 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
   const dirtyTotal = lines ? lines.reduce((sum, line) => sum + (Number(line.qty) || 0) * (Number(line.unitPrice) || 0), 0) : null;
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
       <Text style={ui.meta}>{[invoice.number, invoice.jobNumber].filter(Boolean).join(" · ")}</Text>
       <Text style={ui.title}>{who(invoice)}</Text>
@@ -497,6 +498,6 @@ export function InvoiceScreen({ invoiceId, jobId, onBack, backLabel, canManage }
           </Pressable>
         )
       ) : null}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

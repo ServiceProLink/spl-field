@@ -8,6 +8,7 @@ import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { queue, runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 
 type Step = {
   id: string;
@@ -212,7 +213,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
   const requiredLeft = steps.filter((step) => step.required !== false && !(step.done ?? step.completed)).length;
 
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
+    <KeyboardScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.pad}>
       <Pressable onPress={onBack}>
         <Text style={styles.back}>‹ Job</Text>
       </Pressable>
@@ -292,7 +293,7 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
         );
       })}
       <ChecklistPdfButton kind="job" ownerId={jobId} />
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }
 

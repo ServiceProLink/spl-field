@@ -5,6 +5,7 @@ import { Pressable, ScrollView, Share, Switch, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 
 /**
@@ -83,7 +84,7 @@ export function TeamScreen({ onBack, meId, isOwner }: { onBack: () => void; meId
     // Mirrors the API so the screen doesn't offer what the server will refuse.
     const lockedRole = (ownerTarget && !isOwner) || (self && !isOwner);
     return (
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
+      <KeyboardScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
         <Pressable onPress={() => setOpenId(null)}><Text style={ui.back}>‹ Team</Text></Pressable>
         <Text style={ui.title}>{open.name}</Text>
         <Text style={ui.meta}>{open.email}</Text>
@@ -120,12 +121,12 @@ export function TeamScreen({ onBack, meId, isOwner }: { onBack: () => void; meId
         <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void save()} testID="team-save">
           <Text style={ui.primaryText}>{busy ? "Saving…" : "Save"}</Text>
         </Pressable>
-      </ScrollView>
+      </KeyboardScrollView>
     );
   }
 
   return (
-    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
+    <KeyboardScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
       <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
       <Text style={ui.title}>Team</Text>
       <Text style={ui.meta}>Change someone's role or what they can see. Same settings as the web Team page.</Text>
@@ -141,7 +142,7 @@ export function TeamScreen({ onBack, meId, isOwner }: { onBack: () => void; meId
           <Text style={ui.meta}>{member.email}</Text>
         </Pressable>
       ))}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }
 

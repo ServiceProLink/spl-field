@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Switch, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 
 /**
@@ -81,11 +82,11 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
 
   if (!form || !saved) {
     return (
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
+      <KeyboardScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.pad}>
         <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
         <Text style={ui.title}>Company settings</Text>
         {error ? <Text style={ui.error}>{error}</Text> : <Text style={ui.meta}>Loading…</Text>}
-      </ScrollView>
+      </KeyboardScrollView>
     );
   }
 
@@ -132,7 +133,7 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+    <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
       <Text style={ui.title}>Company settings</Text>
       {error ? <Text style={ui.error}>{error}</Text> : null}
@@ -268,6 +269,6 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
         <Text style={ui.primaryText}>{busy ? "Saving…" : "Save settings"}</Text>
       </Pressable>
       <Text style={ui.hint}>Logo, terms and conditions, and texting setup are on the web app.</Text>
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }

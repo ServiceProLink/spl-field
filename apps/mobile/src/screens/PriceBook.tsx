@@ -4,6 +4,7 @@ import { Pressable, RefreshControl, ScrollView, Switch, View } from "react-nativ
 import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
+import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 
 /**
@@ -114,7 +115,7 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
 
   if (draft) {
     return (
-      <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
+      <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
         <Pressable onPress={() => setDraft(null)}><Text style={ui.back}>‹ Price book</Text></Pressable>
         <Text style={ui.title}>{draft.id ? "Edit item" : "New item"}</Text>
         {error ? <Text style={ui.error}>{error}</Text> : null}
@@ -161,7 +162,7 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
             <Text style={ui.secondaryText}>Archive item</Text>
           </Pressable>
         ) : null}
-      </ScrollView>
+      </KeyboardScrollView>
     );
   }
 
@@ -217,7 +218,7 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
   }
 
   return (
-    <ScrollView contentContainerStyle={ui.pad} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} keyboardShouldPersistTaps="handled" testID="price-book-screen">
+    <KeyboardScrollView contentContainerStyle={ui.pad} refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} keyboardShouldPersistTaps="handled" testID="price-book-screen">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
       <View style={ui.between}>
         <Text style={ui.title}>Price book</Text>
@@ -331,6 +332,6 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
           )}
         </>
       ) : null}
-    </ScrollView>
+    </KeyboardScrollView>
   );
 }
