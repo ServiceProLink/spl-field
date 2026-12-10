@@ -233,13 +233,15 @@ function SignupForm({ onBack, onSignedIn }: { onBack: () => void; onSignedIn: (t
           <TextInput testID="signup-phone" style={styles.input} value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel" />
           <Text style={styles.label}>Password (10+ characters)</Text>
           <TextInput testID="signup-password" style={styles.input} value={form.password} onChangeText={set("password")} secureTextEntry textContentType="newPassword" autoComplete="password-new" />
-          <Pressable testID="signup-accept" style={styles.acceptRow} onPress={() => setAccept((on) => !on)} accessibilityRole="checkbox" accessibilityState={{ checked: accept }}>
-            <View style={[styles.box, accept && styles.boxOn]}>{accept ? <Text style={styles.boxTick}>✓</Text> : null}</View>
-            <Text style={styles.acceptText}>I agree to the ServiceProLink </Text>
-            <Pressable onPress={() => void Linking.openURL(`${WEB_URL}/terms`)}><Text style={styles.legalLink}>terms</Text></Pressable>
+          <View style={styles.acceptRow}>
+            <Pressable testID="signup-accept" style={styles.acceptTap} onPress={() => setAccept((on) => !on)} accessibilityRole="checkbox" accessibilityState={{ checked: accept }} accessibilityLabel="I agree to the ServiceProLink terms and privacy policy" hitSlop={8}>
+              <View style={[styles.box, accept && styles.boxOn]}>{accept ? <Text style={styles.boxTick}>✓</Text> : null}</View>
+              <Text style={styles.acceptText}>I agree to the ServiceProLink </Text>
+            </Pressable>
+            <Pressable onPress={() => void Linking.openURL(`${WEB_URL}/terms`)} accessibilityRole="link"><Text style={styles.legalLink}>terms</Text></Pressable>
             <Text style={styles.acceptText}> and </Text>
-            <Pressable onPress={() => void Linking.openURL(`${WEB_URL}/privacy`)}><Text style={styles.legalLink}>privacy policy</Text></Pressable>
-          </Pressable>
+            <Pressable onPress={() => void Linking.openURL(`${WEB_URL}/privacy`)} accessibilityRole="link"><Text style={styles.legalLink}>privacy policy</Text></Pressable>
+          </View>
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <Pressable testID="signup-submit" style={[styles.button, (pending || !accept) && { opacity: 0.5 }]} onPress={() => void create()} disabled={pending || !accept}>
             <Text style={styles.buttonText}>{pending ? "Creating your account…" : "Create account"}</Text>
@@ -268,6 +270,7 @@ const styles = StyleSheet.create({
   legal: { flexDirection: "row", justifyContent: "center", marginTop: 20 },
   legalLink: { color: colors.accentText, fontFamily: fonts.bold, fontSize: 13 },
   acceptRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", marginVertical: 8 },
+  acceptTap: { flexDirection: "row", alignItems: "center" },
   acceptText: { color: colors.ink, fontSize: 13, fontFamily: fonts.body },
   box: { width: 22, height: 22, borderRadius: 4, borderWidth: 2, borderColor: colors.muted, marginRight: 8, alignItems: "center", justifyContent: "center" },
   boxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
