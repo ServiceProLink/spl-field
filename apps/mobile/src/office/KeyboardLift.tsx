@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { Keyboard, Platform } from "react-native";
+import { Dimensions, Keyboard, Platform } from "react-native";
 import { keyboardOverlap } from "@serviceprolink/shared";
 
 /**
@@ -19,7 +19,14 @@ export function useKeyboardLift(container: RefObject<any>, onShown?: () => void)
   callback.current = onShown;
 
   useEffect(() => {
-    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", (event) => {
+    // iOS: keyboardWillChangeFrame also fires when the keyboard changes height while open (predictive bar, emoji, iPad
+    // docked/undocked) and when it hides (screenY = bottom of the screen, so the overlap is 0). Android is unchanged.
+    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillChangeFrame" : "keyboardDidShow", (event) => {
+      // iPad floating keyboard: it does not sit at the bottom of the screen and covers nothing of the message box.
+      if (Platform.OS === "ios" && event.endCoordinates.width < Dimensions.get("window").width - 1) {
+        setLift(0);
+        return;
+      }
       const measure = () => {
         const node = container.current;
         if (!node?.measureInWindow) return;
