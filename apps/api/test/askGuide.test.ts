@@ -39,8 +39,11 @@ test("every menu item and settings page is named in the guide, so a new screen c
 });
 
 test("guide names the real feature switches, so a flag change forces a guide update", () => {
-  // The web hides "Measure from satellite" behind this exact gate. If it changes, update satelliteMeasureOn() in services/capabilities.ts.
-  assert.match(read("app/estimates/[id]/page.tsx"), /process\.env\.NEXT_PUBLIC_DEMO_MODE === "1" \? <Button[^>]*onClick=\{\(\) => setMeasuring\(true\)\}/);
+  // The web shows "Measure from satellite" in the demo build or when /auth/me reports features.satellite (satelliteMeasureOn()).
+  const page = read("app/estimates/[id]/page.tsx");
+  assert.match(page, /useState\(process\.env\.NEXT_PUBLIC_DEMO_MODE === "1"\)/);
+  assert.match(page, /me\.features\?\.satellite\) setSatellite\(true\)/);
+  assert.match(page, /\{satellite \? <Button[^>]*onClick=\{\(\) => setMeasuring\(true\)\}/);
   const flagged = HELP_ARTICLES.filter((article) => article.requires?.length);
   for (const article of flagged) assert.ok(article.whenOn && article.whenOn.length > 20, `${article.id} says what it does once it's on`);
   // Stripe walkthroughs only exist behind the payments flag.

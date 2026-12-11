@@ -11,8 +11,8 @@ import type { CapabilitySnapshot } from "./ai/helpGuide";
  *
  *   payments        paymentMode(): PAYMENTS_PROVIDER + STRIPE_SECRET_KEY (live), demo mode, or off.
  *   existingStripe  STRIPE_CONNECT_CLIENT_ID is set (or demo).
- *   satellite       DEMO_MODE=1 or SATELLITE_MEASURE=1. The web app hides "Measure from satellite" behind
- *                   NEXT_PUBLIC_DEMO_MODE (apps/web estimates/[id]/page.tsx). Flip both together; a test
+ *   satellite       DEMO_MODE=1 or SATELLITE_MEASURE=1. The web app shows "Measure from satellite" when /auth/me features.satellite is true (this) or
+ *                   NEXT_PUBLIC_DEMO_MODE=1 (apps/web estimates/[id]/page.tsx). A test
  *                   fails if the web gate changes and this isn't updated.
  *   phase2          aiFeaturesAvailable(): expenses, time clock, timesheets, profit, reporting, accounting, AI rep.
  *   outbound        GHL_ALLOW_OUTBOUND=1 (texts and emails really leave). Off: sending records an Outbox preview.

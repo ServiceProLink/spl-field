@@ -20,7 +20,7 @@ export default function OutboxPage() {
       <SettingsNav />
       <div>
         <h1 className="text-2xl font-medium">Outbox preview</h1>
-        <p className="text-xs text-muted">These messages were recorded and not delivered. Outbound stays off.</p>
+        <p className="text-xs text-muted">Every customer text and email the app recorded. Sent means it went out through GoHighLevel; blocked or draft means it was held and nothing was delivered.</p>
         <div className="mt-3 grid gap-3 lg:grid-cols-[240px_1fr]">
           <div className="rounded-lg border border-line bg-white">
             {messages.map((item) => (

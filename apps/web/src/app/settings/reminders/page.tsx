@@ -105,7 +105,7 @@ export default function RemindersPage() {
                 </label>
                 <label className="flex items-start gap-2">
                   <input type="checkbox" className="mt-0.5" checked={item.email.enabled} onChange={(event) => void toggle(item.key, "email", event.target.checked)} aria-label={`${item.label} email`} />
-                  <span><span className="font-medium">Email</span> <span className="text-muted">— recorded in the Outbox like estimate emails; the app doesn&apos;t deliver email yet. Subject: {item.email.subject}</span></span>
+                  <span><span className="font-medium">Email</span> <span className="text-muted">— sent through your GoHighLevel account to the customer&apos;s email on file (needs GoHighLevel connected and sending turned on). Subject: {item.email.subject}</span></span>
                 </label>
               </div>
             </div>

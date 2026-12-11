@@ -333,7 +333,7 @@ export const JOB_OMW_TEXT = "Hi {Customer First Name}, {Technician First Name} f
 /** Older one-line defaults. Companies that never edited them get the new wording on startup. */
 export const LEGACY_OMW_TEXT = "{Technician First Name} from {Company Name} is en route now.";
 export const LEGACY_JOB_REMINDER_TEXT = "Hi {Customer First Name}, {Technician First Name} from {Company Name} is scheduled to arrive {Job Date} {Job Time}.";
-/** Email reminder rows start off: the app records emails in the Outbox but has no email delivery service yet. */
+/** Email reminder rows start off so each company opts in. Email goes out through the company's own GoHighLevel location (when outbound is on). */
 export const NOTIFICATIONS_DEFAULT_OFF = new Set(["invoice_reminder", "job_reminder:email", "job_day_of:email", "estimate_reminder:email"]);
 
 export const NOTIFICATION_DEFAULTS: { key: string; channel: "text" | "email"; name: string; group: string; locked: boolean; subject: string | null; body: string; config?: Record<string, unknown> }[] = [

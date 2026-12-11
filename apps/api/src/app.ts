@@ -81,7 +81,7 @@ import { ask, askSuggestions } from "./services/ai/ask";
 import { listEstimatePhotos, listPhotoIssues, readEstimatePhoto, resolvePhotoIssue, saveEstimatePhoto } from "./services/photos";
 import { createPhotoIssue, getPhotoIssue, listPhotoIssueRecords, readPhotoIssueImage, resolvePhotoIssueRecord } from "./services/photoIssues";
 import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
-import { askMode } from "./services/capabilities";
+import { askMode, satelliteMeasureOn } from "./services/capabilities";
 import { adminFeedbackScreenshot, adminListFeedback, feedbackScreenshotForUser, checkAdminFeedbackToken, createFeedback, listFeedback, updateFeedback } from "./services/feedback";
 import { checkFeedbackKey, createDemoFeedback, deleteDemoFeedback, demoFeedbackCsv, listDemoFeedback } from "./services/demoFeedback";
 import { aiProviderStatus } from "./services/ai/provider";
@@ -811,7 +811,7 @@ export function createApp(deps: AppDeps) {
       // Settings > Features switches for this company (owner edits them).
       companyFeatures: companyFeatures(deps.db, user.companyId),
       language: userLanguage(deps.db, user),
-      features: { ai: aiFeaturesAvailable(), ask: askMode() !== "off", askMode: askMode(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id), feedbackInbox: user.role === "owner" || isPlatformAdmin(deps.db, user.id) },
+      features: { ai: aiFeaturesAvailable(), satellite: satelliteMeasureOn(), ask: askMode() !== "off", askMode: askMode(), phase2: aiFeaturesAvailable(), finance: canSeeCosts(deps.db, user), office: canDispatch(user.role), platformAdmin: isPlatformAdmin(deps.db, user.id), feedbackInbox: user.role === "owner" || isPlatformAdmin(deps.db, user.id) },
       access: companyAccess(deps.db, user.companyId, deps.now()),
       trial: canDispatch(user.role) ? trialForSession(deps.db, user.companyId, deps.now()) : null,
       memberships: otherMemberships(deps.db, user).map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role, current: item.userId === user.id })),

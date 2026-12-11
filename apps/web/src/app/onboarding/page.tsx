@@ -136,7 +136,7 @@ export default function OnboardingPage() {
               <div><Label htmlFor="loc">Location id</Label><Input id="loc" value={ghl.locationId} onChange={(event) => setGhl({ ...ghl, locationId: event.target.value })} placeholder="From GoHighLevel → Settings → Business Profile" /></div>
               <div><Label htmlFor="pit">Private integration token</Label><Input id="pit" type="password" value={ghl.token} onChange={(event) => setGhl({ ...ghl, token: event.target.value })} placeholder="Stored encrypted. Never shown again." /></div>
               <div><Label htmlFor="from">Texts come from</Label><Input id="from" value={ghl.fromNumber} onChange={(event) => setGhl({ ...ghl, fromNumber: event.target.value })} placeholder="Your GoHighLevel number" /></div>
-              <p className="text-[11px] text-muted">Outbound stays off until you turn it on in Settings → GoHighLevel connection, and the server-wide switch is also off in this build.</p>
+              <p className="text-[11px] text-muted">Nothing is texted or emailed to customers until you turn sending on in Settings → GoHighLevel connection.</p>
               <div className="flex gap-2">
                 <Button type="button" onClick={() => void act(async () => {
                   await api("/settings/ghl-connection", { method: "PUT", body: JSON.stringify(ghl) });

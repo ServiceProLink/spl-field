@@ -148,6 +148,8 @@ export default function EstimateDetailPage() {
   const [manual, setManual] = useState({ method: "cash", amount: "", checkNumber: "" });
   const [missing, setMissing] = useState(false);
   const [office, setOffice] = useState(false);
+  // "Measure from satellite": always in the demo build; on a real server when the API reports SATELLITE_MEASURE=1.
+  const [satellite, setSatellite] = useState(process.env.NEXT_PUBLIC_DEMO_MODE === "1");
   // Team-page switches (Dec 10 2026): hide estimate edit controls when "Add and edit jobs" is off, Delete when "Delete and cancel jobs" is off.
   const myAccess = useMyAccess();
   const canEditJobs = office && (myAccess?.canEditEstimates ?? true);
@@ -227,7 +229,7 @@ export default function EstimateDetailPage() {
     load();
     api<Book>("/price-book").then(setBook).catch(() => undefined);
     api<{ company: { discountTypes?: DiscountType[] } }>("/settings/company").then((data) => setDiscountTypes(data.company.discountTypes ?? [])).catch(() => setDiscountTypes([]));
-    api<{ user: { role: string } }>("/auth/me").then((me) => setOffice(me.user.role === "owner" || me.user.role === "dispatcher")).catch(() => setOffice(false));
+    api<{ user: { role: string }; features?: { satellite?: boolean } }>("/auth/me").then((me) => { setOffice(me.user.role === "owner" || me.user.role === "dispatcher"); if (me.features?.satellite) setSatellite(true); }).catch(() => setOffice(false));
   }, [params.id]);
 
   useEffect(() => {
@@ -565,7 +567,7 @@ export default function EstimateDetailPage() {
               <p className="text-sm font-medium">Line items</p>
               <div className="flex items-center gap-2">
                 {/* Keyless Esri imagery is demo-only; live hides this until an ArcGIS token is set up (release checklist 10a). */}
-                {process.env.NEXT_PUBLIC_DEMO_MODE === "1" ? <Button type="button" size="sm" variant="outline" onClick={() => setMeasuring(true)} data-testid="open-satellite-measure">Measure from satellite</Button> : null}
+                {satellite ? <Button type="button" size="sm" variant="outline" onClick={() => setMeasuring(true)} data-testid="open-satellite-measure">Measure from satellite</Button> : null}
                 <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
               </div>
             </div>
