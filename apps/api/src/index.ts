@@ -73,14 +73,14 @@ syncPlatformAdmins(db);
 const adopted = adoptEnvGhlConnection(db);
 if (adopted.adopted) console.log(`GHL: env connection stored (encrypted) on company ${adopted.companyId}. The env vars can be removed after verifying.`);
 const fromNumber = fortressFromNumber();
-const retiredFromNumbers = ["+18505499585", "18505499585"];
+// Startup only fills a BLANK Fortress from-number. It used to overwrite the saved number with FORTRESS_FROM_NUMBER on
+// every restart, which would undo the owner's choice in Settings > GoHighLevel connection (Dec 10, 2026: +18505499585,
+// Fortress's A2P-verified GHL number).
 run(
   db,
-  `UPDATE ghl_connections SET sms_from_number = ? WHERE company_id = ? AND (? != '' OR sms_from_number IN (${retiredFromNumbers.map(() => "?").join(", ")}))`,
+  `UPDATE ghl_connections SET sms_from_number = ? WHERE company_id = ? AND trim(COALESCE(sms_from_number, '')) = ''`,
   fromNumber,
   IDS.company,
-  process.env.FORTRESS_FROM_NUMBER?.trim() || "",
-  ...retiredFromNumbers,
 );
 const inProgressFromEnv = process.env.GHL_IN_PROGRESS_STAGE_ID?.trim();
 if (inProgressFromEnv) {
