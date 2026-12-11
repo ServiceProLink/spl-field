@@ -8,6 +8,7 @@ import { ApiError } from "../errors";
 import { createEstimate, loadCompany, presentCompany } from "../office";
 import type { AppDeps, SessionUser } from "../types";
 import { aiProviderStatus, getAiProvider } from "./provider";
+import { customerGuide } from "./companyKnowledge";
 import { dayStartIso, recordAiUsage, withAiUsageLogging } from "./usage";
 
 /**
@@ -580,7 +581,7 @@ async function say(deps: AppDeps, conversation: ConversationRow, settings: AiSet
     ? draft
     : await withAiUsageLogging(
         (usage) => recordAiUsage(deps.db, conversation.company_id, "ai_rep", usage, deps.now()),
-        () => provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history }),
+        () => provider.phraseReply({ draft, tone: settings.tone, companyName: company.name, history, guide: customerGuide(deps.db, conversation.company_id) }),
       );
   if (settings.replyMode === "approve") {
     // Office approves each reply: keep it as a draft in the conversation. Nothing reaches the outbox yet.

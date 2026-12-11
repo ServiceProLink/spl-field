@@ -25,7 +25,7 @@ test("profit and accounting follow cost/profit access", () => {
 });
 
 test("owner-only pages", () => {
-  for (const path of ["/feedback", "/settings/feedback", "/settings/import"]) {
+  for (const path of ["/feedback", "/settings/feedback", "/settings/import", "/settings/ai-knowledge"]) {
     assert.equal(webPageAccess(path, crew).allowed, false);
     assert.equal(webPageAccess(path, dispatcher).allowed, false);
     assert.equal(webPageAccess(path, owner).allowed, true);

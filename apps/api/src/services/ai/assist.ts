@@ -5,6 +5,7 @@ import { createEstimate, loadCompany, updateEstimate } from "../office";
 import type { AppDeps, SessionUser } from "../types";
 import { askMode } from "../capabilities";
 import { AI_ENV_NEEDED, getAiProvider } from "./provider";
+import { customerGuide } from "./companyKnowledge";
 import { recordAiUsage, withAiUsageLogging } from "./usage";
 
 /**
@@ -307,7 +308,7 @@ export async function draftLeadReply(deps: AppDeps, user: SessionUser, query: st
   const text = provider.live
     ? await withAiUsageLogging(
         (usage) => recordAiUsage(deps.db, user.companyId, "lead_reply", usage, deps.now()),
-        () => provider.phraseReply({ draft, tone: "friendly, short, like a person texting; no prices or promises", companyName: company.name, history }),
+        () => provider.phraseReply({ draft, tone: "friendly, short, like a person texting; no prices or promises", companyName: company.name, history, guide: customerGuide(deps.db, user.companyId) }),
       )
     : draft;
   logAssist(deps.db, user, "lead_reply_draft", `Reply draft for ${lead.number}`, provider.name, deps.now());

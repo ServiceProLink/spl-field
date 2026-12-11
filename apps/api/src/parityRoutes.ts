@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import type { Hono } from "hono";
 import { calendarFeed, calendarLink, deleteTeamMessage, handlePortalRequest, listPortalRequests, markTeamRead, portalLink, portalRequest, postTeamMessage, publicPortal, teamMessages, teamUnread } from "./services/community";
+import { presentKnowledge, saveKnowledge } from "./services/ai/companyKnowledge";
 import { companyFeatures, presentFeatures, updateFeatures } from "./services/features";
 import { requireDispatch } from "./services/access";
 import { addCard, fieldCharge, fieldChargeQuote, listCards, refundPayment, removeCard, terminalConnectionToken } from "./services/fieldPay";
@@ -167,6 +168,9 @@ export function registerRound2Routes(authed: Hono<any>, deps: AppDeps, readJson:
   authed.post("/customers/:id/batch-invoice", async (c) => c.json({ invoice: createBatchInvoice(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
   authed.get("/settings/late-fees", (c) => c.json(presentLateFees(deps.db, c.get("user"))));
   authed.put("/settings/late-fees", async (c) => c.json(saveLateFees(deps, c.get("user"), await readJson(c))));
+  // What the AI knows about this business (owner only; each company only ever sees and uses its own).
+  authed.get("/settings/ai-knowledge", (c) => c.json(presentKnowledge(deps.db, c.get("user"))));
+  authed.put("/settings/ai-knowledge", async (c) => c.json(saveKnowledge(deps, c.get("user"), await readJson(c))));
   authed.post("/invoices/:id/late-fee", (c) => c.json({ invoice: addLateFeeNow(deps, c.get("user"), c.req.param("id")) }));
   authed.post("/invoices/:id/late-fee/waive", (c) => c.json({ invoice: waiveLateFee(deps, c.get("user"), c.req.param("id")) }));
   // Customers: duplicates, merge, company name, billing address, contacts.

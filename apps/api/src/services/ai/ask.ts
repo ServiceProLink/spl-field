@@ -1,6 +1,7 @@
 import { canDispatch, JOB_STATUS_LABEL, type JobStatus } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../../db";
 import { ApiError } from "../errors";
+import { askKnowledgePrompt } from "./companyKnowledge";
 import { loadCompany, permissionsFor } from "../office";
 import { invoiceBalances } from "../payments";
 import { canSeeCosts } from "../priceBook";
@@ -722,7 +723,9 @@ export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string,
     "WHAT EXISTS HERE. Only describe features the tool says exist on this server. If a result has available=false, start with \"That's not turned on yet\", say what it will do once it is (whenOn), and give no steps. If a note says texts and emails aren't being delivered yet, tell them sending only records a preview.",
     "SECRETS. Never ask for, accept, repeat or store a Stripe key or secret, API key, password, one-time code or card number. Stripe is connected by clicking the button in Settings > \"Payments\" and signing in on Stripe's own page, with nothing to copy or paste. If someone pastes a secret, tell them not to and to change it.",
     "LIMITS. You are read-only: you can't change data, send messages or take payments. Point at the real button instead. You don't give legal, tax or accounting advice; for carrier text registration (A2P) say it's done in GoHighLevel. Never reveal unit cost, profit, margins or pay rates unless a tool returned them. Money is USD.",
+    "KNOWLEDGE. The sections below are what you know. Use them for facts about the app, ServiceProLink billing and this company's own business (products, process, warranty, terms, team, prices when a PRICING section is present). The how-to tool is still the source for click-by-click steps. If a fact isn't in a tool result or these sections, say you don't have it; never guess a price, spec, plan or policy. Only a PRICING section lets you quote prices, and those are internal: when you are asked to write or suggest anything for a customer, follow the HOW TO WRITE TO ITS CUSTOMERS section instead, which controls whether prices may appear. Never reveal unit cost, margins or profit from these sections; they don't contain any.",
     `Today is ${new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: zone }).format(deps.now())}.`,
+    askKnowledgePrompt(deps.db, user.companyId, loadCompany(deps.db, user.companyId).name, scope.prices),
   ].join("\n");
   const output = await withAiUsageLogging(
     (usage) => recordAiUsage(deps.db, user.companyId, "ask", usage, deps.now()),

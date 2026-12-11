@@ -61,6 +61,7 @@ export function SettingsNav() {
       <Item href="/settings/reminders" path={path}>Appointment reminders</Item>
       <Item href="/settings/notifications" path={path}>Notifications</Item>
       <Item href="/settings/ai-rep" path={path}>AI rep</Item>
+      <Item href="/settings/ai-knowledge" path={path}>AI knowledge</Item>
       <Item href="/settings/outbox" path={path}>Outbox preview</Item>
       <Item href="/settings/portal-requests" path={path}>Portal requests</Item>
       <Group title="Connections" />
@@ -98,6 +99,7 @@ export function SettingsNav() {
       <Item href="/settings/reminders" path={path}>Appointment reminders</Item>
       <Item href="/settings/notifications" path={path}>Notifications</Item>
       <Item href="/settings/ai-rep" path={path}>AI rep</Item>
+      <Item href="/settings/ai-knowledge" path={path}>AI knowledge</Item>
       <Item href="/settings/outbox" path={path}>Outbox preview</Item>
       <Item href="/settings/portal-requests" path={path}>Portal requests</Item>
       <Group title="Connections" />

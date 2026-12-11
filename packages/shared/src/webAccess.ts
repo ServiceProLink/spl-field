@@ -56,6 +56,7 @@ const WEB_PAGE_RULES: { prefix: string; need: WebPageNeed }[] = [
   { prefix: "/feedback", need: "owner" },
   { prefix: "/settings/feedback", need: "owner" },
   { prefix: "/settings/import", need: "owner" },
+  { prefix: "/settings/ai-knowledge", need: "owner" },
   { prefix: "/platform", need: "platform" },
 ];
 

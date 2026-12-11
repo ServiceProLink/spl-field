@@ -34,7 +34,7 @@ export type AnswerOutput = { text: string; toolCalls: ToolCallRecord[] };
 export interface AiProvider {
   readonly name: "demo" | "openai_compatible";
   readonly live: boolean;
-  phraseReply(input: { draft: string; tone: string; companyName: string; history: { author: string; body: string }[] }): Promise<string>;
+  phraseReply(input: { draft: string; tone: string; companyName: string; history: { author: string; body: string }[]; guide?: string }): Promise<string>;
   answer(input: AnswerInput, fallback: (input: AnswerInput) => Promise<AnswerOutput>): Promise<AnswerOutput>;
   /** One plain completion (no tools). Returns null when there's no model or the call fails, so callers fall back to rules. */
   complete(input: { system: string; user: string; maxTokens?: number }): Promise<string | null>;
@@ -108,12 +108,12 @@ class OpenAiCompatibleProvider implements AiProvider {
     return message as Extract<ChatMessage, { role: "assistant" }>;
   }
 
-  async phraseReply(input: { draft: string; tone: string; companyName: string; history: { author: string; body: string }[] }): Promise<string> {
+  async phraseReply(input: { draft: string; tone: string; companyName: string; history: { author: string; body: string }[]; guide?: string }): Promise<string> {
     try {
       const message = await this.chat([
         {
           role: "system",
-          content: `You reword text messages for ${input.companyName}, a floor coating contractor. Tone: ${input.tone}. Keep every fact, time, price and question in the draft. Do not add promises, prices, discounts or new questions. Max 320 characters. Reply with the message only.`,
+          content: `You reword text messages for ${input.companyName}, a floor coating contractor. Tone: ${input.tone}. Keep every fact, time, price and question in the draft. Do not add promises, prices, discounts or new questions. Max 320 characters. Reply with the message only.${input.guide ? `\n\nThis company's writing rules (follow them for wording and what must not be said; never add a fact that isn't in the draft):\n${input.guide.slice(0, 8000)}` : ""}`,
         },
         { role: "user", content: `Conversation so far:\n${input.history.slice(-6).map((item) => `${item.author}: ${item.body}`).join("\n")}\n\nDraft to reword:\n${input.draft}` },
       ]);

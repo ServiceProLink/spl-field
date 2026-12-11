@@ -358,6 +358,16 @@ const BASE_ARTICLES: HelpArticle[] = [
     notes: ["Only the owner can change the \"Techs must finish the checklist\" switch (it's the same switch as in Settings > Features). Crew can't edit the checklist."],
   },
   {
+    id: "ai-knowledge",
+    title: "What the AI knows about your business (AI knowledge)",
+    area: "Settings",
+    href: "/settings/ai-knowledge",
+    audience: "owner",
+    keywords: ["ai knowledge", "train the ai", "teach the ai", "what does the ai know", "ai prompt", "ai instructions", "customer guide", "business knowledge", "train ask spl"],
+    steps: ["Go to Settings > \"AI knowledge\" (owner only).", "\"Business knowledge\" is what your staff can ask about: your services, products, process, warranty, terms and team. Don't put prices here.", "\"Pricing notes\" is extra internal price information. Only people who can see prices get it, and your live price book is added automatically.", "\"Customer guide\" is the rules for anything written to your customers: tone, what never to promise, whether prices may be quoted, your review link. Text suggestions, lead reply drafts and the AI rep follow it.", "Tap \"Save\". The change applies to the next question or draft."],
+    notes: ["Each company only ever sees and uses its own knowledge. Nothing here is shared with other companies. How the app and ServiceProLink billing work is already built in for everyone.", "The AI never gets unit cost, margins or profit from these fields."],
+  },
+  {
     id: "late-fees",
     title: "Late fees on overdue invoices",
     area: "Invoices",

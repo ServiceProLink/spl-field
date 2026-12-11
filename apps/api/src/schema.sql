@@ -1178,3 +1178,16 @@ CREATE TABLE IF NOT EXISTS intake_alerts (
   reason TEXT,
   created_at TEXT NOT NULL
 );
+
+-- Per-company AI knowledge (Dec 10 2026). Written by the owner in Settings > AI knowledge. Each company only ever reads its own row.
+--   staff_knowledge   what the business sells and how it works (no prices); used by Ask for everyone in that company.
+--   pricing_knowledge internal price notes; only given to people who can see prices.
+--   customer_guide    rules and facts for customer-facing drafts (replies, text suggestions, AI rep wording).
+CREATE TABLE IF NOT EXISTS company_ai_knowledge (
+  company_id TEXT PRIMARY KEY REFERENCES companies(id),
+  staff_knowledge TEXT NOT NULL DEFAULT '',
+  pricing_knowledge TEXT NOT NULL DEFAULT '',
+  customer_guide TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  updated_by TEXT
+);
