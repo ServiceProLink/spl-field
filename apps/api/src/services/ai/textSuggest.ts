@@ -198,7 +198,9 @@ export function buildSuggestFacts(deps: AppDeps, user: SessionUser, customerId: 
     text: (detectSecret(item.body) ? "[withheld]" : item.body || "(sent a photo)").slice(0, 600),
   }));
   const customerText = thread.filter((item) => item.who === "Customer").map((item) => item.text).join("\n");
-  const urls = [company.review_url, company.website].filter((u): u is string => Boolean(u));
+  // Links the owner put in this company's customer guide (for example flake color photos) count as known links.
+  const guideUrls = [...customerGuide(db, user.companyId).matchAll(/https?:\/\/[^\s)\]"'<>]+/g)].map((m) => m[0].replace(/[.,;:!?]+$/, ""));
+  const urls = [company.review_url, company.website, ...guideUrls].filter((u): u is string => Boolean(u));
   const phoneDigits = (company.shop_phone ?? "").replace(/\D/g, "").slice(-10) || null;
 
   return {
