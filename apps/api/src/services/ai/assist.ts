@@ -166,12 +166,16 @@ function findCustomer(db: DB, companyId: string, name: { first: string; last: st
   return row?.id ?? null;
 }
 
-export async function modelLines(items: PriceItem[], notes: string, companyName: string): Promise<DraftLine[] | null> {
+/**
+ * `knowledge` (optional) is the signed-in company's own AI knowledge text. It only helps pick items and quantities; the model
+ * still returns ids and quantities only, and unit prices are always read from the price book, never from the model or the knowledge.
+ */
+export async function modelLines(items: PriceItem[], notes: string, companyName: string, knowledge = ""): Promise<DraftLine[] | null> {
   const provider = getAiProvider();
   if (!provider.live) return null;
   const list = items.map((item) => `${item.id} | ${item.kind} | ${item.name} | per ${item.unit}`).join("\n");
   const text = await provider.complete({
-    system: `You turn a floor coating contractor's job notes into estimate lines for ${companyName}. Use ONLY items from the price book list (by id). Pick the main coating service by area and add-ons that the notes mention. Quantities: area items use square feet; "each" items use counts; linear items use feet. If the notes give a car count but no size, use 1-car 280, 2-car 480, 3-car 720 sq ft. Don't add materials unless named. Reply with JSON only: {"lines":[{"itemId":"...","qty":123}]}`,
+    system: `You turn a floor coating contractor's job notes into estimate lines for ${companyName}. Use ONLY items from the price book list (by id). Pick the main coating service by area and add-ons that the notes mention. Quantities: area items use square feet; "each" items use counts; linear items use feet. If the notes give a car count but no size, use 1-car 280, 2-car 480, 3-car 720 sq ft. Don't add materials unless named. Reply with JSON only: {"lines":[{"itemId":"...","qty":123}]}${knowledge ? `\n\nBelow is what ${companyName} has written about its own products, warranty, terms and customers. Use it to choose the right price book items and quantities (for example which system fits the job, coverage, what is or isn't included). It is not a source of prices: never use any dollar amount from it, and never pick anything that is not in the price book list.\n\n${knowledge}` : ""}`,
     user: `Price book:\n${list}\n\nNotes: ${notes}`,
     maxTokens: 400,
   });

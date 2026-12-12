@@ -6,13 +6,15 @@ import { ApiError } from "../errors";
 import { createEstimate, getEstimate, loadCompany, permissionsFor, updateEstimate } from "../office";
 import type { AppDeps, SessionUser } from "../types";
 import { CAP_MESSAGE, capReached, companyPriceBook, dailyCap, isArea, logAssist, modelLines, rulesEstimate, stem, tokens, type PriceItem } from "./assist";
+import { estimateDraftKnowledgePrompt } from "./companyKnowledge";
 import { getAiProvider } from "./provider";
 import { recordAiUsage, withAiUsageLogging } from "./usage";
 
 /**
  * "Draft with AI" for estimates (Michael, Dec 7, 2026). Builds a DRAFT proposal from a short description:
  *  - items and prices come only from the company's price book (a model, when one is connected, only picks ids and quantities;
- *    ids are re-checked and prices are always read from the price book)
+ *    ids are re-checked and prices are always read from the price book). The model also sees the company's own
+ *    company_ai_knowledge (Dec 12 2026) to choose items and quantities; it never carries prices and is scoped by companyId.
  *  - size comes from the text, else the measurements on file (this estimate or the customer's latest), else a car-count guess
  *  - Fortress rules: 10% military / first responder discount capped at $500 when mentioned, the company's deposit (50% if none set),
  *    good / better / best when asked for
@@ -179,7 +181,7 @@ export async function draftEstimateProposal(deps: AppDeps, user: SessionUser, in
   const company = loadCompany(deps.db, user.companyId);
   const fromModel = await withAiUsageLogging(
     (usage) => recordAiUsage(deps.db, user.companyId, "estimate_ai_draft", usage, deps.now()),
-    () => modelLines(items, effective, company.name),
+    () => modelLines(items, effective, company.name, estimateDraftKnowledgePrompt(deps.db, user.companyId, company.name)),
   );
   let picked: { item: PriceItem; qty: number }[];
   if (fromModel) picked = fromModel.map((line) => ({ item: byId.get(line.itemId)!, qty: line.qty })).filter((entry) => entry.item);

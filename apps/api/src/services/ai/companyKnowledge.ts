@@ -135,3 +135,21 @@ export function askKnowledgePrompt(db: DB, companyId: string, companyName: strin
 export function customerGuide(db: DB, companyId: string): string {
   return loadCompanyKnowledge(db, companyId).customer;
 }
+
+const ESTIMATE_DRAFT_LIMITS = { staff: 20_000, pricing: 8_000, customer: 8_000 };
+
+/**
+ * Knowledge block for estimate "Draft with AI" (Dec 12 2026). Only this company's own company_ai_knowledge row is read (scoped by
+ * companyId). It helps the model choose price book items and quantities (products, TDS details, flake colors, warranty, terms,
+ * customer guide). It never supplies prices: every unit price is re-read from the price book after the model answers, and the
+ * live price book text is NOT added here (the model already gets the price book id list). Returns "" when the company has none.
+ */
+export function estimateDraftKnowledgePrompt(db: DB, companyId: string, companyName: string): string {
+  const company = loadCompanyKnowledge(db, companyId);
+  const name = companyName.toUpperCase();
+  const parts: string[] = [];
+  if (company.staff) parts.push(`=== ${name}: BUSINESS KNOWLEDGE (products, TDS details, flake colors, warranty, terms) ===\n${company.staff.slice(0, ESTIMATE_DRAFT_LIMITS.staff)}`);
+  if (company.pricing) parts.push(`=== ${name}: PRICING NOTES (reference for quantities and coverage only; never a source of prices) ===\n${company.pricing.slice(0, ESTIMATE_DRAFT_LIMITS.pricing)}`);
+  if (company.customer) parts.push(`=== ${name}: CUSTOMER GUIDE (what the company says and doesn't say to customers) ===\n${company.customer.slice(0, ESTIMATE_DRAFT_LIMITS.customer)}`);
+  return parts.join("\n\n");
+}

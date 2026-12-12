@@ -285,3 +285,71 @@ test("GET /ask tells the app who can draft: office yes, field no; field Ask answ
     delete process.env.FEATURE_PHASE2;
   }
 });
+
+test("with a model, the company's own AI knowledge goes into the Draft with AI prompt; prices still come only from the price book; another company never receives it", async () => {
+  const realFetch = globalThis.fetch;
+  process.env.AI_PROVIDER = "openai_compatible";
+  process.env.AI_API_KEY = "test-key-not-real";
+  process.env.AI_MODEL = "test-model";
+  const prompts: string[] = [];
+  let answerWith: () => string = () => "{}";
+  try {
+    const ctx = setup();
+    const owner = await login(ctx.app, OWNER);
+    const dawn = await login(ctx.app, DAWN_EMAIL);
+    const signup = await ctx.app.request("/public/signup", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ companyName: "Bayou Epoxy Pros", ownerName: "Bea Bayou", email: "bea@bayouepoxy.example", password: "bayou long password", phone: "(904) 555-0199", city: "Jacksonville", state: "FL", postalCode: "32202", timezone: "America/New_York", acceptTerms: true }),
+    });
+    const sb = (await signup.json()) as any;
+    assert.equal(signup.status, 201, JSON.stringify(sb));
+    const bItem = await req(ctx, sb.token, "POST", "/price-book/items", { name: "Bayou Metallic System", unit: "sq ft", unitPrice: 9.75, unitCost: 3.1, kind: "service" });
+    const bayouItemId = (bItem.data.item ?? bItem.data).id as string;
+    assert.ok(bayouItemId);
+
+    const FORTRESS_KB = { staff: "FORTRESS-ONLY-STAFF-MARKER polyurea basecoat with polyaspartic topcoat, flake colors, warranty excludes gasoline.", pricing: "FORTRESS-ONLY-PRICING-MARKER coverage 300 sq ft per kit. Special price $1.11 per sq ft.", customer: "FORTRESS-ONLY-CUSTOMER-MARKER never quote prices by text." };
+    assert.equal((await req(ctx, owner.token, "PUT", "/settings/ai-knowledge", FORTRESS_KB)).status, 200);
+    assert.equal((await req(ctx, sb.token, "PUT", "/settings/ai-knowledge", { staff: "BAYOU-ONLY-MARKER metallic floors." })).status, 200);
+
+    const fortressBook = priceBook(ctx);
+    const coating = [...fortressBook.values()].find((row) => row.name === "Garage floor coating")!;
+    globalThis.fetch = (async (_url: unknown, init?: { body?: string }) => {
+      prompts.push(String(init?.body ?? ""));
+      // The model tries to sneak in its own price; it must be ignored.
+      return new Response(JSON.stringify({ usage: { prompt_tokens: 900, completion_tokens: 40 }, choices: [{ message: { role: "assistant", content: answerWith() } }] }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+
+    answerWith = () => JSON.stringify({ lines: [{ itemId: coating.id, qty: 500, unitPrice: 0.01 }] });
+    const fortress = await req(ctx, dawn.token, "POST", "/estimates/ai-draft", { description: "500 sq ft garage flake" });
+    assert.equal(fortress.status, 200, fortress.text);
+    assert.equal(fortress.data.proposal.usedModel, true);
+    assert.equal(prompts.length, 1);
+    for (const marker of ["FORTRESS-ONLY-STAFF-MARKER", "FORTRESS-ONLY-PRICING-MARKER", "FORTRESS-ONLY-CUSTOMER-MARKER"]) assert.ok(prompts[0].includes(marker), `${marker} missing from the Fortress prompt`);
+    assert.ok(!prompts[0].includes("BAYOU-ONLY"), "Bayou knowledge never goes into Fortress's prompt");
+    assert.ok(!prompts[0].includes("Bayou Metallic System"), "Bayou's price book never goes into Fortress's prompt");
+    const line = fortress.data.proposal.options[0].lines[0];
+    assert.equal(line.itemId, coating.id);
+    assert.equal(line.unitPrice, coating.unit_price, "price comes from the price book, not the model or the knowledge text");
+    assert.equal(line.total, Math.round(500 * coating.unit_price * 100) / 100);
+
+    answerWith = () => JSON.stringify({ lines: [{ itemId: bayouItemId, qty: 400 }] });
+    const bayou = await req(ctx, sb.token, "POST", "/estimates/ai-draft", { description: "400 sq ft metallic" });
+    assert.equal(bayou.status, 200, bayou.text);
+    assert.equal(prompts.length, 2);
+    assert.ok(prompts[1].includes("BAYOU-ONLY-MARKER"), "a company's own knowledge is used");
+    assert.ok(!/FORTRESS-ONLY/.test(prompts[1]), "Fortress's knowledge never goes into another company's prompt");
+    assert.ok(!prompts[1].includes("polyurea basecoat"), "no Fortress knowledge leaks");
+    for (const id of fortressBook.keys()) assert.ok(!prompts[1].includes(id), "no Fortress price book item ids leak into another company's prompt");
+    assert.equal(bayou.data.proposal.options[0].lines[0].unitPrice, 9.75);
+
+    // A company with no knowledge saved gets the same prompt as before (no knowledge section).
+    run(ctx.db, `DELETE FROM company_ai_knowledge WHERE company_id = ?`, sb.companyId);
+    answerWith = () => JSON.stringify({ lines: [{ itemId: bayouItemId, qty: 400 }] });
+    assert.equal((await req(ctx, sb.token, "POST", "/estimates/ai-draft", { description: "400 sq ft metallic" })).status, 200);
+    assert.ok(!/BAYOU-ONLY|FORTRESS-ONLY|has written about its own products/.test(prompts[2]), "no knowledge section when none is saved");
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const key of ["AI_PROVIDER", "AI_API_KEY", "AI_MODEL"]) delete process.env[key];
+  }
+});
