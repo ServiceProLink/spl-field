@@ -9,6 +9,7 @@ import { classifyService } from "./serviceTypes";
 import { capReached } from "./ai/assist";
 import { getAiProvider } from "./ai/provider";
 import { recordAiUsage, withAiUsageLogging } from "./ai/usage";
+import { parseMarketplaceLead, type MarketplaceLead } from "./marketplaceLeads";
 import { completenessOf, findCustomerByContact, maybeAutoReply, officeRecipientIds, pushLeadReadyIfFlipped, pushNewLeadAlert } from "./webFormLeads";
 import type { AppDeps, SessionUser } from "./types";
 
@@ -159,6 +160,8 @@ export type InboundEmail = {
   messageId: string | null;
   inReplyTo: string | null;
   headers: Map<string, string>;
+  /** Raw HTML part, when the forwarder sent one (used to find marketplace link ids). */
+  html?: string;
 };
 
 const str = (value: unknown): string => (value === null || value === undefined ? "" : typeof value === "string" ? value : typeof value === "number" ? String(value) : "");
@@ -263,6 +266,7 @@ export function normalizeInboundEmail(fields: Record<string, unknown>): InboundE
   const toRaw = firstOf(fields, ["to", "To", "recipient", "OriginalRecipient"]) || headers.get("to") || "";
   const to = toRaw.split(/[,;]/).map((part) => parseAddress(part).email).filter((item): item is string => Boolean(item));
   const html = firstOf(fields, ["html", "HtmlBody", "body-html", "stripped-html"]);
+  const htmlRaw = html;
   const textBody = firstOf(fields, ["text", "TextBody", "body-plain", "plain", "body"]) || (html ? htmlToText(html) : "");
   const stripped = firstOf(fields, ["stripped-text", "StrippedTextReply"]);
   const text = textBody.replace(/\r\n/g, "\n").slice(0, 50_000);
@@ -270,7 +274,7 @@ export function normalizeInboundEmail(fields: Record<string, unknown>): InboundE
   const messageId = (firstOf(fields, ["message_id", "messageId", "MessageID", "Message-Id", "Message-ID"]) || headers.get("message-id") || "").trim().slice(0, 300) || null;
   const inReplyTo = (firstOf(fields, ["in_reply_to", "inReplyTo", "In-Reply-To"]) || headers.get("in-reply-to") || "").trim().slice(0, 300) || null;
   const subject = (firstOf(fields, ["subject", "Subject"]) || headers.get("subject") || "").replace(/\s+/g, " ").trim().slice(0, 300);
-  return { fromEmail, fromName, to, subject, text, reply: reply || text.slice(0, 20_000), messageId, inReplyTo, headers };
+  return { fromEmail, fromName, to, subject, text, reply: reply || text.slice(0, 20_000), messageId, inReplyTo, headers, html: htmlRaw.slice(0, 200_000) };
 }
 
 /* ---------------- filters ---------------- */
@@ -564,6 +568,85 @@ function emailNote(email: InboundEmail, now: string): string {
 
 const blank = (value: string | null | undefined) => value === null || value === undefined || String(value).trim() === "";
 
+/* ---------------- Angi / Thumbtack lead notifications ---------------- */
+
+async function ingestMarketplaceLead(deps: AppDeps, companyId: string, email: InboundEmail, mk: MarketplaceLead): Promise<InboundEmailResult> {
+  const db = deps.db;
+  const now = deps.now().toISOString();
+  const note = mk.notes + "\n\nEmail " + now.slice(0, 10) + (email.subject ? " · " + email.subject : "");
+  const appendNote = (leadId: string) =>
+    run(db, "UPDATE leads SET notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes || char(10) || char(10) || ? END, last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?", note, note, now, now, leadId, companyId);
+  const leadState = (leadId: string) => completenessOf(one<LeadRow>(db, "SELECT " + LEAD_COLS + " FROM leads WHERE id = ? AND company_id = ?", leadId, companyId)!);
+
+  // The same marketplace lead delivered again (same Angi job # / Thumbtack bid): note it, never a second card.
+  if (mk.externalId) {
+    const same = one<{ id: string; number: string; customer_id: string | null }>(db, "SELECT id, number, customer_id FROM leads WHERE company_id = ? AND external_id = ?", companyId, mk.externalId);
+    if (same) {
+      appendNote(same.id);
+      const state = leadState(same.id);
+      return result({ action: "lead_updated", reason: "marketplace_duplicate", inbound_id: logInbound(deps, companyId, email, "lead_updated", "marketplace_duplicate", { customerId: same.customer_id, leadId: same.id }), customer_id: same.customer_id, lead_id: same.id, lead_number: same.number, completeness: state.completeness, missing_fields: state.missingFields });
+    }
+  }
+
+  // Thumbtack's HTML part hides the bid id behind tracking links, so a copy without the text part has no external id.
+  // Fall back to the same name + ZIP on an open Thumbtack lead from the last 30 days.
+  if (!mk.externalId && mk.source === "Thumbtack" && mk.firstName) {
+    const same = one<{ id: string; number: string; customer_id: string | null }>(
+      db,
+      "SELECT id, number, customer_id FROM leads WHERE company_id = ? AND source = 'Thumbtack' AND archived = 0 AND status NOT IN ('Won', 'Lost') AND lower(first_name) = ? AND replace(lower(COALESCE(last_name, '')), '.', '') = ? AND COALESCE(postal_code, '') = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 1",
+      companyId, mk.firstName.toLowerCase(), (mk.lastName ?? "").toLowerCase().replace(/\./g, ""), mk.postalCode ?? "", new Date(deps.now().getTime() - 30 * 86400_000).toISOString(),
+    );
+    if (same) {
+      appendNote(same.id);
+      const state = leadState(same.id);
+      return result({ action: "lead_updated", reason: mk.kind === "message" ? "marketplace_message" : "marketplace_duplicate", inbound_id: logInbound(deps, companyId, email, "lead_updated", mk.kind === "message" ? "marketplace_message" : "marketplace_duplicate", { customerId: same.customer_id, leadId: same.id }), customer_id: same.customer_id, lead_id: same.id, lead_number: same.number, completeness: state.completeness, missing_fields: state.missingFields });
+    }
+  }
+
+  // Thumbtack sends the "New direct lead" email and a "message" email together. A message attaches to the open
+  // Thumbtack lead with the same name instead of making a second card. A message with no lead yet becomes one.
+  if (mk.source === "Thumbtack" && mk.kind === "message" && mk.firstName) {
+    const open = one<{ id: string; number: string; customer_id: string | null }>(
+      db,
+      "SELECT id, number, customer_id FROM leads WHERE company_id = ? AND source = 'Thumbtack' AND archived = 0 AND status NOT IN ('Won', 'Lost') AND lower(first_name) = ? AND replace(lower(COALESCE(last_name, '')), '.', '') = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 1",
+      companyId, mk.firstName.toLowerCase(), (mk.lastName ?? "").toLowerCase().replace(/\./g, ""), new Date(deps.now().getTime() - 30 * 86400_000).toISOString(),
+    );
+    if (open) {
+      appendNote(open.id);
+      if (open.customer_id && mk.externalId) run(db, "UPDATE leads SET external_id = ? WHERE id = ? AND company_id = ? AND external_id IS NULL", mk.externalId, open.id, companyId);
+      const state = leadState(open.id);
+      return result({ action: "lead_updated", reason: "marketplace_message", inbound_id: logInbound(deps, companyId, email, "lead_updated", "marketplace_message", { customerId: open.customer_id, leadId: open.id }), customer_id: open.customer_id, lead_id: open.id, lead_number: open.number, completeness: state.completeness, missing_fields: state.missingFields });
+    }
+  }
+
+  // A returning customer (matched by THEIR email/phone from the body, never the marketplace's no-reply sender) keeps one customer record.
+  const existing = mk.email || mk.phone ? findCustomerByContact(db, companyId, mk.email, mk.phone) : undefined;
+  const customerId = existing?.id ?? id("cus");
+  if (!existing) {
+    run(
+      db,
+      "INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, phone_type, updated_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'mobile', ?)",
+      customerId, companyId, mk.firstName || "Lead", mk.lastName ?? "", mk.phone, mk.email, mk.address1, mk.city, mk.state, mk.postalCode, now,
+    );
+  }
+  const leadId = id("lead");
+  const leadNumber = nextLeadNumber(db, companyId);
+  run(
+    db,
+    "INSERT INTO leads (id, company_id, number, customer_id, first_name, last_name, phone, email, address1, city, state, postal_code, source, notes, status, value, assignee_user_id, archived, external_id, service_type, created_at, updated_at, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New Lead', 0, NULL, 0, ?, ?, ?, ?, ?)",
+    leadId, companyId, leadNumber, customerId, mk.firstName || "Lead", mk.lastName ?? "", mk.phone, mk.email, mk.address1, mk.city, mk.state, mk.postalCode, mk.source, note, mk.externalId, mk.serviceType, now, now, now,
+  );
+  rememberSource(db, companyId, mk.source);
+  for (const personId of officeRecipientIds(db, companyId)) {
+    run(db, "INSERT INTO staff_notifications (id, company_id, user_id, lead_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)", id("note"), companyId, personId, leadId, "New " + mk.source + " lead " + leadNumber + " from an email. This notice stays inside the office.", now);
+  }
+  const state = leadState(leadId);
+  const inboundId = logInbound(deps, companyId, email, "lead_created", "marketplace_" + mk.source.toLowerCase(), { customerId, leadId });
+  await pushNewLeadAlert(deps, companyId, leadId).catch((error: unknown) => console.error("new lead push failed", error instanceof Error ? error.message : error));
+  // No auto-reply: the sender is the marketplace, and Thumbtack leads have no customer email.
+  return result({ action: "lead_created", reason: "marketplace_" + mk.source.toLowerCase(), inbound_id: inboundId, customer_id: customerId, lead_id: leadId, lead_number: leadNumber, completeness: state.completeness, missing_fields: state.missingFields });
+}
+
 export async function ingestInboundEmail(deps: AppDeps, companyId: string, fields: Record<string, unknown>): Promise<InboundEmailResult> {
   const db = deps.db;
   const now = deps.now().toISOString();
@@ -579,6 +662,10 @@ export async function ingestInboundEmail(deps: AppDeps, companyId: string, field
   if (settings.inbound_email_enabled !== 1) {
     return result({ action: "ignored", reason: "inbound_email_off", inbound_id: logInbound(deps, companyId, email, "ignored", "inbound_email_off", {}) });
   }
+
+  // Angi / Thumbtack lead notifications come from no-reply senders with marketing headers; recognized ones are parsed here.
+  const marketplace = parseMarketplaceLead(email);
+  if (marketplace) return ingestMarketplaceLead(deps, companyId, email, marketplace);
 
   const self = selfAddresses(db, companyId, email.to);
   const hard = hardFilter(email, self);
