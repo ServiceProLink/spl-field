@@ -10,8 +10,10 @@ import { api } from "@/lib/api";
 import { DeleteButton } from "@/components/confirm-delete";
 import { Button } from "@/components/ui/button";
 import { money, prettyDate } from "@/lib/palette";
+import { CompletenessPill, MissingInfoDraftDialog } from "@/components/lead-completeness";
+import type { LeadCompleteness, LeadMissingField } from "@serviceprolink/shared";
 
-type Lead = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email?: string | null; address1?: string | null; city?: string | null; state?: string | null; postalCode?: string | null; notes?: string | null; status: string; source: string | null; value: number; createdAt: string; ai?: { conversationId: string; status: string; label: string } | null };
+type Lead = { id: string; number: string; firstName: string; lastName: string; phone: string | null; email?: string | null; address1?: string | null; city?: string | null; state?: string | null; postalCode?: string | null; notes?: string | null; status: string; source: string | null; value: number; createdAt: string; completeness?: LeadCompleteness; missingFields?: LeadMissingField[]; ai?: { conversationId: string; status: string; label: string } | null };
 
 const AI_TONE: Record<string, string> = { active: "bg-tint text-accent", booked: "bg-[#e8f5e9] text-[#1b5e20]", handed_off: "bg-[#fff3e0] text-[#8a4b00]", taken_over: "bg-[#ede7f6] text-[#4527a0]", closed: "bg-search text-muted" };
 
@@ -31,6 +33,7 @@ export default function LeadsPage() {
   const [filter, setFilter] = useState("");
   const [note, setNote] = useState("");
   const [editing, setEditing] = useState<Lead | null>(null);
+  const [drafting, setDrafting] = useState<Lead | null>(null);
   const { sources } = useLeadSources();
   // Lead convert, edit and delete are office-only in the API ("Only the office can ..."), even though crew have add/edit jobs
   // turned on for their own jobs. Hide those buttons for field crew (QA R20).
@@ -86,9 +89,10 @@ export default function LeadsPage() {
           <div className="flex gap-2 sm:col-span-2"><Button type="submit">Save lead</Button><Button type="button" variant="outline" onClick={() => setEditing(null)}>Cancel</Button></div>
         </form>
       ) : null}
+      {drafting ? <MissingInfoDraftDialog lead={{ id: drafting.id, number: drafting.number, name: `${drafting.firstName} ${drafting.lastName}`.trim(), email: drafting.email, phone: drafting.phone }} onClose={() => setDrafting(null)} onSent={(message) => { setNote(message); load(); }} /> : null}
       <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-white">
         <table className="min-w-full text-left text-[12px]">
-          <thead className="text-[10px] uppercase text-muted"><tr><th className="px-3 py-2">Lead #</th><th className="px-3 py-2">Customer</th><th className="px-3 py-2">Phone</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">AI rep</th><th className="px-3 py-2">Source</th><th className="px-3 py-2">Created</th><th className="px-3 py-2">Value</th><th className="sticky right-0 bg-white px-3 py-2 shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.15)]"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead className="text-[10px] uppercase text-muted"><tr><th className="px-3 py-2">Lead #</th><th className="px-3 py-2">Customer</th><th className="px-3 py-2">Phone</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Info</th><th className="px-3 py-2">AI rep</th><th className="px-3 py-2">Source</th><th className="px-3 py-2">Created</th><th className="px-3 py-2">Value</th><th className="sticky right-0 bg-white px-3 py-2 shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.15)]"><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {shown.map((lead) => (
               <tr key={lead.id} className="border-t border-line">
@@ -96,6 +100,12 @@ export default function LeadsPage() {
                 <td className="px-3 py-2">{lead.firstName} {lead.lastName}</td>
                 <td className="whitespace-nowrap px-3 py-2">{lead.phone ? displayPhone(lead.phone) : ""}</td>
                 <td className="px-3 py-2">{lead.status}</td>
+                <td className="px-3 py-2">
+                  <div className="flex flex-col items-start gap-1">
+                    <CompletenessPill completeness={lead.completeness} missingFields={lead.missingFields} />
+                    {canConvert && (lead.completeness === "red" || lead.completeness === "yellow") && (lead.email || lead.phone) ? <button type="button" className="text-[10px] font-semibold text-accent" data-testid={`lead-draft-missing-${lead.id}`} onClick={() => setDrafting(lead)}>Draft missing-info reply</button> : null}
+                  </div>
+                </td>
                 <td className="px-3 py-2">
                   {lead.ai ? (
                     <span className="flex items-center gap-2">
@@ -120,7 +130,7 @@ export default function LeadsPage() {
                 </td>
               </tr>
             ))}
-            {leads.length === 0 ? <tr><td className="px-3 py-6 text-center text-muted" colSpan={9}>No leads yet. Connectors are off until the office turns one on.</td></tr> : null}
+            {leads.length === 0 ? <tr><td className="px-3 py-6 text-center text-muted" colSpan={10}>No leads yet. Connectors are off until the office turns one on.</td></tr> : null}
           </tbody>
         </table>
       </div>

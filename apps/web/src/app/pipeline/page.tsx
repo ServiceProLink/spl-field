@@ -9,11 +9,13 @@ import { DragTrace } from "@/lib/drag-trace";
 import { initials, money, prettyDate } from "@/lib/palette";
 import { pipelineMatches } from "@serviceprolink/shared";
 import { useMyAccess } from "@/lib/my-access";
+import { COMPLETENESS_STYLE, CompletenessPill, MissingInfoDraftDialog } from "@/components/lead-completeness";
+import type { LeadCompleteness, LeadMissingField } from "@serviceprolink/shared";
 
-type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; archivedReason?: "manual" | "older_than_60_days" | null; notes: string | null; ai?: { conversationId: string; status: string; label: string } | null };
+type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; archivedReason?: "manual" | "older_than_60_days" | null; notes: string | null; phone?: string | null; email?: string | null; completeness?: LeadCompleteness; missingFields?: LeadMissingField[]; ai?: { conversationId: string; status: string; label: string } | null };
 type Estimate = { id: string; number: string; status: string; total: number; jobId?: string | null; createdAt: string; pipelineStage?: string | null; customer: { firstName: string; lastName: string } | null; leadSource: string | null; scheduledStart: string | null; assignee: { name: string } | null; wonAt?: string | null; updatedAt?: string | null };
 type Board = "leads" | "estimates" | "jobs";
-type Card = { id: string; stage: string; number: string; customer: string; value: number; source: string | null; activity: string; created: string; href: string; description: string; assignee: string | null; ai?: string | null; jobId?: string | null; status?: string };
+type Card = { id: string; stage: string; number: string; customer: string; value: number; source: string | null; activity: string; created: string; href: string; description: string; assignee: string | null; ai?: string | null; jobId?: string | null; status?: string; completeness?: LeadCompleteness; missingFields?: LeadMissingField[]; phone?: string | null; email?: string | null };
 
 const STAGES: Record<Board, string[]> = {
   leads: ["New Lead", "First Contact", "Second Contact", "Third Contact", "On Hold", "Won", "Lost"],
@@ -58,6 +60,10 @@ export default function PipelinePage() {
   const didDrag = useRef(false);
   const savingRef = useRef(false);
   const [picking, setPicking] = useState<string | null>(null);
+  // Leads only: All / Missing info (red + yellow) / Ready (green).
+  const [leadFilter, setLeadFilter] = useState<"all" | "missing" | "ready">("all");
+  const [drafting, setDrafting] = useState<Card | null>(null);
+  const [info, setInfo] = useState("");
 
   function load() {
     return api<{ leads: Lead[]; estimates: Estimate[]; jobs: Job[] }>("/pipeline").then((data) => {
@@ -188,11 +194,15 @@ export default function PipelinePage() {
     }, 0);
   }
 
-  const cards = useMemo(() => {
+  const cards = useMemo((): Card[] => {
     if (tab === "leads") {
-      return leads.filter((lead) => (archived ? lead.archived : !lead.archived)).map((lead) => ({
-        id: lead.id, stage: lead.status, number: lead.number, customer: `${lead.firstName} ${lead.lastName}`.trim(), value: lead.value, source: lead.source, activity: lead.lastActivityAt, created: lead.createdAt, href: lead.ai ? `/ai-rep?c=${lead.ai.conversationId}` : "/leads", description: lead.notes || "", assignee: lead.assigneeName, ai: lead.ai?.label ?? null,
-      }));
+      return leads
+        .filter((lead) => (archived ? lead.archived : !lead.archived))
+        .filter((lead) => leadFilter === "all" || (leadFilter === "ready" ? lead.completeness === "green" : lead.completeness === "red" || lead.completeness === "yellow"))
+        .map((lead) => ({
+          id: lead.id, stage: lead.status, number: lead.number, customer: `${lead.firstName} ${lead.lastName}`.trim(), value: lead.value, source: lead.source, activity: lead.lastActivityAt, created: lead.createdAt, href: lead.ai ? `/ai-rep?c=${lead.ai.conversationId}` : "/leads", description: lead.notes || "", assignee: lead.assigneeName, ai: lead.ai?.label ?? null,
+          completeness: lead.completeness, missingFields: lead.missingFields ?? [], phone: lead.phone ?? null, email: lead.email ?? null,
+        }));
     }
     if (tab === "estimates") {
       return estimates.filter((item) => (archived ? estimateArchived(item) : !estimateArchived(item))).map((item) => ({
@@ -202,7 +212,7 @@ export default function PipelinePage() {
     return jobs.map((job) => ({
       id: job.id, stage: job.pipelineStage && STAGES.jobs.includes(job.pipelineStage) ? job.pipelineStage : jobStage(job), number: job.number, customer: `${job.customer.firstName} ${job.customer.lastName}`, value: job.monetaryValue ?? 0, source: job.source, activity: job.scheduledStart || job.updatedAt, created: job.updatedAt, href: `/jobs/${job.id}`, description: job.title, assignee: job.assigneeName || job.crew?.name || null,
     }));
-  }, [tab, leads, estimates, jobs, archived]);
+  }, [tab, leads, estimates, jobs, archived, leadFilter]);
 
   // Search across all three boards: name, phone, email, address, number, title. Shows which board and column each match is in.
   const results = useMemo(() => {
@@ -469,7 +479,15 @@ export default function PipelinePage() {
           <button key={item} className={`rounded-full px-3 py-1 text-[12px] ${tab === item ? "bg-tint font-semibold" : ""}`} type="button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
         ))}
         <input className="h-8 w-64 rounded-full border border-line px-3 text-[11px]" placeholder="Search name, phone, address or number" aria-label="Search the pipeline" data-testid="pipeline-search" value={query} onChange={(event) => setQuery(event.target.value)} />
-        <button className="rounded-full border border-line bg-white px-3 py-1 text-[11px]" type="button">Filter</button>
+        {tab === "leads" ? (
+          <div className="flex items-center gap-1 rounded-full border border-line bg-white p-0.5 text-[11px]" role="radiogroup" aria-label="Filter leads by info" data-testid="lead-info-filter">
+            {([["all", "All"], ["missing", "Missing info"], ["ready", "Ready"]] as const).map(([value, label]) => (
+              <button key={value} type="button" role="radio" aria-checked={leadFilter === value} className={`rounded-full px-2.5 py-0.5 ${leadFilter === value ? "bg-accent text-white" : ""}`} onClick={() => setLeadFilter(value)}>
+                {label}{value !== "all" ? ` ${leads.filter((lead) => !lead.archived && (value === "ready" ? lead.completeness === "green" : lead.completeness === "red" || lead.completeness === "yellow")).length}` : ""}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <button className="text-[11px] text-accent" type="button" onClick={() => setArchived((value) => !value)}>{archived ? "Hide archived items" : `View archived items${Object.values(archivedCounts).reduce((sum, n) => sum + n, 0) ? ` (${Object.values(archivedCounts).reduce((sum, n) => sum + n, 0)})` : ""}`}</button>
       </div>
       {query.trim().length >= 2 ? (
@@ -486,6 +504,7 @@ export default function PipelinePage() {
           </ul>
         </div>
       ) : null}
+      {info ? <p className="mt-2 rounded bg-tint px-3 py-2 text-xs" role="status" data-testid="pipeline-info">{info} <button type="button" className="ml-1 text-accent" onClick={() => setInfo("")}>Dismiss</button></p> : null}
       {notice ? <p className="mt-2 rounded bg-[#fdecec] px-3 py-2 text-xs text-attention" role="alert" data-testid="move-error">{notice}</p> : null}
       {saving ? <p className="mt-2 text-xs text-muted" role="status" data-testid="move-saving">Saving this move…</p> : null}
       {archived && tab !== "jobs" ? (
@@ -539,7 +558,7 @@ export default function PipelinePage() {
                   {column.map((card) => {
                     const estimateCard = tab === "estimates" ? (card as { jobId?: string | null }) : null;
                     return (
-                    <div key={card.id} draggable={false} onDragStart={(event) => event.preventDefault()} onPointerDown={(event) => onCardPointerDown(event, card)} className={`rounded-md bg-white p-2 text-[12px] shadow-sm ${office ? "cursor-grab select-none active:cursor-grabbing" : ""}`} data-testid="pipeline-card" data-card={card.number}>
+                    <div key={card.id} draggable={false} onDragStart={(event) => event.preventDefault()} onPointerDown={(event) => onCardPointerDown(event, card)} className={`rounded-md bg-white p-2 text-[12px] shadow-sm ${tab === "leads" && card.completeness ? COMPLETENESS_STYLE[card.completeness].border : ""} ${office ? "cursor-grab select-none active:cursor-grabbing" : ""}`} data-testid="pipeline-card" data-card={card.number} data-completeness={tab === "leads" ? card.completeness : undefined}>
                       <Link href={card.href} className="block" draggable={false} onClick={(event) => { if (didDrag.current) event.preventDefault(); }}>
                         <div className="flex items-start justify-between gap-2">
                           <div>
@@ -550,6 +569,7 @@ export default function PipelinePage() {
                         </div>
                         <p className="mt-1">{money(card.value)}{(card as { ai?: string | null }).ai ? <span className="ml-1 rounded-full bg-tint px-1.5 py-0.5 text-[9px] font-semibold text-accent">AI · {(card as { ai?: string | null }).ai}</span> : null}</p>
                         <p className="text-[10px] text-muted">{card.source || "No source"} · {ageLabel(card.created)} · {card.assignee || "Unassigned"}</p>
+                        {tab === "leads" ? <p className="mt-1"><CompletenessPill completeness={card.completeness} missingFields={card.missingFields} /></p> : null}
                       </Link>
                       {office && !(tab === "estimates" && !canEditEstimates) ? (
                         <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-line pt-2" onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}>
@@ -559,6 +579,9 @@ export default function PipelinePage() {
                           </select>
                           {estimateCard && card.stage !== WON_STAGE ? (
                             <MarkWonButton estimate={{ id: card.id, number: card.number, customerName: card.customer, total: card.value }} label="Won job" variant="outline" onChanged={load} />
+                          ) : null}
+                          {tab === "leads" && (card.completeness === "red" || card.completeness === "yellow") && (card.email || card.phone) ? (
+                            <button type="button" className="h-7 rounded-full border border-accent px-2.5 text-[11px] font-semibold text-accent" data-testid="draft-missing-info" onClick={() => setDrafting(card)}>Draft missing-info reply</button>
                           ) : null}
                           {estimateCard && card.stage === WON_STAGE && estimateCard.jobId ? <Link className="text-[11px] font-semibold text-[#1b5e20]" href={`/jobs/${estimateCard.jobId}`}>Open job</Link> : null}
                         </div>
@@ -605,7 +628,7 @@ export default function PipelinePage() {
                   <td className="px-3 py-2">{card.description}</td>
                   <td className="px-3 py-2">{card.source}</td>
                   <td className="px-3 py-2">{card.stage}</td>
-                  <td className="px-3 py-2">{(card as { ai?: string | null }).ai ? <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] font-semibold text-accent">AI · {(card as { ai?: string | null }).ai}</span> : null}</td>
+                  <td className="px-3 py-2">{tab === "leads" ? <CompletenessPill completeness={card.completeness} missingFields={card.missingFields} /> : null} {(card as { ai?: string | null }).ai ? <span className="rounded-full bg-tint px-2 py-0.5 text-[10px] font-semibold text-accent">AI · {(card as { ai?: string | null }).ai}</span> : null}</td>
                   <td className="px-3 py-2">{prettyDate(card.activity)}</td>
                   <td className="px-3 py-2">{prettyDate(card.created)}</td>
                   <td className="px-3 py-2">{card.assignee ? initials(card.assignee) : ""}</td>
@@ -617,6 +640,13 @@ export default function PipelinePage() {
           </table>
         </div>
       )}
+      {drafting ? (
+        <MissingInfoDraftDialog
+          lead={{ id: drafting.id, number: drafting.number, name: drafting.customer, email: drafting.email, phone: drafting.phone }}
+          onClose={() => setDrafting(null)}
+          onSent={(message) => { setInfo(message); void load(); }}
+        />
+      ) : null}
       {winning ? <MarkWonDialog estimate={winning} onClose={() => { setWinning(null); load(); }} /> : null}
       {movingBack ? (
         <MoveBackDialog estimate={movingBack} onClose={(changed) => {

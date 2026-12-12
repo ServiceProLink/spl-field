@@ -187,6 +187,12 @@ export function migrate(db: DB): void {
   ensureColumn(db, "jobs", "lead_source", "TEXT");
   ensureColumn(db, "jobs", "service_type", "TEXT");
   ensureColumn(db, "leads", "service_type", "TEXT");
+  // Pipeline Phase 1 (Dec 12 2026): per-company website form token + optional auto-reply (off by default),
+  // and the one-time missing-info auto-reply marker on each lead.
+  ensureColumn(db, "companies", "web_form_token", "TEXT");
+  ensureColumn(db, "companies", "web_form_auto_reply_enabled", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "leads", "missing_info_auto_reply_at", "TEXT");
+  ensureColumn(db, "leads", "missing_info_auto_reply_status", "TEXT");
   ensureColumn(db, "lead_sources", "archived", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "lead_sources", "position", "INTEGER NOT NULL DEFAULT 0");
   migrateTenancy(db);

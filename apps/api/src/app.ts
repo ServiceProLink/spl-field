@@ -122,6 +122,7 @@ import { listTermsVersions } from "./services/compliance";
 import { locateAddress } from "./services/locate";
 import { housePhotoAt } from "./services/housePhoto";
 import { convertLead } from "./services/leadConvert";
+import { draftMissingInfo, getWebFormSettings, ingestWebForm, pushLeadReadyIfFlipped, regenerateWebFormToken, sendMissingInfo, updateWebFormSettings, verifyWebFormToken } from "./services/webFormLeads";
 import { scheduledMessagePreview } from "./services/messages";
 import { geocodeAddress } from "./services/geocode";
 import { parseRouteNote, routeBook, routeDay, routeSuggestions } from "./services/routing";
@@ -182,6 +183,7 @@ import {
   parseLeadEmail,
   pollGhlReadonly,
   recordIntake,
+  getVisibleLead,
   runDueAutomations,
   setAutomation,
   setConnector,
@@ -284,6 +286,8 @@ async function qrSvg(text: string): Promise<string> {
 export function createApp(deps: AppDeps) {
   const app = new Hono();
   const corsOrigin = deps.corsOrigins && deps.corsOrigins.length > 0 ? deps.corsOrigins : "*";
+  // Website forms post from the contractor's own site (any origin). The company token, not the origin, is the check.
+  app.use("/webhooks/web-form/*", cors({ origin: "*", allowMethods: ["POST", "OPTIONS"], allowHeaders: ["Content-Type", "X-Form-Token"] }));
   app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature", "X-Feedback-Key"], exposeHeaders: ["Content-Disposition"] }));
   app.onError((error, c) => {
     if (error instanceof ApiError) {
@@ -420,6 +424,45 @@ export function createApp(deps: AppDeps) {
       return c.json(result, 201);
     } catch (error) {
       if (error instanceof ApiError) return c.json({ error: { code: error.code, message: error.message } }, error.status as 400);
+      throw error;
+    }
+  });
+
+  // Pipeline Phase 1: a website form posts straight into ONE company's pipeline. JSON, URL-encoded or multipart.
+  // The company's own token comes as ?token=, an X-Form-Token header, or a "token" field. A wrong token never says
+  // whether the company exists. "_gotcha" is a honeypot: bots that fill it get a quiet ok and no lead.
+  app.post("/webhooks/web-form/:companyId", async (c) => {
+    const companyId = c.req.param("companyId");
+    const length = Number(c.req.header("content-length") ?? 0);
+    if (length > 64_000) return c.json({ ok: false, error: { code: "TOO_LARGE", message: "The form is too large." } }, 413);
+    const type = (c.req.header("content-type") ?? "").toLowerCase();
+    let fields: Record<string, unknown> = {};
+    try {
+      if (type.includes("application/json")) {
+        const parsed = JSON.parse((await c.req.text()) || "{}") as unknown;
+        fields = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+      } else {
+        const body = await c.req.parseBody({ all: true });
+        for (const [key, value] of Object.entries(body)) if (typeof value === "string" || (Array.isArray(value) && value.every((item) => typeof item === "string"))) fields[key] = value;
+      }
+    } catch {
+      return c.json({ ok: false, error: { code: "BAD_FORM", message: "The form data couldn't be read." } }, 400);
+    }
+    const token = c.req.query("token") || c.req.header("x-form-token") || (typeof fields.token === "string" ? fields.token : "") || (typeof fields._token === "string" ? fields._token : "");
+    delete fields.token;
+    delete fields._token;
+    if (!verifyWebFormToken(deps.db, companyId, token)) {
+      return c.json({ ok: false, error: { code: "BAD_TOKEN", message: "This form link isn't valid. Copy the current link from Settings > Integrations." } }, 401);
+    }
+    if (typeof fields._gotcha === "string" && fields._gotcha.trim()) return c.json({ ok: true, ignored: true }, 200);
+    delete fields._gotcha;
+    try {
+      return c.json(await ingestWebForm(deps, companyId, fields), 201);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        recordIntake(deps.db, companyId, "web_form", JSON.stringify(fields).slice(0, 20_000), error.message, null);
+        return c.json({ ok: false, error: { code: error.code, message: error.message } }, error.status as 400);
+      }
       throw error;
     }
   });
@@ -1664,6 +1707,15 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/leads", async (c) => c.json({ lead: createLead(deps, c.get("user"), await readJson(c)) }, 201));
 
+  authed.get("/leads/:id", (c) => c.json({ lead: getVisibleLead(deps.db, c.get("user"), c.req.param("id")) }));
+  // Pipeline Phase 1: a short reply asking ONLY for what the lead is missing. Never sends.
+  authed.post("/leads/:id/draft-missing-info", async (c) => c.json({ draft: await draftMissingInfo(deps, c.get("user"), c.req.param("id"), await readJson(c)) }));
+  // Sends the (edited) draft through the normal email outbox or the customer's text thread, with the usual outbound gates.
+  authed.post("/leads/:id/send-missing-info", async (c) => c.json({ result: await sendMissingInfo(deps, c.get("user"), c.req.param("id"), await readJson(c)) }));
+  authed.get("/settings/web-form", (c) => c.json({ webForm: getWebFormSettings(deps, c.get("user")) }));
+  authed.patch("/settings/web-form", async (c) => c.json({ webForm: updateWebFormSettings(deps, c.get("user"), await readJson(c)) }));
+  authed.post("/settings/web-form/regenerate", (c) => c.json({ webForm: regenerateWebFormToken(deps, c.get("user")) }));
+
   authed.get("/leads/:id/attachments", (c) => c.json({ attachments: listLeadAttachments(deps.db, c.get("user"), c.req.param("id")) }));
   authed.post("/leads/:id/attachments", async (c) => c.json({ attachment: saveLeadAttachment(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));
   authed.get("/lead-attachments/:id/content", (c) => {
@@ -1683,7 +1735,13 @@ export function createApp(deps: AppDeps) {
   authed.patch("/leads/:id", async (c) => {
     const body = await readJson(c);
     let lead = null;
-    if (["source", "assigneeUserId", "firstName", "lastName", "phone", "email", "address1", "city", "notes", "value", "tags"].some((key) => body[key] !== undefined)) lead = updateLeadDetails(deps.db, c.get("user"), c.req.param("id"), body);
+    if (["source", "assigneeUserId", "firstName", "lastName", "phone", "email", "address1", "city", "state", "postalCode", "notes", "value", "tags", "serviceType", "projectType"].some((key) => body[key] !== undefined)) {
+      const user = c.get("user");
+      const before = canDispatch(user.role) ? (() => { try { return getVisibleLead(deps.db, user, c.req.param("id")).completeness; } catch { return null; } })() : null;
+      lead = updateLeadDetails(deps.db, user, c.req.param("id"), body);
+      // Office alert when an incomplete lead now has everything (owner / dispatcher of this company only).
+      void pushLeadReadyIfFlipped(deps, user.companyId, lead.id, before).catch(() => undefined);
+    }
     if (body.status !== undefined) {
       const stage = assertPipelineStage("leads", String(body.status));
       await pausePipelineMove();

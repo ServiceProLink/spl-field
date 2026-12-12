@@ -11,6 +11,7 @@ import type { SessionUser } from "./types";
 export type AlertTypeKey =
   | "customer_message"
   | "new_lead"
+  | "lead_ready"
   | "job_assigned"
   | "job_rescheduled"
   | "job_canceled"
@@ -29,6 +30,7 @@ type Audience = "all" | "office";
 export const ALERT_TYPES: { key: AlertTypeKey; label: string; sub: string; audience: Audience }[] = [
   { key: "customer_message", label: "New customer text", sub: "A customer texts back in the Inbox", audience: "all" },
   { key: "new_lead", label: "New lead", sub: "A new lead lands in the pipeline", audience: "office" },
+  { key: "lead_ready", label: "Lead ready to book", sub: "A lead that was missing info now has everything", audience: "office" },
   { key: "job_assigned", label: "Job assigned to me", sub: "You're put on a job", audience: "all" },
   { key: "job_rescheduled", label: "Job rescheduled", sub: "A job you're on moves to a new time", audience: "all" },
   { key: "job_canceled", label: "Job canceled", sub: "A job you're on is deleted from the schedule", audience: "all" },

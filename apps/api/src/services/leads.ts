@@ -1,13 +1,14 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { canDispatch, normalizePhone } from "@serviceprolink/shared";
+import { canDispatch, leadCompleteness, normalizePhone } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { IMAGE_TYPES } from "./jobs";
 import { recordCustomerSend } from "./office";
 import { aiStatusByLead, startAiConversation } from "./ai/rep";
 import { assertPipelineStage } from "./pipelineStages";
+import { classifyService, cleanServiceType } from "./serviceTypes";
 import type { AppDeps, SessionUser } from "./types";
 
 export { ESTIMATE_STAGES, JOB_STAGES, LEAD_STAGES, assertPipelineStage, pausePipelineMove } from "./pipelineStages";
@@ -202,7 +203,7 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
   return { leadId, deduped: false };
 }
 
-function nextLeadNumber(db: DB, companyId: string): string {
+export function nextLeadNumber(db: DB, companyId: string): string {
   run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'lead', 1000) ON CONFLICT(company_id, name) DO NOTHING`, companyId);
   run(db, `UPDATE counters SET value = value + 1 WHERE company_id = ? AND name = 'lead'`, companyId);
   const row = one<{ value: number }>(db, `SELECT value FROM counters WHERE company_id = ? AND name = 'lead'`, companyId);
@@ -266,6 +267,7 @@ export function createLead(deps: AppDeps, user: SessionUser, input: Record<strin
   const postal = existing?.postal_code ?? (typeof input.postalCode === "string" && input.postalCode.trim() ? input.postalCode.trim() : null);
   const source = resolveSourceName(deps.db, user.companyId, input.source ?? input.leadSource) ?? "Office";
   const notes = typeof input.notes === "string" && input.notes.trim() ? input.notes.trim().slice(0, 2000) : null;
+  const serviceType = leadServiceType(input.serviceType ?? input.projectType);
   const value = Number(input.value);
   const customerId = existing?.id ?? id("cus");
   const leadId = id("lead");
@@ -324,6 +326,7 @@ export function createLead(deps: AppDeps, user: SessionUser, input: Record<strin
     now,
   );
   rememberSource(deps.db, user.companyId, source);
+  if (serviceType) run(deps.db, `UPDATE leads SET service_type = ? WHERE id = ?`, serviceType, leadId);
   const lead = one<Record<string, unknown>>(
     deps.db,
     `SELECT l.*, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.id = ?`,
@@ -428,6 +431,31 @@ export function getVisibleLead(db: DB, user: SessionUser, leadId: string) {
   return presentLead(row);
 }
 
+/** Pipeline Phase 1: red (no phone) / yellow (missing name, address or project) / green (ready to book). */
+function presentCompleteness(row: Record<string, unknown>) {
+  const text = (key: string) => (row[key] === null || row[key] === undefined ? null : String(row[key]));
+  const result = leadCompleteness({
+    firstName: text("first_name"),
+    lastName: text("last_name"),
+    phone: text("phone"),
+    email: text("email"),
+    address1: text("address1"),
+    city: text("city"),
+    postalCode: text("postal_code"),
+    serviceType: text("service_type"),
+    notes: text("notes"),
+  });
+  return { completeness: result.completeness, missingFields: result.missingFields, missing_fields: result.missingFields };
+}
+
+/** Free text from a form or the office ("garage epoxy") lands on one of the report service types. */
+export function leadServiceType(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  if (!text) return null;
+  return cleanServiceType(text) ?? classifyService(text);
+}
+
 function presentLead(row: Record<string, unknown>) {
   return {
     id: String(row.id),
@@ -442,6 +470,8 @@ function presentLead(row: Record<string, unknown>) {
     postalCode: row.postal_code ? String(row.postal_code) : null,
     source: row.source ? String(row.source) : null,
     notes: row.notes ? String(row.notes) : null,
+    serviceType: row.service_type ? String(row.service_type) : null,
+    ...presentCompleteness(row),
     status: String(row.status),
     value: Number(row.value ?? 0),
     assigneeUserId: row.assignee_user_id ? String(row.assignee_user_id) : null,
@@ -708,6 +738,11 @@ export function updateLeadDetails(db: DB, user: SessionUser, leadId: string, inp
   if (input.tags !== undefined) {
     sets.push("tags = ?");
     values.push(serializeLeadTags(input.tags));
+  }
+  const serviceInput = input.serviceType !== undefined ? input.serviceType : input.projectType;
+  if (serviceInput !== undefined) {
+    sets.push("service_type = ?");
+    values.push(leadServiceType(serviceInput));
   }
   if (sets.length) run(db, `UPDATE leads SET ${sets.join(", ")} WHERE id = ?`, ...values, lead.id);
   return loadPresentLead(db, lead.id);
