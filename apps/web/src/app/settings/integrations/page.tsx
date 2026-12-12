@@ -6,6 +6,8 @@ import { SettingsNav } from "@/components/settings-nav";
 
 type Connector = { kind: string; enabled: boolean; secretMasked: string; webhookPath: string; lastReceivedAt: string | null; lastError: string | null };
 type WebForm = { url: string; urlWithToken: string; token: string; autoReplyEnabled: boolean; fields: string[] };
+type InboundEmailRow = { id: string; fromEmail: string | null; fromName: string | null; subject: string | null; action: "lead_created" | "lead_updated" | "customer_note" | "ignored"; reason: string | null; leadId: string | null; customerId: string | null; filled: string[]; createdAt: string };
+type InboundEmail = { url: string; urlWithToken: string; token: string; tokenHeader: string; enabled: boolean; autoReplyEnabled: boolean; fields: string[]; setup: { name: string; steps: string }[]; recent: InboundEmailRow[] };
 type EventRow = { id: string; connector: string; error: string | null; createdAt: string };
 
 const COPY: Record<string, string> = {
@@ -20,9 +22,12 @@ export default function IntegrationsPage() {
   const [message, setMessage] = useState("");
   const [webForm, setWebForm] = useState<WebForm | null>(null);
   const [showToken, setShowToken] = useState(false);
+  const [inbound, setInbound] = useState<InboundEmail | null>(null);
+  const [showInboundToken, setShowInboundToken] = useState(false);
   function load() {
     api<{ connectors: Connector[]; events: EventRow[] }>("/integrations").then((data) => { setConnectors(data.connectors); setEvents(data.events); }).catch(() => undefined);
     api<{ webForm: WebForm }>("/settings/web-form").then((data) => setWebForm(data.webForm)).catch(() => undefined);
+    api<{ inboundEmail: InboundEmail }>("/settings/inbound-email").then((data) => setInbound(data.inboundEmail)).catch(() => undefined);
   }
   async function copy(text: string, what: string) {
     try {
@@ -36,6 +41,15 @@ export default function IntegrationsPage() {
     try {
       const data = await api<{ webForm: WebForm }>(path, init);
       setWebForm(data.webForm);
+      setMessage(done);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "That didn't save.");
+    }
+  }
+  async function saveInbound(path: string, init: RequestInit, done: string) {
+    try {
+      const data = await api<{ inboundEmail: InboundEmail }>(path, init);
+      setInbound(data.inboundEmail);
       setMessage(done);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "That didn't save.");
@@ -82,6 +96,55 @@ export default function IntegrationsPage() {
   <textarea name="notes"></textarea>
   <input name="_gotcha" style="display:none" />
 </form>`}</pre>
+          </section>
+        ) : null}
+        {inbound ? (
+          <section className="mt-3 rounded-lg border border-line bg-white p-4" data-testid="inbound-email-settings">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-medium">Inbound email</h2>
+                <p className="mt-1 text-[12px] text-muted">Forward customer email here. New inquiries land in Pipeline &gt; New Lead, color coded by what&apos;s missing. Replies from a customer with an open lead fill in only the blanks (phone, address, project) and flip the card to Ready. Existing customers get a note, not a duplicate lead. Receipts, invoices, ad notices, newsletters, no-reply senders, vendor and SEO pitches, and your own address are skipped.</p>
+              </div>
+              <button type="button" role="switch" aria-checked={inbound.enabled} aria-label="Inbound email on" data-testid="inbound-email-enabled" className={"mt-1 h-5 w-9 shrink-0 rounded-full " + (inbound.enabled ? "bg-accent" : "bg-line")}
+                onClick={() => void saveInbound("/settings/inbound-email", { method: "PATCH", body: JSON.stringify({ enabled: !inbound.enabled }) }, inbound.enabled ? "Inbound email is off." : "Inbound email is on.")} />
+            </div>
+            <p className="mt-1 text-[12px]">Status {inbound.enabled ? "On" : "Off"}</p>
+            <label className="mt-2 grid gap-1 text-[12px]">Webhook URL (POST, includes your private token)
+              <div className="flex gap-2">
+                <input readOnly className="h-8 min-w-0 flex-1 rounded-full border border-line bg-paper px-3 text-[11px]" value={showInboundToken ? inbound.urlWithToken : inbound.url + "?token=••••••"} aria-label="Inbound email webhook URL" />
+                <button type="button" className="rounded-full bg-accent px-3 text-[11px] text-white" onClick={() => void copy(inbound.urlWithToken, "Webhook URL")}>Copy</button>
+              </div>
+            </label>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
+              <span>Token {showInboundToken ? <code className="rounded bg-paper px-1">{inbound.token}</code> : "••••••" + inbound.token.slice(-4)}</span>
+              <button type="button" className="text-accent" onClick={() => setShowInboundToken((value) => !value)}>{showInboundToken ? "Hide" : "Show"}</button>
+              <button type="button" className="text-accent" onClick={() => void copy(inbound.token, "Token")}>Copy token</button>
+              <span className="text-muted">or send it in an {inbound.tokenHeader} header</span>
+              <button type="button" className="rounded-full border border-line px-3 py-1 text-[11px]" onClick={() => { if (window.confirm("Make a new token? Forwarders using the old one will stop until you update them.")) void saveInbound("/settings/inbound-email/regenerate", { method: "POST" }, "New token made. Update your forwarder."); }}>Regenerate token</button>
+            </div>
+            <div className="mt-3 flex items-start justify-between gap-3 rounded-md bg-paper p-2">
+              <div className="text-[12px]">
+                <p className="font-medium">Replies: draft first (recommended)</p>
+                <p className="text-muted">Off by default, so a person reviews every reply (use &quot;Draft missing-info reply&quot; on the lead). When on, a brand-new email lead that&apos;s missing info gets one short email asking only for what&apos;s missing. Never for existing customers, at most once per lead, and it still follows your outbound sending settings.</p>
+              </div>
+              <button type="button" role="switch" aria-checked={inbound.autoReplyEnabled} aria-label="Inbound email auto-reply" data-testid="inbound-email-auto-reply" className={"mt-1 h-5 w-9 shrink-0 rounded-full " + (inbound.autoReplyEnabled ? "bg-accent" : "bg-line")}
+                onClick={() => void saveInbound("/settings/inbound-email", { method: "PATCH", body: JSON.stringify({ autoReplyEnabled: !inbound.autoReplyEnabled }) }, inbound.autoReplyEnabled ? "Back to draft-first. No automatic replies." : "Auto-reply is on for brand-new email leads.")} />
+            </div>
+            <h3 className="mt-3 text-[12px] font-medium">How to forward your email here</h3>
+            <ul className="mt-1 space-y-1 text-[11px] text-muted">
+              {inbound.setup.map((item) => <li key={item.name}><span className="font-medium">{item.name}:</span> {item.steps}</li>)}
+            </ul>
+            <p className="mt-2 text-[11px] text-muted">JSON or form fields: {inbound.fields.join(", ")}. Mailgun and Postmark field names work as-is.</p>
+            <h3 className="mt-3 text-[12px] font-medium">Recent emails</h3>
+            <ul className="mt-1 text-[11px]">
+              {inbound.recent.map((row) => (
+                <li key={row.id} className="border-t border-line py-1">
+                  <span className={row.action === "ignored" ? "text-muted" : "font-medium"}>{row.action === "lead_created" ? "New lead" : row.action === "lead_updated" ? "Lead updated" + (row.filled.length ? " (" + row.filled.join(", ") + ")" : "") : row.action === "customer_note" ? "Customer note" : "Skipped"}</span>
+                  {" · "}{row.fromName || row.fromEmail || "unknown sender"}{row.subject ? " · " + row.subject : ""}{row.action === "ignored" && row.reason ? " · " + row.reason.replace(/_/g, " ") : ""}{" · "}{new Date(row.createdAt).toLocaleString()}
+                </li>
+              ))}
+              {inbound.recent.length === 0 ? <li className="text-muted">No emails yet.</li> : null}
+            </ul>
           </section>
         ) : null}
         <div className="mt-3 space-y-3">

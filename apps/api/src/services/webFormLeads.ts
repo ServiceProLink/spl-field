@@ -373,10 +373,16 @@ export async function ingestWebForm(deps: AppDeps, companyId: string, fields: We
  * the company turned it on, the customer is new, the lead is incomplete, it has an email, and it hasn't had one yet.
  * The send itself goes through recordCustomerSend, so GHL_ALLOW_OUTBOUND / direct-send still decide if it leaves.
  */
-export async function maybeAutoReply(deps: AppDeps, companyId: string, leadId: string): Promise<WebFormResult["auto_reply"]> {
+export async function maybeAutoReply(
+  deps: AppDeps,
+  companyId: string,
+  leadId: string,
+  setting: "web_form_auto_reply_enabled" | "inbound_email_auto_reply_enabled" = "web_form_auto_reply_enabled",
+): Promise<WebFormResult["auto_reply"]> {
   const db = deps.db;
-  const company = one<{ web_form_auto_reply_enabled: number }>(db, `SELECT web_form_auto_reply_enabled FROM companies WHERE id = ?`, companyId);
-  if (company?.web_form_auto_reply_enabled !== 1) return null;
+  const column = setting === "inbound_email_auto_reply_enabled" ? "inbound_email_auto_reply_enabled" : "web_form_auto_reply_enabled";
+  const company = one<{ enabled: number }>(db, `SELECT ${column} AS enabled FROM companies WHERE id = ?`, companyId);
+  if (company?.enabled !== 1) return null;
   const lead = one<LeadFacts & { id: string; customer_id: string | null; missing_info_auto_reply_at: string | null }>(
     db,
     `SELECT id, customer_id, first_name, last_name, phone, email, address1, city, postal_code, service_type, notes, missing_info_auto_reply_at FROM leads WHERE id = ? AND company_id = ?`,

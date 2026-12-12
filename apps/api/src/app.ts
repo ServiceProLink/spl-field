@@ -122,6 +122,7 @@ import { listTermsVersions } from "./services/compliance";
 import { locateAddress } from "./services/locate";
 import { housePhotoAt } from "./services/housePhoto";
 import { convertLead } from "./services/leadConvert";
+import { getInboundEmailSettings, ingestInboundEmail, listInboundEmailsFor, regenerateInboundEmailToken, updateInboundEmailSettings, verifyInboundEmailToken } from "./services/inboundEmail";
 import { draftMissingInfo, getWebFormSettings, ingestWebForm, pushLeadReadyIfFlipped, regenerateWebFormToken, sendMissingInfo, updateWebFormSettings, verifyWebFormToken } from "./services/webFormLeads";
 import { scheduledMessagePreview } from "./services/messages";
 import { geocodeAddress } from "./services/geocode";
@@ -465,6 +466,40 @@ export function createApp(deps: AppDeps) {
       }
       throw error;
     }
+  });
+
+  // Pipeline Phase 2: inbound email (Mailgun / Postmark / Cloudflare Email Workers / Zapier / Make) into ONE company's
+  // pipeline. Token as ?token=, an X-Inbound-Token header, or a "token" field. Wrong token and unknown company look the same.
+  app.post("/webhooks/inbound-email/:companyId", async (c) => {
+    const companyId = c.req.param("companyId");
+    const length = Number(c.req.header("content-length") ?? 0);
+    if (length > 15_000_000) return c.json({ ok: false, error: { code: "TOO_LARGE", message: "The email is too large." } }, 413);
+    const headerToken = c.req.query("token") || c.req.header("x-inbound-token") || "";
+    // Check a header/query token before reading the body, so strangers can't make us parse big uploads.
+    if (headerToken && !verifyInboundEmailToken(deps.db, companyId, headerToken)) {
+      return c.json({ ok: false, error: { code: "BAD_TOKEN", message: "This inbound email link isn't valid. Copy the current one from Settings > Integrations." } }, 401);
+    }
+    const type = (c.req.header("content-type") ?? "").toLowerCase();
+    let fields: Record<string, unknown> = {};
+    try {
+      if (type.includes("application/json")) {
+        const parsed = JSON.parse((await c.req.text()) || "{}") as unknown;
+        fields = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+      } else {
+        const body = await c.req.parseBody({ all: true });
+        // Attachments (File values) are dropped; only text fields are read.
+        for (const [key, value] of Object.entries(body)) if (typeof value === "string" || (Array.isArray(value) && value.every((item) => typeof item === "string"))) fields[key] = value;
+      }
+    } catch {
+      return c.json({ ok: false, error: { code: "BAD_EMAIL", message: "The email data couldn't be read." } }, 400);
+    }
+    const token = headerToken || (typeof fields.token === "string" ? fields.token : "");
+    delete fields.token;
+    if (!verifyInboundEmailToken(deps.db, companyId, token)) {
+      return c.json({ ok: false, error: { code: "BAD_TOKEN", message: "This inbound email link isn't valid. Copy the current one from Settings > Integrations." } }, 401);
+    }
+    const outcome = await ingestInboundEmail(deps, companyId, fields);
+    return c.json(outcome, outcome.action === "lead_created" ? 201 : 200);
   });
 
   app.post("/webhooks/ghl-leads/:companyId", async (c) => {
@@ -1715,6 +1750,12 @@ export function createApp(deps: AppDeps) {
   authed.get("/settings/web-form", (c) => c.json({ webForm: getWebFormSettings(deps, c.get("user")) }));
   authed.patch("/settings/web-form", async (c) => c.json({ webForm: updateWebFormSettings(deps, c.get("user"), await readJson(c)) }));
   authed.post("/settings/web-form/regenerate", (c) => c.json({ webForm: regenerateWebFormToken(deps, c.get("user")) }));
+  // Pipeline Phase 2: inbound email settings (office only) and what customers emailed in.
+  authed.get("/settings/inbound-email", (c) => c.json({ inboundEmail: getInboundEmailSettings(deps, c.get("user")) }));
+  authed.patch("/settings/inbound-email", async (c) => c.json({ inboundEmail: updateInboundEmailSettings(deps, c.get("user"), await readJson(c)) }));
+  authed.post("/settings/inbound-email/regenerate", (c) => c.json({ inboundEmail: regenerateInboundEmailToken(deps, c.get("user")) }));
+  authed.get("/leads/:id/inbound-emails", (c) => c.json({ emails: listInboundEmailsFor(deps.db, c.get("user"), "lead", c.req.param("id")) }));
+  authed.get("/customers/:id/inbound-emails", (c) => c.json({ emails: listInboundEmailsFor(deps.db, c.get("user"), "customer", c.req.param("id")) }));
 
   authed.get("/leads/:id/attachments", (c) => c.json({ attachments: listLeadAttachments(deps.db, c.get("user"), c.req.param("id")) }));
   authed.post("/leads/:id/attachments", async (c) => c.json({ attachment: saveLeadAttachment(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201));

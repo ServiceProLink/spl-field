@@ -193,6 +193,30 @@ export function migrate(db: DB): void {
   ensureColumn(db, "companies", "web_form_auto_reply_enabled", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "leads", "missing_info_auto_reply_at", "TEXT");
   ensureColumn(db, "leads", "missing_info_auto_reply_status", "TEXT");
+  // Pipeline Phase 2 (Dec 12 2026): per-company inbound email webhook. Off by default; auto-reply off by default (draft-first).
+  ensureColumn(db, "companies", "inbound_email_token", "TEXT");
+  ensureColumn(db, "companies", "inbound_email_enabled", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "inbound_email_auto_reply_enabled", "INTEGER NOT NULL DEFAULT 0");
+  db.exec(`CREATE TABLE IF NOT EXISTS inbound_emails (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    message_id TEXT,
+    in_reply_to TEXT,
+    from_email TEXT,
+    from_name TEXT,
+    to_address TEXT,
+    subject TEXT,
+    body_text TEXT,
+    action TEXT NOT NULL,
+    reason TEXT,
+    customer_id TEXT,
+    lead_id TEXT,
+    filled_json TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS inbound_emails_message ON inbound_emails(company_id, message_id) WHERE message_id IS NOT NULL");
+  db.exec("CREATE INDEX IF NOT EXISTS inbound_emails_company ON inbound_emails(company_id, created_at)");
+  db.exec("CREATE INDEX IF NOT EXISTS inbound_emails_customer ON inbound_emails(customer_id)");
   ensureColumn(db, "lead_sources", "archived", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "lead_sources", "position", "INTEGER NOT NULL DEFAULT 0");
   migrateTenancy(db);
