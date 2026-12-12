@@ -71,7 +71,7 @@ test("public demo: /auth/public-demo signs in with no email, phone or password, 
   const entered = await enterDemo(app);
   assert.equal(entered.user.id, PUBLIC_DEMO_OWNER_ID);
   assert.equal(entered.user.role, "owner");
-  assert.equal(entered.publicDemo.signupUrl, "https://serviceprolink.io/get-started");
+  assert.equal(entered.publicDemo.signupUrl, "https://joinserviceprolink.com");
   const me = (await (await app.request("/auth/me", { headers: auth(entered.token) })).json()) as { company: { id: string; name: string }; publicDemo: { resetsNightly: boolean; textingAndEmailOff: boolean } | null; access: { mode: string } };
   assert.equal(me.company.id, DEMO);
   assert.equal(me.company.name, "Bayshore Concrete Coatings (Demo)");

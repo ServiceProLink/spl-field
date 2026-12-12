@@ -42,7 +42,7 @@ export async function enterDemo(as?: string | null): Promise<string> {
 
 /** Public no-signup demo company (GB-118) facts from POST /auth/public-demo and GET /auth/me. */
 export type PublicDemoInfo = { companyName: string; resetsNightly: boolean; resetTime: string; textingAndEmailOff: boolean; signupUrl: string; aiDailyCap: number };
-export const PUBLIC_DEMO_SIGNUP_URL = "https://serviceprolink.io/get-started";
+export const PUBLIC_DEMO_SIGNUP_URL = "https://joinserviceprolink.com";
 
 /** Live site: enter the public sample company (no email, phone or password). Retries while the API wakes. */
 export async function enterPublicDemo(): Promise<string> {

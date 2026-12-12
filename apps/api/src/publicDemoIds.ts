@@ -11,7 +11,7 @@ import type { GhlClient } from "./ghl/types";
 export const PUBLIC_DEMO_COMPANY_ID = "co_public_demo";
 export const PUBLIC_DEMO_OWNER_ID = "usr_pd_owner";
 export const PUBLIC_DEMO_COMPANY_NAME = "Bayshore Concrete Coatings (Demo)";
-export const PUBLIC_DEMO_SIGNUP_URL = "https://serviceprolink.io/get-started";
+export const PUBLIC_DEMO_SIGNUP_URL = "https://joinserviceprolink.com";
 
 /**
  * fetch for public demo requests: paid Google Maps Platform calls (Places, Street View, Static Maps) are refused, so

@@ -233,6 +233,16 @@ test("guardrails: amounts, dates, promises, AI phrases, retired line, emoji, lin
   fail("We'll be out tomorrow.", /date or time/);
   fail("You can walk on it in 24 hours, drive on it in 48 hours.", /retired|time promise/);
   fail("We'll call you within 24 hours.", /time promise/);
+  // Dec 12, 2026: "48-72 hours" / "48–72 hours" is the current full-use wording and must not be treated as the retired 24/48 line.
+  pass("You can walk on it in 24 hours and drive on it in 48–72 hours.");
+  pass("You can walk on it in 24 hours and drive on it in 48-72 hours.");
+  pass("Light foot traffic after 24 hours, then 48 to 72 hours before you drive on it.");
+  pass("Walk on it after 24 hours; park on it after 48 — 72 hours.");
+  fail("You can walk on it in 24 hours and drive on it in 48 hours.", /retired/);
+  fail("Walk on it in 24 hrs, drive on it in 48 hrs.", /retired/);
+  fail("Light foot traffic in 24 hours, driving in 48 hours.", /retired/);
+  fail("Remember the 24/48 rule for cure times.", /retired/);
+  fail("Cure is 24 / 48 as usual.", /retired/);
   fail("I'll be there in 20 minutes.", /time promise/);
   fail("We guarantee it.", /promise/);
   fail("Free estimate for you!", /promise/);

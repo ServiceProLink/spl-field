@@ -261,7 +261,15 @@ const AI_PHRASES = [
 ];
 const PROMISES = /\b(guarantee[sd]?|warranty|lifetime|no charge|free of charge|free estimate|for free|best price|price match|promise)\b|\bfree\b/i;
 const CURE_WORDS = /(walk|foot|drive|cure|dry|traffic|lightweight|full use|furniture|items|set up|back on)/i;
-const RETIRED_CURE = /(walk on it|walk on)[^.]{0,40}24[^.]{0,60}(drive on it|drive on)[^.]{0,40}48|24\s*(?:hours?|hrs?)[^.]{0,40}48\s*(?:hours?|hrs?)/i;
+// The retired line was "walk on it in 24 hours, drive on it in 48 hours" (or the "24/48" shorthand).
+// "48-72 hours" / "48 to 72 hours" is the current wording and is allowed (Dec 12, 2026).
+const NOT_RANGE_72 = String.raw`(?!\s*(?:-|–|—|to)\s*72)`;
+const RETIRED_CURE = new RegExp(
+  String.raw`(walk on it|walk on)[^.]{0,40}24[^.]{0,60}(drive on it|drive on)[^.]{0,40}48` + NOT_RANGE_72 +
+  String.raw`|24\s*(?:hours?|hrs?)[^.]{0,40}48\s*(?:hours?|hrs?)` + NOT_RANGE_72 +
+  String.raw`|\b24\s*/\s*48\b`,
+  "i",
+);
 const DATE_TOKENS: RegExp[] = [
   /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi,
   /\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}\b/gi,

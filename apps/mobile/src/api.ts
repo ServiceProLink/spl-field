@@ -49,7 +49,7 @@ export async function setPublicDemoSession(on: boolean): Promise<void> {
 }
 
 /** Where "Get this for your company" goes from the public demo. */
-export const PUBLIC_DEMO_SIGNUP_URL = "https://serviceprolink.io/get-started";
+export const PUBLIC_DEMO_SIGNUP_URL = "https://joinserviceprolink.com";
 /** Office web app (privacy policy, terms, account deletion page). */
 export const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || "https://serviceprolink-web.fly.dev";
 
