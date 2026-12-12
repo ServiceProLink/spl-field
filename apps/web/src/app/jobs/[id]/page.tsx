@@ -60,6 +60,8 @@ export default function JobPage() {
   const [crews, setCrews] = useState<Crew[]>([]);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [noteError, setNoteError] = useState("");
+  const [noteBusy, setNoteBusy] = useState(false);
   const [office, setOffice] = useState(false);
   // Team-page switches: a dispatcher whose "Add and edit jobs" / "Delete and cancel jobs" is off doesn't see those controls (Dec 10 2026).
   const myAccess = useMyAccess();
@@ -475,9 +477,20 @@ export default function JobPage() {
                 );
               })}
             </ul>
-            <form className="mt-2 flex gap-2" onSubmit={(event) => { event.preventDefault(); void api(`/jobs/${job.id}/notes`, { method: "POST", body: JSON.stringify({ body: note }) }).then(() => { setNote(""); return load(); }); }}>
-              <input className="h-8 flex-1 rounded-full border border-line px-3" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Private note" />
-              <Button type="submit" size="sm">Add note</Button>
+            <form className="mt-2 flex flex-wrap gap-2" noValidate onSubmit={(event) => {
+              event.preventDefault();
+              const body = note.trim();
+              if (!body) { setNoteError("Please enter a note before adding."); return; }
+              setNoteError("");
+              setNoteBusy(true);
+              void api(`/jobs/${job.id}/notes`, { method: "POST", body: JSON.stringify({ body }) })
+                .then(() => { setNote(""); return load(); })
+                .catch((err) => setNoteError(err instanceof Error && err.message ? err.message : "The note didn't save. Please try again."))
+                .finally(() => setNoteBusy(false));
+            }}>
+              <input className="h-8 min-w-0 flex-1 rounded-full border border-line px-3" value={note} onChange={(event) => { setNote(event.target.value); if (noteError) setNoteError(""); }} placeholder="Private note" aria-invalid={noteError ? true : undefined} aria-describedby={noteError ? "job-note-error" : undefined} />
+              <Button type="submit" size="sm" disabled={noteBusy}>{noteBusy ? "Adding…" : "Add note"}</Button>
+              {noteError ? <p id="job-note-error" role="alert" className="w-full text-xs text-attention">{noteError}</p> : null}
             </form>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
