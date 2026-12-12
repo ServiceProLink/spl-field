@@ -59,7 +59,7 @@ export default function SignupPage() {
         <div className="mx-auto max-w-xl rounded-lg border border-line bg-white p-6" data-testid="signup-closed">
           <p className="display text-3xl text-accent">ServiceProLink</p>
           <h1 className="display mt-2 text-3xl">Thanks for your interest</h1>
-          <p className="mt-3 text-sm">{SIGNUP_CLOSED_TEXT} <a className="font-semibold text-accent" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> or call <a className="font-semibold text-accent" href={`tel:${SUPPORT_PHONE_TEL}`}>{SUPPORT_PHONE}</a> and we&apos;ll set up your company. You can <a className="font-semibold text-accent" href={DEMO_WEB_URL}>try the demo</a> in the meantime.</p>
+          <p className="mt-3 text-sm">{SIGNUP_CLOSED_TEXT} <a className="font-semibold text-accent" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> or call <a className="font-semibold text-accent" href={`tel:${SUPPORT_PHONE_TEL}`}>{SUPPORT_PHONE}</a> and we&apos;ll set up your company. You can <a className="font-semibold text-accent" href={DEMO_MODE ? DEMO_WEB_URL : "/demo"}>try the demo</a> in the meantime.</p>
           <p className="mt-3 text-sm text-muted">Already have an account? <a className="font-semibold text-accent" href="/login">Sign in</a></p>
           <p className="mt-6 text-[11px] text-muted"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
         </div>

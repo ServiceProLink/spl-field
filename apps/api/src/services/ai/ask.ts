@@ -681,7 +681,7 @@ export async function ask(deps: AppDeps, user: SessionUser, questionRaw: string,
     return { question: SECRET_LOG_PLACEHOLDER, answer: secretRefusal(secret), blocks: [] as Block[], actions: [{ id: "help-account", label: "Go to My account", kind: "navigate", href: "/account" }] as SuggestedAction[], toolsUsed: [], provider: aiProviderStatus(), readOnly: true, role: { office: scope.office, finance: scope.finance } };
   }
   if (capReached(deps.db, user.companyId, deps.now())) {
-    return { question, answer: CAP_MESSAGE(dailyCap()), blocks: [] as Block[], actions: [] as SuggestedAction[], toolsUsed: [], provider: aiProviderStatus(), readOnly: true, role: { office: scope.office, finance: scope.finance }, capped: true };
+    return { question, answer: CAP_MESSAGE(dailyCap(user.companyId), user.companyId), blocks: [] as Block[], actions: [] as SuggestedAction[], toolsUsed: [], provider: aiProviderStatus(), readOnly: true, role: { office: scope.office, finance: scope.finance }, capped: true };
   }
   const zone = loadCompany(deps.db, user.companyId).timezone || "America/Chicago";
   const ctx: ToolContext = { deps, scope, zone };

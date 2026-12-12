@@ -1,3 +1,4 @@
+import { PUBLIC_DEMO_AI_CAP_MESSAGE, isPublicDemoCompany } from "../../publicDemoIds";
 import { canDispatch } from "@serviceprolink/shared";
 import { many, one } from "../../db";
 import { assigneeMatchSql } from "../assignees";
@@ -589,7 +590,7 @@ export async function suggestTextReplies(deps: AppDeps, user: SessionUser, custo
   if (blocked) throw new ApiError(409, "CANT_TEXT", blocked);
   const now = deps.now();
   if (capReached(deps.db, user.companyId, now)) {
-    throw new ApiError(429, "ASK_CAP", `Your company has used today's ${dailyCap()} AI requests. The count resets at midnight. Quick texts still work.`);
+    throw new ApiError(429, "ASK_CAP", isPublicDemoCompany(user.companyId) ? PUBLIC_DEMO_AI_CAP_MESSAGE(dailyCap(user.companyId)) : `Your company has used today's ${dailyCap()} AI requests. The count resets at midnight. Quick texts still work.`);
   }
   const focus = {
     jobId: typeof input.jobId === "string" && input.jobId ? input.jobId : undefined,
@@ -623,7 +624,7 @@ export async function suggestTextReplies(deps: AppDeps, user: SessionUser, custo
     suggestions: chosen.slice(0, SUGGEST_COUNT).map((item, index) => ({ id: `s${index + 1}`, label: item.label || `Option ${index + 1}`, text: item.text })),
     usedModel,
     provider: provider.name,
-    dailyCap: dailyCap(),
+    dailyCap: dailyCap(user.companyId),
     usedToday: questionsToday(deps.db, user.companyId, now),
     note: "Suggestions only. Nothing is sent until you tap Send.",
   };

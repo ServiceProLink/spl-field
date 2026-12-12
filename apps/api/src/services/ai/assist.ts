@@ -1,3 +1,4 @@
+import { PUBLIC_DEMO_AI_CAP_MESSAGE, isPublicDemoCompany, publicDemoAiDailyCap } from "../../publicDemoIds";
 import { canDispatch } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../../db";
 import { ApiError } from "../errors";
@@ -23,7 +24,9 @@ const money = (value: number) => `$${Number(value || 0).toLocaleString("en-US", 
 
 /* ---------------- daily cap ---------------- */
 
-export function dailyCap(): number {
+export function dailyCap(companyId?: string): number {
+  // Public demo (GB-118): one small shared cap for every anonymous visitor, so the demo can't run up AI costs.
+  if (companyId && isPublicDemoCompany(companyId)) return publicDemoAiDailyCap();
   const n = Number(process.env.AI_DAILY_QUESTION_CAP);
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 50;
 }
@@ -37,10 +40,13 @@ export function questionsToday(db: DB, companyId: string, now: Date): number {
 }
 
 export function capReached(db: DB, companyId: string, now: Date): boolean {
-  return questionsToday(db, companyId, now) >= dailyCap();
+  return questionsToday(db, companyId, now) >= dailyCap(companyId);
 }
 
-export const CAP_MESSAGE = (cap: number) => `Your company has used today's ${cap} Ask questions. The count resets at midnight. The rest of the app works as usual.`;
+export const CAP_MESSAGE = (cap: number, companyId?: string) =>
+  companyId && isPublicDemoCompany(companyId)
+    ? PUBLIC_DEMO_AI_CAP_MESSAGE(cap)
+    : `Your company has used today's ${cap} Ask questions. The count resets at midnight. The rest of the app works as usual.`;
 
 export function logAssist(db: DB, user: SessionUser, kind: string, text: string, providerName: string, now: Date) {
   run(db, `INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("ask"), user.companyId, user.id, text.slice(0, 500), JSON.stringify([{ name: kind, args: {} }]), providerName, now.toISOString());
@@ -55,7 +61,7 @@ export function assistStatus(db: DB, user: SessionUser, now: Date) {
     provider: provider.name,
     model: provider.live ? process.env.AI_MODEL ?? null : null,
     envNeeded: provider.live ? [] : [...AI_ENV_NEEDED],
-    dailyCap: dailyCap(),
+    dailyCap: dailyCap(user.companyId),
     usedToday: questionsToday(db, user.companyId, now),
     canDraft: canDispatch(user.role) && askMode() === "full",
   };
@@ -234,7 +240,7 @@ export function estimatePlanBlocks(plan: EstimatePlan) {
 /** Saves the plan as a new unsent estimate in the user's company. Nothing goes to the customer. */
 export async function saveEstimateDraft(deps: AppDeps, user: SessionUser, notesRaw: string) {
   if (askMode() !== "full") throw new ApiError(404, "NOT_AVAILABLE", "Estimate drafts aren't turned on for this install.");
-  if (capReached(deps.db, user.companyId, deps.now())) throw new ApiError(429, "ASK_CAP", CAP_MESSAGE(dailyCap()));
+  if (capReached(deps.db, user.companyId, deps.now())) throw new ApiError(429, "ASK_CAP", CAP_MESSAGE(dailyCap(user.companyId), user.companyId));
   const plan = await planEstimate(deps, user, notesRaw);
   if (!plan.lines.length) throw new ApiError(400, "NO_LINES", "I couldn't match those notes to your price book. Add the size (like 480 sq ft) and the kind of floor.");
   const created = createEstimate(deps, user, {

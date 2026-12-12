@@ -1,3 +1,4 @@
+import { ensurePublicDemoCompany, schedulePublicDemoReset } from "./publicDemo";
 import { runTaskReminders } from "./services/work";
 import { runDeliveryAlerts, runLateFees } from "./services/round2";
 import { runPlanBilling } from "./services/plans";
@@ -62,6 +63,12 @@ if (!one(db, `SELECT id FROM companies LIMIT 1`)) seedFortress(db);
 seedOfficeLayer(db);
 // New notification rows (appointment reminders) reach every company, not only ones created after this release.
 for (const company of many<{ id: string }>(db, `SELECT id FROM companies`)) ensureNotifications(db, company.id);
+// Public no-signup demo company (GB-118): seeded once if missing (never touches any other company).
+try {
+  if (ensurePublicDemoCompany(db)) console.log("Public demo company seeded (co_public_demo).");
+} catch (error) {
+  console.error("Public demo seed failed", error instanceof Error ? error.message : error);
+}
 if (!isDemoMode() || freshDatabase) {
   applyDemoData(db);
   seedDemoCompanies(db);
@@ -205,6 +212,8 @@ if (!isDemoMode() && backupStore && backupEncryption) {
 
 // Public demo: sample data goes back to the start every night at 3 AM Central (DEMO_MODE=1 + DEMO_NIGHTLY_RESET=1 only).
 scheduleNightlyDemoReset(db, databasePath);
+// Public no-signup demo company (GB-118): only co_public_demo's rows are put back, every night at 4:00 AM Central.
+schedulePublicDemoReset(db);
 
 serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, (info) => {
   console.log(`ServiceProLink API on http://127.0.0.1:${info.port}`);

@@ -10,6 +10,8 @@ export const DEMO_API_URL = process.env.EXPO_PUBLIC_DEMO_API_URL || "https://spl
 const TOKEN_KEY = "spl.token";
 const SESSION_KEY = "spl.session.mode";
 let demoSession = false;
+/** "Sample company (no signup)" (GB-118, Dec 12 2026): the public demo company on the build's own API. Shows the demo bar. */
+let publicDemoSession = false;
 
 /** The API this session talks to: the demo server during a "Try the demo" session, otherwise the build's API. */
 export function apiUrl(): string {
@@ -22,14 +24,32 @@ export function isDemoSession(): boolean {
 }
 
 export async function loadSessionMode(): Promise<void> {
-  demoSession = (await AsyncStorage.getItem(SESSION_KEY)) === "demo";
+  const mode = await AsyncStorage.getItem(SESSION_KEY);
+  demoSession = mode === "demo";
+  publicDemoSession = mode === "public-demo";
 }
 
 export async function setDemoSession(on: boolean): Promise<void> {
   demoSession = on;
+  publicDemoSession = false;
   if (on) await AsyncStorage.setItem(SESSION_KEY, "demo");
   else await AsyncStorage.removeItem(SESSION_KEY);
 }
+
+/** True while someone is in the public sample company (no signup; texts, emails and payments off; resets nightly). */
+export function isPublicDemoSession(): boolean {
+  return publicDemoSession;
+}
+
+export async function setPublicDemoSession(on: boolean): Promise<void> {
+  demoSession = false;
+  publicDemoSession = on;
+  if (on) await AsyncStorage.setItem(SESSION_KEY, "public-demo");
+  else await AsyncStorage.removeItem(SESSION_KEY);
+}
+
+/** Where "Get this for your company" goes from the public demo. */
+export const PUBLIC_DEMO_SIGNUP_URL = "https://serviceprolink.io/get-started";
 /** Office web app (privacy policy, terms, account deletion page). */
 export const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || "https://serviceprolink-web.fly.dev";
 
@@ -56,6 +76,7 @@ export async function setToken(token: string | null): Promise<void> {
 export async function clearDeviceData(): Promise<void> {
   forgetCompanyTimeZone();
   demoSession = false;
+  publicDemoSession = false;
   const keys = await AsyncStorage.getAllKeys();
   const ours = keys.filter((key) => key.startsWith("spl.") || key.startsWith("serviceprolink."));
   if (ours.length) await AsyncStorage.multiRemove(ours);

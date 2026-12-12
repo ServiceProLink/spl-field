@@ -7,10 +7,10 @@ import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
 import { useFonts } from "expo-font";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, AppState, Pressable, Share, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Linking, Pressable, Share, StyleSheet, View } from "react-native";
 import { Text } from "./src/i18n";
 import { SystemSafeArea } from "./src/components/SystemSafeArea";
-import { api, clearDeviceData, companyTimeZone, getToken, isDemoSession, loadSessionMode, rememberCompanyTimeZone, setToken } from "./src/api";
+import { PUBLIC_DEMO_SIGNUP_URL, api, clearDeviceData, companyTimeZone, getToken, isDemoSession, isPublicDemoSession, loadSessionMode, rememberCompanyTimeZone, setToken } from "./src/api";
 import { dateKeyInZone, MOBILE_TAB_LABEL, mobileAccess, quickAddKinds, type MobileAccess, type MobileAccessInput, type MobileTab, type QuickAddKind } from "@serviceprolink/shared";
 import { flushQueue, queue } from "./src/offline";
 import { AccountScreen } from "./src/screens/Account";
@@ -531,6 +531,17 @@ export default function App() {
   return (
     <SystemSafeArea style={styles.shell}>
       <StatusBar style="light" />
+      {isPublicDemoSession() ? (
+        <View style={styles.demoBar} testID="public-demo-bar">
+          <Text style={styles.demoBarText} numberOfLines={2}>Public Demo · resets nightly · SMS & email off</Text>
+          <Pressable onPress={() => void Linking.openURL(PUBLIC_DEMO_SIGNUP_URL)} style={styles.demoExit} accessibilityRole="link" testID="public-demo-get">
+            <Text style={styles.demoExitText}>Get this</Text>
+          </Pressable>
+          <Pressable onPress={() => void signOut()} style={styles.demoExit} accessibilityRole="button" testID="exit-public-demo">
+            <Text style={styles.demoExitText}>Exit demo</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {isDemoSession() ? (
         <View style={styles.demoBar} testID="demo-bar">
           <Text style={styles.demoBarText} numberOfLines={2}>Demo: sample data, nothing is sent</Text>

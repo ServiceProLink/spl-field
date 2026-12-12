@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { setCompanyTimeZone } from "@/lib/company-tz";
 import { JOB_STATUS_LABEL, mobileAccess, webPageAccess, type JobStatus } from "@serviceprolink/shared";
-import { API_URL, DEMO_MODE, api, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
+import { API_URL, DEMO_MODE, PUBLIC_DEMO_SIGNUP_URL, api, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
 import { initials } from "@/lib/palette";
 import { isDemoSignedOut, signOutToLogin } from "@/lib/demo-sign-out";
 
@@ -185,6 +185,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <div className="min-w-0">
         {DEMO_MODE ? (
           <div className="bg-navy-soft px-4 py-1 text-center text-[11px] font-semibold text-white">Demo – sample data. Every record is made up; nothing here texts, emails, or touches GoHighLevel.</div>
+        ) : null}
+        {session?.publicDemo ? (
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-navy-soft px-4 py-1.5 text-[12px] text-white" data-testid="public-demo-bar">
+            <span className="font-semibold">Public Demo – resets nightly · SMS &amp; email disabled</span>
+            <a className="rounded bg-accent px-2.5 py-0.5 font-semibold text-white hover:opacity-90" href={session.publicDemo.signupUrl || PUBLIC_DEMO_SIGNUP_URL} target="_blank" rel="noopener noreferrer" data-testid="public-demo-get">
+              Get this for your company
+            </a>
+            <button type="button" className="rounded border border-white/40 px-2.5 py-0.5 font-semibold hover:bg-white/10" onClick={() => { localStorage.removeItem("spl.token"); window.location.replace("/login"); }} data-testid="public-demo-exit">
+              Exit demo
+            </button>
+          </div>
         ) : null}
         <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-white px-4 py-2">
           <form

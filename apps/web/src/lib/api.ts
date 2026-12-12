@@ -40,6 +40,31 @@ export async function enterDemo(as?: string | null): Promise<string> {
   throw lastError ?? new Error(WAKE_MESSAGE);
 }
 
+/** Public no-signup demo company (GB-118) facts from POST /auth/public-demo and GET /auth/me. */
+export type PublicDemoInfo = { companyName: string; resetsNightly: boolean; resetTime: string; textingAndEmailOff: boolean; signupUrl: string; aiDailyCap: number };
+export const PUBLIC_DEMO_SIGNUP_URL = "https://serviceprolink.io/get-started";
+
+/** Live site: enter the public sample company (no email, phone or password). Retries while the API wakes. */
+export async function enterPublicDemo(): Promise<string> {
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetchWithTimeout(`${API_URL}/auth/public-demo`, { method: "POST" }, 20000);
+      const data = (await response.json().catch(() => ({}))) as { token?: string; error?: { message?: string } };
+      if (response.ok && data.token) {
+        localStorage.setItem("spl.token", data.token);
+        return data.token;
+      }
+      lastError = new Error(data.error?.message || "The demo is not available right now.");
+      if (response.status < 500) break;
+    } catch {
+      lastError = new Error(WAKE_MESSAGE);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw lastError ?? new Error(WAKE_MESSAGE);
+}
+
 export type Job = {
   id: string;
   number: string;
@@ -115,6 +140,8 @@ export type Session = {
   onboarding?: { steps: { key: string; done: boolean; skipped: boolean; optional?: boolean }[]; done: boolean; selfServe: boolean } | null;
   /** Owner only. show = the "Set up payments" reminder is due (Stripe not ready yet). */
   payments?: { mode: "demo" | "stripe" | "off"; connected: boolean; ready: boolean; show: boolean; pendingVerification: boolean } | null;
+  /** Set only inside the public no-signup demo company: show the demo bar. */
+  publicDemo?: PublicDemoInfo | null;
 };
 
 /** Demo only: enter one of the sample companies as its owner. */
@@ -130,6 +157,7 @@ export async function enterDemoCompany(companyId: string): Promise<string> {
 export function isPublicPath(path: string): boolean {
   return (
     path === "/login" ||
+    path === "/demo" ||
     path === "/privacy" ||
     path === "/terms" ||
     path === "/signup" ||

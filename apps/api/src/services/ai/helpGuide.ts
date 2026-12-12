@@ -535,7 +535,7 @@ const BASE_ARTICLES: HelpArticle[] = [
 export const HELP_ARTICLES: HelpArticle[] = [...FEATURE_ARTICLES, ...BASE_ARTICLES];
 
 /** Screens that aren't staff features (public or customer pages) and need no article. */
-export const NON_HELP_ROUTES = ["/", "/e/[token]", "/pay/[token]", "/privacy", "/terms", "/terms/[slug]", "/terms/[slug]/v/[version]", "/signup", "/delete-account", "/feedback"];
+export const NON_HELP_ROUTES = ["/", "/e/[token]", "/pay/[token]", "/privacy", "/terms", "/terms/[slug]", "/terms/[slug]/v/[version]", "/signup", "/delete-account", "/feedback", "/demo"];
 
 /** Common asks that aren't in the app, so Ask says so instead of inventing steps. */
 export const NOT_IN_APP: { keywords: string[]; answer: string }[] = [

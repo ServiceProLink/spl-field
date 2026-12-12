@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text, TextInput } from "../i18n";
-import { API_URL, ApiError, DEMO_API_URL, WEB_URL, setDemoSession } from "../api";
+import { API_URL, ApiError, DEMO_API_URL, WEB_URL, setDemoSession, setPublicDemoSession } from "../api";
 import { colors, fonts } from "../theme";
 
 const showLocalHint = process.env.EXPO_PUBLIC_DEMO_HINT !== "0";
@@ -83,6 +83,24 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustCh
     }
   }
 
+  /** Store builds: the public sample company on this build's own API (GB-118). No account; nothing is sent; resets nightly. */
+  async function publicDemo() {
+    setPending(true);
+    setError("");
+    try {
+      const response = await fetch(`${API_URL}/auth/public-demo`, { method: "POST" });
+      const data = (await response.json().catch(() => ({}))) as { token?: string; error?: { message?: string } };
+      if (!response.ok || !data.token) throw new ApiError(data.error?.message || "The demo isn't available right now. Try again in a minute.", response.status);
+      await setPublicDemoSession(true);
+      await onSignedIn(data.token, false);
+    } catch (err) {
+      await setPublicDemoSession(false);
+      setError(err instanceof ApiError ? err.message : "Can't reach ServiceProLink. Check your connection and try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   if (mode === "signup") return <SignupForm onBack={() => { setMode("signin"); setError(""); }} onSignedIn={onSignedIn} />;
 
   const roles = (
@@ -100,7 +118,16 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustCh
       <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled" testID="demo-picker">
         <Text style={styles.brand}>Try the demo</Text>
         <Text style={styles.lead}>Look around a sample floor coating company. No account needed. Everything here is made up, nothing is texted, emailed or charged, and the sample data resets every night.</Text>
-        <Text style={styles.label}>Pick a role to see the app as</Text>
+        {!demoBuild ? (
+          <>
+            <Pressable testID="demo-public" style={[styles.button, { marginTop: 8 }]} onPress={() => void publicDemo()} disabled={pending}>
+              <Text style={styles.buttonText}>Sample company · Bayshore Concrete Coatings</Text>
+            </Pressable>
+            <Text style={[styles.label, { marginTop: 16 }]}>Or see the app as a role</Text>
+          </>
+        ) : (
+          <Text style={styles.label}>Pick a role to see the app as</Text>
+        )}
         {roles}
         {error ? <Text style={[styles.error, { marginTop: 12 }]}>{error}</Text> : null}
         <Pressable onPress={() => { setMode("signin"); setError(""); }} style={styles.textButton} testID="demo-back">

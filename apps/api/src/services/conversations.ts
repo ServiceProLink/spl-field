@@ -10,6 +10,7 @@
  * Demo safety: on the demo (DEMO_MODE=1) or with the mock GoHighLevel client nothing ever leaves the server.
  * Sends are recorded as "sent (demo)" and a demo-only "simulate customer reply" exercises the inbound path and push.
  */
+import { isPublicDemoCompany } from "../publicDemoIds";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -484,14 +485,16 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
   const earlier = one<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM messages WHERE company_id = ? AND customer_id = ? AND direction = 'outbound' AND status = 'sent'`, user.companyId, customer.id)?.n ?? 0;
   const body = earlier === 0 && typed && !typed.includes(SMS_OPT_OUT_FOOTER) ? `${typed}\n\n${SMS_OPT_OUT_FOOTER}` : typed;
   const now = deps.now();
-  const demo = isDemoTexting(deps);
+  // Public demo company (GB-118): always simulated, even on a live install.
+  const publicDemo = isPublicDemoCompany(user.companyId);
+  const demo = isDemoTexting(deps) || publicDemo;
   let status: "sent" | "failed" = "sent";
   let error: string | null = null;
   let providerId: string | null = null;
   let conversationId: string | null = null;
   if (demo) {
     // Never reaches a phone. The mock client (tests / local) only records the call; the demo server doesn't even do that.
-    if (process.env.DEMO_MODE !== "1" && deps.ghl.mode === "mock") {
+    if (process.env.DEMO_MODE !== "1" && deps.ghl.mode === "mock" && !publicDemo) {
       const sent = await deps.ghl.sendSms({ locationId: "", contactId: customer.ghl_contact_id ?? customer.id, message: body, fromNumber: "", attachments: media.map((item) => item.url) });
       providerId = sent.messageId;
       conversationId = sent.conversationId;

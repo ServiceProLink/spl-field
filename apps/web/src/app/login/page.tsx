@@ -4,11 +4,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { API_URL, ApiError, DEMO_MODE, DEMO_WEB_URL, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_PHONE_TEL, enterDemo, fetchSignupOpen, fetchWithTimeout } from "@/lib/api";
+import { API_URL, ApiError, DEMO_MODE, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_PHONE_TEL, enterDemo, fetchSignupOpen, fetchWithTimeout } from "@/lib/api";
 import { clearDemoSignedOut, isDemoSignedOut, markDemoSignedOut } from "@/lib/demo-sign-out";
 import { shouldAutoEnterDemo } from "@serviceprolink/shared";
 
-/** "Try the demo" on the real sign-in page opens the separate demo site (sample companies, nothing is sent). */
+/** "Try the demo" on the real sign-in page opens /demo: the public sample company, no signup, nothing is sent (GB-118). */
 
 const LIVE_WEB_URL = process.env.NEXT_PUBLIC_LIVE_WEB_URL || "https://serviceprolink-web.fly.dev/login";
 
@@ -140,9 +140,9 @@ export default function LoginPage() {
           </div>
           {!DEMO_MODE ? (
             <div className="mt-6 grid gap-2" data-testid="login-paths">
-              <a className="block rounded-lg border border-line bg-white px-4 py-3 text-center hover:border-accent" href={DEMO_WEB_URL} data-testid="login-try-demo">
+              <a className="block rounded-lg border border-accent bg-white px-4 py-3 text-center hover:bg-panel" href="/demo" data-testid="login-try-demo">
                 <span className="block font-semibold text-ink">Try the demo</span>
-                <span className="block text-xs text-muted">No account needed. Sample data, nothing is sent.</span>
+                <span className="block text-xs text-muted">No signup. Explore a sample coating company; nothing is texted, emailed or charged.</span>
               </a>
 <a className="block rounded-lg border border-line bg-white px-4 py-3 text-center hover:border-accent" href="/signup" data-testid="login-create-account">
                 <span className="block font-semibold text-ink">Create account</span>

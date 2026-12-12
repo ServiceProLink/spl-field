@@ -1,3 +1,4 @@
+import { isPublicDemoCompany } from "../publicDemoIds";
 import { SMS_OPT_OUT_FOOTER } from "@serviceprolink/shared";
 import { id, one, many, run, type DB } from "../db";
 
@@ -13,6 +14,8 @@ export type TermsVersion = { id: string; version: number; body: string; savedBy:
 export function ghlDelivery(db: DB, companyId: string): "blocked" | "draft" | "direct" {
   // The demo never sends, even if someone sets GHL_ALLOW_OUTBOUND there by mistake (same rule as globalOutboundOn).
   if (process.env.GHL_ALLOW_OUTBOUND !== "1" || process.env.DEMO_MODE === "1") return "blocked";
+  // The public demo company (GB-118) never sends: every customer message stays an Outbox preview.
+  if (isPublicDemoCompany(companyId)) return "blocked";
   const row = one<{ ghl_direct_send: number }>(db, `SELECT ghl_direct_send FROM companies WHERE id = ?`, companyId);
   return row?.ghl_direct_send ? "direct" : "draft";
 }

@@ -1,3 +1,5 @@
+import { PUBLIC_DEMO_COMPANY_ID, PUBLIC_DEMO_OWNER_ID, ensurePublicDemoCompany, isPublicDemoCompany, publicDemoBlockedReason, publicDemoEnabled, publicDemoFetch, publicDemoInboundPath, publicDemoInfo } from "./publicDemo";
+import { runAsPublicDemo } from "./services/ai/publicDemoGuard";
 import { assigneeMatchSql } from "./services/assignees";
 import QRCode from "qrcode";
 import { addCustomerAddress, companyJobTags, createAddonEstimate, customerPhotosForEstimate, deleteCustomerAddress, deleteEstimateTemplate, listCustomerAddresses, listEstimateTemplates, applyEstimateTemplate, saveEstimateTemplate, setJobTags, setPhotoCustomerVisible, useAddressOnJob } from "./services/p2extras";
@@ -298,6 +300,14 @@ export function createApp(deps: AppDeps) {
     console.error(error);
     return c.json({ error: { code: "SERVER_ERROR", message: "Something went wrong." } }, 500);
   });
+
+  // Public demo (GB-118): nothing outside can push data into the demo company (web-form, inbound email, lead webhooks).
+  app.use("*", async (c, next) => {
+    if (publicDemoInboundPath(c.req.path)) return c.json({ error: { code: "UNAUTHORIZED", message: "This webhook isn't accepted." } }, 401);
+    await next();
+  });
+  /** Public demo sessions use only free, keyless map lookups (no paid Google calls). */
+  const geoFetch = (user: SessionUser): typeof fetch => (isPublicDemoCompany(user.companyId) ? publicDemoFetch : fetch);
 
   app.get("/health", (c) => {
     try {
@@ -747,6 +757,28 @@ export function createApp(deps: AppDeps) {
     return c.json({ token, mustChangePassword: user.mustChangePassword, user: publicUser(user) });
   });
 
+  /**
+   * Public no-signup demo (GB-118): signs the visitor in as the owner of the made-up public demo company
+   * (co_public_demo). No email, phone or password. Every other company stays out of reach: the token is for that one
+   * demo user, and the demo company can't send, bill, connect or invite (see publicDemoBlockedReason).
+   */
+  const publicDemoHits = new Map<string, number[]>();
+  app.post("/auth/public-demo", (c) => {
+    if (!publicDemoEnabled()) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The public demo isn't available right now." } }, 404);
+    const ip = clientIp(c);
+    const nowMs = deps.now().getTime();
+    const limit = process.env.NODE_ENV === "test" ? 1000 : 30;
+    const recent = (publicDemoHits.get(ip) ?? []).filter((at) => nowMs - at < 10 * 60_000);
+    if (recent.length >= limit) return c.json({ error: { code: "SLOW_DOWN", message: "Too many demo sessions from this network. Wait a few minutes and try again." } }, 429);
+    publicDemoHits.set(ip, [...recent, nowMs]);
+    if (publicDemoHits.size > 5000) publicDemoHits.clear();
+    if (!one(deps.db, `SELECT id FROM companies WHERE id = ?`, PUBLIC_DEMO_COMPANY_ID)) ensurePublicDemoCompany(deps.db, deps.now());
+    const user = loadUser(deps.db, PUBLIC_DEMO_OWNER_ID);
+    if (!user || user.companyId !== PUBLIC_DEMO_COMPANY_ID) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The public demo isn't available right now." } }, 503);
+    const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 12);
+    return c.json({ token, mustChangePassword: false, user: publicUser(user), publicDemo: publicDemoInfo() }, 200, { "Cache-Control": "no-store" });
+  });
+
   if (isDemoMode()) {
     // Demo only: "Send feedback" from testers (saved in its own file, never texted/emailed). Reading needs DEMO_FEEDBACK_KEY.
     app.post("/demo-feedback", async (c) => {
@@ -853,6 +885,16 @@ export function createApp(deps: AppDeps) {
     }
   });
 
+  // Public demo (GB-118): lock account / billing / integration / invite / import / payment changes, and run every
+  // request inside the demo context so live AI model calls draw on the demo's small shared daily budget.
+  authed.use("*", async (c, next) => {
+    const user = c.get("user");
+    if (!user || !isPublicDemoCompany(user.companyId)) return next();
+    const blocked = publicDemoBlockedReason(c.req.method, c.req.path);
+    if (blocked) return c.json({ error: { code: "PUBLIC_DEMO_LOCKED", message: blocked } }, 403);
+    await runAsPublicDemo(() => next());
+  });
+
   // Phase 2 (GB-7/8/9) stays hidden unless DEMO_MODE=1 or FEATURE_PHASE2=1. FEATURE_PHASE2 is never set on live.
   const PHASE2_PATHS = [/^\/profit/, /^\/expenses/, /^\/accounting/, /^\/jobs\/[^/]+\/(profit|costs)/, /^\/time\//, /^\/reports/, /^\/ai\//, /^\/ask/];
   authed.use("*", async (c, next) => {
@@ -896,6 +938,8 @@ export function createApp(deps: AppDeps) {
       memberships: otherMemberships(deps.db, user).map((item) => ({ companyId: item.companyId, companyName: item.companyName, role: item.role, current: item.userId === user.id })),
       onboarding: canDispatch(user.role) ? onboardingStatus(deps.db, user) : null,
       payments: user.role === "owner" ? paymentsSetupState(deps.db, user.companyId) : null,
+      // Public demo company (GB-118): the web and phone app show the demo bar.
+      publicDemo: isPublicDemoCompany(user.companyId) ? publicDemoInfo() : null,
     });
   });
 
@@ -1683,7 +1727,7 @@ export function createApp(deps: AppDeps) {
   // Pin for the estimate / job / customer map. Keyless (Census, Photon, offline town table), cached.
   // ZIP and exact street for a picked Google suggestion.
   authed.get("/geocode/place", async (c) => {
-    const address = await googlePlaceAddress(c.req.query("id") || "", fetch, (c.req.query("session") || "").slice(0, 64) || undefined).catch(() => null);
+    const address = await googlePlaceAddress(c.req.query("id") || "", geoFetch(c.get("user")), (c.req.query("session") || "").slice(0, 64) || undefined).catch(() => null);
     // Remember the picked place's rooftop point for this exact address (the house photo and maps use it).
     if (address?.lat != null && address.lng != null) rememberPlacePoint(deps.db, `${address.address1}, ${address.city}, ${address.state} ${address.postalCode}`, address.lat, address.lng, deps.now());
     return c.json({ address: address ? { address1: address.address1, city: address.city, state: address.state, postalCode: address.postalCode, label: address.label, ...(address.lat != null ? { lat: address.lat, lng: address.lng } : {}) } : null });
@@ -1692,7 +1736,7 @@ export function createApp(deps: AppDeps) {
   authed.get("/geocode/locate", async (c) => {
     // Google's rooftop point for this exact address (picked place or address-level text match) beats the street-range estimate.
     const q = c.req.query("q") || "";
-    const point = placeKey(q) ? await resolveHousePoint(deps.db, { address: q, companyId: c.get("user").companyId }, fetch) : null;
+    const point = placeKey(q) ? await resolveHousePoint(deps.db, { address: q, companyId: c.get("user").companyId }, geoFetch(c.get("user"))) : null;
     if (point && point.source !== "lookup") {
       return c.json({ found: true, lat: point.lat, lng: point.lng, precision: "address", source: "google", confidence: "high", interpolated: false, warning: null });
     }
@@ -1703,9 +1747,9 @@ export function createApp(deps: AppDeps) {
   authed.get("/geocode/house-photo", async (c) => {
     const query = (c.req.query("q") || "").slice(0, 240);
     if (query.replace(/[,\s]/g, "").length < 3) return c.json({ found: false, reason: "empty" });
-    const point = await resolveHousePoint(deps.db, { address: query, companyId: c.get("user").companyId, estimateId: c.req.query("estimateId") || null }, fetch);
+    const point = await resolveHousePoint(deps.db, { address: query, companyId: c.get("user").companyId, estimateId: c.req.query("estimateId") || null }, geoFetch(c.get("user")));
     if (!point) return c.json({ found: false, reason: "not_found" });
-    const photo = await housePhotoAt(point.lat, point.lng, fetch);
+    const photo = await housePhotoAt(point.lat, point.lng, geoFetch(c.get("user")));
     if (!photo) return c.json({ found: false, reason: "no_image" });
     return c.json({
       found: true,
@@ -1736,7 +1780,7 @@ export function createApp(deps: AppDeps) {
       return [{ address1: row.address1, city, state, postalCode, label: [row.address1, city, state, postalCode].filter(Boolean).join(", ") }];
     });
     const session = (c.req.query("session") || "").slice(0, 64) || undefined;
-    return c.json({ suggestions: await suggestAddresses(query, known, fetch, { session }) });
+    return c.json({ suggestions: await suggestAddresses(query, known, geoFetch(user), { session }) });
   });
 
   authed.get("/leads", (c) => c.json({ leads: listLeads(deps.db, c.get("user")), stages: LEAD_STAGES }));

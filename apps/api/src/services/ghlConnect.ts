@@ -1,3 +1,4 @@
+import { isPublicDemoCompany, publicDemoGhlClient } from "../publicDemoIds";
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from "node:crypto";
 import { normalizePhone } from "@serviceprolink/shared";
 import { one, run, type DB } from "../db";
@@ -179,6 +180,8 @@ export async function ensureGhlContact(
  * companies keep working.
  */
 export function ghlFor(deps: AppDeps, companyId: string): GhlClient {
+  // Public demo (GB-118): never a real GoHighLevel client, whatever the env or the database says.
+  if (isPublicDemoCompany(companyId)) return publicDemoGhlClient();
   const base = baseClient(deps, companyId);
   return new Proxy(base, {
     get(target, prop, receiver) {

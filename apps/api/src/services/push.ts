@@ -1,3 +1,4 @@
+import { isPublicDemoCompany } from "../publicDemoIds";
 import { jobAssigneeIds } from "./assignees";
 /**
  * HCP gap 7: push notifications to the team (never to customers).
@@ -91,6 +92,11 @@ export function markAlertsRead(deps: AppDeps, user: SessionUser) {
 async function deliver(deps: AppDeps, logId: string, userId: string, title: string, body: string, data: Record<string, string>, kind = "") {
   const tokens = deviceTokens(deps.db, userId);
   const owner = one<{ company_id: string }>(deps.db, `SELECT company_id FROM push_log WHERE id = ?`, logId);
+  // Public demo company (GB-118): alerts show in the app's bell only; nothing goes to a phone.
+  if (isPublicDemoCompany(owner?.company_id)) {
+    run(deps.db, `UPDATE push_log SET status = ?, detail = ? WHERE id = ?`, "logged", "Public demo: push alerts are off.", logId);
+    return;
+  }
   const allowed = pushAllowed(deps.db, userId, owner?.company_id ?? "", kind, deps.now());
   if (!allowed.ok) {
     run(deps.db, `UPDATE push_log SET status = ?, detail = ? WHERE id = ?`, "muted", allowed.why, logId);

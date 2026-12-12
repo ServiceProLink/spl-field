@@ -147,7 +147,7 @@ export async function draftEstimateProposal(deps: AppDeps, user: SessionUser, in
   assertCanDraftEstimate(deps, user);
   const description = String(input.description ?? "").trim().slice(0, MAX_DESCRIPTION);
   if (!description) throw new ApiError(400, "EMPTY", "Describe the job first, like \"two-car garage, flake, crack repair\".");
-  if (capReached(deps.db, user.companyId, deps.now())) throw new ApiError(429, "ASK_CAP", CAP_MESSAGE(dailyCap()));
+  if (capReached(deps.db, user.companyId, deps.now())) throw new ApiError(429, "ASK_CAP", CAP_MESSAGE(dailyCap(user.companyId), user.companyId));
   const customerId = typeof input.customerId === "string" && input.customerId ? input.customerId : null;
   let customer: EstimateProposal["customer"] = null;
   if (customerId) {

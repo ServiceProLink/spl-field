@@ -12,6 +12,7 @@
  *                      AI_PROVIDER=openai_compatible, AI_API_KEY, AI_MODEL, optional AI_BASE_URL.
  */
 
+import { takePublicDemoModelCall } from "./publicDemoGuard";
 import { emitAiUsage } from "./usage";
 
 export type ToolSpec = {
@@ -82,6 +83,9 @@ class OpenAiCompatibleProvider implements AiProvider {
   }
 
   private async chat(messages: ChatMessage[], tools?: ToolSpec[], maxTokens?: number) {
+    // Public demo (GB-118): anonymous visitors share a small daily budget of live model calls. Over it, refuse before any
+    // network call; every caller falls back to the built-in rules engine.
+    if (!takePublicDemoModelCall()) throw new Error("Public demo AI budget for today is used up.");
     const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },

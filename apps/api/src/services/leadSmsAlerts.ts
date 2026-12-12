@@ -1,3 +1,4 @@
+import { isPublicDemoCompany } from "../publicDemoIds";
 import { normalizePhone, displayPhone, canDispatch } from "@serviceprolink/shared";
 import { one, run } from "../db";
 import { ApiError } from "./errors";
@@ -110,6 +111,7 @@ async function deliver(deps: AppDeps, companyId: string, message: string): Promi
 
 /** Sends the text copy of an office alert when this company turned it on. Never throws. Resolves true only if a text went out. */
 export async function sendLeadSmsAlert(deps: AppDeps, companyId: string, message: string): Promise<boolean> {
+  if (isPublicDemoCompany(companyId)) return false; // public demo (GB-118): never texts
   try {
     const row = one<{ lead_sms_alert_enabled: number; lead_sms_alert_phone: string | null }>(deps.db, `SELECT lead_sms_alert_enabled, lead_sms_alert_phone FROM companies WHERE id = ?`, companyId);
     if (!row || row.lead_sms_alert_enabled !== 1 || !row.lead_sms_alert_phone) return false;

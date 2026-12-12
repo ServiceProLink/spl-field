@@ -1,3 +1,4 @@
+import { isPublicDemoCompany } from "../publicDemoIds";
 import { userOnJob } from "./assignees";
 import { customerLines } from "./materialLines";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -1527,6 +1528,8 @@ function feeFor(amount: number): number {
 /** Starts a payment. Demo mode returns a fake session; Stripe mode returns a Checkout URL on the contractor's account. */
 export async function startCheckout(deps: AppDeps, kind: "invoice" | "deposit", token: string, input: Record<string, unknown>) {
   const payable = kind === "invoice" ? invoicePayable(deps.db, token) : depositPayable(deps.db, token);
+  // Public demo company (GB-118): pay links never reach Stripe.
+  if (isPublicDemoCompany(payable.companyId)) throw new ApiError(409, "PUBLIC_DEMO", "This is a sample invoice from the public ServiceProLink demo, so online payment is turned off. Nothing was charged.");
   const amount = payableAmount(payable, input.amount);
   const mode = paymentMode();
   if (!onlineReady(deps.db, payable.companyId)) {
