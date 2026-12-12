@@ -213,7 +213,7 @@ export default function CompanySettingsPage() {
           </div>
         </fieldset>
         <label className="mt-3 block text-[12px] font-semibold">More payment terms on the customer estimate<textarea name="estimatePaymentTerms" className="mt-1 w-full rounded-lg border border-line p-2 text-[13px]" placeholder="Example: when the remaining balance is due and which payment methods you accept. The deposit line is added for you. Leave blank to show only the deposit." defaultValue={company.estimatePaymentTerms ?? ""} /></label>
-        <label className="mt-3 block text-[12px] font-semibold">&quot;After your install&quot; note on the customer estimate (cure times)<textarea name="estimateCareNote" className="mt-1 w-full rounded-lg border border-line p-2 text-[13px]" placeholder="Light foot traffic: 12 hours&#10;Lightweight items: 24 hours&#10;Full use: 48–72 hours" defaultValue={company.estimateCareNote ?? ""} /></label>
+        <label className="mt-3 block text-[12px] font-semibold">&quot;After your install&quot; note on the customer estimate (cure times)<textarea name="estimateCareNote" className="mt-1 w-full rounded-lg border border-line p-2 text-[13px]" placeholder="Light foot traffic: 24 hours&#10;Lightweight items: 24 hours&#10;Full use: 48–72 hours" defaultValue={company.estimateCareNote ?? ""} /></label>
         <p className="mt-1 text-[11px] text-muted">Shown on the online estimate, the estimate email and the PDF. Leave blank to hide.</p>
         <h2 className="mt-6 text-lg">Terms and conditions</h2>
         <p className="text-[12px] text-muted">Customers agree to these when they approve an estimate.</p>

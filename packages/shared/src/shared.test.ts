@@ -28,7 +28,7 @@ test("default checklist is the 10-step coating list with photo and reading steps
 
 test("job complete template is the approved sentence", () => {
   const approved =
-    "Your new floor is finished! Allow 12 hours for light foot traffic, 24 hours for lightweight items and 48-72 hours for full use. Thanks for choosing Fortress Floor Coatings.";
+    "Your new floor is finished! Allow 24 hours for light foot traffic, 24 hours for lightweight items and 48-72 hours for full use. Thanks for choosing Fortress Floor Coatings.";
   const fortress = { company_name: "Fortress Floor Coatings" };
   assert.equal(renderTemplate(JOB_COMPLETE_TEXT, fortress), approved);
   assert.equal(renderTemplate(TEMPLATE_SEEDS.find((item) => item.key === "job_complete")?.body ?? "", fortress), approved);

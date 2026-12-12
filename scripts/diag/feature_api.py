@@ -83,7 +83,7 @@ c, pdf, ct = req("GET", f"/public/estimates/{TOKEN}/document.pdf", raw=True); ch
 c, page, ct = req("GET", f"/e/{TOKEN}", raw=True, base=W); check("Public estimate", "web link /e/<token> loads", c == 200, str(c))
 slug = co.get("slug") or "fortress"
 c, t, ct = req("GET", f"/public/companies/{slug}/terms", raw=True); tt = t.decode(errors="replace")
-check("Terms", "company terms: Version 2, effective Dec 1 2026, 3106 address, cure times", c == 200 and "December 1, 2026" in tt and "3106" in tt and "12 hours" in tt, str(c))
+check("Terms", "company terms: Version 2, effective Dec 1 2026, 3106 address, cure times", c == 200 and "December 1, 2026" in tt and "3106" in tt and "24 hours" in tt, str(c))
 # Send paths (demo: must not leave the system)
 c, pv = req("GET", f"/estimates/{EID}/send-preview", O)
 check("Sending", "text preview has the estimate link and no separate terms link", c == 200 and TOKEN in pv["text"]["body"] and "terms" not in pv["text"]["body"].lower(), pv["text"]["body"][:120].replace("\n", " | ") if c == 200 else str(c))

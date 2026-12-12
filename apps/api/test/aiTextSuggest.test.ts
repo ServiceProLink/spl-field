@@ -92,7 +92,8 @@ test("suggest: cure question gets the T&C times, never the retired 24/48 line", 
   reply(ctx, una, "How long until I can walk on it and drive on it?");
   const r = await ok(ctx, dawn.token, "POST", `/customers/${una}/conversation/suggest`, {});
   const joined = r.suggestions.map((s: any) => s.text).join(" | ");
-  assert.match(joined, /12 hours/);
+  assert.match(joined, /24 hours/);
+  assert.doesNotMatch(joined, /12 hours/);
   assert.match(joined, /48 to 72 hours/);
   assert.ok(!/walk on it in 24 hours/i.test(joined));
 });
@@ -221,7 +222,7 @@ test("guardrails: amounts, dates, promises, AI phrases, retired line, emoji, lin
   pass("Hi Una, the estimate comes to $2,808 and the deposit is $1,404.");
   pass("Hi Una, you're on for Thursday, Dec 10 at 2:00 PM.");
   pass("Sure, Monday works to talk about it.");
-  pass("Light foot traffic is fine after 12 hours, lightweight items after 24 hours, and give it 48 to 72 hours before full use.");
+  pass("Light foot traffic is fine after 24 hours, lightweight items after 24 hours, and give it 48 to 72 hours before full use.");
   pass("Here's our review page: https://reviewfortress.com Thanks again!");
   pass("Call us at (850) 555-0100 anytime.");
   pass("The deposit is 50% to get on the schedule.");

@@ -38,7 +38,7 @@ async function setupSample() {
   const settings = await ctx.app.request("/settings/company", {
     method: "PATCH",
     headers: auth(owner.token),
-    body: JSON.stringify({ estimateCareNote: "Light foot traffic: 12 hours\nLightweight items: 24 hours\nFull use: 48–72 hours", estimatePaymentTerms: "[Placeholder: payment terms]" }),
+    body: JSON.stringify({ estimateCareNote: "Light foot traffic: 24 hours\nLightweight items: 24 hours\nFull use: 48–72 hours", estimatePaymentTerms: "[Placeholder: payment terms]" }),
   });
   assert.equal(settings.status, 200);
   return { ctx, owner };
@@ -74,7 +74,7 @@ test("customer estimate page: branded header, dates, customer + job address, lin
   // Owner placeholders in brackets never reach the customer.
   assert.doesNotMatch(html, /\[Placeholder/);
   assert.match(html, /After your install/);
-  assert.match(html, /Light foot traffic: 12 hours<br>Lightweight items: 24 hours<br>Full use: 48–72 hours/);
+  assert.match(html, /Light foot traffic: 24 hours<br>Lightweight items: 24 hours<br>Full use: 48–72 hours/);
   assert.match(html, /href="http:\/\/api\.test\/public\/companies\/sample-coatings\/terms\/v\/\d+"/, "terms link pinned to a version");
   assert.match(html, /Thank you for choosing|Sample Coatings Co installs practice floors/);
   // Standalone page (old links) shows the approve button that opens the web approval page.
@@ -188,7 +188,7 @@ test("estimate PDF: real layout with header, dates, line items, discount, tax, t
   assert.match(response.headers.get("content-disposition") ?? "", /EST-1001\.pdf/);
   assert.match(pdf, /^%PDF-1\.4/);
   assert.match(pdf, /\/BaseFont \/Helvetica-Bold/);
-  for (const text of ["ESTIMATE", "EST-1001", "Valid until: Dec 31, 2026", "PREPARED FOR", "JOB ADDRESS", "Casey Sample", "400 sq ft", "$6.50", "Military / Veteran discount", "-$100.00", "Tax \\(7.5%\\)", "$2,961.63", "Deposit due at approval: $500.00", "AFTER YOUR INSTALL", "Light foot traffic: 12 hours", "Terms and Conditions"]) {
+  for (const text of ["ESTIMATE", "EST-1001", "Valid until: Dec 31, 2026", "PREPARED FOR", "JOB ADDRESS", "Casey Sample", "400 sq ft", "$6.50", "Military / Veteran discount", "-$100.00", "Tax \\(7.5%\\)", "$2,961.63", "Deposit due at approval: $500.00", "AFTER YOUR INSTALL", "Light foot traffic: 24 hours", "Terms and Conditions"]) {
     assert.ok(pdf.includes(text), `PDF has ${text}`);
   }
   assert.equal(COST_TEXT.test(pdf), false, pdf.match(COST_TEXT)?.[0]);
@@ -231,7 +231,7 @@ test("Fortress estimates show (850) 860-1181 and never the old 549-9585 number",
 test("customer-facing seeds and templates never use the old 'walk 24 / drive 48' cure wording", async () => {
   const { JOB_COMPLETE_TEXT } = await import("@serviceprolink/shared");
   assert.equal(OLD_CURE.test(JOB_COMPLETE_TEXT), false);
-  assert.match(JOB_COMPLETE_TEXT, /12 hours for light foot traffic, 24 hours for lightweight items and 48-72 hours for full use/);
+  assert.match(JOB_COMPLETE_TEXT, /24 hours for light foot traffic, 24 hours for lightweight items and 48-72 hours for full use/);
   const ctx = createContext();
   const terms = await (await ctx.app.request("/public/companies/sample-coatings/terms")).text();
   assert.equal(OLD_CURE.test(terms), false);

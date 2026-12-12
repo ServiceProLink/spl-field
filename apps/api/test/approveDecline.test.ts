@@ -30,14 +30,15 @@ async function sentEstimate(ctx: ReturnType<typeof createContext>, email: string
 
 test("Fortress terms text is the approved final text, unedited", () => {
   assert.match(FORTRESS_TERMS, /^Fortress Floor Coatings of NWFL - Standard Terms and Conditions\n\nEffective Date: December 1, 2026/);
-  assert.match(FORTRESS_TERMS, /6\.2\. Return-to-use: 12 hours for light foot traffic; 24 hours for lightweight items; 48-72 hours for full use\./);
+  assert.match(FORTRESS_TERMS, /6\.2\. Return-to-use: 24 hours for light foot traffic; 24 hours for lightweight items; 48-72 hours for full use\./);
   assert.match(FORTRESS_TERMS, /principal place of business at 3106 Gulf Breeze Pkwy/);
   assert.doesNotMatch(FORTRESS_TERMS, /3104/);
   assert.match(FORTRESS_TERMS, /Chapter 2025-140/);
   assert.match(FORTRESS_TERMS, /lien waivers and releases must use the exact statutory forms/);
   assert.match(FORTRESS_TERMS, /16\. Customer Acknowledgement[\s\S]*\(D\) Is bound\.$/);
   const source = "/workspace/fortress-warranty/fortress-terms-final-2026-12-01.txt";
-  if (existsSync(source)) assert.equal(FORTRESS_TERMS, readFileSync(source, "utf8").trim());
+  if (existsSync(source)) // Dec 12, 2026: Michael changed 6.2 light foot traffic from 12 hours to 24 hours; the Dec 1 source file is otherwise unchanged.
+    assert.equal(FORTRESS_TERMS, readFileSync(source, "utf8").trim().replace("6.2. Return-to-use: 12 hours for light foot traffic;", "6.2. Return-to-use: 24 hours for light foot traffic;"));
 });
 
 test("customer approval records consent from the Approve click and moves the card to Customer approved", async () => {

@@ -40,7 +40,7 @@ with sync_playwright() as p:
     check("page Payment: 50% of the option you choose, no placeholder", "50% of the option you choose" in pay and "[" not in pay and "Placeholder" not in body, pay.replace("\n", " | "))
     check("approve area deposit follows the chosen option", "(50%): $1,404.00" in d.get_by_test_id("approve-deposit").inner_text(), d.get_by_test_id("approve-deposit").inner_text())
     check("page has no cost, signature or old cure wording", not COST.search(body) and not SIG.search(body) and not OLD_CURE.search(body))
-    check("cure times exact", "Light foot traffic: 12 hours" in body and "Lightweight items: 24 hours" in body and "Full use: 48–72 hours" in body)
+    check("cure times exact", "Light foot traffic: 24 hours" in body and "Lightweight items: 24 hours" in body and "Full use: 48–72 hours" in body)
     check("approve button + fine print with terms link", d.get_by_test_id("approve-button").inner_text().strip() == "Approve estimate" and "Terms and Conditions" in d.get_by_test_id("approve-fine-print").inner_text())
     d.screenshot(path=shot("03-customer-estimate-desktop"), full_page=True)
     # Mobile customer page (iPhone-size)

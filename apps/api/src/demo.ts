@@ -133,7 +133,7 @@ export function applyDemoData(db: DB, now = new Date()): void {
 }
 
 /** Exact return-to-use times Michael approved. Shown on the customer estimate as "After your install". */
-export const DEMO_CARE_NOTE = "Light foot traffic: 12 hours\nLightweight items: 24 hours\nFull use: 48–72 hours";
+export const DEMO_CARE_NOTE = "Light foot traffic: 24 hours\nLightweight items: 24 hours\nFull use: 48–72 hours";
 /** Fortress rules Michael set (Nov 28, 2026): 50% deposit; 10% military and first responders discount, up to $500. */
 export const FORTRESS_ESTIMATE_DEFAULTS = { depositPercent: 50, discountLabel: "Military / First responder discount", discountTypeName: "Military / First responder", discountPercent: 10, discountCap: 500 } as const;
 /** Michael (Nov 28, 2026 ~9:32 PM CT): card, ACH, cash or check; customer pays Stripe's published fee on card (2.9% + 30¢) and ACH (0.8%, max $5). */
