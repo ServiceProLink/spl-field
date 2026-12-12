@@ -4,6 +4,7 @@ import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { nextLeadNumber, rememberSource } from "./leads";
 import { notifyUsers } from "./push";
+import { sendLeadSmsAlert } from "./leadSmsAlerts";
 import { classifyService } from "./serviceTypes";
 import { capReached } from "./ai/assist";
 import { getAiProvider } from "./ai/provider";
@@ -681,6 +682,7 @@ export async function ingestInboundEmail(deps: AppDeps, companyId: string, field
         data: customerId ? { customerId } : undefined,
       }).catch((error: unknown) => console.error("customer email push failed", error instanceof Error ? error.message : error));
     }
+    await sendLeadSmsAlert(deps, companyId, "Email from existing customer " + who + (email.subject ? ": " + email.subject.slice(0, 80) : "") + ". No new lead was made.");
     const state = openLead ? completenessOf(openLead) : null;
     return result({ action: "customer_note", reason: noteReason, inbound_id: inboundId, customer_id: customerId, lead_id: openLead?.id ?? null, lead_number: openLead?.number ?? null, completeness: state?.completeness ?? null, missing_fields: state?.missingFields ?? [] });
   }

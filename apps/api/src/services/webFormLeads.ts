@@ -6,6 +6,7 @@ import { loadCompany, recordCustomerSend, type OutboxStatus } from "./office";
 import { sendConversationMessage } from "./conversations";
 import { nextLeadNumber, recordIntake, rememberSource } from "./leads";
 import { notifyUsers } from "./push";
+import { sendLeadSmsAlert } from "./leadSmsAlerts";
 import { classifyService, cleanServiceType } from "./serviceTypes";
 import { capReached, logAssist } from "./ai/assist";
 import { customerGuide } from "./ai/companyKnowledge";
@@ -82,9 +83,11 @@ export async function pushNewLeadAlert(deps: AppDeps, companyId: string, leadId:
   const lead = one<{ id: string; number: string; first_name: string; last_name: string; source: string | null }>(deps.db, `SELECT id, number, first_name, last_name, source FROM leads WHERE id = ? AND company_id = ?`, leadId, companyId);
   if (!lead) return 0;
   const office = officeRecipientIds(deps.db, companyId);
-  if (!office.length) return 0;
   const state = leadCompletenessById(deps.db, companyId, leadId)!;
   const who = hasRealName(lead.first_name, lead.last_name) ? (lead.first_name + " " + (lead.last_name ?? "")).trim() : "New lead";
+  // Optional text copy (off unless the company turned it on). Best effort, never throws.
+  await sendLeadSmsAlert(deps, companyId, "New lead: " + who + " (" + lead.number + ")" + (lead.source ? " from " + lead.source : "") + ". " + missingLabel(state.missingFields) + ".");
+  if (!office.length) return 0;
   // Same kind + ref id as the background watcher, so one lead never alerts the same person twice.
   return notifyUsers(deps, {
     companyId,
@@ -105,6 +108,7 @@ export async function pushLeadReadyIfFlipped(deps: AppDeps, companyId: string, l
   const lead = one<{ id: string; number: string; first_name: string; last_name: string }>(deps.db, `SELECT id, number, first_name, last_name FROM leads WHERE id = ? AND company_id = ?`, leadId, companyId);
   if (!lead) return 0;
   const office = officeRecipientIds(deps.db, companyId);
+  await sendLeadSmsAlert(deps, companyId, "Lead ready: " + (lead.first_name + " " + (lead.last_name ?? "")).trim() + " (" + lead.number + ") now has name, phone, address and project. Ready to book.");
   if (!office.length) return 0;
   return notifyUsers(deps, {
     companyId,

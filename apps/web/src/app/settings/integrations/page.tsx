@@ -8,6 +8,7 @@ type Connector = { kind: string; enabled: boolean; secretMasked: string; webhook
 type WebForm = { url: string; urlWithToken: string; token: string; autoReplyEnabled: boolean; fields: string[] };
 type InboundEmailRow = { id: string; fromEmail: string | null; fromName: string | null; subject: string | null; action: "lead_created" | "lead_updated" | "customer_note" | "ignored"; reason: string | null; leadId: string | null; customerId: string | null; filled: string[]; createdAt: string };
 type InboundEmail = { url: string; urlWithToken: string; token: string; tokenHeader: string; enabled: boolean; autoReplyEnabled: boolean; fields: string[]; setup: { name: string; steps: string }[]; recent: InboundEmailRow[] };
+type LeadAlerts = { enabled: boolean; phone: string; phoneE164: string; textingConnected: boolean; textingLive: boolean };
 type EventRow = { id: string; connector: string; error: string | null; createdAt: string };
 
 const COPY: Record<string, string> = {
@@ -24,10 +25,27 @@ export default function IntegrationsPage() {
   const [showToken, setShowToken] = useState(false);
   const [inbound, setInbound] = useState<InboundEmail | null>(null);
   const [showInboundToken, setShowInboundToken] = useState(false);
+  const [alerts, setAlerts] = useState<LeadAlerts | null>(null);
+  const [alertPhone, setAlertPhone] = useState("");
+  const [alertBusy, setAlertBusy] = useState(false);
   function load() {
     api<{ connectors: Connector[]; events: EventRow[] }>("/integrations").then((data) => { setConnectors(data.connectors); setEvents(data.events); }).catch(() => undefined);
     api<{ webForm: WebForm }>("/settings/web-form").then((data) => setWebForm(data.webForm)).catch(() => undefined);
     api<{ inboundEmail: InboundEmail }>("/settings/inbound-email").then((data) => setInbound(data.inboundEmail)).catch(() => undefined);
+    api<{ leadAlerts: LeadAlerts }>("/settings/lead-alerts").then((data) => { setAlerts(data.leadAlerts); setAlertPhone(data.leadAlerts.phone); }).catch(() => undefined);
+  }
+  async function saveAlerts(body: { enabled?: boolean; phone?: string }, done: string) {
+    setAlertBusy(true);
+    try {
+      const data = await api<{ leadAlerts: LeadAlerts }>("/settings/lead-alerts", { method: "PATCH", body: JSON.stringify(body) });
+      setAlerts(data.leadAlerts);
+      setAlertPhone(data.leadAlerts.phone);
+      setMessage(done);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "That didn't save.");
+    } finally {
+      setAlertBusy(false);
+    }
   }
   async function copy(text: string, what: string) {
     try {
@@ -145,6 +163,25 @@ export default function IntegrationsPage() {
               ))}
               {inbound.recent.length === 0 ? <li className="text-muted">No emails yet.</li> : null}
             </ul>
+          </section>
+        ) : null}
+        {alerts ? (
+          <section className="mt-3 rounded-lg border border-line bg-white p-4" data-testid="lead-text-alerts">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-medium">Lead text alerts</h2>
+                <p className="mt-1 text-[12px] text-muted">Also send text (SMS) alerts for new leads and customer emails. Texts go out alongside the app push notifications, using your connected texting setup (GoHighLevel). Covers new website form leads, new email leads, leads that become Ready, and emails from existing customers.</p>
+              </div>
+              <button type="button" role="switch" disabled={alertBusy} aria-checked={alerts.enabled} aria-label="Also send text (SMS) alerts for new leads and customer emails" data-testid="lead-text-alerts-enabled" className={"mt-1 h-5 w-9 shrink-0 rounded-full " + (alerts.enabled ? "bg-accent" : "bg-line")}
+                onClick={() => void saveAlerts(alerts.enabled ? { enabled: false } : { enabled: true, phone: alertPhone }, alerts.enabled ? "Text alerts are off. App push alerts continue." : "Text alerts are on.")} />
+            </div>
+            <p className="mt-1 text-[12px]">Status {alerts.enabled ? "On" : "Off"}</p>
+            <p className="mt-1 text-[12px]">Also send text (SMS) alerts for new leads and customer emails</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input type="tel" inputMode="tel" autoComplete="tel" data-testid="lead-text-alerts-phone" aria-label="Phone number for text alerts" placeholder="(850) 860-1181" className="h-8 w-48 rounded-full border border-line bg-paper px-3 text-[12px]" value={alertPhone} onChange={(event) => setAlertPhone(event.target.value)} />
+              <button type="button" disabled={alertBusy || alertPhone.trim() === alerts.phone} data-testid="lead-text-alerts-save" className="rounded-full bg-accent px-3 py-1 text-[11px] text-white disabled:opacity-50" onClick={() => void saveAlerts({ phone: alertPhone }, "Alert number saved.")}>Save</button>
+            </div>
+            <p className="mt-2 text-[11px] text-muted">Turn it on only if you want texts in addition to the app alerts. It is off until you choose. {alerts.enabled && !alerts.textingLive ? "Heads up: texting isn't live for this company yet, so no texts will go out until outbound texting is turned on." : ""}</p>
           </section>
         ) : null}
         <div className="mt-3 space-y-3">

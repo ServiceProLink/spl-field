@@ -197,6 +197,10 @@ export function migrate(db: DB): void {
   ensureColumn(db, "companies", "inbound_email_token", "TEXT");
   ensureColumn(db, "companies", "inbound_email_enabled", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "companies", "inbound_email_auto_reply_enabled", "INTEGER NOT NULL DEFAULT 0");
+  // Optional text (SMS) copy of the office lead alerts (Dec 12 2026). OFF for every company by default. Additive only.
+  ensureColumn(db, "companies", "lead_sms_alert_enabled", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "lead_sms_alert_phone", "TEXT");
+  ensureColumn(db, "companies", "lead_sms_alert_contact_id", "TEXT");
   db.exec(`CREATE TABLE IF NOT EXISTS inbound_emails (
     id TEXT PRIMARY KEY,
     company_id TEXT NOT NULL REFERENCES companies(id),

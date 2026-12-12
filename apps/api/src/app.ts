@@ -123,6 +123,7 @@ import { locateAddress } from "./services/locate";
 import { housePhotoAt } from "./services/housePhoto";
 import { convertLead } from "./services/leadConvert";
 import { getInboundEmailSettings, ingestInboundEmail, listInboundEmailsFor, regenerateInboundEmailToken, updateInboundEmailSettings, verifyInboundEmailToken } from "./services/inboundEmail";
+import { getLeadSmsAlertSettings, updateLeadSmsAlertSettings } from "./services/leadSmsAlerts";
 import { draftMissingInfo, getWebFormSettings, ingestWebForm, pushLeadReadyIfFlipped, regenerateWebFormToken, sendMissingInfo, updateWebFormSettings, verifyWebFormToken } from "./services/webFormLeads";
 import { scheduledMessagePreview } from "./services/messages";
 import { geocodeAddress } from "./services/geocode";
@@ -1751,6 +1752,8 @@ export function createApp(deps: AppDeps) {
   authed.patch("/settings/web-form", async (c) => c.json({ webForm: updateWebFormSettings(deps, c.get("user"), await readJson(c)) }));
   authed.post("/settings/web-form/regenerate", (c) => c.json({ webForm: regenerateWebFormToken(deps, c.get("user")) }));
   // Pipeline Phase 2: inbound email settings (office only) and what customers emailed in.
+  authed.get("/settings/lead-alerts", (c) => c.json({ leadAlerts: getLeadSmsAlertSettings(deps, c.get("user")) }));
+  authed.patch("/settings/lead-alerts", async (c) => c.json({ leadAlerts: updateLeadSmsAlertSettings(deps, c.get("user"), await readJson(c)) }));
   authed.get("/settings/inbound-email", (c) => c.json({ inboundEmail: getInboundEmailSettings(deps, c.get("user")) }));
   authed.patch("/settings/inbound-email", async (c) => c.json({ inboundEmail: updateInboundEmailSettings(deps, c.get("user"), await readJson(c)) }));
   authed.post("/settings/inbound-email/regenerate", (c) => c.json({ inboundEmail: regenerateInboundEmailToken(deps, c.get("user")) }));
