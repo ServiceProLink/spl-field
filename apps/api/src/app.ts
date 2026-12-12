@@ -126,7 +126,7 @@ import { housePhotoAt } from "./services/housePhoto";
 import { convertLead } from "./services/leadConvert";
 import { getInboundEmailSettings, ingestInboundEmail, listInboundEmailsFor, regenerateInboundEmailToken, updateInboundEmailSettings, verifyInboundEmailToken } from "./services/inboundEmail";
 import { getLeadSmsAlertSettings, updateLeadSmsAlertSettings } from "./services/leadSmsAlerts";
-import { draftMissingInfo, getWebFormSettings, ingestWebForm, pushLeadReadyIfFlipped, regenerateWebFormToken, sendMissingInfo, updateWebFormSettings, verifyWebFormToken } from "./services/webFormLeads";
+import { draftMissingInfo, getWebFormSettings, ingestWebForm, pushLeadReadyIfFlipped, regenerateWebFormToken, sanitizeWebFormFields, sendMissingInfo, updateWebFormSettings, verifyWebFormToken } from "./services/webFormLeads";
 import { scheduledMessagePreview } from "./services/messages";
 import { geocodeAddress } from "./services/geocode";
 import { parseRouteNote, routeBook, routeDay, routeSuggestions } from "./services/routing";
@@ -472,7 +472,7 @@ export function createApp(deps: AppDeps) {
       return c.json(await ingestWebForm(deps, companyId, fields), 201);
     } catch (error) {
       if (error instanceof ApiError) {
-        recordIntake(deps.db, companyId, "web_form", JSON.stringify(fields).slice(0, 20_000), error.message, null);
+        recordIntake(deps.db, companyId, "web_form", JSON.stringify(sanitizeWebFormFields(fields)).slice(0, 20_000), error.message, null);
         return c.json({ ok: false, error: { code: error.code, message: error.message } }, error.status as 400);
       }
       throw error;

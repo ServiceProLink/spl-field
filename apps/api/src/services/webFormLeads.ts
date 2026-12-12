@@ -204,6 +204,71 @@ const pick = (fields: WebFormFields, keys: string[], max: number): string | null
   return null;
 };
 
+/** Fields that can carry a secret or a link back to the sender's own webhook. Never stored in the intake record. */
+const SECRET_FIELD = /webhook|token|secret|password|authorization/i;
+const SECRET_IN_URL = /([?&](?:token|_token|access_token|key|secret)=)[^&\s"'<>]+/gi;
+
+/**
+ * What is safe to keep in the intake record: no webhook/token/secret keys (the pricing calculator echoes our own
+ * webhook URL back as partnerWebhookUrl), and any ?token= left inside a text value is blanked.
+ */
+export function sanitizeWebFormFields(fields: WebFormFields): WebFormFields {
+  const clean: WebFormFields = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (SECRET_FIELD.test(key)) continue;
+    if (typeof value === "string") clean[key] = value.replace(SECRET_IN_URL, "$1[removed]");
+    else if (Array.isArray(value)) clean[key] = value.map((item) => (typeof item === "string" ? item.replace(SECRET_IN_URL, "$1[removed]") : item));
+    else clean[key] = value;
+  }
+  return clean;
+}
+
+/** The pricing calculator (floorcoat.getpricing.io) posts partnerId and a formatted price range. */
+function isPricingCalculator(fields: WebFormFields): boolean {
+  return Boolean(pick(fields, ["partnerId", "priceRangeFormatted"], 200));
+}
+
+const money = (value: unknown): string | null => {
+  const n = typeof value === "number" ? value : Number(String(value ?? "").replace(/[^0-9.]/g, ""));
+  return Number.isFinite(n) && n > 0 ? "$" + Math.round(n).toLocaleString("en-US") : null;
+};
+
+const yesNo = (value: unknown): string | null => {
+  if (value === true || value === "true" || value === "yes" || value === "on" || value === "1") return "Yes";
+  if (value === false || value === "false" || value === "no" || value === "0") return "No";
+  return null;
+};
+
+/** Calculator answers as short note lines. Only what was sent; nothing is invented. */
+function calculatorLines(fields: WebFormFields): string[] {
+  const lines: string[] = [];
+  const design = pick(fields, ["design"], 80);
+  const color = pick(fields, ["colorChoice", "color_choice"], 80);
+  const coating = pick(fields, ["coatingType", "coating_type"], 60);
+  const finish = [design, color && color !== design ? color : null].filter(Boolean).join(" / ");
+  if (finish) lines.push("Design: " + finish);
+  else if (coating) lines.push("Coating: " + coating);
+  const size = pick(fields, ["squareFootage", "square_footage", "sqft", "sq_ft"], 60);
+  if (size) lines.push("Size: " + size);
+  const timeline = pick(fields, ["timeline"], 60);
+  if (timeline) lines.push("Timeline: " + timeline);
+  const formatted = pick(fields, ["priceRangeFormatted"], 60);
+  const low = money(fields.priceRangeLow);
+  const high = money(fields.priceRangeHigh);
+  const range = formatted ?? (low && high ? low + " - " + high : low ?? high);
+  if (range) lines.push("Quoted range: " + range);
+  const financing = money(fields.monthlyFinancing);
+  if (financing) lines.push("Financing from: " + financing + "/month (if qualified)");
+  const existing = yesNo(fields.hasExistingCoating);
+  if (existing) lines.push("Existing coating: " + existing);
+  const cracks = yesNo(fields.hasCracks);
+  if (cracks) {
+    const count = pick(fields, ["crackCount"], 40);
+    lines.push("Cracks: " + cracks + (cracks === "Yes" && count ? " (" + count + ")" : ""));
+  }
+  return lines;
+}
+
 export type ParsedWebForm = {
   firstName: string;
   lastName: string;
@@ -234,7 +299,8 @@ export function parseWebForm(fields: WebFormFields): ParsedWebForm {
   const phone = normalizePhone(phoneRaw);
   const projectRaw = pick(fields, ["project_type", "projectType", "service", "service_type", "serviceType", "project", "interest"], 120);
   const message = pick(fields, ["notes", "message", "comments", "details", "description"], 2000);
-  const notes = [projectRaw ? "Project: " + projectRaw : null, message, emailRaw && !email ? "Email as typed: " + emailRaw : null, phoneRaw && !phone ? "Phone as typed: " + phoneRaw : null].filter(Boolean).join("\n") || null;
+  const calculator = calculatorLines(fields);
+  const notes = [projectRaw ? "Project: " + projectRaw : null, ...calculator, message, emailRaw && !email ? "Email as typed: " + emailRaw : null, phoneRaw && !phone ? "Phone as typed: " + phoneRaw : null].filter(Boolean).join("\n") || null;
   return {
     firstName: firstName.slice(0, 80),
     lastName: lastName.slice(0, 80),
@@ -244,10 +310,10 @@ export function parseWebForm(fields: WebFormFields): ParsedWebForm {
     address1: pick(fields, ["address", "address1", "street", "street_address", "streetAddress"], 200),
     city: pick(fields, ["city", "town"], 80),
     state: pick(fields, ["state", "province"], 40),
-    postalCode: pick(fields, ["zip", "zipcode", "zip_code", "postal_code", "postalCode", "postcode"], 20),
+    postalCode: pick(fields, ["zip", "zipcode", "zipCode", "zip_code", "postal_code", "postalCode", "postcode"], 20),
     projectType: projectRaw,
     notes,
-    source: pick(fields, ["source", "lead_source", "utm_source"], 60) ?? "Website",
+    source: pick(fields, ["source", "lead_source", "utm_source"], 60) ?? (isPricingCalculator(fields) ? "Pricing Calculator" : "Website"),
   };
 }
 
@@ -364,7 +430,7 @@ export async function ingestWebForm(deps: AppDeps, companyId: string, fields: We
     }
   }
   const state = leadCompletenessById(db, companyId, leadId)!;
-  recordIntake(db, companyId, "web_form", JSON.stringify(fields).slice(0, 20_000), null, leadId);
+  recordIntake(db, companyId, "web_form", JSON.stringify(sanitizeWebFormFields(fields)).slice(0, 20_000), null, leadId);
   if (!deduped) {
     void pushNewLeadAlert(deps, companyId, leadId).catch((error: unknown) => console.error("new lead push failed", error instanceof Error ? error.message : error));
   }
