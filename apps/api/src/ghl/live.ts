@@ -1,5 +1,5 @@
 import { GHL_CUSTOM_FIELDS, type CustomFieldMap } from "@serviceprolink/shared";
-import { GhlRequestError, type AppointmentUpdate, type ContactUpdate, type EmailInput, type GhlClient, type GhlContact, type GhlCustomField, type OpportunityUpdate, type SmsInput } from "./types";
+import { GhlRequestError, type AppointmentUpdate, type ContactLookupInput, type ContactUpdate, type EmailInput, type GhlClient, type GhlContact, type GhlCustomField, type OpportunityUpdate, type SmsInput } from "./types";
 
 type FetchImpl = typeof fetch;
 
@@ -220,6 +220,39 @@ export class LiveGhlClient implements GhlClient {
       if (error instanceof GhlRequestError && error.status === 404) return null;
       throw error;
     }
+  }
+
+  async findOrCreateContact(input: ContactLookupInput): Promise<{ contactId: string; created: boolean }> {
+    this.assertLocation(input.locationId);
+    const email = input.email?.trim().toLowerCase() || "";
+    const phone = input.phone?.trim() || "";
+    if (!email && !phone) throw new GhlRequestError("A contact needs an email or a phone number.", 422);
+    // 1) Read-only duplicate check, so an existing contact is reused as it is (nothing on it is overwritten).
+    const query = new URLSearchParams({ locationId: input.locationId });
+    if (email) query.set("email", email);
+    if (phone) query.set("number", phone);
+    try {
+      const found = (await this.request(`/contacts/search/duplicate?${query.toString()}`, { method: "GET" })) as { contact?: { id?: string } | null } | null;
+      const existing = found?.contact?.id ? String(found.contact.id) : "";
+      if (existing) return { contactId: existing, created: false };
+    } catch (error) {
+      // A token without the search scope (or an older location) falls through to upsert, which also matches by email/phone.
+      if (!(error instanceof GhlRequestError) || ![400, 401, 403, 404, 422].includes(error.status)) throw error;
+    }
+    // 2) Upsert: GoHighLevel matches on email/phone itself, so even a missed search cannot make a duplicate.
+    const body: Record<string, unknown> = { locationId: input.locationId, source: "ServiceProLink Field" };
+    if (input.firstName.trim()) body.firstName = input.firstName.trim();
+    if (input.lastName.trim()) body.lastName = input.lastName.trim();
+    if (email) body.email = email;
+    if (phone) body.phone = phone;
+    if (input.address1) body.address1 = input.address1;
+    if (input.city) body.city = input.city;
+    if (input.state) body.state = input.state;
+    if (input.postalCode) body.postalCode = input.postalCode;
+    const payload = (await this.request("/contacts/upsert", { method: "POST", body })) as { contact?: { id?: string }; new?: boolean } | null;
+    const contactId = payload?.contact?.id ? String(payload.contact.id) : "";
+    if (!contactId) throw new GhlRequestError("GoHighLevel did not return a contact id.", 502);
+    return { contactId, created: payload?.new !== false };
   }
 
   async getCustomFields(input: { locationId: string; model: "contact" | "opportunity" }): Promise<GhlCustomField[]> {

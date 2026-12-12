@@ -49,6 +49,20 @@ export type EmailInput = {
   emailTo?: string;
 };
 
+/** What GoHighLevel needs to find or make a contact. Blank fields are left out. */
+export type ContactLookupInput = {
+  locationId: string;
+  firstName: string;
+  lastName: string;
+  email: string | null;
+  /** E.164, e.g. +18505550144. */
+  phone: string | null;
+  address1: string | null;
+  city: string | null;
+  state: string | null;
+  postalCode: string | null;
+};
+
 export type AppointmentUpdate = {
   locationId: string;
   appointmentId: string;
@@ -83,6 +97,11 @@ export interface GhlClient {
   sendEmail(input: EmailInput): Promise<{ messageId: string; conversationId: string }>;
   updateAppointment(input: AppointmentUpdate): Promise<void>;
   getContact(input: { locationId: string; contactId: string }): Promise<GhlContact | null>;
+  /**
+   * Finds the contact in this location by email or phone and returns it; only when none exists, creates one.
+   * Never makes a second contact for an email or phone that is already in the location.
+   */
+  findOrCreateContact(input: ContactLookupInput): Promise<{ contactId: string; created: boolean }>;
   getPipelines(input: { locationId: string }): Promise<{ id: string; name: string; stages: { id: string; name: string }[] }[]>;
   getCustomFields(input: { locationId: string; model: "contact" | "opportunity" }): Promise<GhlCustomField[]>;
 }

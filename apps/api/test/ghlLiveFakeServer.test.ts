@@ -55,6 +55,8 @@ function fakeGhl() {
       const model = fieldsMatch[1];
       return Response.json({ customFields: GHL_CUSTOM_FIELDS.map((field) => ({ id: `cf_${model}_${field.key}`, name: field.key, fieldKey: `${model}.${field.key}`, model })) });
     }
+    if (method === "GET" && pathOnly.startsWith("/contacts/search/duplicate")) return Response.json({ contact: null });
+    if (method === "POST" && pathOnly === "/contacts/upsert") return Response.json({ contact: { id: "contact_new" }, new: true });
     if (method === "GET" && pathOnly.startsWith("/contacts/")) return Response.json({ contact: { id: pathOnly.split("/")[2], firstName: "Remote", lastName: "Person", phone: "+18505550199" } });
     return new Response("not found", { status: 404 });
   };
@@ -161,12 +163,14 @@ test("live GHL (fake server): estimate/invoice outbox texts and emails go to the
     assert.equal(one<{ status: string }>(ctx.db, `SELECT status FROM outbox_messages WHERE id = ?`, refused.id)!.status, "failed");
     ctx.fake.state.failSendWith = 0;
 
-    // No GHL contact: not sent, nothing posted.
+    // No GHL contact yet: one is found or created in the company's own location, saved on the customer, then the text goes to it.
+    run(ctx.db, `UPDATE customers SET ghl_contact_id = NULL WHERE id = ?`, customerId);
+    const unlinked = await recordCustomerSend(ctx.deps, { ...base, channel: "text", to: "+18505550144", body: "No contact yet" });
+    assert.equal(unlinked.status, "sent", String(unlinked.reason));
+    assert.equal(one<{ ghl_contact_id: string }>(ctx.db, `SELECT ghl_contact_id FROM customers WHERE id = ?`, customerId)!.ghl_contact_id, "contact_new");
+    assert.equal(ctx.fake.sends().at(-1)?.body?.contactId, "contact_new");
     run(ctx.db, `UPDATE customers SET ghl_contact_id = NULL WHERE id = ?`, customerId);
     const before = ctx.fake.sends().length;
-    const unlinked = await recordCustomerSend(ctx.deps, { ...base, channel: "text", to: "+18505550144", body: "No contact" });
-    assert.equal(unlinked.status, "failed");
-    assert.match(unlinked.reason ?? "", /isn't linked to a GoHighLevel contact/);
     // Team alerts have no mail service: saved as a draft, never "sent".
     const team = await recordCustomerSend(ctx.deps, { ...base, customerId: null, team: true, channel: "email", to: "office@fortress.example", subject: "Estimate decision", body: "Approved" });
     assert.equal(team.status, "draft");

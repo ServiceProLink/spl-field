@@ -95,9 +95,82 @@ function notConnected(): GhlClient {
     sendEmail: fail,
     updateAppointment: fail,
     getContact: fail,
+    findOrCreateContact: fail,
     getPipelines: fail,
     getCustomFields: fail,
   };
+}
+
+export type EnsureContactResult = { ok: true; contactId: string; linked: boolean } | { ok: false; reason: string };
+
+/**
+ * Gives a customer a GoHighLevel contact id so they can be emailed or texted.
+ * - Already linked: returns the saved id and calls nothing.
+ * - Not linked: finds the contact by email/phone in THIS company's own GoHighLevel location (creating one only if none
+ *   exists), then saves the id on the customer row (scoped by id AND company_id). The company's own token and location
+ *   are used, never another company's (ghlFor), and every database read and write is scoped by company_id.
+ * Never throws; a problem comes back as { ok: false, reason } in plain words.
+ */
+export async function ensureGhlContact(
+  deps: AppDeps,
+  input: { companyId: string; customerId: string; channel: "email" | "text"; emailOverride?: string | null },
+): Promise<EnsureContactResult> {
+  const customer = one<{
+    ghl_contact_id: string | null; first_name: string | null; last_name: string | null; phone: string | null; email: string | null;
+    address1: string | null; city: string | null; state: string | null; postal_code: string | null;
+  }>(
+    deps.db,
+    `SELECT ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code FROM customers WHERE id = ? AND company_id = ?`,
+    input.customerId,
+    input.companyId,
+  );
+  if (!customer) return { ok: false, reason: "No customer is linked to this message, so it wasn't sent." };
+  if (customer.ghl_contact_id) return { ok: true, contactId: customer.ghl_contact_id, linked: false };
+
+  const email = (customer.email ?? "").trim().toLowerCase() || (input.channel === "email" ? (input.emailOverride ?? "").trim().toLowerCase() : "");
+  const phone = normalizePhone(customer.phone);
+  if (input.channel === "email" && !email) return { ok: false, reason: "This customer has no email address on file, so the email wasn't sent. Add one and try again." };
+  if (input.channel === "text" && !phone) return { ok: false, reason: "This customer has no valid phone number on file, so the text wasn't sent. Add one and try again." };
+  // Sample jobs never create contacts in a live GoHighLevel location.
+  if (one(deps.db, `SELECT id FROM jobs WHERE customer_id = ? AND company_id = ? AND source = 'sample' LIMIT 1`, input.customerId, input.companyId)) {
+    return { ok: false, reason: "This is a sample customer, so it can't be sent through GoHighLevel." };
+  }
+  const connection = one<{ location_id: string }>(deps.db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, input.companyId);
+  if (!connection?.location_id) return { ok: false, reason: "GoHighLevel isn't connected for this company. Connect it in Settings → GoHighLevel." };
+
+  let contactId = "";
+  try {
+    const found = await ghlFor(deps, input.companyId).findOrCreateContact({
+      locationId: connection.location_id,
+      firstName: customer.first_name ?? "",
+      lastName: customer.last_name ?? "",
+      email: email || null,
+      phone,
+      address1: customer.address1,
+      city: customer.city,
+      state: customer.state,
+      postalCode: customer.postal_code,
+    });
+    contactId = found.contactId;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "lookup failed";
+    return { ok: false, reason: `Couldn't find or create this customer in GoHighLevel, so it wasn't sent. (${detail})` };
+  }
+  try {
+    run(
+      deps.db,
+      `UPDATE customers SET ghl_contact_id = ?, updated_at = ? WHERE id = ? AND company_id = ? AND (ghl_contact_id IS NULL OR ghl_contact_id = '')`,
+      contactId,
+      deps.now().toISOString(),
+      input.customerId,
+      input.companyId,
+    );
+  } catch {
+    // Another customer in this company already holds that contact (a duplicate customer). Send to the contact; link nothing.
+    return { ok: true, contactId, linked: false };
+  }
+  const saved = one<{ ghl_contact_id: string | null }>(deps.db, `SELECT ghl_contact_id FROM customers WHERE id = ? AND company_id = ?`, input.customerId, input.companyId);
+  return { ok: true, contactId: saved?.ghl_contact_id || contactId, linked: saved?.ghl_contact_id === contactId };
 }
 
 /**

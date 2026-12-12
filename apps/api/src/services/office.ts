@@ -30,7 +30,7 @@ import {
 } from "./estimateDocument";
 import { appendAddonToJob, customerPhotosForEstimate } from "./p2extras";
 import { approvedOptionIds, chosenOptionId, effectiveDepositAmount, priceOption, ruleFromRow } from "./estimatePricing";
-import { ghlFor } from "./ghlConnect";
+import { ensureGhlContact, ghlFor } from "./ghlConnect";
 import {
   DEFAULT_DISCOUNT_LABEL,
   appliedFromType,
@@ -554,18 +554,35 @@ async function deliverCustomerMessage(
     : undefined;
   if (!customer) return { status: "failed", reason: "No customer is linked to this message, so it wasn't sent." };
   // The mock client (tests / local) has no real contacts; it records the call against the customer id.
-  const contactId = customer.ghl_contact_id || (deps.ghl.mode === "mock" ? customer.id : "");
-  if (!contactId) return { status: "failed", reason: "This customer isn't linked to a GoHighLevel contact yet, so it wasn't sent." };
+  // Checks that cost nothing come first, so a blocked message never creates anything in GoHighLevel.
+  if (input.channel === "text") {
+    if (customer.sms_opted_out) return { status: "blocked", reason: "This number is opted out. Texting stays off until they reply START." };
+    if ((customer.phone_type ?? "mobile") !== "mobile") return { status: "blocked", reason: "Text is only sent to mobile numbers." };
+  } else if (!(input.to ?? "").trim()) {
+    return { status: "blocked", reason: "No email address on the customer." };
+  }
+  let contactId = customer.ghl_contact_id || "";
+  let mainEmail = (customer.email ?? "").trim().toLowerCase();
+  if (!contactId) {
+    if (deps.ghl.mode === "mock") {
+      // The mock client (tests / local) has no real contacts; it records the call against the customer id.
+      contactId = customer.id;
+    } else {
+      // No GoHighLevel contact yet: find (or make) one in THIS company's own location, save it on the customer, then send.
+      const linked = await ensureGhlContact(deps, { companyId: input.companyId, customerId: customer.id, channel: input.channel, emailOverride: input.to });
+      if (!linked.ok) return { status: "failed", reason: linked.reason };
+      contactId = linked.contactId;
+      if (!mainEmail && input.channel === "email") mainEmail = (input.to ?? "").trim().toLowerCase();
+    }
+  }
   const connection = one<{ location_id: string; sms_from_number: string }>(deps.db, `SELECT location_id, sms_from_number FROM ghl_connections WHERE company_id = ?`, input.companyId);
   try {
     if (input.channel === "text") {
-      if (customer.sms_opted_out) return { status: "blocked", reason: "This number is opted out. Texting stays off until they reply START." };
-      if ((customer.phone_type ?? "mobile") !== "mobile") return { status: "blocked", reason: "Text is only sent to mobile numbers." };
       await ghlFor(deps, input.companyId).sendSms({ locationId: connection?.location_id ?? "", contactId, message: input.body, fromNumber: connection?.sms_from_number ?? "" });
     } else {
       const to = (input.to ?? "").trim().toLowerCase();
       if (!to) return { status: "blocked", reason: "No email address on the customer." };
-      const main = (customer.email ?? "").trim().toLowerCase();
+      const main = mainEmail;
       await ghlFor(deps, input.companyId).sendEmail({
         locationId: connection?.location_id ?? "",
         contactId,

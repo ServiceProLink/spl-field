@@ -1,4 +1,4 @@
-import type { AppointmentUpdate, ContactUpdate, EmailInput, GhlCall, GhlClient, GhlContact, GhlCustomField, OpportunityUpdate, SmsInput } from "./types";
+import type { AppointmentUpdate, ContactLookupInput, ContactUpdate, EmailInput, GhlCall, GhlClient, GhlContact, GhlCustomField, OpportunityUpdate, SmsInput } from "./types";
 
 export class MockGhlClient implements GhlClient {
   readonly mode = "mock" as const;
@@ -79,6 +79,18 @@ export class MockGhlClient implements GhlClient {
   async getContact(input: { locationId: string; contactId: string }): Promise<GhlContact | null> {
     this.hit("getContact", input);
     return this.contacts.get(input.contactId) ?? null;
+  }
+
+  async findOrCreateContact(input: ContactLookupInput): Promise<{ contactId: string; created: boolean }> {
+    this.hit("findOrCreateContact", input);
+    const email = input.email?.trim().toLowerCase() || "";
+    const phone = input.phone?.trim() || "";
+    for (const contact of this.contacts.values()) {
+      if ((email && contact.email?.toLowerCase() === email) || (phone && contact.phone === phone)) return { contactId: contact.id, created: false };
+    }
+    const contactId = `mock_contact_${this.contacts.size + 1}`;
+    this.contacts.set(contactId, { id: contactId, firstName: input.firstName, lastName: input.lastName, phone: phone || null, email: email || null, address1: input.address1, city: input.city, state: input.state, postalCode: input.postalCode, dnd: false });
+    return { contactId, created: true };
   }
 
   async getPipelines(): Promise<{ id: string; name: string; stages: { id: string; name: string }[] }[]> {
