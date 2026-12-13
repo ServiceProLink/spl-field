@@ -5,6 +5,7 @@ import type { AppDeps, SessionUser } from "../services/types";
 import { assertDeal } from "./access";
 import { uploadDocument } from "./documents";
 import { parseAcroFormFields, renderSamplePdf } from "./pdf";
+import { humanDate } from "./humanDate";
 import { providerConfigured } from "./providers";
 import { readFileSync } from "node:fs";
 
@@ -36,9 +37,9 @@ function dealFields(deps: AppDeps, user: SessionUser, dealId: string): FillField
     { key: "seller", label: "Seller", value: party("seller"), source: "Seller on the file" },
     { key: "address", label: "Property address", value: deal.property_address, source: "Deal address" },
     { key: "price", label: "Purchase price", value: full?.purchase_price ? String(full.purchase_price) : "", source: "Deal price" },
-    { key: "effective", label: "Effective date", value: (full?.effective_date ?? deal.effective_date ?? "").slice(0, 10), source: "Effective date" },
-    { key: "closing", label: "Closing date", value: (full?.closing_date ?? deal.closing_date ?? "").slice(0, 10), source: "Closing date" },
-    { key: "inspection", label: "Inspection deadline", value: byType("inspection"), source: "Inspection deadline" },
+    { key: "effective", label: "Effective date", value: humanDate((full?.effective_date ?? deal.effective_date ?? "").slice(0, 10)), source: "Effective date" },
+    { key: "closing", label: "Closing date", value: humanDate((full?.closing_date ?? deal.closing_date ?? "").slice(0, 10)), source: "Closing date" },
+    { key: "inspection", label: "Inspection deadline", value: humanDate(byType("inspection")), source: "Inspection deadline" },
     { key: "agent", label: "Agent", value: agent ? `${agent.name}${agent.email ? ` · ${agent.email}` : ""}` : "", source: "Assigned agent" },
     { key: "brokerage", label: "Brokerage", value: office?.name ?? "", source: "Brokerage name" },
   ];

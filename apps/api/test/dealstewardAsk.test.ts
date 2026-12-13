@@ -21,7 +21,10 @@ test("Ask stays inside the role, feedback is stored for admin, and a public form
   assert.equal(asked.status, 200);
   assert.equal(answer.known, true);
   assert.match(answer.answer, /Seagrape/);
-  assert.equal(answer.citations.some((item) => item.detail.includes("deal_ds_buyer") || item.label.includes("Seagrape")), true);
+  assert.match(answer.answer, /Due between \w{3}, \w{3} \d{1,2} and /);
+  assert.equal(/\d{4}-\d{2}-\d{2}/.test(answer.answer), false);
+  assert.equal(answer.citations.some((item) => `${item.label} ${item.detail}`.includes("deal_")), false);
+  assert.equal(answer.citations.every((item) => item.label.includes("Seagrape")), true);
 
   const hidden = await (await ctx.app.request("/dealsteward/ask", { method: "POST", headers: { ...auth(priya), "content-type": "application/json" }, body: JSON.stringify({ question: "What's due this week on Seagrape?" }) })).json() as { answer: string; known: boolean };
   assert.equal(hidden.known, false);

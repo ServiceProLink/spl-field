@@ -63,7 +63,7 @@ export function AskPanel({ open, onClose }: { open: boolean; onClose: () => void
                   {turn.citations.map((item) => (
                     <li key={`${item.href}-${item.detail}`}>
                       <button type="button" className="text-teal underline" onClick={() => { onClose(); router.push(item.href); }}>{item.label}</button>
-                      {" · "}{item.detail}
+                      {item.detail ? <> · {item.detail}</> : null}
                     </li>
                   ))}
                 </ul>

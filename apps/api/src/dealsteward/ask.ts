@@ -2,6 +2,7 @@ import { addDaysKey, canSeeEveryDeal } from "@serviceprolink/shared";
 import { many, one, type DB } from "../db";
 import { getAiProvider } from "../services/ai/provider";
 import type { AppDeps, SessionUser } from "../services/types";
+import { humanDate } from "./humanDate";
 
 type Guide = { id: string; title: string; href: string; keywords: string[]; steps: string[] };
 
@@ -76,22 +77,23 @@ export async function askDealSteward(deps: AppDeps, user: SessionUser, questionR
     lines.push(`${matched.property_address} is in ${matched.stage.replaceAll("_", " ")}.`);
     if (matched.purchase_price) lines.push(`Price on the file: $${matched.purchase_price.toLocaleString("en-US")}.`);
     if (people) lines.push(`People on the file: ${people}.`);
-    if (thisWeek.length) lines.push(`Due between ${today} and ${weekEnd}: ${thisWeek.map((row) => `${row.type.replaceAll("_", " ")} on ${row.due_date.slice(0, 10)}`).join("; ")}.`);
+    if (thisWeek.length) lines.push(`Due between ${humanDate(today)} and ${humanDate(weekEnd)}: ${thisWeek.map((row) => `${row.type.replaceAll("_", " ")} on ${humanDate(row.due_date)}`).join("; ")}.`);
     else {
       const next = mine.map((row) => row.due_date.slice(0, 10)).sort()[0];
-      lines.push(next ? `Nothing on that file is due in the next 7 days. The next date I have is ${next}.` : "I don't have any pending dates on that file.");
+      lines.push(next ? `Nothing on that file is due in the next 7 days. The next date I have is ${humanDate(next)}.` : "I don't have any pending dates on that file.");
     }
-    citations.push({ label: matched.property_address, href: `/deals/${matched.id}`, detail: `File ${matched.id}` });
-    for (const row of (thisWeek.length ? thisWeek : mine).slice(0, 6)) citations.push({ label: row.type.replaceAll("_", " "), href: `/deals/${matched.id}`, detail: row.due_date.slice(0, 10) });
+    for (const row of (thisWeek.length ? thisWeek : mine).slice(0, 6)) {
+      citations.push({ label: matched.property_address, href: `/deals/${matched.id}`, detail: `${row.type.replaceAll("_", " ")} · ${humanDate(row.due_date)}` });
+    }
   } else if (aboutDates && !matched) {
     const thisWeek = deadlines.filter((row) => row.due_date.slice(0, 10) >= today && row.due_date.slice(0, 10) <= weekEnd);
     if (thisWeek.length === 0) lines.push("Nothing on your files is due in the next 7 days.");
     else {
-      lines.push(`Due on your files between ${today} and ${weekEnd}:`);
+      lines.push(`Due on your files between ${humanDate(today)} and ${humanDate(weekEnd)}:`);
       for (const row of thisWeek.slice(0, 8)) {
         const deal = deals.find((item) => item.id === row.deal_id);
-        lines.push(`${deal?.property_address ?? "A file"}: ${row.type.replaceAll("_", " ")} on ${row.due_date.slice(0, 10)}.`);
-        if (deal) citations.push({ label: deal.property_address, href: `/deals/${deal.id}`, detail: `${row.type.replaceAll("_", " ")} ${row.due_date.slice(0, 10)}` });
+        lines.push(`${deal?.property_address ?? "A file"}: ${row.type.replaceAll("_", " ")} on ${humanDate(row.due_date)}.`);
+        if (deal) citations.push({ label: deal.property_address, href: `/deals/${deal.id}`, detail: `${row.type.replaceAll("_", " ")} · ${humanDate(row.due_date)}` });
       }
     }
   }
