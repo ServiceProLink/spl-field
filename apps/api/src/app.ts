@@ -118,6 +118,8 @@ import {
   updateExpense,
 } from "./services/profit";
 import { canSeeCosts } from "./services/priceBook";
+import { userFromDealStewardApiKey } from "./dealsteward/integrations";
+import { registerDealStewardPublic } from "./dealsteward/phaseRoutes";
 import { registerDealStewardRoutes } from "./dealsteward/routes";
 import { routeDealStewardInbound } from "./dealsteward/inbound";
 import { ingestWebhook } from "./services/webhooks";
@@ -861,6 +863,19 @@ export function createApp(deps: AppDeps) {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
     if (!token) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const requestPath = c.req.path;
+    if ((requestPath === "/dealsteward" || requestPath.startsWith("/dealsteward/")) && token.startsWith("ds_")) {
+      const apiUser = userFromDealStewardApiKey(deps.db, token);
+      if (!apiUser) return c.json({ error: { code: "UNAUTHORIZED", message: "API key is not valid." } }, 401);
+      const access = companyAccess(deps.db, apiUser.companyId, deps.now());
+      if (access.mode === "closed") return c.json({ error: { code: "COMPANY_CLOSED", message: access.reason } }, 401);
+      if (access.mode === "read_only" && !allowedWhenReadOnly(c.req.method, requestPath)) {
+        return c.json({ error: { code: "READ_ONLY", message: access.reason, details: { access } } }, 402);
+      }
+      c.set("user", apiUser);
+      await next();
+      return;
+    }
     const payload = readToken(token, deps.authSecret, deps.now());
     if (!payload) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const user = loadUser(deps.db, payload.sub);
@@ -2408,6 +2423,7 @@ export function createApp(deps: AppDeps) {
   registerParityRoutes(authed, deps, readJson);
   registerRound2Routes(authed, deps, readJson);
   registerDealStewardRoutes(authed, deps);
+  registerDealStewardPublic(app, deps);
 
   app.route("/", authed);
   return app;

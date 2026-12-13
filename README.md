@@ -50,6 +50,8 @@ Sign in with a brokerage user (local pilot: Dawn Menke, `dmenke2222@gmail.com`, 
 
 Realtors upload their own licensed form PDFs and must check the license attestation before a template can be used. DealSteward does not include Florida FAR/BAR forms. Outbound SMS requires a logged consent record, an A2P 10DLC status of approved on the brokerage settings page, and, for automated texts, the Florida 8:00 AM–8:00 PM window in the brokerage texting timezone. `STOP` opts the party out. Live MLS sync is not in this release.
 
+The realtor console also has a calendar (month, week, agenda, and `.ics` export), e-sign links at `/sign/:token`, a document vault and broker compliance queue, a seller net sheet, showing-feedback drafts, a room-to-room photo tour at `/tour/:slug` when published, and Integrations for tenant API keys plus signed outbound webhooks. Inbound leads post to `POST /dealsteward/webhooks/inbound/lead` with a brokerage API key.
+
 The API listens on `0.0.0.0`. The first boot seeds Fortress Floor Coatings, the Housecall Pro team, the Gulf Breeze crew, the 10-step coating checklist, the four approved texts, and two sample jobs (Pat Sample's garage today, Jordan Sample's unscheduled patio). Sample jobs are never texted or stage-synced when `GHL_MODE=live`.
 
 ### Pilot sign-in

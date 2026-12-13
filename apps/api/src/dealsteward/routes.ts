@@ -3,6 +3,7 @@ import type { Hono } from "hono";
 import { ApiError } from "../services/errors";
 import { aiProviderStatus } from "../services/ai/provider";
 import type { AppDeps, SessionUser } from "../services/types";
+import { registerDealStewardPhaseRoutes } from "./phaseRoutes";
 import {
   addComplianceDoc,
   addListingPhotos,
@@ -124,4 +125,6 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/mls-connections/:id/sync", () => {
     throw new ApiError(404, "MLS_SYNC_UNAVAILABLE", "Live MLS board sync is not part of this release.");
   });
+
+  registerDealStewardPhaseRoutes(app, deps);
 }

@@ -27,6 +27,7 @@ import { ApiError } from "../services/errors";
 import { ghlFor } from "../services/ghlConnect";
 import type { AppDeps, SessionUser } from "../services/types";
 import { extractFieldsWithModel, phraseListingCopy, tagPhotosWithVision } from "./ai";
+import { emitDealStewardEvent } from "./integrations";
 import { parseAcroFormFields, renderApprovedPdf } from "./pdf";
 
 const CHECKLIST = [
@@ -337,6 +338,7 @@ export function createDeal(deps: AppDeps, user: SessionUser, body: Record<string
   const deal = dealOrThrow(deps.db, user, dealId);
   syncDeadlines(deps.db, user, deal, now);
   audit(deps.db, user, "deal.created", { side, stage }, dealId, now);
+  emitDealStewardEvent(deps.db, user.companyId, "deal.created", { dealId, propertyAddress: address, side, stage }, now);
   return getDeal(deps, user, dealId);
 }
 
@@ -447,6 +449,7 @@ export function updateDeal(deps: AppDeps, user: SessionUser, dealId: string, bod
   const next = dealOrThrow(deps.db, user, dealId);
   syncDeadlines(deps.db, user, next, now);
   audit(deps.db, user, "deal.updated", { stage }, dealId, now);
+  if (stage !== deal.stage) emitDealStewardEvent(deps.db, user.companyId, "deal.stage_changed", { dealId, from: deal.stage, to: stage }, now);
   return getDeal(deps, user, dealId);
 }
 
@@ -771,6 +774,7 @@ export function approveContract(deps: AppDeps, user: SessionUser, draftId: strin
     user.companyId,
   );
   audit(deps.db, user, "contract.approved", { draftId, version: draft.version }, draft.deal_id, now);
+  emitDealStewardEvent(deps.db, user.companyId, "contract.approved", { draftId, dealId: draft.deal_id, version: draft.version }, now);
   return presentDraft(one<DraftRow>(deps.db, `SELECT * FROM contract_drafts WHERE id = ? AND company_id = ?`, draftId, user.companyId)!);
 }
 
@@ -975,6 +979,7 @@ export function approveListingPack(deps: AppDeps, user: SessionUser, packId: str
     user.companyId,
   );
   audit(deps.db, user, "listing.approved", { packId }, pack.deal_id, now);
+  emitDealStewardEvent(deps.db, user.companyId, "listing_pack.approved", { packId, dealId: pack.deal_id }, now);
   return presentPack(one<PackRow>(deps.db, `SELECT * FROM listing_packs WHERE id = ? AND company_id = ?`, packId, user.companyId)!, false);
 }
 
@@ -1431,3 +1436,33 @@ export function readComplianceFile(deps: AppDeps, user: SessionUser, docId: stri
 
 export const DEALSTEWARD_STAGES = DEAL_STAGES;
 export const DEALSTEWARD_DEADLINE_TYPES = DEADLINE_TYPES;
+
+/** Approve-first SMS draft. Does not call GoHighLevel. */
+export function queueSmsDraft(deps: AppDeps, user: SessionUser, dealId: string, partyId: string, bodyText: string) {
+  const party = partyOrThrow(deps.db, user, partyId);
+  if (party.deal_id !== dealId) throw new ApiError(404, "NOT_FOUND", "Party not found.");
+  const row = insertMessage(deps, user, {
+    party,
+    channel: "sms",
+    body: bodyText,
+    subject: null,
+    status: "draft",
+    automated: true,
+    aiDraft: true,
+    warning: false,
+    scheduledFor: null,
+  });
+  return { message: presentMessage(row) };
+}
+
+/** Same consent, opt-out, A2P, and Florida quiet-hours gate used for automated texts, without sending. */
+export function explainSmsGate(deps: AppDeps, user: SessionUser, partyId: string) {
+  const party = partyOrThrow(deps.db, user, partyId);
+  try {
+    const gate = smsGate(deps, user, party, true);
+    return { delivery: gate.queued ? "queued" as const : "ready" as const, scheduledFor: gate.scheduledFor, warning: gate.warning, code: null as string | null, message: null as string | null };
+  } catch (error) {
+    if (error instanceof ApiError) return { delivery: "blocked" as const, scheduledFor: null, warning: false, code: error.code, message: error.message };
+    throw error;
+  }
+}

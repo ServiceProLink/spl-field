@@ -1,0 +1,126 @@
+import type { Hono } from "hono";
+import { ApiError } from "../services/errors";
+import type { AppDeps } from "../services/types";
+import {
+  addHotspot,
+  addScene,
+  createTour,
+  listTours,
+  publicSceneImage,
+  publicTour,
+  readSceneImage,
+  reorderScenes,
+  updateTour,
+} from "./virtualTours";
+import { calendarFeed, calendarIcs, createEvent, deleteEvent, eventIcs, listEvents, previewEventReminder, sendEventReminder, updateEvent } from "./calendar";
+import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
+import { listShowingFeedback, queueShowingFeedback, recordShowingFeedback } from "./feedback";
+import {
+  createApiKey,
+  createWebhook,
+  ingestInboundLead,
+  listApiKeys,
+  listDeliveries,
+  listWebhooks,
+  revokeApiKey,
+  sendWebhookTest,
+} from "./integrations";
+import { calculateNetSheet, getNetSheet, saveNetSheet } from "./netSheet";
+import { createSignatureRequest, getSignatureRequest, listSignatureRequests, publicCertificate, publicSignature, publicSignaturePdf, readCertificate, signDocument } from "./signatures";
+
+function actor(c: { get: (key: string) => unknown }) {
+  return c.get("user") as import("../services/types").SessionUser;
+}
+
+async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400, "BAD_JSON", "JSON object required.");
+  return body as Record<string, unknown>;
+}
+
+function meta(c: { req: { header: (name: string) => string | undefined } }) {
+  const forwarded = c.req.header("x-forwarded-for");
+  return { ip: forwarded?.split(",")[0]?.trim() || c.req.header("x-real-ip") || null, userAgent: c.req.header("user-agent") || null };
+}
+
+export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
+  app.get("/dealsteward/calendar", (c) => c.json(calendarFeed(deps, actor(c), { from: c.req.query("from"), to: c.req.query("to"), dealId: c.req.query("dealId"), eventType: c.req.query("eventType") })));
+  app.get("/dealsteward/calendar/export.ics", (c) => c.text(calendarIcs(deps, actor(c), { from: c.req.query("from"), to: c.req.query("to"), dealId: c.req.query("dealId") }), 200, { "Content-Type": "text/calendar; charset=utf-8" }));
+  app.get("/dealsteward/calendar/events", (c) => c.json(listEvents(deps, actor(c), { from: c.req.query("from"), to: c.req.query("to"), dealId: c.req.query("dealId"), eventType: c.req.query("eventType"), agentId: c.req.query("agentId") })));
+  app.post("/dealsteward/calendar/events", async (c) => c.json(createEvent(deps, actor(c), await readJson(c)), 201));
+  app.patch("/dealsteward/calendar/events/:id", async (c) => c.json(updateEvent(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.delete("/dealsteward/calendar/events/:id", (c) => c.json(deleteEvent(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/calendar/events/:id/ics", (c) => c.text(eventIcs(deps, actor(c), c.req.param("id")), 200, { "Content-Type": "text/calendar; charset=utf-8" }));
+  app.post("/dealsteward/calendar/events/:id/reminder/preview", async (c) => {
+    const body = await readJson(c);
+    return c.json(previewEventReminder(deps, actor(c), c.req.param("id"), String(body.partyId ?? "")));
+  });
+  app.post("/dealsteward/calendar/events/:id/reminder/send", async (c) => {
+    const body = await readJson(c);
+    return c.json(await sendEventReminder(deps, actor(c), c.req.param("id"), String(body.partyId ?? "")));
+  });
+  app.post("/dealsteward/calendar/events/:id/feedback-draft", (c) => c.json(queueShowingFeedback(deps, actor(c), c.req.param("id"))));
+
+  app.get("/dealsteward/deals/:id/documents", (c) => c.json(listDocuments(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/deals/:id/documents", async (c) => c.json(uploadDocument(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.get("/dealsteward/documents/:id/file", (c) => {
+    const file = readDocumentFile(deps, actor(c), c.req.param("id"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType });
+  });
+  app.post("/dealsteward/documents/:id/review", async (c) => c.json(reviewDocument(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/compliance", async (c) => c.json(reviewDeal(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.get("/dealsteward/compliance/queue", (c) => c.json(complianceQueue(deps, actor(c))));
+
+  app.post("/dealsteward/net-sheet/calculate", async (c) => c.json(calculateNetSheet(await readJson(c))));
+  app.get("/dealsteward/deals/:id/net-sheet", (c) => c.json(getNetSheet(deps, actor(c), c.req.param("id"))));
+  app.put("/dealsteward/deals/:id/net-sheet", async (c) => c.json(saveNetSheet(deps, actor(c), c.req.param("id"), await readJson(c))));
+
+  app.get("/dealsteward/deals/:id/feedback", (c) => c.json(listShowingFeedback(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/deals/:id/feedback", async (c) => c.json(recordShowingFeedback(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+
+  app.get("/dealsteward/deals/:id/signatures", (c) => c.json(listSignatureRequests(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/deals/:id/signatures", async (c) => c.json(createSignatureRequest(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.get("/dealsteward/signatures/:id", (c) => c.json(getSignatureRequest(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/signatures/:id/certificate", (c) => {
+    const file = readCertificate(deps, actor(c), c.req.param("id"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": "application/pdf" });
+  });
+
+  app.get("/dealsteward/deals/:id/tours", (c) => c.json(listTours(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/deals/:id/tours", async (c) => c.json(createTour(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.patch("/dealsteward/tours/:id", async (c) => c.json(updateTour(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/tours/:id/scenes", async (c) => c.json(addScene(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.post("/dealsteward/tours/:id/scenes/reorder", async (c) => c.json(reorderScenes(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/tours/:id/scenes/:sceneId/hotspots", async (c) => c.json(addHotspot(deps, actor(c), c.req.param("id"), c.req.param("sceneId"), await readJson(c)), 201));
+  app.get("/dealsteward/tours/:id/scenes/:sceneId/image", (c) => {
+    const file = readSceneImage(deps, actor(c), c.req.param("id"), c.req.param("sceneId"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType });
+  });
+
+  app.get("/dealsteward/integrations/api-keys", (c) => c.json(listApiKeys(deps, actor(c))));
+  app.post("/dealsteward/integrations/api-keys", async (c) => c.json(createApiKey(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/integrations/api-keys/:id/revoke", (c) => c.json(revokeApiKey(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/integrations/webhooks", (c) => listWebhooks(deps, actor(c)).then((body) => c.json(body)));
+  app.post("/dealsteward/integrations/webhooks", async (c) => c.json(await createWebhook(deps, actor(c), await readJson(c)), 201));
+  app.get("/dealsteward/integrations/webhooks/:id/deliveries", (c) => c.json(listDeliveries(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/integrations/webhooks/:id/test", (c) => sendWebhookTest(deps, actor(c), c.req.param("id")).then((body) => c.json(body)));
+  app.post("/dealsteward/webhooks/inbound/lead", async (c) => c.json(ingestInboundLead(deps, actor(c), await readJson(c)), 201));
+}
+
+export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
+  app.get("/sign/:token", (c) => c.json(publicSignature(deps, c.req.param("token"), meta(c))));
+  app.get("/sign/:token/document", (c) => {
+    const file = publicSignaturePdf(deps, c.req.param("token"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": "application/pdf" });
+  });
+  app.get("/sign/:token/certificate", (c) => {
+    const file = publicCertificate(deps, c.req.param("token"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": "application/pdf" });
+  });
+  app.post("/sign/:token", async (c) => c.json(signDocument(deps, c.req.param("token"), await readJson(c), meta(c))));
+  app.get("/tour/:slug", (c) => c.json(publicTour(deps, c.req.param("slug"))));
+  app.get("/tour/:slug/scenes/:sceneId/image", (c) => {
+    const file = publicSceneImage(deps, c.req.param("slug"), c.req.param("sceneId"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType, "Cache-Control": "public, max-age=3600" });
+  });
+}

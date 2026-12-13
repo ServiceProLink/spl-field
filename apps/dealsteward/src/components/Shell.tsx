@@ -6,13 +6,16 @@ import { clearToken, getToken } from "@/lib/api";
 
 const LINKS = [
   { href: "/pipeline", label: "Pipeline" },
+  { href: "/calendar", label: "Calendar" },
+  { href: "/compliance", label: "Compliance" },
   { href: "/settings", label: "Brokerage" },
+  { href: "/settings/integrations", label: "Integrations" },
 ];
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
-  if (path === "/login") return <>{children}</>;
+  if (path === "/login" || path.startsWith("/sign") || path.startsWith("/tour")) return <>{children}</>;
   return (
     <div className="min-h-screen">
       <header className="border-b border-line bg-teal-deep text-panel">
@@ -52,6 +55,10 @@ export function DealNav({ id }: { id: string }) {
     { href: `/deals/${id}/contract`, label: "Contract studio" },
     { href: `/deals/${id}/listing`, label: "Listing pack" },
     { href: `/deals/${id}/comms`, label: "Comms" },
+    { href: `/deals/${id}/documents`, label: "Vault" },
+    { href: `/deals/${id}/net`, label: "Net sheet" },
+    { href: `/deals/${id}/tour`, label: "Tour" },
+    { href: `/deals/${id}/feedback`, label: "Feedback" },
   ];
   return (
     <nav className="mb-4 flex gap-2 overflow-x-auto text-sm">

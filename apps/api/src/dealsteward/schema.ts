@@ -174,5 +174,216 @@ export function migrateDealSteward(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS deal_audit_company ON deal_audit(company_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS deal_events (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT REFERENCES deals(id) ON DELETE SET NULL,
+      agent_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      start_at TEXT NOT NULL,
+      end_at TEXT NOT NULL,
+      timezone TEXT NOT NULL,
+      location TEXT,
+      notes TEXT,
+      party_ids_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'scheduled',
+      reminder_enabled INTEGER NOT NULL DEFAULT 1,
+      reminder_minutes_before INTEGER NOT NULL DEFAULT 60,
+      reminder_sent_at TEXT,
+      feedback_draft_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS deal_events_company ON deal_events(company_id, start_at);
+    CREATE INDEX IF NOT EXISTS deal_events_deal ON deal_events(company_id, deal_id);
+
+    CREATE TABLE IF NOT EXISTS signature_requests (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      draft_id TEXT,
+      document_id TEXT,
+      title TEXT NOT NULL,
+      document_sha256 TEXT NOT NULL,
+      storage_path TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      completed_at TEXT,
+      certificate_path TEXT
+    );
+    CREATE INDEX IF NOT EXISTS signature_requests_company ON signature_requests(company_id, deal_id);
+
+    CREATE TABLE IF NOT EXISTS signature_signers (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      name TEXT NOT NULL,
+      email TEXT,
+      token TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL DEFAULT 'pending',
+      viewed_at TEXT,
+      signed_at TEXT,
+      declined_at TEXT,
+      ip TEXT,
+      user_agent TEXT,
+      esign_consent_at TEXT,
+      esign_consent_text TEXT,
+      signature_type TEXT,
+      signature_data TEXT,
+      signed_document_sha256 TEXT
+    );
+    CREATE INDEX IF NOT EXISTS signature_signers_request ON signature_signers(company_id, request_id);
+
+    CREATE TABLE IF NOT EXISTS signature_audit (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      signer_id TEXT,
+      action TEXT NOT NULL,
+      ip TEXT,
+      user_agent TEXT,
+      detail_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS signature_audit_request ON signature_audit(company_id, request_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS deal_documents (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      name TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      storage_path TEXT NOT NULL,
+      file_url TEXT NOT NULL,
+      sha256 TEXT NOT NULL,
+      content_type TEXT NOT NULL,
+      uploaded_by TEXT NOT NULL,
+      review_status TEXT NOT NULL DEFAULT 'pending_review',
+      reviewed_by TEXT,
+      reviewed_at TEXT,
+      review_notes TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS deal_documents_deal ON deal_documents(company_id, deal_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS deal_compliance (
+      deal_id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending_review',
+      reviewed_by TEXT,
+      reviewed_at TEXT,
+      review_notes TEXT
+    );
+    CREATE INDEX IF NOT EXISTS deal_compliance_company ON deal_compliance(company_id, status);
+
+    CREATE TABLE IF NOT EXISTS deal_net_sheets (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL UNIQUE,
+      inputs_json TEXT NOT NULL,
+      result_json TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS deal_net_sheets_company ON deal_net_sheets(company_id, deal_id);
+
+    CREATE TABLE IF NOT EXISTS showing_feedback (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      event_id TEXT,
+      interest_level TEXT,
+      price_opinion TEXT,
+      condition_rating TEXT,
+      notes TEXT,
+      recorded_by TEXT,
+      recorded_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS showing_feedback_deal ON showing_feedback(company_id, deal_id, recorded_at);
+
+    CREATE TABLE IF NOT EXISTS virtual_tours (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      listing_pack_id TEXT,
+      title TEXT NOT NULL,
+      public_slug TEXT NOT NULL UNIQUE,
+      external_embed_url TEXT,
+      status TEXT NOT NULL DEFAULT 'draft',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS virtual_tours_company ON virtual_tours(company_id, deal_id);
+
+    CREATE TABLE IF NOT EXISTS virtual_tour_scenes (
+      id TEXT PRIMARY KEY,
+      tour_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      room_type TEXT NOT NULL,
+      image_url TEXT NOT NULL,
+      storage_path TEXT NOT NULL,
+      content_type TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      sort_order INTEGER NOT NULL,
+      initial_yaw REAL NOT NULL DEFAULT 0,
+      initial_pitch REAL NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS virtual_tour_scenes_tour ON virtual_tour_scenes(company_id, tour_id, sort_order);
+
+    CREATE TABLE IF NOT EXISTS virtual_tour_hotspots (
+      id TEXT PRIMARY KEY,
+      scene_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      target_scene_id TEXT NOT NULL,
+      label TEXT NOT NULL,
+      x_pct REAL NOT NULL DEFAULT 50,
+      y_pct REAL NOT NULL DEFAULT 50,
+      yaw REAL NOT NULL DEFAULT 0,
+      pitch REAL NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS virtual_tour_hotspots_scene ON virtual_tour_hotspots(company_id, scene_id);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_api_keys (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      label TEXT NOT NULL,
+      key_prefix TEXT NOT NULL,
+      key_hash TEXT NOT NULL UNIQUE,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      revoked_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_api_keys_company ON dealsteward_api_keys(company_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_webhooks (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      label TEXT NOT NULL,
+      target_url TEXT NOT NULL,
+      signing_secret TEXT NOT NULL,
+      events_json TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_webhooks_company ON dealsteward_webhooks(company_id);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_webhook_deliveries (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      webhook_id TEXT NOT NULL,
+      event TEXT NOT NULL,
+      status_code INTEGER,
+      ok INTEGER NOT NULL,
+      error TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_webhook_deliveries_hook ON dealsteward_webhook_deliveries(company_id, webhook_id, created_at);
   `);
 }
