@@ -13,6 +13,7 @@ import { id, many, one, run } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { oversightOnly } from "./access";
+import { blockerSummaries } from "./playbooks";
 
 type DealRow = {
   id: string;
@@ -144,28 +145,49 @@ export function brokerOversight(deps: AppDeps, user: SessionUser, query: { agent
   }
   if (stage && !isDealStage(stage)) throw new ApiError(400, "BAD_REQUEST", "Unknown deal stage.");
   if (!isOversightAttention(attention)) throw new ApiError(400, "BAD_REQUEST", "Unknown filter.");
-  return buildBrokerOversight({ ...loaded, agentId, stage, attention });
+  const board = buildBrokerOversight({ ...loaded, agentId, stage, attention });
+  const summaries = blockerSummaries(deps.db, user.companyId, deps.now());
+  const byAgent = new Map<string, string[]>();
+  for (const deal of loaded.deals) {
+    const lines = summaries.get(deal.id) ?? [];
+    if (lines.length === 0) continue;
+    const current = byAgent.get(deal.agentId) ?? [];
+    for (const line of lines) {
+      if (!current.includes(line)) current.push(line);
+    }
+    byAgent.set(deal.agentId, current);
+  }
+  return {
+    ...board,
+    deals: board.deals.map((deal) => ({ ...deal, blockers: summaries.get(deal.id) ?? [] })),
+    agents: board.agents.map((agent) => ({ ...agent, blockers: (byAgent.get(agent.id) ?? []).slice(0, 3) })),
+  };
 }
 
-export function oversightDeal(deps: AppDeps, user: SessionUser, dealId: string): OversightPacket {
-  return packetFor(loadCompany(deps, user), dealId);
+function withBlockers(deps: AppDeps, user: SessionUser, packet: OversightPacket) {
+  const lines = blockerSummaries(deps.db, user.companyId, deps.now()).get(packet.deal.id) ?? [];
+  return { ...packet, blockers: lines };
 }
 
-export function signOffDeal(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>): OversightPacket {
+export function oversightDeal(deps: AppDeps, user: SessionUser, dealId: string) {
+  return withBlockers(deps, user, packetFor(loadCompany(deps, user), dealId));
+}
+
+export function signOffDeal(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
   const loaded = loadCompany(deps, user);
   if (!loaded.deals.some((deal) => deal.id === dealId)) throw new ApiError(404, "NOT_FOUND", "Deal not found.");
   saveReview(deps, user, dealId, "approved", note(body.notes, false), "oversight.sign_off");
-  return packetFor(loadCompany(deps, user), dealId);
+  return withBlockers(deps, user, packetFor(loadCompany(deps, user), dealId));
 }
 
-export function requestRevision(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>): OversightPacket {
+export function requestRevision(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
   const loaded = loadCompany(deps, user);
   if (!loaded.deals.some((deal) => deal.id === dealId)) throw new ApiError(404, "NOT_FOUND", "Deal not found.");
   saveReview(deps, user, dealId, "needs_fix", note(body.notes, true), "oversight.request_revision");
-  return packetFor(loadCompany(deps, user), dealId);
+  return withBlockers(deps, user, packetFor(loadCompany(deps, user), dealId));
 }
 
-export function flagDocument(deps: AppDeps, user: SessionUser, docId: string, body: Record<string, unknown>): OversightPacket {
+export function flagDocument(deps: AppDeps, user: SessionUser, docId: string, body: Record<string, unknown>) {
   const loaded = loadCompany(deps, user);
   const doc = one<{ id: string; deal_id: string }>(deps.db, `SELECT id, deal_id FROM deal_documents WHERE id = ? AND company_id = ?`, docId, user.companyId);
   if (!doc || !loaded.deals.some((deal) => deal.id === doc.deal_id)) throw new ApiError(404, "NOT_FOUND", "Document not found.");
@@ -181,5 +203,5 @@ export function flagDocument(deps: AppDeps, user: SessionUser, docId: string, bo
     user.companyId,
   );
   saveReview(deps, user, doc.deal_id, "needs_fix", notes, "oversight.flag_document");
-  return packetFor(loadCompany(deps, user), doc.deal_id);
+  return withBlockers(deps, user, packetFor(loadCompany(deps, user), doc.deal_id));
 }

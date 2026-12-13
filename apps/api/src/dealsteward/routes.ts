@@ -1,4 +1,5 @@
 import { BYO_LICENSE_ATTESTATION, DEAL_SIDES, DEAL_STAGES, DEADLINE_TYPES, DEALSTEWARD_ROLE_GUIDE, PARTY_ROLES, canOpenBrokerOversight, realtorRoleFor } from "@serviceprolink/shared";
+import { DEALSTEWARD_DEMO_PERSONAS, isDealStewardDemoCompany } from "./demo";
 import type { Hono } from "hono";
 import { ApiError } from "../services/errors";
 import { aiProviderStatus } from "../services/ai/provider";
@@ -71,7 +72,16 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
       partyRoles: PARTY_ROLES,
       deadlineTypes: DEADLINE_TYPES,
       licenseAttestation: BYO_LICENSE_ATTESTATION,
-      viewer: { ...realtorRoleFor(user.role), oversight: canOpenBrokerOversight(user.role, isPlatformAdmin(deps.db, user.id)) },
+      viewer: {
+        ...realtorRoleFor(user.role),
+        name: user.name,
+        email: user.email,
+        oversight: canOpenBrokerOversight(user.role, isPlatformAdmin(deps.db, user.id)),
+        demo: isDealStewardDemoCompany(user.companyId),
+      },
+      demoPersonas: isDealStewardDemoCompany(user.companyId)
+        ? DEALSTEWARD_DEMO_PERSONAS.map((persona) => ({ key: persona.key, name: persona.name, title: persona.title, email: persona.email }))
+        : [],
       roles: DEALSTEWARD_ROLE_GUIDE,
       smsWindow: {
         startHour: 8,

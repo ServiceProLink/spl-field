@@ -2,15 +2,24 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { DEAL_STAGES } from "@serviceprolink/shared";
 import { DealNav } from "@/components/Shell";
 import { api, getToken, type CheckItem, type Deadline, type Deal, type Party, type Warning } from "@/lib/api";
 
-type Detail = { deal: Deal; parties: Party[]; deadlines: Deadline[]; deadlineWarnings: Warning[]; checklist: CheckItem[] };
+type StageFile = {
+  summary: string[];
+  complianceLabel: string;
+  documents: { label: string; stateLabel: string }[];
+  deadlines: { label: string; detail: string; stateLabel: string }[];
+};
+type Reminder = { id: string; audience: string; recipientName: string; body: string };
+type Detail = { deal: Deal; parties: Party[]; deadlines: Deadline[]; deadlineWarnings: Warning[]; checklist: CheckItem[]; stageFile?: StageFile };
 
 export default function DealPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
   const [error, setError] = useState("");
   const [stage, setStage] = useState("lead");
 
@@ -18,6 +27,8 @@ export default function DealPage() {
     const data = await api<Detail>(`/dealsteward/deals/${params.id}`);
     setDetail(data);
     setStage(data.deal.stage);
+    const queued = await api<{ drafts: Reminder[] }>(`/dealsteward/deals/${params.id}/reminder-drafts`).catch(() => ({ drafts: [] as Reminder[] }));
+    setReminders(queued.drafts);
   }
 
   useEffect(() => {
@@ -37,14 +48,31 @@ export default function DealPage() {
       <h1 className="text-3xl">{deal.propertyAddress}</h1>
       <DealNav id={deal.id} />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
+      <section className="mb-4 rounded-2xl border border-line bg-panel p-4">
+        <h2 className="text-xl">Needed for this stage</h2>
+        {detail.stageFile && detail.stageFile.summary.length > 0 ? (
+          <ul className="mt-2 flex flex-wrap gap-1">
+            {detail.stageFile.summary.map((line) => <li key={line} className="rounded-full bg-sand px-2 py-1 text-xs">{line}</li>)}
+          </ul>
+        ) : <p className="mt-2 text-sm text-muted">Nothing is blocking this stage.</p>}
+        <p className="mt-3 text-sm">{detail.stageFile?.complianceLabel ?? "No broker sign-off yet"}</p>
+        {reminders.length > 0 ? (
+          <div className="mt-3">
+            <h3 className="text-sm font-medium">Reminder drafts</h3>
+            <ul className="mt-1 space-y-1 text-sm text-muted">
+              {reminders.slice(0, 4).map((draft) => <li key={draft.id}>{draft.recipientName} · {draft.body}</li>)}
+            </ul>
+          </div>
+        ) : null}
+      </section>
       <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
         <section className="rounded-2xl border border-line bg-panel p-4">
           <div className="flex flex-wrap items-center gap-2">
             <label className="text-sm">
               Stage
               <select className="ml-2 rounded-lg border border-line px-2 py-1" value={stage} onChange={(event) => setStage(event.target.value)}>
-                {["lead", "showing", "offer", "under_contract", "inspection_financing", "clear_to_close", "closed"].map((item) => (
-                  <option key={item} value={item}>{item.replaceAll("_", " ")}</option>
+                {DEAL_STAGES.map((item) => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
                 ))}
               </select>
             </label>
@@ -59,7 +87,7 @@ export default function DealPage() {
           <ul className="mt-2 divide-y divide-line text-sm">
             {detail.deadlines.map((item) => (
               <li key={item.id} className="flex items-center justify-between py-2">
-                <span className="capitalize">{item.type}</span>
+                <span className="capitalize">{item.type.replaceAll("_", " ")}</span>
                 <span>{item.dueDate} · {item.status}</span>
               </li>
             ))}

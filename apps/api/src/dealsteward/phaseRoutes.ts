@@ -16,6 +16,7 @@ import { calendarFeed, calendarIcs, createEvent, deleteEvent, eventIcs, listEven
 import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
 import { brokerOversight, flagDocument, oversightDeal, requestRevision, signOffDeal } from "./oversight";
+import { dealDrawer, listStagePlaybooks, reminderDraftsForDeal, saveStagePlaybook, scanReminderDraftsForBroker } from "./playbooks";
 import { listShowingFeedback, queueShowingFeedback, recordShowingFeedback } from "./feedback";
 import {
   createApiKey,
@@ -63,6 +64,11 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   });
   app.post("/dealsteward/calendar/events/:id/feedback-draft", (c) => c.json(queueShowingFeedback(deps, actor(c), c.req.param("id"))));
 
+  app.get("/dealsteward/deals/:id/drawer", (c) => c.json(dealDrawer(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/deals/:id/reminder-drafts", (c) => c.json(reminderDraftsForDeal(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/playbooks", (c) => c.json(listStagePlaybooks(deps, actor(c))));
+  app.put("/dealsteward/playbooks/:stage", async (c) => c.json(saveStagePlaybook(deps, actor(c), c.req.param("stage"), await readJson(c))));
+  app.post("/dealsteward/automation/scan-reminders", (c) => c.json(scanReminderDraftsForBroker(deps, actor(c))));
   app.get("/dealsteward/deals/:id/documents", (c) => c.json(listDocuments(deps, actor(c), c.req.param("id"))));
   app.post("/dealsteward/deals/:id/documents", async (c) => c.json(uploadDocument(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
   app.get("/dealsteward/documents/:id/file", (c) => {

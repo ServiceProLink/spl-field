@@ -26,3 +26,10 @@ export function oversightOnly(db: DB, user: SessionUser): void {
     throw new ApiError(403, "FORBIDDEN", "Only a managing broker can open brokerage oversight.");
   }
 }
+
+/** Same people as oversight, with copy for the playbook screen. */
+export function playbooksOnly(db: DB, user: SessionUser): void {
+  if (!canOpenBrokerOversight(user.role, isPlatformAdmin(db, user.id))) {
+    throw new ApiError(403, "FORBIDDEN", "Only a managing broker can open stage playbooks.");
+  }
+}

@@ -7,6 +7,7 @@ import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { assertDeal, officeOnly } from "./access";
 import { emitDealStewardEvent } from "./integrations";
+import { syncPlaybookChecklist } from "./playbooks";
 
 type DocRow = {
   id: string;
@@ -98,6 +99,7 @@ export function uploadDocument(deps: AppDeps, user: SessionUser, dealId: string,
     dealId,
     user.companyId,
   );
+  syncPlaybookChecklist(deps.db, user.companyId, dealId, deps.now());
   return { document: present(one<DocRow>(deps.db, `SELECT * FROM deal_documents WHERE id = ? AND company_id = ?`, docId, user.companyId)!) };
 }
 
@@ -128,6 +130,7 @@ export function reviewDocument(deps: AppDeps, user: SessionUser, docId: string, 
     user.companyId,
   );
   emitDealStewardEvent(deps.db, user.companyId, "document.reviewed", { documentId: docId, dealId: row.deal_id, status }, deps.now());
+  syncPlaybookChecklist(deps.db, user.companyId, row.deal_id, deps.now());
   return { document: present(one<DocRow>(deps.db, `SELECT * FROM deal_documents WHERE id = ? AND company_id = ?`, docId, user.companyId)!) };
 }
 

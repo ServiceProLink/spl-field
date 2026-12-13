@@ -255,7 +255,7 @@ export function calendarFeed(deps: AppDeps, user: SessionUser, query: { from?: s
       id: row.id,
       dealId: row.deal_id,
       eventType: row.type,
-      title: `${row.type} deadline`,
+      title: `${row.type.replaceAll("_", " ")} deadline`,
       startAt: `${row.due_date}T12:00:00.000Z`,
       endAt: `${row.due_date}T12:00:00.000Z`,
       allDay: true,

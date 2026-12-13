@@ -11,6 +11,29 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const personas = [
+    { key: "taylor", label: "Transaction Coordinator", name: "Taylor Brooks" },
+    { key: "jordan", label: "Agent", name: "Jordan Hale" },
+    { key: "priya", label: "Agent", name: "Priya Shah" },
+    { key: "luis", label: "Agent", name: "Luis Ortega" },
+  ];
+
+  function openDemo(persona?: string) {
+    setBusy(true);
+    setError("");
+    api<{ token: string }>("/dealsteward/demo/session", {
+      method: "POST",
+      body: persona ? JSON.stringify({ persona }) : undefined,
+    })
+      .then(async (result) => {
+        setToken(result.token);
+        const boot = await api<{ viewer: { oversight?: boolean } }>("/dealsteward/bootstrap");
+        router.push(boot.viewer.oversight ? "/oversight" : "/pipeline");
+      })
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setBusy(false));
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -44,25 +67,19 @@ export default function LoginPage() {
         {error ? <p className="text-sm text-coral">{error}</p> : null}
         <button className="w-full rounded-full bg-teal px-4 py-2 text-panel" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
-      <button
-        className="mt-4 text-sm text-teal underline"
-        type="button"
-        onClick={() => {
-          setBusy(true);
-          setError("");
-          api<{ token: string }>("/dealsteward/demo/session", { method: "POST" })
-            .then(async (result) => {
-              setToken(result.token);
-              const boot = await api<{ viewer: { oversight?: boolean } }>("/dealsteward/bootstrap");
-              router.push(boot.viewer.oversight ? "/oversight" : "/pipeline");
-            })
-            .catch((err: Error) => setError(err.message))
-            .finally(() => setBusy(false));
-        }}
-      >
+      <button className="mt-4 w-full rounded-full bg-ink px-4 py-2 text-sm text-panel" type="button" disabled={busy} onClick={() => openDemo()}>
         Open the sample brokerage
       </button>
-      <p className="mt-2 text-xs text-muted">Harbor &amp; Pine Realty is made-up data. It is not a live office, and it does not text or email anyone.</p>
+      <p className="mt-2 text-center text-xs text-muted">Maya Chen, managing broker</p>
+      <div className="mt-3 grid gap-2">
+        {personas.map((persona) => (
+          <button key={persona.key} className="rounded-full border border-line bg-panel px-4 py-2 text-sm" type="button" disabled={busy} onClick={() => openDemo(persona.key)}>
+            {persona.name}
+            <span className="text-muted"> · {persona.label}</span>
+          </button>
+        ))}
+      </div>
+      <p className="mt-3 text-xs text-muted">Harbor &amp; Pine Realty is made-up data. It is not a live office, and it does not text or email anyone.</p>
     </div>
   );
 }
