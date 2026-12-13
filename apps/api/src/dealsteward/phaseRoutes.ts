@@ -29,6 +29,7 @@ import {
   revokeApiKey,
   sendWebhookTest,
 } from "./integrations";
+import { ingestLeadEmail, leadEmailSettings } from "./leadInbox";
 import { calculateNetSheet, getNetSheet, saveNetSheet } from "./netSheet";
 import { createSignatureRequest, getSignatureRequest, listSignatureRequests, publicCertificate, publicSignature, publicSignaturePdf, readCertificate, signDocument } from "./signatures";
 import {
@@ -157,6 +158,7 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/integrations/webhooks/:id/deliveries", (c) => c.json(listDeliveries(deps, actor(c), c.req.param("id"))));
   app.post("/dealsteward/integrations/webhooks/:id/test", (c) => sendWebhookTest(deps, actor(c), c.req.param("id")).then((body) => c.json(body)));
   app.post("/dealsteward/webhooks/inbound/lead", async (c) => c.json(ingestInboundLead(deps, actor(c), await readJson(c)), 201));
+  app.get("/dealsteward/integrations/lead-email", (c) => c.json(leadEmailSettings(deps, actor(c))));
   app.post("/dealsteward/demo/reset", (c) => {
     const user = actor(c);
     if (!isDealStewardDemoCompany(user.companyId) || user.role !== "owner") {
@@ -243,4 +245,8 @@ export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
   });
   app.post("/dealsteward/hooks/docusign", async (c) => c.json(await handleSignatureWebhook(deps, "docusign", await c.req.text(), c.req.header("x-docusign-signature-1") ?? null)));
   app.post("/dealsteward/hooks/dotloop", async (c) => c.json(await handleSignatureWebhook(deps, "dotloop", await c.req.text(), c.req.header("x-dotloop-signature") ?? null)));
+  app.post("/dealsteward/webhooks/inbound-email/:companyId", async (c) => {
+    const token = c.req.header("x-dealsteward-inbound-token") || c.req.query("token") || "";
+    return c.json(ingestLeadEmail(deps, c.req.param("companyId"), token, await readJson(c)));
+  });
 }

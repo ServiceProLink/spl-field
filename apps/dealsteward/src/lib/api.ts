@@ -74,6 +74,7 @@ export type Deal = {
   baths?: number | null;
   status: string;
   fileReview?: string;
+  leadSource?: string | null;
 };
 
 export type Party = {

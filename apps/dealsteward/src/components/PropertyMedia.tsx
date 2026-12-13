@@ -47,7 +47,8 @@ function mapImage(lat: number, lng: number): string {
 
 function streetLine(address: string): string {
   const line = address.split(",")[0]?.trim();
-  return line && line !== "Address not set yet" ? line : "New home";
+  if (!line || line === "Address not set yet" || line === "Address TBD") return "Address TBD";
+  return line;
 }
 
 function DesignedThumb({ label, className = "" }: { label: string; className?: string }) {
@@ -98,12 +99,14 @@ export function PropertyHero({ address }: { address: string }) {
           <img src={mapImage(point.lat, point.lng)} alt={`Map of ${address}`} className="h-16 w-28 rounded-lg border border-line object-cover" />
         ) : null}
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13px] font-medium">{address}</p>
+          <p className="truncate text-[13px] font-medium">{streetLine(address)}</p>
           <p className="text-[11px] text-muted">{photo?.found ? photo.attribution : "A photo appears when a map point is found."}</p>
         </div>
-        <a className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-2 text-[13px] font-semibold text-white" href={directionsUrl(address)} target="_blank" rel="noopener noreferrer">
-          <Navigation size={14} /> Directions
-        </a>
+        {address.trim().length >= 8 ? (
+          <a className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-2 text-[13px] font-semibold text-white" href={directionsUrl(address)} target="_blank" rel="noopener noreferrer">
+            <Navigation size={14} /> Directions
+          </a>
+        ) : null}
       </div>
     </div>
   );

@@ -58,6 +58,7 @@ type DealRow = {
   beds?: number | null;
   baths?: number | null;
   status: string;
+  lead_source?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -182,6 +183,7 @@ function presentDeal(row: DealRow) {
     beds: row.beds ?? null,
     baths: row.baths ?? null,
     status: row.status,
+    leadSource: row.lead_source ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

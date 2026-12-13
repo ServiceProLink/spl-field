@@ -258,21 +258,25 @@ export async function sendWebhookTest(deps: AppDeps, user: SessionUser, webhookI
 }
 
 export function ingestInboundLead(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
-  const name = text(body.name);
-  const address = text(body.propertyAddress) || text(body.property_address);
-  if (!name || !address) throw new ApiError(400, "BAD_REQUEST", "Name and property address are required.");
+  const name = leadName(body);
+  const phone = leadPhone(body);
+  const email = leadEmail(body);
+  if (!name && !phone && !email) throw new ApiError(400, "BAD_REQUEST", "A lead needs a name, or a phone or email.");
+  const address = leadAddress(body);
   const side = text(body.side) || "buyer";
   if (!DEAL_SIDES.includes(side as DealSide)) throw new ApiError(400, "BAD_REQUEST", "Side must be buyer, seller, or dual.");
+  const source = leadSource(body);
   const now = deps.now().toISOString();
   const dealId = id("deal");
   run(
     deps.db,
-    `INSERT INTO deals (id, company_id, agent_id, side, property_address, stage, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'lead', 'active', ?, ?)`,
+    `INSERT INTO deals (id, company_id, agent_id, side, property_address, stage, status, lead_source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'lead', 'active', ?, ?, ?)`,
     dealId,
     user.companyId,
     user.id,
     side,
     address,
+    source,
     now,
     now,
   );
@@ -280,6 +284,7 @@ export function ingestInboundLead(deps: AppDeps, user: SessionUser, body: Record
   const role = side === "seller" ? "seller" : "buyer";
   const consentSource = text(body.smsConsentSource) || text(body.sms_consent_source);
   const consentAt = text(body.smsConsentAt) || text(body.sms_consent_at);
+  const notes = text(body.notes) || text(body.message);
   run(
     deps.db,
     `INSERT INTO deal_parties (id, deal_id, company_id, role, name, email, phone, sms_consent_status, sms_consent_source, sms_consent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -287,9 +292,9 @@ export function ingestInboundLead(deps: AppDeps, user: SessionUser, body: Record
     dealId,
     user.companyId,
     role,
-    name,
-    text(body.email) || null,
-    normalizePhone(text(body.phone)),
+    name || "New lead",
+    email || null,
+    normalizePhone(phone),
     consentSource && consentAt ? "granted" : "unknown",
     consentSource || null,
     consentSource && consentAt ? consentAt : null,
@@ -301,10 +306,40 @@ export function ingestInboundLead(deps: AppDeps, user: SessionUser, body: Record
     user.companyId,
     dealId,
     user.id,
-    JSON.stringify({ source: text(body.source) || null, notes: text(body.notes) || null }),
+    JSON.stringify({ source, notes: notes || null }),
     now,
   );
-  const followUp = contactFollowUp({ phone: text(body.phone), email: text(body.email) });
-  emitDealStewardEvent(deps.db, user.companyId, "deal.created", { dealId, propertyAddress: address, side, source: text(body.source) || null, followUp }, deps.now());
-  return { dealId, partyId, companyId: user.companyId, followUp };
+  const followUp = contactFollowUp({ phone, email });
+  emitDealStewardEvent(deps.db, user.companyId, "deal.created", { dealId, propertyAddress: address, side, source, followUp }, deps.now());
+  return { dealId, partyId, companyId: user.companyId, followUp, leadSource: source, addressPending: address.length === 0 };
+}
+
+/** A lead needs a name, or a phone or email when the form has no name. Property address is optional. */
+function leadName(body: Record<string, unknown>): string {
+  const full = text(body.name) || text(body.full_name) || text(body.fullName);
+  const combined = [text(body.first_name) || text(body.firstName), text(body.last_name) || text(body.lastName)].filter(Boolean).join(" ");
+  return full || combined;
+}
+
+function leadPhone(body: Record<string, unknown>): string {
+  return text(body.phone) || text(body.phone_number) || text(body.phoneNumber);
+}
+
+function leadEmail(body: Record<string, unknown>): string {
+  return text(body.email) || text(body.email_address) || text(body.emailAddress);
+}
+
+function leadAddress(body: Record<string, unknown>): string {
+  return text(body.propertyAddress) || text(body.property_address) || text(body.address) || text(body.listing_address) || text(body.listingAddress);
+}
+
+export function leadSource(body: Record<string, unknown>): string | null {
+  if (text(body.gclid) || text(body.gcl_id)) return "Google Ads";
+  const raw = text(body.source) || text(body.lead_source) || text(body.leadSource) || text(body.utm_source) || text(body.utmSource);
+  const lower = raw.toLowerCase();
+  if (!raw) return null;
+  if (lower.includes("google") || lower === "adwords" || lower === "ppc" || lower === "cpc") return "Google Ads";
+  if (lower.includes("zillow")) return "Zillow";
+  if (lower.includes("realtor")) return "Realtor.com";
+  return raw;
 }

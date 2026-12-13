@@ -427,6 +427,7 @@ export function migrateDealSteward(db: DB): void {
   ensureColumn(db, "deal_messages", "read_at", "TEXT");
   ensureColumn(db, "deals", "beds", "INTEGER");
   ensureColumn(db, "deals", "baths", "REAL");
+  ensureColumn(db, "deals", "lead_source", "TEXT");
   ensureColumn(db, "deal_documents", "signature_status", "TEXT");
   ensureColumn(db, "deal_documents", "signed_at", "TEXT");
   ensureColumn(db, "deal_documents", "source_provider", "TEXT");
@@ -555,6 +556,29 @@ export function migrateDealSteward(db: DB): void {
       token TEXT NOT NULL UNIQUE,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS dealsteward_lead_inbox (
+      company_id TEXT PRIMARY KEY,
+      token TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL
+    );
+  `);
+  db.exec(`
+    UPDATE deals SET lead_source = (
+      SELECT json_extract(a.detail_json, '$.source')
+      FROM deal_audit a
+      WHERE a.deal_id = deals.id AND a.company_id = deals.company_id AND a.action = 'lead.inbound'
+        AND json_extract(a.detail_json, '$.source') IS NOT NULL
+        AND json_extract(a.detail_json, '$.source') != ''
+      ORDER BY a.created_at
+      LIMIT 1
+    )
+    WHERE (lead_source IS NULL OR lead_source = '')
+      AND EXISTS (
+        SELECT 1 FROM deal_audit a
+        WHERE a.deal_id = deals.id AND a.company_id = deals.company_id AND a.action = 'lead.inbound'
+          AND json_extract(a.detail_json, '$.source') IS NOT NULL
+          AND json_extract(a.detail_json, '$.source') != ''
+      );
   `);
 }
 
