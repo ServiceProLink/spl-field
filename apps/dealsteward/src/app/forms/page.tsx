@@ -21,6 +21,9 @@ type FormCard = {
 };
 type Deal = { id: string; propertyAddress: string };
 
+type FillField = { key: string; label: string; value: string; source: string };
+type Preview = { mode: string; title: string; canApply: boolean; notice: string; fields: FillField[]; formId?: string };
+
 export default function FormsPage() {
   const router = useRouter();
   const [forms, setForms] = useState<FormCard[]>([]);
@@ -28,6 +31,8 @@ export default function FormsPage() {
   const [dealId, setDealId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
 
   useEffect(() => {
     if (!getToken()) {
@@ -48,6 +53,19 @@ export default function FormsPage() {
     setError("");
     await api(`/dealsteward/deals/${dealId}/form-library/${formId}`, { method: "POST" });
     setNotice("Attached a sample sheet to the file. It is marked SAMPLE.");
+  }
+
+  async function fill(formId: string) {
+    setError("");
+    const data = await api<Preview>(`/dealsteward/deals/${dealId}/autofill/preview`, { method: "POST", body: JSON.stringify({ formId }) });
+    setPreview(data);
+    setValues(Object.fromEntries(data.fields.map((field) => [field.key, field.value])));
+  }
+
+  async function saveDraft() {
+    if (!preview?.formId) return;
+    const saved = await api<{ notice: string }>(`/dealsteward/deals/${dealId}/autofill`, { method: "POST", body: JSON.stringify({ formId: preview.formId, fields: values }) });
+    setNotice(saved.notice);
   }
 
   return (
@@ -74,6 +92,7 @@ export default function FormsPage() {
             <div className="relative mt-3 flex flex-wrap gap-2">
               {form.officialSampleUrl ? <a className="rounded-full border border-line px-3 py-1 text-[12px] font-semibold" href={form.officialSampleUrl} target="_blank" rel="noopener noreferrer">View official sample</a> : null}
               <button type="button" className="rounded-full bg-teal px-3 py-1 text-[12px] font-semibold text-white" data-testid={`attach-${form.id}`} onClick={() => attach(form.id).catch((err: Error) => setError(err.message))}>Attach sample</button>
+              <button type="button" className="rounded-full border border-line px-3 py-1 text-[12px] font-semibold" data-testid={`fill-${form.id}`} onClick={() => fill(form.id).catch((err: Error) => setError(err.message))}>Fill from this deal</button>
               {form.kind === "licensed_placeholder" ? (
                 <label className="cursor-pointer rounded-full border border-line px-3 py-1 text-[12px] font-semibold">
                   Upload your brokerage's licensed copy
@@ -93,6 +112,21 @@ export default function FormsPage() {
           </article>
         ))}
       </div>
+      {preview ? (
+        <section className="mt-4 rounded-2xl border border-line bg-panel p-4" data-testid="autofill-review">
+          <h2 className="text-lg font-semibold">Review filled fields — {preview.title}</h2>
+          <p className="mt-1 text-sm text-muted">{preview.notice}</p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {preview.fields.map((field) => (
+              <label key={field.key} className="text-sm">{field.label}
+                <input className="mt-1 h-10 w-full rounded-lg border border-line px-3" data-testid={`fill-field-${field.key}`} value={values[field.key] ?? ""} onChange={(event) => setValues({ ...values, [field.key]: event.target.value })} />
+                <span className="text-[11px] text-muted">{field.source}</span>
+              </label>
+            ))}
+          </div>
+          {preview.canApply ? <button type="button" className="mt-3 rounded-full bg-ink px-4 py-2 text-sm text-white" data-testid="autofill-save" onClick={() => saveDraft().catch((err: Error) => setError(err.message))}>Save filled draft</button> : null}
+        </section>
+      ) : null}
     </div>
   );
 }

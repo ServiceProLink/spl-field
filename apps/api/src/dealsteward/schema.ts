@@ -555,6 +555,24 @@ export function migrateDealSteward(db: DB): void {
       token TEXT NOT NULL UNIQUE,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS dealsteward_feedback (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      user_email TEXT,
+      role TEXT NOT NULL,
+      brokerage_name TEXT,
+      category TEXT NOT NULL,
+      message TEXT NOT NULL,
+      page TEXT,
+      screenshot_path TEXT,
+      screenshot_type TEXT,
+      notify_to TEXT NOT NULL,
+      notify_status TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_feedback_company ON dealsteward_feedback(company_id, created_at);
   `);
 }
 
