@@ -6,7 +6,8 @@
     "dev": "next dev -H 0.0.0.0 -p 4313",
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p ${PORT:-4313}",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test src/**/*.test.ts"
   },
   "dependencies": {
     "@serviceprolink/shared": "*",
