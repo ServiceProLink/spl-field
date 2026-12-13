@@ -73,6 +73,7 @@ export type Deal = {
   beds?: number | null;
   baths?: number | null;
   status: string;
+  fileReview?: string;
 };
 
 export type Party = {

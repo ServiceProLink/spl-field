@@ -109,6 +109,7 @@ export default function PipelinePage() {
                               {deal.purchasePrice ? <span className="text-[12px] text-muted">${deal.purchasePrice.toLocaleString()}</span> : null}
                             </div>
                             {close ? <p className={`mt-2 text-[12px] ${close.overdue ? "text-coral" : "text-muted"}`}>{close.overdue ? close.text : `Closes ${formatDay(deal.closingDate || "")}`}</p> : null}
+                            {deal.fileReview && deal.fileReview !== "not_submitted" ? <p className="mt-1 text-[11px] text-muted" data-testid={`file-review-${deal.id}`}>File {deal.fileReview.replaceAll("_", " ")}</p> : null}
                           </div>
                         </Link>
                         <label className="block border-t border-line px-3 py-2 text-[11px] text-muted">

@@ -3,6 +3,7 @@
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DealNav } from "@/components/Shell";
+import { AutopilotPanel, ContractReader } from "@/components/OfficePanels";
 import { API_URL, api, getToken, type Contract, type Deal, type Template, type Warning } from "@/lib/api";
 
 export default function ContractPage() {
@@ -113,6 +114,8 @@ export default function ContractPage() {
       <h1 className="text-3xl">Contract studio</h1>
       <p className="text-sm text-muted">{deal.propertyAddress}. Upload licensed forms from Brokerage settings. DealSteward does not supply FAR/BAR forms.</p>
       <DealNav id={deal.id} />
+      <AutopilotPanel dealId={deal.id} />
+      <ContractReader dealId={deal.id} />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
       <form onSubmit={extract} className="grid gap-4 lg:grid-cols-2">
         <section className="space-y-3 rounded-2xl border border-line bg-panel p-4">

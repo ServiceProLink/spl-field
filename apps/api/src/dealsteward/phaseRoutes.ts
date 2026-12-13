@@ -31,6 +31,40 @@ import {
 } from "./integrations";
 import { calculateNetSheet, getNetSheet, saveNetSheet } from "./netSheet";
 import { createSignatureRequest, getSignatureRequest, listSignatureRequests, publicCertificate, publicSignature, publicSignaturePdf, readCertificate, signDocument } from "./signatures";
+import {
+  applyContractRead,
+  applyDates,
+  approveCommission,
+  cdaPdf,
+  commissionTotals,
+  createShare,
+  decideFile,
+  ensureCalendarFeed,
+  fileReviewFor,
+  getCommission,
+  getLifecycleSettings,
+  handleSignatureWebhook,
+  importEnvelope,
+  integrationsOverview,
+  isConnectProvider,
+  listImportable,
+  listOpenReviews,
+  previewDates,
+  publicCalendarFeed,
+  publicClientPage,
+  readContract,
+  revokeShare,
+  saveCommission,
+  saveLifecycleSettings,
+  saveRequiredDocs,
+  sendWithProvider,
+  setDocumentShared,
+  submitFile,
+  syncCalendars,
+  syncDealSignatures,
+  undoDates,
+} from "./officeFeatures";
+import { disconnectProvider, finishConnect, startConnect } from "./providers";
 
 function actor(c: { get: (key: string) => unknown }) {
   return c.get("user") as import("../services/types").SessionUser;
@@ -130,6 +164,57 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
     }
     return c.json(resetDealStewardDemo(deps.db, deps.now(), deps.uploadDir));
   });
+
+  app.get("/dealsteward/integrations/providers", (c) => c.json(integrationsOverview(deps, actor(c))));
+  app.get("/dealsteward/integrations/providers/:provider/start", (c) => {
+    const provider = c.req.param("provider");
+    if (!isConnectProvider(provider)) throw new ApiError(404, "NOT_FOUND", "Unknown provider.");
+    return c.json(startConnect(deps, actor(c), provider));
+  });
+  app.delete("/dealsteward/integrations/providers/:provider", (c) => {
+    const provider = c.req.param("provider");
+    if (!isConnectProvider(provider)) throw new ApiError(404, "NOT_FOUND", "Unknown provider.");
+    return c.json(disconnectProvider(deps, actor(c), provider));
+  });
+  app.post("/dealsteward/integrations/calendars/sync", (c) => syncCalendars(deps, actor(c)).then((body) => c.json(body)));
+  app.post("/dealsteward/calendar/feed", (c) => c.json(ensureCalendarFeed(deps, actor(c))));
+  app.get("/dealsteward/lifecycle", (c) => c.json(getLifecycleSettings(deps, actor(c))));
+  app.put("/dealsteward/lifecycle", async (c) => c.json(saveLifecycleSettings(deps, actor(c), await readJson(c))));
+  app.put("/dealsteward/required-docs", async (c) => c.json(saveRequiredDocs(deps, actor(c), await readJson(c))));
+  app.get("/dealsteward/file-reviews", (c) => c.json(listOpenReviews(deps, actor(c))));
+  app.get("/dealsteward/commissions", (c) => c.json(commissionTotals(deps, actor(c))));
+
+  app.post("/dealsteward/deals/:id/dates/preview", async (c) => c.json(previewDates(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/dates/apply", async (c) => c.json(applyDates(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/dates/undo", (c) => c.json(undoDates(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/deals/:id/contract-read", async (c) => c.json(await readContract(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/contract-read/:readId/apply", async (c) => c.json(applyContractRead(deps, actor(c), c.req.param("id"), c.req.param("readId"), await readJson(c))));
+  app.get("/dealsteward/deals/:id/file-review", (c) => c.json(fileReviewFor(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/deals/:id/file-review/submit", (c) => c.json(submitFile(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/deals/:id/file-review/decide", async (c) => c.json(decideFile(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.get("/dealsteward/deals/:id/commission", (c) => c.json(getCommission(deps, actor(c), c.req.param("id"))));
+  app.put("/dealsteward/deals/:id/commission", async (c) => c.json(saveCommission(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/commission/approve", (c) => c.json(approveCommission(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/deals/:id/cda", (c) => {
+    const bytes = cdaPdf(deps, actor(c), c.req.param("id"));
+    return c.body(new Uint8Array(bytes), 200, { "Content-Type": "application/pdf" });
+  });
+  app.post("/dealsteward/deals/:id/share", async (c) => c.json(createShare(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.post("/dealsteward/deals/:id/share/:token/revoke", (c) => c.json(revokeShare(deps, actor(c), c.req.param("id"), c.req.param("token"))));
+  app.post("/dealsteward/documents/:id/share", async (c) => {
+    const body = await readJson(c);
+    return c.json(setDocumentShared(deps, actor(c), c.req.param("id"), body.shared !== false));
+  });
+  app.post("/dealsteward/deals/:id/provider-signatures", async (c) => c.json(await sendWithProvider(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.post("/dealsteward/deals/:id/signatures/sync", (c) => syncDealSignatures(deps, actor(c), c.req.param("id")).then((body) => c.json(body)));
+  app.get("/dealsteward/integrations/docusign/completed", (c) => listImportable(deps, actor(c), "docusign").then((body) => c.json(body)));
+  app.get("/dealsteward/integrations/dotloop/completed", (c) => listImportable(deps, actor(c), "dotloop").then((body) => c.json(body)));
+  app.post("/dealsteward/deals/:id/import/docusign", async (c) => c.json(await importEnvelope(deps, actor(c), c.req.param("id"), "docusign", textId(await readJson(c)))));
+  app.post("/dealsteward/deals/:id/import/dotloop", async (c) => c.json(await importEnvelope(deps, actor(c), c.req.param("id"), "dotloop", textId(await readJson(c)))));
+}
+
+function textId(body: Record<string, unknown>): string {
+  return typeof body.externalId === "string" ? body.externalId.trim() : "";
 }
 
 export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
@@ -148,4 +233,14 @@ export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
     const file = publicSceneImage(deps, c.req.param("slug"), c.req.param("sceneId"));
     return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType, "Cache-Control": "public, max-age=3600" });
   });
+  app.get("/client/:token", (c) => c.json(publicClientPage(deps, c.req.param("token"))));
+  app.get("/dealsteward/calendar/feed/:token", (c) => c.text(publicCalendarFeed(deps, c.req.param("token").replace(/\.ics$/, "")), 200, { "Content-Type": "text/calendar; charset=utf-8" }));
+  app.get("/dealsteward/integrations/oauth/:provider/callback", async (c) => {
+    const provider = c.req.param("provider");
+    if (!isConnectProvider(provider)) throw new ApiError(404, "NOT_FOUND", "Unknown provider.");
+    const done = await finishConnect(deps, provider, c.req.query("code") || "", c.req.query("state") || "");
+    return c.json({ connected: true, provider, companyId: done.companyId });
+  });
+  app.post("/dealsteward/hooks/docusign", async (c) => c.json(await handleSignatureWebhook(deps, "docusign", await c.req.text(), c.req.header("x-docusign-signature-1") ?? null)));
+  app.post("/dealsteward/hooks/dotloop", async (c) => c.json(await handleSignatureWebhook(deps, "dotloop", await c.req.text(), c.req.header("x-dotloop-signature") ?? null)));
 }

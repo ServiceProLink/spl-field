@@ -26,7 +26,7 @@ export type DealSide = (typeof DEAL_SIDES)[number];
 export const PARTY_ROLES = ["buyer", "seller", "co_op_agent", "title", "lender", "inspector"] as const;
 export type PartyRole = (typeof PARTY_ROLES)[number];
 
-export const DEADLINE_TYPES = ["escrow", "inspection", "financing", "appraisal", "title", "closing"] as const;
+export const DEADLINE_TYPES = ["escrow", "inspection", "financing", "appraisal", "title", "title_cure", "closing"] as const;
 export type DeadlineType = (typeof DEADLINE_TYPES)[number];
 
 export const CONTRACT_APPROVAL = ["draft", "reviewed", "approved", "exported"] as const;

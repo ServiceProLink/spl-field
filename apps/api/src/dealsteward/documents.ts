@@ -49,6 +49,10 @@ function present(row: DocRow) {
     reviewedAt: row.reviewed_at,
     reviewNotes: row.review_notes,
     createdAt: row.created_at,
+    signatureStatus: "signature_status" in row ? (row as DocRow & { signature_status?: string | null }).signature_status ?? null : null,
+    signedAt: "signed_at" in row ? (row as DocRow & { signed_at?: string | null }).signed_at ?? null : null,
+    sourceProvider: "source_provider" in row ? (row as DocRow & { source_provider?: string | null }).source_provider ?? null : null,
+    sharedWithClient: "shared_with_client" in row ? (row as DocRow & { shared_with_client?: number | null }).shared_with_client === 1 : false,
   };
 }
 
