@@ -6,6 +6,16 @@ import type { SessionUser } from "../services/types";
 
 export type DealAccess = { id: string; company_id: string; agent_id: string; property_address: string; effective_date: string | null; closing_date: string | null };
 
+/** Agents keep new work on themselves. Brokers and coordinators may pick any active user in the company. */
+export function resolveAgent(db: DB, user: SessionUser, raw: unknown): string {
+  const requested = typeof raw === "string" ? raw.trim() : "";
+  if (!requested || requested === user.id) return user.id;
+  if (!canSeeEveryDeal(user.role)) throw new ApiError(403, "FORBIDDEN", "You can only assign new work to yourself.");
+  const member = one<{ id: string }>(db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, requested, user.companyId);
+  if (!member) throw new ApiError(400, "BAD_REQUEST", "That agent is not in this brokerage.");
+  return member.id;
+}
+
 export function assertDeal(db: DB, user: SessionUser, dealId: string): DealAccess {
   const deal = one<DealAccess>(db, `SELECT id, company_id, agent_id, property_address, effective_date, closing_date FROM deals WHERE id = ? AND company_id = ?`, dealId, user.companyId);
   if (!deal || (!canSeeEveryDeal(user.role) && deal.agent_id !== user.id)) throw new ApiError(404, "NOT_FOUND", "Deal not found.");

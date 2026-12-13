@@ -2,21 +2,46 @@
 
 @theme {
   --color-ink: #14261f;
-  --color-muted: #5c6b62;
-  --color-paper: #f3efe6;
-  --color-panel: #fffdf8;
-  --color-line: #e2d7c6;
+  --color-muted: #4d6158;
+  --color-paper: #f3f6f4;
+  --color-panel: #ffffff;
+  --color-line: #d5e0da;
   --color-teal: #1f6f5b;
   --color-teal-deep: #143f34;
   --color-brass: #8d6a32;
-  --color-sand: #efe4d0;
+  --color-sand: #e7f2ed;
   --color-coral: #9c3b2e;
-  --font-sans: "Avenir Next", "Segoe UI", sans-serif;
-  --font-display: Palatino, "Iowan Old Style", Georgia, serif;
+  --font-sans: var(--font-inter), "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-barlow), var(--font-inter), "Segoe UI", sans-serif;
 }
 
 html, body { min-height: 100%; }
-body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
-h1, h2, h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+h1, h2, h3, .display {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+h1 { font-weight: 800; }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
+
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--color-teal);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+main .grid > * { min-width: 0; }

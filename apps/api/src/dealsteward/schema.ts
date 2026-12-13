@@ -424,6 +424,7 @@ export function migrateDealSteward(db: DB): void {
   ensureColumn(db, "realtor_settings", "tagline", "TEXT");
   ensureColumn(db, "realtor_settings", "checklist_json", "TEXT");
   ensureColumn(db, "realtor_settings", "compliance_templates_json", "TEXT");
+  ensureColumn(db, "deal_messages", "read_at", "TEXT");
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

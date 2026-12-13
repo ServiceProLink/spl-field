@@ -15,6 +15,7 @@ const COLORS: Record<string, string> = {
   walkthrough: "bg-sand",
   closing: "bg-teal-deep text-panel",
   client_meeting: "bg-line",
+  task: "bg-sand",
   escrow: "bg-sand",
   financing: "bg-sand",
   title: "bg-sand",
@@ -91,8 +92,8 @@ export default function CalendarPage() {
     <div>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="text-xs uppercase tracking-[0.18em] text-brass">Realtor calendar</p>
-          <h1 className="text-3xl">Showings and contingency dates</h1>
+          <h1 className="text-2xl">Calendar</h1>
+          <p className="text-sm text-muted">Showings, tasks, and contingency dates. Tap a deal to open the file.</p>
         </div>
         <div className="flex flex-wrap gap-2 text-sm">
           {(["month", "week", "agenda"] as const).map((item) => (
@@ -104,15 +105,18 @@ export default function CalendarPage() {
         </div>
       </div>
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
-      <form onSubmit={create} className="mb-4 grid gap-2 rounded-2xl border border-line bg-panel p-4 sm:grid-cols-5">
+      <details className="mb-4 rounded-xl border border-line bg-white p-3">
+        <summary className="cursor-pointer text-sm font-semibold">Add to the calendar</summary>
+        <form onSubmit={create} className="mt-3 grid gap-2 sm:grid-cols-5">
         <input className="rounded-lg border border-line px-3 py-2" placeholder="Title" value={title} onChange={(event) => setTitle(event.target.value)} required />
         <select className="rounded-lg border border-line px-3 py-2" value={eventType} onChange={(event) => setEventType(event.target.value)}>
-          {["showing", "open_house", "inspection", "appraisal", "walkthrough", "closing", "client_meeting", "other"].map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}
+          {["showing", "open_house", "inspection", "appraisal", "walkthrough", "closing", "client_meeting", "task", "other"].map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}
         </select>
         <input className="rounded-lg border border-line px-3 py-2" type="datetime-local" value={start} onChange={(event) => setStart(event.target.value)} required />
         <input className="rounded-lg border border-line px-3 py-2" type="datetime-local" value={end} onChange={(event) => setEnd(event.target.value)} required />
         <button className="rounded-full bg-teal px-4 py-2 text-panel">Add</button>
-      </form>
+        </form>
+      </details>
       <label className="mb-3 block text-sm">Filter
         <select className="ml-2 rounded-lg border border-line bg-panel px-2 py-1" value={type} onChange={(event) => setType(event.target.value)}>
           <option value="">All</option>

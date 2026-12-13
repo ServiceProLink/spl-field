@@ -22,6 +22,7 @@ import {
   canSeeEveryDeal,
   checklistLabels,
   complianceTemplates,
+  clientMessageTemplate,
   contactFollowUp,
   followUpDraft,
   normalizePhone,
@@ -36,6 +37,7 @@ import { ghlFor } from "../services/ghlConnect";
 import type { AppDeps, SessionUser } from "../services/types";
 import { extractFieldsWithModel, phraseListingCopy, tagPhotosWithVision } from "./ai";
 import { isDealStewardDemoCompany } from "./demo";
+import { resolveAgent } from "./access";
 import { applyStagePlaybook, playbookDeadlineTypes, stageFileForDeal } from "./playbooks";
 import { emitDealStewardEvent } from "./integrations";
 import { parseAcroFormFields, renderApprovedPdf } from "./pdf";
@@ -320,6 +322,7 @@ export function createDeal(deps: AppDeps, user: SessionUser, body: Record<string
   const now = deps.now();
   const dealId = id("deal");
   const price = typeof body.purchasePrice === "number" ? body.purchasePrice : null;
+  const agentId = resolveAgent(deps.db, user, body.agentId);
   run(
     deps.db,
     `INSERT INTO deals (
@@ -327,7 +330,7 @@ export function createDeal(deps: AppDeps, user: SessionUser, body: Record<string
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
     dealId,
     user.companyId,
-    user.id,
+    agentId,
     side,
     address,
     text(body.parcelId) || null,
@@ -1039,6 +1042,7 @@ type MessageRow = {
   scheduled_for: string | null;
   error: string | null;
   created_at: string;
+  read_at?: string | null;
 };
 
 function presentMessage(row: MessageRow) {
@@ -1055,6 +1059,7 @@ function presentMessage(row: MessageRow) {
     aiDraft: row.ai_draft === 1,
     approvedBy: row.approved_by,
     approvedAt: row.approved_at,
+    readAt: row.read_at ?? null,
     providerMessageId: row.provider_message_id,
     ghlConversationId: row.ghl_conversation_id,
     quietHoursWarning: row.quiet_hours_warning === 1,
@@ -1143,7 +1148,8 @@ async function deliver(deps: AppDeps, user: SessionUser, party: PartyRow, channe
 
 function insertMessage(deps: AppDeps, user: SessionUser, input: {
   party: PartyRow;
-  channel: "sms" | "email";
+  channel: "sms" | "email" | "note";
+  direction?: "outbound" | "note";
   body: string;
   subject: string | null;
   status: string;
@@ -1163,12 +1169,13 @@ function insertMessage(deps: AppDeps, user: SessionUser, input: {
     `INSERT INTO deal_messages (
       id, company_id, deal_id, party_id, channel, direction, body, subject, status, automated, ai_draft,
       approved_by, approved_at, provider_message_id, ghl_conversation_id, quiet_hours_warning, scheduled_for, error, created_at
-    ) VALUES (?, ?, ?, ?, ?, 'outbound', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     messageId,
     user.companyId,
     input.party.deal_id,
     input.party.id,
     input.channel,
+    input.direction ?? "outbound",
     input.body,
     input.subject,
     input.status,
@@ -1249,6 +1256,7 @@ export async function approveDealMessage(deps: AppDeps, user: SessionUser, messa
   const message = one<MessageRow>(deps.db, `SELECT * FROM deal_messages WHERE id = ? AND company_id = ?`, messageId, user.companyId);
   if (!message) throw new ApiError(404, "NOT_FOUND", "Message not found.");
   dealOrThrow(deps.db, user, message.deal_id);
+  if (message.channel === "note") throw new ApiError(409, "BAD_REQUEST", "Notes stay on the file. They are not sent.");
   if (message.status !== "draft") throw new ApiError(409, "APPROVAL_REQUIRED", "Only a draft can be approved.");
   if (body.confirm !== true) throw new ApiError(400, "APPROVAL_REQUIRED", "Set confirm: true to send this draft.");
   const party = partyOrThrow(deps.db, user, message.party_id);
@@ -1470,6 +1478,62 @@ export function readComplianceFile(deps: AppDeps, user: SessionUser, docId: stri
 
 export const DEALSTEWARD_STAGES = DEAL_STAGES;
 export const DEALSTEWARD_DEADLINE_TYPES = DEADLINE_TYPES;
+
+/** A note on the person. It is stored on the thread and is never sent. */
+export function saveDealNote(deps: AppDeps, user: SessionUser, partyId: string, bodyText: string) {
+  const party = partyOrThrow(deps.db, user, partyId);
+  const note = bodyText.trim();
+  if (!note) throw new ApiError(400, "BAD_REQUEST", "Write the note before saving it.");
+  const row = insertMessage(deps, user, {
+    party,
+    channel: "note",
+    direction: "note",
+    body: note,
+    subject: null,
+    status: "saved",
+    automated: false,
+    aiDraft: false,
+    warning: false,
+    scheduledFor: null,
+  });
+  return { message: presentMessage(row), party: presentParty(party) };
+}
+
+/**
+ * Saves a text or email as a draft. Does not call GoHighLevel, Twilio, or email.
+ * A person approves it later with the existing approve route.
+ */
+export function queueClientDraft(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+  const party = partyOrThrow(deps.db, user, text(body.partyId));
+  const deal = dealOrThrow(deps.db, user, party.deal_id);
+  const templateId = text(body.template);
+  const built = templateId
+    ? clientMessageTemplate({
+      id: templateId,
+      agentName: user.name,
+      partyName: party.name,
+      address: deal.property_address,
+      whenLabel: text(body.whenLabel) || null,
+    })
+    : null;
+  if (templateId && !built) throw new ApiError(400, "BAD_REQUEST", "Unknown message template.");
+  const channel = text(body.channel) === "email" || (!text(body.channel) && built?.channel === "email") ? "email" : "sms";
+  const messageBody = text(body.body) || built?.body || "";
+  if (!messageBody) throw new ApiError(400, "BAD_REQUEST", "Write a message or pick a template.");
+  const subject = text(body.subject) || built?.subject || (channel === "email" ? `About ${deal.property_address}` : null);
+  const row = insertMessage(deps, user, {
+    party,
+    channel,
+    body: messageBody,
+    subject,
+    status: "draft",
+    automated: false,
+    aiDraft: false,
+    warning: false,
+    scheduledFor: null,
+  });
+  return { message: presentMessage(row) };
+}
 
 /** Approve-first SMS draft. Does not call GoHighLevel. */
 export function queueSmsDraft(deps: AppDeps, user: SessionUser, dealId: string, partyId: string, bodyText: string) {

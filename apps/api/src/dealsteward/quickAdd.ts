@@ -1,0 +1,155 @@
+import {
+  addDaysKey,
+  canSeeEveryDeal,
+  dateKeyInZone,
+  isDealQuickAddKind,
+  partyRoleForQuickAdd,
+  showingEventType,
+  sideForQuickAdd,
+  stageForQuickAdd,
+  zonedTimeToUtc,
+  type DealQuickAddKind,
+} from "@serviceprolink/shared";
+import { one } from "../db";
+import { ApiError } from "../services/errors";
+import type { AppDeps, SessionUser } from "../services/types";
+import { createEvent } from "./calendar";
+import { addParty, createDeal, saveDealNote } from "./service";
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function companyZone(db: AppDeps["db"], companyId: string): string {
+  return one<{ timezone: string }>(db, `SELECT timezone FROM companies WHERE id = ?`, companyId)?.timezone || "America/New_York";
+}
+
+function windowFrom(now: Date, timeZone: string, dayOffset: number, hour: number, minutes: number) {
+  const key = dateKeyInZone(new Date(now.getTime() + dayOffset * 86_400_000), timeZone);
+  const [year, month, day] = key.split("-").map(Number);
+  const start = zonedTimeToUtc({ year, month, day, hour, minute: 0, second: 0 }, timeZone);
+  return { startAt: start.toISOString(), endAt: new Date(start.getTime() + minutes * 60_000).toISOString(), timeZone };
+}
+
+function plusMinutes(value: string, minutes: number): string {
+  if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(value)) return new Date(new Date(value).getTime() + minutes * 60_000).toISOString();
+  const match = value.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})/);
+  if (!match) return value;
+  const total = Number(match[2]) * 60 + Number(match[3]) + minutes;
+  const date = addDaysKey(match[1], Math.floor(total / 1440));
+  const mins = ((total % 1440) + 1440) % 1440;
+  return `${date}T${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
+}
+
+function requireName(body: Record<string, unknown>): string {
+  const name = text(body.name);
+  if (!name) throw new ApiError(400, "BAD_REQUEST", "Name is required.");
+  return name;
+}
+
+function personDeal(deps: AppDeps, user: SessionUser, kind: "lead" | "buyer" | "seller" | "deal", body: Record<string, unknown>) {
+  const name = kind === "deal" ? text(body.name) : requireName(body);
+  const side = sideForQuickAdd(kind, text(body.want) || text(body.side));
+  const stage = stageForQuickAdd(kind);
+  const address = text(body.propertyAddress) || (kind === "deal" ? "" : text(body.want)) || (kind === "deal" ? "" : "Address not set yet");
+  if (kind === "deal" && !text(body.propertyAddress)) throw new ApiError(400, "BAD_REQUEST", "Property address is required.");
+  const zone = companyZone(deps.db, user.companyId);
+  const created = createDeal(deps, user, {
+    side,
+    stage,
+    propertyAddress: address,
+    agentId: text(body.agentId) || undefined,
+    effectiveDate: kind === "deal" ? (text(body.effectiveDate) || dateKeyInZone(deps.now(), zone)) : undefined,
+    purchasePrice: typeof body.purchasePrice === "number" ? body.purchasePrice : undefined,
+  });
+  const party = name
+    ? addParty(deps, user, created.deal.id, {
+      name,
+      role: partyRoleForQuickAdd(side),
+      phone: text(body.phone),
+      email: text(body.email),
+    })
+    : null;
+  return { kind, deal: created.deal, party, checklist: created.checklist, deadlines: created.deadlines };
+}
+
+function addShowing(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+  const address = text(body.propertyAddress) || text(body.location);
+  if (!address) throw new ApiError(400, "BAD_REQUEST", "Property address is required.");
+  const openHouse = body.openHouse === true || text(body.eventType) === "open_house";
+  const zone = companyZone(deps.db, user.companyId);
+  const fallback = windowFrom(deps.now(), zone, 1, 10, 60);
+  const startAt = text(body.startAt) || fallback.startAt;
+  const endAt = text(body.endAt) || (text(body.startAt) ? plusMinutes(startAt, 60) : fallback.endAt);
+  let dealId = text(body.dealId);
+  let partyId = "";
+  if (!dealId && text(body.name)) {
+    const person = personDeal(deps, user, "lead", { ...body, propertyAddress: address, want: openHouse ? "sell" : text(body.want) });
+    dealId = person.deal.id;
+    partyId = person.party?.id ?? "";
+  }
+  const event = createEvent(deps, user, {
+    eventType: showingEventType(openHouse),
+    title: text(body.title) || `${openHouse ? "Open house" : "Showing"} at ${address}`,
+    dealId: dealId || undefined,
+    agentId: text(body.agentId) || undefined,
+    startAt,
+    endAt,
+    timezone: zone,
+    location: address,
+    notes: text(body.notes) || text(body.want) || null,
+    partyIds: partyId ? [partyId] : undefined,
+  });
+  return { kind: "showing" as const, event: event.event, dealId: dealId || null };
+}
+
+function addTask(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+  const title = text(body.title) || text(body.body) || text(body.name);
+  if (!title) throw new ApiError(400, "BAD_REQUEST", "Say what the task is.");
+  const zone = companyZone(deps.db, user.companyId);
+  const fallback = windowFrom(deps.now(), zone, 1, 9, 30);
+  const startAt = text(body.startAt) || fallback.startAt;
+  const endAt = text(body.endAt) || (text(body.startAt) ? plusMinutes(startAt, 30) : fallback.endAt);
+  const event = createEvent(deps, user, {
+    eventType: "task",
+    title,
+    dealId: text(body.dealId) || undefined,
+    agentId: text(body.agentId) || undefined,
+    startAt,
+    endAt,
+    timezone: zone,
+    location: text(body.propertyAddress) || null,
+    notes: text(body.notes) || null,
+  });
+  return { kind: "task" as const, event: event.event };
+}
+
+function addNote(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+  const note = text(body.body) || text(body.notes);
+  if (!note) throw new ApiError(400, "BAD_REQUEST", "Write the note before saving it.");
+  let partyId = text(body.partyId);
+  let dealId = text(body.dealId);
+  if (!partyId) {
+    const person = personDeal(deps, user, "lead", body);
+    partyId = person.party?.id ?? "";
+    dealId = person.deal.id;
+  }
+  const saved = saveDealNote(deps, user, partyId, note);
+  return { kind: "note" as const, message: saved.message, party: saved.party, dealId };
+}
+
+/** One short form for the + button. Company-scoped. Does not text or email anyone. */
+export function quickAdd(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+  const kind = text(body.kind);
+  if (!isDealQuickAddKind(kind)) throw new ApiError(400, "BAD_REQUEST", "Choose a lead, buyer, seller, showing, deal, task, or note.");
+  const requestedAgent = text(body.agentId);
+  if (requestedAgent && requestedAgent !== user.id && !canSeeEveryDeal(user.role)) {
+    throw new ApiError(403, "FORBIDDEN", "You can only assign new work to yourself.");
+  }
+  if (kind === "showing") return addShowing(deps, user, body);
+  if (kind === "task") return addTask(deps, user, body);
+  if (kind === "note") return addNote(deps, user, body);
+  return personDeal(deps, user, kind, body);
+}
+
+export type { DealQuickAddKind };

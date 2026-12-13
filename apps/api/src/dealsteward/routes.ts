@@ -5,7 +5,9 @@ import { ApiError } from "../services/errors";
 import { aiProviderStatus } from "../services/ai/provider";
 import { isPlatformAdmin } from "../services/platform";
 import type { AppDeps, SessionUser } from "../services/types";
+import { getPerson, homeFeed, listInbox, listPeople, saveDraft } from "./commsHub";
 import { registerDealStewardPhaseRoutes } from "./phaseRoutes";
+import { quickAdd } from "./quickAdd";
 import {
   addComplianceDoc,
   addListingPhotos,
@@ -35,6 +37,7 @@ import {
   readTemplateFile,
   recordConsent,
   releaseQueuedMessages,
+  saveDealNote,
   sendDealMessage,
   setChecklist,
   updateContractDraft,
@@ -92,6 +95,17 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
       mlsSync: "unavailable",
       ai: { provider: ai.provider, live: ai.live, model: ai.model },
     });
+  });
+
+  app.get("/dealsteward/home", (c) => c.json(homeFeed(deps, actor(c))));
+  app.get("/dealsteward/people", (c) => c.json(listPeople(deps, actor(c))));
+  app.get("/dealsteward/people/:id", (c) => c.json(getPerson(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/inbox", (c) => c.json(listInbox(deps, actor(c))));
+  app.post("/dealsteward/quick-add", async (c) => c.json(quickAdd(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/messages/drafts", async (c) => c.json(saveDraft(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/notes", async (c) => {
+    const body = await readJson(c);
+    return c.json(saveDealNote(deps, actor(c), String(body.partyId ?? ""), String(body.body ?? "")), 201);
   });
 
   app.get("/dealsteward/deals", (c) => c.json(listDeals(deps, actor(c))));

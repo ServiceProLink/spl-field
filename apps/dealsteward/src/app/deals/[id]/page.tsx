@@ -3,6 +3,7 @@
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DEAL_STAGES } from "@serviceprolink/shared";
+import { CommsPanel } from "@/components/CommsPanel";
 import { DealNav } from "@/components/Shell";
 import { api, getToken, type CheckItem, type Deadline, type Deal, type Party, type Warning } from "@/lib/api";
 
@@ -126,6 +127,9 @@ export default function DealPage() {
             {detail.parties.length === 0 ? <li className="text-muted">Add parties from Comms.</li> : null}
           </ul>
         </section>
+      </div>
+      <div className="mt-4">
+        <CommsPanel dealId={deal.id} />
       </div>
     </div>
   );
