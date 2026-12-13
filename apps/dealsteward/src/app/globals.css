@@ -20,4 +20,3 @@ body { background: var(--color-paper); color: var(--color-ink); font-family: var
 h1, h2, h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
-a { color: inherit; }

@@ -23,3 +23,4 @@ export * from "./trades";
 export * from "./dealsteward";
 export * from "./dealstewardBrokerage";
 export * from "./dealstewardOffice";
+export * from "./dealstewardOversight";

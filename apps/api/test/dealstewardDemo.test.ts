@@ -5,7 +5,9 @@ import {
   DEALSTEWARD_DEMO_AGENT_EMAIL,
   DEALSTEWARD_DEMO_COMPANY_ID,
   DEALSTEWARD_DEMO_COORDINATOR_EMAIL,
+  DEALSTEWARD_DEMO_LUIS_EMAIL,
   DEALSTEWARD_DEMO_OWNER_EMAIL,
+  DEALSTEWARD_DEMO_PRIYA_EMAIL,
   DEALSTEWARD_DEMO_PASSWORD,
   DEALSTEWARD_DEMO_SIGN_TOKEN,
   DEALSTEWARD_DEMO_TOUR_SLUG,
@@ -56,8 +58,10 @@ test("sample brokerage is isolated, repeatable, and ready to click through", asy
   assert.equal(jordanList.deals.some((deal) => deal.propertyAddress.includes("Seagrape")), true);
   const taylorList = (await (await ctx.app.request("/dealsteward/deals", { headers: auth(taylor) })).json()) as { deals: { propertyAddress: string }[] };
   assert.equal(taylorList.deals.some((deal) => deal.propertyAddress.includes("Oleander")), true);
-  const team = (await (await ctx.app.request("/dealsteward/team", { headers: auth(maya) })).json()) as { team: { realtorRoleLabel: string }[] };
-  assert.deepEqual(team.team.map((person) => person.realtorRoleLabel).sort(), ["Agent", "Managing broker", "Transaction coordinator"]);
+  const team = (await (await ctx.app.request("/dealsteward/team", { headers: auth(maya) })).json()) as { team: { name: string; realtorRoleLabel: string }[] };
+  assert.deepEqual(team.team.map((person) => person.name).sort(), ["Jordan Hale", "Luis Ortega", "Maya Chen", "Priya Shah", "Taylor Brooks"]);
+  assert.equal(team.team.filter((person) => person.realtorRoleLabel === "Agent").length, 3);
+  assert.equal(team.team.some((person) => person.name === "Maya Chen" && person.realtorRoleLabel === "Managing broker"), true);
 
   const calendar = await ctx.app.request(`/dealsteward/calendar?from=2026-10-01T00:00:00.000Z&to=2026-12-01T00:00:00.000Z`, { headers: auth(maya) });
   const feed = (await calendar.json()) as { items: { title: string }[] };
@@ -70,6 +74,48 @@ test("sample brokerage is isolated, repeatable, and ready to click through", asy
   assert.equal(((await sheet.json()) as { sheet: { estimatedNet: number } }).sheet.estimatedNet > 0, true);
   const queue = await ctx.app.request("/dealsteward/compliance/queue", { headers: auth(maya) });
   assert.equal(((await queue.json()) as { documents: { name: string }[] }).documents.some((doc) => doc.name === "Seller disclosure"), true);
+  const boardResponse = await ctx.app.request("/dealsteward/oversight", { headers: auth(maya) });
+  const board = (await boardResponse.json()) as {
+    summary: { needsSignOff: number; missingRequiredDocs: number; overdueDeadlines: number; upcomingDeadlines: number };
+    agents: { name: string }[];
+    deals: { propertyAddress: string; tone: string; overdueCount: number; missingDocuments: string[]; attention: string[] }[];
+  };
+  assert.equal(boardResponse.status, 200, JSON.stringify(board));
+  assert.equal(board.summary.needsSignOff >= 1, true);
+  assert.equal(board.summary.missingRequiredDocs >= 1, true);
+  assert.equal(board.summary.overdueDeadlines >= 1, true);
+  assert.equal(board.summary.upcomingDeadlines >= 1, true);
+  assert.equal(board.agents.some((agent) => agent.name === "Priya Shah"), true);
+  assert.equal(board.agents.some((agent) => agent.name === "Luis Ortega"), true);
+  assert.equal(board.deals.some((deal) => deal.propertyAddress.includes("Magnolia") && deal.attention.includes("Waiting on sign-off")), true);
+  assert.equal(board.deals.some((deal) => deal.propertyAddress.includes("Seagrape") && deal.missingDocuments.length > 0), true);
+  assert.equal(board.deals.some((deal) => deal.propertyAddress.includes("Palmetto") && deal.overdueCount > 0), true);
+  assert.equal(board.deals.find((deal) => deal.propertyAddress.includes("Marsh View"))?.tone, "good");
+  const signoff = (await (await ctx.app.request("/dealsteward/oversight?attention=sign_off", { headers: auth(maya) })).json()) as { deals: { propertyAddress: string }[]; summary: { missingRequiredDocs: number } };
+  assert.equal(signoff.deals.some((deal) => deal.propertyAddress.includes("Magnolia")), true);
+  assert.equal(signoff.deals.some((deal) => deal.propertyAddress.includes("Marsh View")), false);
+  assert.equal(signoff.summary.missingRequiredDocs >= 1, true);
+  const missingDocs = (await (await ctx.app.request("/dealsteward/oversight?attention=missing_docs", { headers: auth(maya) })).json()) as { deals: { propertyAddress: string }[] };
+  assert.equal(missingDocs.deals.some((deal) => deal.propertyAddress.includes("Seagrape")), true);
+  assert.equal(missingDocs.deals.some((deal) => deal.propertyAddress.includes("Marsh View")), false);
+  const overdue = (await (await ctx.app.request("/dealsteward/oversight?attention=overdue", { headers: auth(maya) })).json()) as { deals: { propertyAddress: string }[] };
+  assert.equal(overdue.deals.some((deal) => deal.propertyAddress.includes("Palmetto")), true);
+  assert.equal(overdue.deals.some((deal) => deal.propertyAddress.includes("Marsh View")), false);
+  assert.equal((await ctx.app.request("/dealsteward/oversight", { headers: auth(jordan) })).status, 403);
+  assert.equal((await ctx.app.request("/dealsteward/oversight", { headers: auth(taylor) })).status, 403);
+  const priya = await loginDemo(ctx, DEALSTEWARD_DEMO_PRIYA_EMAIL);
+  const luis = await loginDemo(ctx, DEALSTEWARD_DEMO_LUIS_EMAIL);
+  assert.equal((await ctx.app.request("/dealsteward/oversight", { headers: auth(priya) })).status, 403);
+  const priyaDeals = (await (await ctx.app.request("/dealsteward/deals", { headers: auth(priya) })).json()) as { deals: { propertyAddress: string }[] };
+  assert.equal(priyaDeals.deals.some((deal) => deal.propertyAddress.includes("Magnolia")), true);
+  assert.equal(priyaDeals.deals.some((deal) => deal.propertyAddress.includes("Marsh View")), false);
+  const luisDeals = (await (await ctx.app.request("/dealsteward/deals", { headers: auth(luis) })).json()) as { deals: { propertyAddress: string }[] };
+  assert.equal(luisDeals.deals.some((deal) => deal.propertyAddress.includes("Marsh View")), true);
+  assert.equal(luisDeals.deals.some((deal) => deal.propertyAddress.includes("Magnolia")), false);
+  const mayaBoot = (await (await ctx.app.request("/dealsteward/bootstrap", { headers: auth(maya) })).json()) as { viewer: { oversight: boolean } };
+  const jordanBoot = (await (await ctx.app.request("/dealsteward/bootstrap", { headers: auth(jordan) })).json()) as { viewer: { oversight: boolean } };
+  assert.equal(mayaBoot.viewer.oversight, true);
+  assert.equal(jordanBoot.viewer.oversight, false);
   const missing = await ctx.app.request("/dealsteward/deals/deal_ds_nophone", { headers: auth(jordan) });
   assert.equal(((await missing.json()) as { parties: { followUp: { label: string } }[] }).parties[0]?.followUp.label, "Missing phone");
   const noEmail = await ctx.app.request("/dealsteward/deals/deal_ds_noemail", { headers: auth(taylor) });

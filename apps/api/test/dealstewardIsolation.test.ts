@@ -200,8 +200,23 @@ test("brokerage B cannot read, edit, or delete brokerage A records", async () =>
     assert.equal(stillThere.data.deal.propertyAddress, "18 Seagrape Lane, Jacksonville");
     const guide = await call(ctx, officeA.token, "GET", "/dealsteward/bootstrap");
     assert.equal(guide.data.viewer.label, "Managing broker");
+    assert.equal(guide.data.viewer.oversight, true);
     assert.equal(guide.data.roles.some((role: { key: string }) => role.key === "platform_admin"), true);
     assert.equal(guide.data.roles.some((role: { key: string }) => role.key === "transaction_coordinator"), true);
+    const oversightB = await call(ctx, officeB.token, "GET", "/dealsteward/oversight");
+    assert.equal(oversightB.status, 200, oversightB.text);
+    assert.equal(JSON.stringify(oversightB.data).includes("Seagrape"), false);
+    assert.equal(JSON.stringify(oversightB.data).includes("Alex Agent"), false);
+    const oversightDeal = await call(ctx, officeB.token, "GET", `/dealsteward/oversight/deals/${dealId}`);
+    assert.equal(oversightDeal.status, 404);
+    const oversightSign = await call(ctx, officeB.token, "POST", `/dealsteward/oversight/deals/${dealId}/sign-off`, {});
+    assert.equal(oversightSign.status, 404);
+    const agentOversight = await call(ctx, agent, "GET", "/dealsteward/oversight");
+    assert.equal(agentOversight.status, 403);
+    const agentGuide = await call(ctx, agent, "GET", "/dealsteward/bootstrap");
+    assert.equal(agentGuide.data.viewer.oversight, false);
+    const coordinatorOversight = await call(ctx, coordinator, "GET", "/dealsteward/oversight");
+    assert.equal(coordinatorOversight.status, 403);
   } finally {
     resetDealStewardWebhookTestHooks();
   }
