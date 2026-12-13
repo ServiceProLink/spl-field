@@ -20,7 +20,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [office, setOffice] = useState("");
   const [role, setRole] = useState("");
-  const signedIn = typeof window !== "undefined" && Boolean(getToken());
+  const [oversight, setOversight] = useState(false);
   useEffect(() => {
     if (PUBLIC(path)) return;
     if (!getToken()) {
@@ -28,11 +28,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
       return;
     }
     Promise.all([
-      api<{ viewer: { label: string } }>("/dealsteward/bootstrap"),
+      api<{ viewer: { label: string; oversight?: boolean } }>("/dealsteward/bootstrap"),
       api<{ settings: { displayName: string } }>("/dealsteward/settings"),
     ])
       .then(([boot, settings]) => {
         setRole(boot.viewer.label);
+        setOversight(boot.viewer.oversight === true);
         setOffice(settings.settings.displayName);
       })
       .catch(() => {
@@ -45,16 +46,19 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen">
       <header className="border-b border-line bg-teal-deep text-panel">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <Link href="/pipeline" className="flex min-w-0 items-baseline gap-2">
+          <Link href={oversight ? "/oversight" : "/pipeline"} className="flex min-w-0 items-baseline gap-2">
             <span className="font-display text-xl">DealSteward</span>
             <span className="truncate text-xs tracking-wide text-sand">{office || "Your brokerage"}{role ? ` · ${role}` : ""}</span>
           </Link>
-          <nav className="flex w-full items-center gap-1 overflow-x-auto text-sm sm:w-auto">
-            {LINKS.map((link) => (
-              <Link key={link.href} href={link.href} className={`rounded-full px-3 py-1 ${path.startsWith(link.href) ? "bg-panel text-teal-deep" : "text-sand"}`}>
-                {link.label}
-              </Link>
-            ))}
+          <nav className="flex w-full flex-wrap items-center gap-1 text-sm sm:w-auto">
+            {(oversight ? [{ href: "/oversight", label: "Broker oversight" }, ...LINKS] : LINKS).map((link) => {
+              const active = link.href === "/settings" ? path === "/settings" : path.startsWith(link.href);
+              return (
+                <Link key={link.href} href={link.href} className={`rounded-full px-3 py-1 ${active ? "bg-panel text-teal-deep" : "text-sand"}`}>
+                  {link.label}
+                </Link>
+              );
+            })}
             <button
               className="rounded-full px-3 py-1 text-sand"
               onClick={() => {
@@ -67,7 +71,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">{signedIn || PUBLIC(path) ? children : <p className="text-muted">Opening sign-in…</p>}</main>
+      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
     </div>
   );
 }

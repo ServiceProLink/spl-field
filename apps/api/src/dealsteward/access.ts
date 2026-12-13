@@ -1,6 +1,7 @@
-import { canManageBrokerage, canSeeEveryDeal, canSignOffCompliance } from "@serviceprolink/shared";
+import { canManageBrokerage, canOpenBrokerOversight, canSeeEveryDeal, canSignOffCompliance } from "@serviceprolink/shared";
 import { one, type DB } from "../db";
 import { ApiError } from "../services/errors";
+import { isPlatformAdmin } from "../services/platform";
 import type { SessionUser } from "../services/types";
 
 export type DealAccess = { id: string; company_id: string; agent_id: string; property_address: string; effective_date: string | null; closing_date: string | null };
@@ -17,4 +18,11 @@ export function officeOnly(user: SessionUser): void {
 
 export function complianceOnly(user: SessionUser): void {
   if (!canSignOffCompliance(user.role)) throw new ApiError(403, "FORBIDDEN", "Only a managing broker or transaction coordinator can sign off.");
+}
+
+/** Managing broker, brokerage owner, or platform admin. Agents and coordinators are refused. */
+export function oversightOnly(db: DB, user: SessionUser): void {
+  if (!canOpenBrokerOversight(user.role, isPlatformAdmin(db, user.id))) {
+    throw new ApiError(403, "FORBIDDEN", "Only a managing broker can open brokerage oversight.");
+  }
 }

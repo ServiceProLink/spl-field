@@ -15,6 +15,7 @@ import {
 import { calendarFeed, calendarIcs, createEvent, deleteEvent, eventIcs, listEvents, previewEventReminder, sendEventReminder, updateEvent } from "./calendar";
 import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
+import { brokerOversight, flagDocument, oversightDeal, requestRevision, signOffDeal } from "./oversight";
 import { listShowingFeedback, queueShowingFeedback, recordShowingFeedback } from "./feedback";
 import {
   createApiKey,
@@ -71,6 +72,11 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/documents/:id/review", async (c) => c.json(reviewDocument(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.post("/dealsteward/deals/:id/compliance", async (c) => c.json(reviewDeal(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.get("/dealsteward/compliance/queue", (c) => c.json(complianceQueue(deps, actor(c))));
+  app.get("/dealsteward/oversight", (c) => c.json(brokerOversight(deps, actor(c), { agentId: c.req.query("agentId"), stage: c.req.query("stage"), attention: c.req.query("attention") })));
+  app.get("/dealsteward/oversight/deals/:id", (c) => c.json(oversightDeal(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/oversight/deals/:id/sign-off", async (c) => c.json(signOffDeal(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/oversight/deals/:id/request-revision", async (c) => c.json(requestRevision(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/oversight/documents/:id/flag", async (c) => c.json(flagDocument(deps, actor(c), c.req.param("id"), await readJson(c))));
 
   app.post("/dealsteward/net-sheet/calculate", async (c) => c.json(calculateNetSheet(await readJson(c))));
   app.get("/dealsteward/deals/:id/net-sheet", (c) => c.json(getNetSheet(deps, actor(c), c.req.param("id"))));

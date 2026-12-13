@@ -1,7 +1,8 @@
-import { BYO_LICENSE_ATTESTATION, DEAL_SIDES, DEAL_STAGES, DEADLINE_TYPES, DEALSTEWARD_ROLE_GUIDE, PARTY_ROLES, realtorRoleFor } from "@serviceprolink/shared";
+import { BYO_LICENSE_ATTESTATION, DEAL_SIDES, DEAL_STAGES, DEADLINE_TYPES, DEALSTEWARD_ROLE_GUIDE, PARTY_ROLES, canOpenBrokerOversight, realtorRoleFor } from "@serviceprolink/shared";
 import type { Hono } from "hono";
 import { ApiError } from "../services/errors";
 import { aiProviderStatus } from "../services/ai/provider";
+import { isPlatformAdmin } from "../services/platform";
 import type { AppDeps, SessionUser } from "../services/types";
 import { registerDealStewardPhaseRoutes } from "./phaseRoutes";
 import {
@@ -61,6 +62,7 @@ function pdf(c: { body: (data: Uint8Array, status: 200, headers: Record<string, 
 
 export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/bootstrap", (c) => {
+    const user = actor(c);
     const ai = aiProviderStatus();
     return c.json({
       product: "DealSteward",
@@ -69,7 +71,7 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
       partyRoles: PARTY_ROLES,
       deadlineTypes: DEADLINE_TYPES,
       licenseAttestation: BYO_LICENSE_ATTESTATION,
-      viewer: realtorRoleFor(actor(c).role),
+      viewer: { ...realtorRoleFor(user.role), oversight: canOpenBrokerOversight(user.role, isPlatformAdmin(deps.db, user.id)) },
       roles: DEALSTEWARD_ROLE_GUIDE,
       smsWindow: {
         startHour: 8,

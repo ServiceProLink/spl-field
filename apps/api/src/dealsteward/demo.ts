@@ -16,11 +16,15 @@ export const DEALSTEWARD_DEMO_COMPANY_ID = "co_ds_demo";
 export const DEALSTEWARD_DEMO_OWNER_ID = "usr_ds_maya";
 export const DEALSTEWARD_DEMO_COORDINATOR_ID = "usr_ds_taylor";
 export const DEALSTEWARD_DEMO_AGENT_ID = "usr_ds_jordan";
+export const DEALSTEWARD_DEMO_PRIYA_ID = "usr_ds_priya";
+export const DEALSTEWARD_DEMO_LUIS_ID = "usr_ds_luis";
 
 export const DEALSTEWARD_DEMO_PASSWORD = "HarborPine-demo";
 export const DEALSTEWARD_DEMO_OWNER_EMAIL = "maya@harborpine-demo.example";
 export const DEALSTEWARD_DEMO_COORDINATOR_EMAIL = "taylor@harborpine-demo.example";
 export const DEALSTEWARD_DEMO_AGENT_EMAIL = "jordan@harborpine-demo.example";
+export const DEALSTEWARD_DEMO_PRIYA_EMAIL = "priya@harborpine-demo.example";
+export const DEALSTEWARD_DEMO_LUIS_EMAIL = "luis@harborpine-demo.example";
 
 export const DEALSTEWARD_DEMO_SIGN_TOKEN = "dsdemoHarborPineAda";
 export const DEALSTEWARD_DEMO_TOUR_SLUG = "harbor-pine-lanai";
@@ -449,11 +453,209 @@ function seedRows(db: DB, now: Date, uploadDir: string | null): void {
     CO,
     scenePath || "pending-file",
   );
+  seedShowcaseDeals(db, now, uploadDir, checklist);
+}
+
+const SHOWCASE_AGENTS = [
+  { id: DEALSTEWARD_DEMO_PRIYA_ID, name: "Priya Shah", email: DEALSTEWARD_DEMO_PRIYA_EMAIL, phone: "+19045550143" },
+  { id: DEALSTEWARD_DEMO_LUIS_ID, name: "Luis Ortega", email: DEALSTEWARD_DEMO_LUIS_EMAIL, phone: "+19045550144" },
+] as const;
+
+function checklistForDemo(db: DB): string[] {
+  const row = one<{ checklist_json: string | null }>(db, `SELECT checklist_json FROM realtor_settings WHERE company_id = ?`, CO);
+  if (!row?.checklist_json) return [...STARTER_DEAL_CHECKLIST];
+  try {
+    const parsed = JSON.parse(row.checklist_json) as unknown;
+    if (Array.isArray(parsed)) {
+      const labels = parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+      if (labels.length > 0) return labels;
+    }
+  } catch {
+    /* starter list */
+  }
+  return [...STARTER_DEAL_CHECKLIST];
+}
+
+/**
+ * Extra agents and files so a managing broker can see sign-off, missing documents,
+ * a missed deadline, and a clean file on one screen. Safe to run more than once.
+ */
+function seedShowcaseDeals(db: DB, now: Date, uploadDir: string | null, checklist: string[]): void {
+  const stamp = now.toISOString();
+  const office = one<{ default_office_id: string }>(db, `SELECT default_office_id FROM companies WHERE id = ?`, CO)?.default_office_id;
+  if (!office) return;
+  let passwordHash: string | null = null;
+  for (const person of SHOWCASE_AGENTS) {
+    if (one(db, `SELECT id FROM users WHERE id = ?`, person.id)) continue;
+    passwordHash ??= hashPassword(dealStewardDemoPassword());
+    run(
+      db,
+      `INSERT INTO users (id, company_id, office_id, name, email, phone, role, password_hash, active, must_change_password, notes, created_at, permissions_json)
+       VALUES (?, ?, ?, ?, ?, ?, 'crew_lead', ?, 1, 0, 'DealSteward sample brokerage. Not a real person.', ?, ?)`,
+      person.id,
+      CO,
+      office,
+      person.name,
+      person.email,
+      person.phone,
+      passwordHash,
+      stamp,
+      JSON.stringify(defaultPermissions("crew_lead")),
+    );
+  }
+
+  const deals = [
+    { id: "deal_ds_jasmine", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "buyer", address: "55 Jasmine Court, Jacksonville, FL 32207", mls: "HP204410", stage: "offer", price: 389000, effective: null, closing: null },
+    { id: "deal_ds_magnolia", agent: DEALSTEWARD_DEMO_PRIYA_ID, side: "buyer", address: "410 Magnolia Street, Jacksonville, FL 32205", mls: "HP204411", stage: "inspection_financing", price: 540000, effective: day(now, -8), closing: day(now, 32) },
+    { id: "deal_ds_palmetto", agent: DEALSTEWARD_DEMO_LUIS_ID, side: "buyer", address: "88 Palmetto Drive, Jacksonville, FL 32211", mls: "HP204412", stage: "under_contract", price: 415000, effective: day(now, -20), closing: day(now, 28) },
+    { id: "deal_ds_marsh", agent: DEALSTEWARD_DEMO_LUIS_ID, side: "seller", address: "220 Marsh View Lane, Jacksonville, FL 32225", mls: "HP204413", stage: "clear_to_close", price: 710000, effective: day(now, -40), closing: day(now, 36) },
+    { id: "deal_ds_lighthouse", agent: DEALSTEWARD_DEMO_LUIS_ID, side: "seller", address: "12 Lighthouse Court, Jacksonville, FL 32233", mls: "HP204414", stage: "closed", price: 625000, effective: day(now, -60), closing: day(now, -12) },
+  ] as const;
+  for (const deal of deals) {
+    if (one(db, `SELECT id FROM deals WHERE id = ?`, deal.id)) continue;
+    run(
+      db,
+      `INSERT INTO deals (
+        id, company_id, agent_id, side, property_address, parcel_id, mls_number, stage, purchase_price, effective_date, closing_date, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+      deal.id,
+      CO,
+      deal.agent,
+      deal.side,
+      deal.address,
+      deal.mls,
+      deal.stage,
+      deal.price,
+      deal.effective,
+      deal.closing,
+      stamp,
+      stamp,
+    );
+    checklist.forEach((label, position) => {
+      run(
+        db,
+        `INSERT INTO deal_checklist_items (id, deal_id, company_id, label, position, done) VALUES (?, ?, ?, ?, ?, 0)`,
+        `${deal.id}_chk_${position}`,
+        deal.id,
+        CO,
+        label,
+        position,
+      );
+    });
+  }
+
+  const parties = [
+    ["dpty_ds_chris", "deal_ds_jasmine", "buyer", "Chris Adeyemi", "chris.adeyemi@example.com", "+19045550160"],
+    ["dpty_ds_elena", "deal_ds_magnolia", "buyer", "Elena Vasquez", "elena.vasquez@example.com", "+19045550161"],
+    ["dpty_ds_noah", "deal_ds_palmetto", "buyer", "Noah Brooks", "noah.brooks@example.com", "+19045550162"],
+    ["dpty_ds_helen", "deal_ds_marsh", "seller", "Helen Marsh", "helen.marsh@example.com", "+19045550163"],
+    ["dpty_ds_robin", "deal_ds_lighthouse", "seller", "Robin Hale", "robin.hale@example.com", "+19045550164"],
+  ] as const;
+  for (const [idValue, dealId, role, name, email, phone] of parties) {
+    if (one(db, `SELECT id FROM deal_parties WHERE id = ?`, idValue)) continue;
+    run(
+      db,
+      `INSERT INTO deal_parties (id, deal_id, company_id, role, name, email, phone, sms_consent_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown')`,
+      idValue,
+      dealId,
+      CO,
+      role,
+      name,
+      email,
+      phone,
+    );
+  }
+
+  const deadlines = [
+    ["ddl_ds_mag_fin", "deal_ds_magnolia", "financing", day(now, 18), "pending", "Financing deadline"],
+    ["ddl_ds_palmetto_insp", "deal_ds_palmetto", "inspection", day(now, -2), "pending", "Inspection period"],
+    ["ddl_ds_palmetto_close", "deal_ds_palmetto", "closing", day(now, 28), "pending", "Closing date on the deal"],
+    ["ddl_ds_marsh_close", "deal_ds_marsh", "closing", day(now, 36), "pending", "Closing date on the deal"],
+    ["ddl_ds_light_close", "deal_ds_lighthouse", "closing", day(now, -12), "done", "Closing already recorded"],
+  ] as const;
+  for (const [idValue, dealId, type, due, status, basis] of deadlines) {
+    if (one(db, `SELECT id FROM deal_deadlines WHERE id = ?`, idValue)) continue;
+    run(
+      db,
+      `INSERT INTO deal_deadlines (id, deal_id, company_id, type, due_date, status, basis) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      idValue,
+      dealId,
+      CO,
+      type,
+      due,
+      status,
+      basis,
+    );
+  }
+
+  const folder = uploadDir ? path.join(uploadDir, "dealsteward", CO, "documents") : null;
+  if (folder) mkdirSync(folder, { recursive: true });
+  const files = [
+    ["ddoc_ds_mag_disc", "deal_ds_magnolia", "disclosure", "Agency disclosure", "pending_review", DEALSTEWARD_DEMO_PRIYA_ID],
+    ["ddoc_ds_mag_contract", "deal_ds_magnolia", "contract", "Purchase contract", "pending_review", DEALSTEWARD_DEMO_PRIYA_ID],
+    ["ddoc_ds_palmetto_disc", "deal_ds_palmetto", "disclosure", "Agency disclosure", "approved", DEALSTEWARD_DEMO_LUIS_ID],
+    ["ddoc_ds_palmetto_contract", "deal_ds_palmetto", "contract", "Purchase contract", "approved", DEALSTEWARD_DEMO_LUIS_ID],
+    ["ddoc_ds_marsh_disc", "deal_ds_marsh", "disclosure", "Agency disclosure", "approved", DEALSTEWARD_DEMO_LUIS_ID],
+    ["ddoc_ds_marsh_contract", "deal_ds_marsh", "contract", "Listing contract", "approved", DEALSTEWARD_DEMO_LUIS_ID],
+    ["ddoc_ds_light_disc", "deal_ds_lighthouse", "disclosure", "Agency disclosure", "approved", DEALSTEWARD_DEMO_LUIS_ID],
+    ["ddoc_ds_light_contract", "deal_ds_lighthouse", "contract", "Listing contract", "approved", DEALSTEWARD_DEMO_LUIS_ID],
+  ] as const;
+  for (const [idValue, dealId, category, name, status, uploader] of files) {
+    if (one(db, `SELECT id FROM deal_documents WHERE id = ?`, idValue)) continue;
+    const bytes = pdfBytes(name);
+    const storage = folder ? path.join(folder, idValue) : "pending-file";
+    if (folder) writeFileSync(storage, bytes);
+    const approved = status === "approved";
+    run(
+      db,
+      `INSERT INTO deal_documents (
+        id, company_id, deal_id, category, name, version, storage_path, file_url, sha256, content_type, uploaded_by, review_status, reviewed_by, reviewed_at, review_notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, 'application/pdf', ?, ?, ?, ?, ?, ?)`,
+      idValue,
+      CO,
+      dealId,
+      category,
+      name,
+      storage,
+      `/dealsteward/documents/${idValue}/file`,
+      createHash("sha256").update(bytes).digest("hex"),
+      uploader,
+      status,
+      approved ? DEALSTEWARD_DEMO_OWNER_ID : null,
+      approved ? stamp : null,
+      approved ? "Accepted for the sample file." : null,
+      stamp,
+    );
+  }
+
+  const reviews = [
+    ["deal_ds_magnolia", "pending_review", null],
+    ["deal_ds_palmetto", "approved", "Signed off. The inspection date still needs a look."],
+    ["deal_ds_marsh", "approved", "Signed off. The required documents are in the file."],
+    ["deal_ds_lighthouse", "approved", "Signed off at closing."],
+  ] as const;
+  for (const [dealId, status, notes] of reviews) {
+    if (one(db, `SELECT deal_id FROM deal_compliance WHERE deal_id = ?`, dealId)) continue;
+    const approved = status === "approved";
+    run(
+      db,
+      `INSERT INTO deal_compliance (deal_id, company_id, status, reviewed_by, reviewed_at, review_notes) VALUES (?, ?, ?, ?, ?, ?)`,
+      dealId,
+      CO,
+      status,
+      approved ? DEALSTEWARD_DEMO_OWNER_ID : null,
+      approved ? stamp : null,
+      notes,
+    );
+  }
 }
 
 /** Inserts the sample brokerage when it is missing. Returns true when it inserted. */
 export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: string | null = null): boolean {
-  if (one(db, `SELECT id FROM companies WHERE id = ?`, CO)) return false;
+  if (one(db, `SELECT id FROM companies WHERE id = ?`, CO)) {
+    tx(db, () => seedShowcaseDeals(db, now, uploadDir, checklistForDemo(db)));
+    return false;
+  }
   tx(db, () => seedRows(db, now, uploadDir));
   return true;
 }
