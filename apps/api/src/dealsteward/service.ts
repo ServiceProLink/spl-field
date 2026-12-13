@@ -39,6 +39,7 @@ import { extractFieldsWithModel, phraseListingCopy, tagPhotosWithVision } from "
 import { isDealStewardDemoCompany } from "./demo";
 import { resolveAgent } from "./access";
 import { applyStagePlaybook, playbookDeadlineTypes, stageFileForDeal } from "./playbooks";
+import { assertFileAllowsClose, fileReviewMap, queuePostCloseDrafts } from "./officeFeatures";
 import { emitDealStewardEvent } from "./integrations";
 import { parseAcroFormFields, renderApprovedPdf } from "./pdf";
 
@@ -282,7 +283,7 @@ function syncDeadlines(db: DB, user: SessionUser, deal: DealRow, now: Date): voi
   );
   for (const draft of drafts) {
     const current = existing.find((row) => row.type === draft.type);
-    if (current?.origin === "playbook" || ownedByPlaybook.has(draft.type)) continue;
+    if (current?.origin === "playbook" || current?.origin === "autopilot" || ownedByPlaybook.has(draft.type)) continue;
     if (current && (current.status === "done" || current.status === "waived")) continue;
     if (current) {
       run(db, `UPDATE deal_deadlines SET due_date = ?, basis = ?, status = 'pending' WHERE id = ? AND company_id = ?`, draft.dueDate, draft.basis, current.id, user.companyId);
@@ -306,13 +307,14 @@ export function listDeals(deps: AppDeps, user: SessionUser) {
   const mine = canSeeEveryDeal(user.role) ? "" : " AND agent_id = ?";
   const params = canSeeEveryDeal(user.role) ? [user.companyId] : [user.companyId, user.id];
   const rows = many<DealRow>(deps.db, `SELECT * FROM deals WHERE company_id = ?${mine} ORDER BY updated_at DESC`, ...params);
+  const reviews = fileReviewMap(deps.db, user.companyId, rows.map((row) => row.id));
   const counts = new Map<string, number>();
   for (const stage of DEAL_STAGES) counts.set(stage.id, 0);
   for (const row of rows) counts.set(row.stage, (counts.get(row.stage) ?? 0) + 1);
   return {
     stages: DEAL_STAGES,
     counts: Object.fromEntries(counts),
-    deals: rows.map(presentDeal),
+    deals: rows.map((row) => ({ ...presentDeal(row), fileReview: reviews.get(row.id) ?? "not_submitted" })),
   };
 }
 
@@ -453,6 +455,7 @@ export function updateDeal(deps: AppDeps, user: SessionUser, dealId: string, bod
   const deal = dealOrThrow(deps.db, user, dealId);
   const stage = body.stage === undefined ? deal.stage : text(body.stage);
   if (!isDealStage(stage)) throw new ApiError(400, "BAD_REQUEST", "Unknown deal stage.");
+  if (stage === "closed" && deal.stage !== "closed") assertFileAllowsClose(deps, user, dealId, text(body.closeOverride));
   const side = body.side === undefined ? deal.side : text(body.side);
   if (!DEAL_SIDES.includes(side as DealSide)) throw new ApiError(400, "BAD_REQUEST", "Side must be buyer, seller, or dual.");
   const now = deps.now();
@@ -476,6 +479,7 @@ export function updateDeal(deps: AppDeps, user: SessionUser, dealId: string, bod
   syncDeadlines(deps.db, user, next, now);
   audit(deps.db, user, "deal.updated", { stage }, dealId, now);
   if (stage !== deal.stage) emitDealStewardEvent(deps.db, user.companyId, "deal.stage_changed", { dealId, from: deal.stage, to: stage }, now);
+  if (stage === "closed" && deal.stage !== "closed") queuePostCloseDrafts(deps, user, dealId);
   return getDeal(deps, user, dealId);
 }
 

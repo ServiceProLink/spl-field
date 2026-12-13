@@ -427,6 +427,14 @@ export function migrateDealSteward(db: DB): void {
   ensureColumn(db, "deal_messages", "read_at", "TEXT");
   ensureColumn(db, "deals", "beds", "INTEGER");
   ensureColumn(db, "deals", "baths", "REAL");
+  ensureColumn(db, "deal_documents", "signature_status", "TEXT");
+  ensureColumn(db, "deal_documents", "signed_at", "TEXT");
+  ensureColumn(db, "deal_documents", "source_provider", "TEXT");
+  ensureColumn(db, "deal_documents", "source_external_id", "TEXT");
+  ensureColumn(db, "deal_documents", "shared_with_client", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "realtor_settings", "required_docs_json", "TEXT");
+  ensureColumn(db, "realtor_settings", "review_link", "TEXT");
+  ensureColumn(db, "realtor_settings", "lifecycle_json", "TEXT");
   db.exec(`
     CREATE TABLE IF NOT EXISTS deal_vendors (
       id TEXT PRIMARY KEY,
@@ -454,6 +462,98 @@ export function migrateDealSteward(db: DB): void {
       vendor_id TEXT NOT NULL,
       created_at TEXT NOT NULL,
       UNIQUE(company_id, deal_id, vendor_id)
+    );
+    CREATE TABLE IF NOT EXISTS deal_date_snapshots (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      before_json TEXT NOT NULL,
+      after_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS deal_contract_reads (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      fields_json TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS brokerage_provider_connections (
+      company_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      access_token_enc TEXT NOT NULL,
+      refresh_token_enc TEXT,
+      expires_at TEXT,
+      account_id TEXT,
+      account_label TEXT,
+      base_uri TEXT,
+      connected_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, provider)
+    );
+    CREATE TABLE IF NOT EXISTS provider_oauth_states (
+      state TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS provider_envelopes (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      external_id TEXT NOT NULL,
+      title TEXT,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(company_id, provider, external_id)
+    );
+    CREATE TABLE IF NOT EXISTS deal_share_links (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      token TEXT NOT NULL UNIQUE,
+      expires_at TEXT,
+      revoked_at TEXT,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS deal_file_reviews (
+      deal_id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'not_submitted',
+      comment TEXT,
+      override_reason TEXT,
+      submitted_by TEXT,
+      reviewed_by TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS deal_commissions (
+      deal_id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      gross_percent REAL,
+      gross_flat REAL,
+      sale_price REAL,
+      agent_split_percent REAL NOT NULL,
+      referral_percent REAL NOT NULL DEFAULT 0,
+      referral_flat REAL NOT NULL DEFAULT 0,
+      franchise_fee REAL NOT NULL DEFAULT 0,
+      transaction_fee REAL NOT NULL DEFAULT 0,
+      cap_amount REAL,
+      approved_by TEXT,
+      approved_at TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS deal_calendar_feeds (
+      user_id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      token TEXT NOT NULL UNIQUE,
+      created_at TEXT NOT NULL
     );
   `);
 }

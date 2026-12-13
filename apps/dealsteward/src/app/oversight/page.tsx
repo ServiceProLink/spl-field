@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getToken } from "@/lib/api";
+import { FileReviewQueue } from "@/components/OfficePanels";
 
 type StageCount = { id: string; label: string; count: number };
 type AgentRow = {
@@ -198,6 +199,7 @@ export default function OversightPage() {
         <p className="text-sm text-muted">As of {board.asOfLabel}</p>
       </div>
       <p className="mt-2 max-w-2xl text-sm text-muted">Every agent, every file, and what still needs you.</p>
+      <FileReviewQueue />
       {error ? <p className="mt-3 text-sm text-coral">{error}</p> : null}
       {status ? <p className="mt-3 text-sm text-teal">{status}</p> : null}
 

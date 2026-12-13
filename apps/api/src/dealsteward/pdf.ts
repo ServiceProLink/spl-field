@@ -48,6 +48,15 @@ export function parseAcroFormFields(pdf: Buffer): ParsedField[] {
   return [...found.values()];
 }
 
+/** Pulls visible text operators out of a brokerage-uploaded PDF. Not a full parser. */
+export function extractPdfText(pdf: Buffer): string {
+  const source = pdf.toString("latin1");
+  const parts: string[] = [];
+  const pattern = /\(((?:\\\)|\\.|[^)])*)\)\s*Tj/g;
+  for (const match of source.matchAll(pattern)) parts.push(decodePdfLiteral(match[1] ?? "").trim());
+  return parts.filter(Boolean).join("\n");
+}
+
 function pdfEscape(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
 }

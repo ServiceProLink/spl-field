@@ -3,9 +3,10 @@
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DealNav } from "@/components/Shell";
+import { CommissionPanel, FileReviewPanel, SharePanel, SignatureTools } from "@/components/OfficePanels";
 import { api, fileToBase64, getToken } from "@/lib/api";
 
-type Doc = { id: string; name: string; category: string; version: number; reviewStatus: string; reviewNotes: string | null };
+type Doc = { id: string; name: string; category: string; version: number; reviewStatus: string; reviewNotes: string | null; signatureStatus?: string | null; signedAt?: string | null };
 
 export default function DocumentsPage() {
   const params = useParams<{ id: string }>();
@@ -54,11 +55,15 @@ export default function DocumentsPage() {
       <ul className="mt-4 space-y-2 text-sm">
         {docs.map((doc) => (
           <li key={doc.id} className="rounded-xl border border-line bg-panel px-3 py-2">
-            {doc.name} · v{doc.version} · {doc.category.replaceAll("_", " ")} · {doc.reviewStatus.replaceAll("_", " ")}
+            {doc.name} · v{doc.version} · {doc.category.replaceAll("_", " ")} · {doc.signatureStatus === "signed" ? `Signed ${doc.signedAt?.slice(0, 10) ?? ""}` : doc.reviewStatus.replaceAll("_", " ")}
             {doc.reviewNotes ? ` — ${doc.reviewNotes}` : ""}
           </li>
         ))}
       </ul>
+      <SignatureTools dealId={params.id} />
+      <FileReviewPanel dealId={params.id} />
+      <CommissionPanel dealId={params.id} />
+      <SharePanel dealId={params.id} />
     </div>
   );
 }
