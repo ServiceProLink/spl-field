@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DEAL_STAGES } from "@serviceprolink/shared";
-import { ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api, getToken, type Deal } from "@/lib/api";
 import { duePhrase, formatDay, titleCase } from "@/lib/format";
 import { HouseThumb } from "@/components/PropertyMedia";
@@ -17,12 +17,23 @@ export default function PipelinePage() {
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState("");
   const boardRef = useRef<HTMLDivElement>(null);
-  const [more, setMore] = useState(false);
+  const [edges, setEdges] = useState({ left: false, right: false });
 
   function measure() {
     const el = boardRef.current;
     if (!el) return;
-    setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 24);
+    setEdges({
+      left: el.scrollLeft > 8,
+      right: el.scrollWidth - el.clientWidth - el.scrollLeft > 8,
+    });
+  }
+
+  function scrollBoard(direction: -1 | 1) {
+    const el = boardRef.current;
+    if (!el) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Two stage columns (250px) plus the gap between them.
+    el.scrollBy({ left: direction * (250 + 12) * 2, behavior: reduce ? "auto" : "smooth" });
   }
 
   function load() {
@@ -115,12 +126,20 @@ export default function PipelinePage() {
             );
           })}
         </div>
-        {more ? (
+        {edges.left ? (
           <>
-            <div className="pointer-events-none absolute inset-y-0 right-0 w-16 bg-gradient-to-l from-paper to-transparent" aria-hidden />
-            <div className="pointer-events-none absolute right-2 top-8 flex h-8 w-8 items-center justify-center rounded-full border border-line bg-panel text-muted shadow-sm" aria-hidden>
+            <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-16 bg-gradient-to-r from-paper to-transparent" aria-hidden />
+            <button type="button" data-testid="board-scroll-left" aria-label="Show earlier stages" className="absolute left-2 top-8 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-line bg-panel text-muted shadow-sm" onClick={() => scrollBoard(-1)}>
+              <ChevronLeft size={16} />
+            </button>
+          </>
+        ) : null}
+        {edges.right ? (
+          <>
+            <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 bg-gradient-to-l from-paper to-transparent" aria-hidden />
+            <button type="button" data-testid="board-scroll-right" aria-label="Show later stages" className="absolute right-2 top-8 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-line bg-panel text-muted shadow-sm" onClick={() => scrollBoard(1)}>
               <ChevronRight size={16} />
-            </div>
+            </button>
           </>
         ) : null}
         </div>

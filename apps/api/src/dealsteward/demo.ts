@@ -319,7 +319,7 @@ function seedRows(db: DB, now: Date, uploadDir: string | null): void {
       id, company_id, deal_id, party_id, channel, direction, body, subject, status, automated, ai_draft, created_at
     ) VALUES ('dmsg_ds_follow', ?, 'deal_ds_buyer', 'dpty_ds_ada', 'sms', 'outbound', ?, NULL, 'draft', 1, 1, ?)`,
     CO,
-    `Hi Ada, it's Jordan Hale. Quick note on 18 Seagrape Lane, Jacksonville, FL 32250: the inspection date is ${day(now, 12)}. Call or text me if you want to walk through it.`,
+    `Hi Ada, it's Jordan Hale. The inspection at 18 Seagrape Lane is set for Thursday at 9:00 AM. I'll be there and will text you when we're done.`,
     stamp,
   );
 
@@ -486,6 +486,7 @@ function seedRows(db: DB, now: Date, uploadDir: string | null): void {
   );
   seedShowcaseDeals(db, now, uploadDir, checklist);
   seedConversations(db, now);
+  seedVendors(db, now);
   seedHomeFacts(db);
   ensureStarterPlaybooks(db, CO, now);
   applyPlaybooksForCompany(db, CO, now);
@@ -700,7 +701,7 @@ function seedConversations(db: DB, now: Date): void {
       body: "Thursday at 9 works. I'll confirm with the inspector and text you the window.",
       subject: null as string | null,
       status: "sent",
-      when: at(now, -3, 15),
+      when: at(now, -2, 16),
       provider: "demo-history",
       readAt: at(now, -3, 15),
     },
@@ -713,7 +714,7 @@ function seedConversations(db: DB, now: Date): void {
       body: "Jordan, can we walk through the inspection on Thursday morning? I can be there by 9.",
       subject: null,
       status: "received",
-      when: at(now, -1, 18),
+      when: at(now, -2, 14),
       provider: null,
       readAt: null,
     },
@@ -858,6 +859,44 @@ function seedConversations(db: DB, now: Date): void {
       row.when,
     );
   }
+  const questionAt = at(now, -2, 14);
+  const replyAt = at(now, -2, 16);
+  run(db, `UPDATE deal_messages SET body = ?, created_at = ?, read_at = NULL WHERE id = 'dmsg_ds_ada_in' AND company_id = ?`, "Jordan, can we walk through the inspection on Thursday morning? I can be there by 9.", questionAt, CO);
+  run(db, `UPDATE deal_messages SET body = ?, created_at = ?, read_at = ? WHERE id = 'dmsg_ds_ada_sent' AND company_id = ?`, "Thursday at 9 works. I'll confirm with the inspector and text you the window.", replyAt, replyAt, CO);
+  run(
+    db,
+    `UPDATE deal_messages SET body = ? WHERE id = 'dmsg_ds_follow' AND company_id = ?`,
+    "Hi Ada, it's Jordan Hale. The inspection at 18 Seagrape Lane is set for Thursday at 9:00 AM. I'll be there and will text you when we're done.",
+    CO,
+  );
+}
+
+/** Fictional preferred professionals. Example.com and 555 only. Nothing here is a real business. */
+function seedVendors(db: DB, now: Date): void {
+  const stamp = now.toISOString();
+  const rows: [string, string, string, string, string, string, string, string, string, string][] = [
+    ["vnd_ds_title", "Harbor Sample Title", "Pat Sample", "(904) 555-0142", "pat.sample@example.com", "https://example.com/harbor-title", "title_escrow", "Duval County", "Sample closing desk. Not a real title company.", ""],
+    ["vnd_ds_inspect", "Pine Sample Inspections", "Casey Sample", "(904) 555-0177", "casey.sample@example.com", "https://example.com/pine-inspect", "home_inspector", "Jacksonville", "Sample home inspector on the Seagrape file.", "HI-555001"],
+    ["vnd_ds_wdo", "Coastal Sample Pest", "Riley Sample", "(904) 555-0133", "riley.sample@example.com", "https://example.com/coastal-pest", "wdo_termite", "Northeast Florida", "Sample WDO inspector.", ""],
+    ["vnd_ds_wind", "Four Point Sample", "Quinn Sample", "(904) 555-0188", "quinn.sample@example.com", "https://example.com/four-point", "wind_mitigation", "Duval and St. Johns", "Sample wind mitigation and 4-point.", ""],
+    ["vnd_ds_attorney", "Sample Closing Law", "Morgan Sample", "(904) 555-0160", "morgan.sample@example.com", "https://example.com/sample-closing", "closing_attorney", "Jacksonville", "Sample closing attorney.", ""],
+    ["vnd_ds_lender", "Sample Mortgage Desk", "Avery Sample", "(904) 555-0119", "avery.sample@example.com", "https://example.com/sample-mortgage", "lender", "Florida", "Sample loan officer.", "NMLS-555000"],
+    ["vnd_ds_roof", "Sample Roof Co", "Jamie Sample", "(904) 555-0124", "jamie.sample@example.com", "https://example.com/sample-roof", "roofer", "Duval County", "Sample roofer.", ""],
+    ["vnd_ds_photo", "Sample Listing Photos", "Drew Sample", "(904) 555-0155", "drew.sample@example.com", "https://example.com/sample-photos", "photographer", "Jacksonville", "Sample photographer.", ""],
+  ];
+  for (const [vendorId, company, contact, phone, email, website, category, area, notes, license] of rows) {
+    if (one(db, `SELECT id FROM deal_vendors WHERE id = ?`, vendorId)) continue;
+    run(
+      db,
+      `INSERT INTO deal_vendors (
+        id, company_id, owner_user_id, company, contact_name, phone, email, website, category, service_area, notes, preferred, license_number, created_by, created_at, updated_at
+      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'usr_ds_maya', ?, ?)`,
+      vendorId, CO, company, contact, phone, email, website, category, area, notes, license || null, stamp, stamp,
+    );
+  }
+  if (!one(db, `SELECT id FROM deal_vendor_assignments WHERE id = 'dva_ds_buyer_inspect'`)) {
+    run(db, `INSERT INTO deal_vendor_assignments (id, company_id, deal_id, vendor_id, created_at) VALUES ('dva_ds_buyer_inspect', ?, 'deal_ds_buyer', 'vnd_ds_inspect', ?)`, CO, stamp);
+  }
 }
 
 /** Beds and baths for the sample files. Only fills a blank, so a later edit is kept. */
@@ -918,6 +957,7 @@ export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: strin
     tx(db, () => {
       seedShowcaseDeals(db, now, uploadDir, checklistForDemo(db));
       seedConversations(db, now);
+      seedVendors(db, now);
       seedHomeFacts(db);
       ensureStarterPlaybooks(db, CO, now);
       applyPlaybooksForCompany(db, CO, now);

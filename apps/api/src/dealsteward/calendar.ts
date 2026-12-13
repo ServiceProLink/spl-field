@@ -1,4 +1,5 @@
 import {
+  DEADLINE_TYPES,
   DEAL_EVENT_STATUSES,
   DEAL_EVENT_TYPES,
   appointmentReminder,
@@ -14,6 +15,7 @@ import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { assertDeal } from "./access";
+import { inspectionVendorsByDeal } from "./vendors";
 import { queueShowingFeedback } from "./feedback";
 import { explainSmsGate, queueSmsDraft, sendDealMessage } from "./service";
 
@@ -265,7 +267,70 @@ export function calendarFeed(deps: AppDeps, user: SessionUser, query: { from?: s
   const eventItems = events
     .filter((event) => !query.eventType || event.eventType === query.eventType)
     .map((event) => ({ kind: "event" as const, ...event, allDay: false }));
-  return { items: [...eventItems, ...deadlineItems].sort((a, b) => a.startAt.localeCompare(b.startAt)) };
+  const inspectionDeals = [...new Set(eventItems.filter((event) => event.eventType === "inspection" && event.dealId).map((event) => event.dealId as string))];
+  const inspectors = inspectionVendorsByDeal(deps.db, user.companyId, user.id, inspectionDeals);
+  const withInspectors = eventItems.map((event) => {
+    const vendor = event.eventType === "inspection" && event.dealId ? inspectors.get(event.dealId) ?? null : null;
+    return vendor ? { ...event, vendor } : event;
+  });
+  return { items: [...withInspectors, ...deadlineItems].sort((a, b) => a.startAt.localeCompare(b.startAt)) };
+}
+
+function deadlineOrThrow(db: DB, user: SessionUser, deadlineId: string) {
+  const row = one<{ id: string; deal_id: string; type: string; due_date: string; status: string }>(
+    db,
+    `SELECT id, deal_id, type, due_date, status FROM deal_deadlines WHERE id = ? AND company_id = ?`,
+    deadlineId,
+    user.companyId,
+  );
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Deadline not found.");
+  assertDeal(db, user, row.deal_id);
+  return row;
+}
+
+function deadlineItem(row: { id: string; deal_id: string; type: string; due_date: string; status: string }) {
+  return {
+    kind: "deadline" as const,
+    id: row.id,
+    dealId: row.deal_id,
+    eventType: row.type,
+    title: `${row.type.replaceAll("_", " ")} deadline`,
+    startAt: `${row.due_date}T12:00:00.000Z`,
+    endAt: `${row.due_date}T12:00:00.000Z`,
+    allDay: true,
+    status: row.status,
+  };
+}
+
+/** A contract date moved from the calendar. Showings and tasks use updateEvent instead. */
+export function updateDeadline(deps: AppDeps, user: SessionUser, deadlineId: string, body: Record<string, unknown>) {
+  const current = deadlineOrThrow(deps.db, user, deadlineId);
+  const dueDate = text(body.dueDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) throw new ApiError(400, "BAD_REQUEST", "Choose a day for this deadline.");
+  run(deps.db, `UPDATE deal_deadlines SET due_date = ? WHERE id = ? AND company_id = ?`, dueDate, deadlineId, user.companyId);
+  return { deadline: deadlineItem({ ...current, due_date: dueDate }) };
+}
+
+/** A deadline added from a day on the calendar. It has to belong to a deal this person can open. */
+export function createDeadline(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+  const dealId = text(body.dealId);
+  if (!dealId) throw new ApiError(400, "BAD_REQUEST", "Pick the deal this deadline belongs to.");
+  assertDeal(deps.db, user, dealId);
+  const type = text(body.type);
+  if (!DEADLINE_TYPES.includes(type as (typeof DEADLINE_TYPES)[number])) throw new ApiError(400, "BAD_REQUEST", "Unknown deadline type.");
+  const dueDate = text(body.dueDate);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) throw new ApiError(400, "BAD_REQUEST", "Choose a day for this deadline.");
+  const deadlineId = id("ddl");
+  run(
+    deps.db,
+    `INSERT INTO deal_deadlines (id, deal_id, company_id, type, due_date, status, basis, origin) VALUES (?, ?, ?, ?, ?, 'pending', 'Added on the calendar', 'calendar')`,
+    deadlineId,
+    dealId,
+    user.companyId,
+    type,
+    dueDate,
+  );
+  return { deadline: deadlineItem({ id: deadlineId, deal_id: dealId, type, due_date: dueDate, status: "pending" }) };
 }
 
 function icsItems(deps: AppDeps, user: SessionUser, query: { from?: string; to?: string; dealId?: string; eventId?: string }): IcsItem[] {

@@ -45,6 +45,16 @@ test("client templates stay drafts and name the person, agent, and property", ()
   assert.match(showing?.body ?? "", /Ada/);
   assert.match(showing?.body ?? "", /Jordan Hale/);
   assert.match(showing?.body ?? "", /18 Seagrape Lane/);
+  const dated = clientMessageTemplate({
+    id: "inspection_scheduled",
+    agentName: "Jordan Hale",
+    partyName: "Ada Morales",
+    address: "18 Seagrape Lane, Jacksonville, FL 32250",
+    whenLabel: "2026-12-25",
+  });
+  assert.match(dated?.body ?? "", /18 Seagrape Lane/);
+  assert.doesNotMatch(dated?.body ?? "", /32250|2026-12-25/);
+  assert.match(dated?.body ?? "", /Friday, Dec 25/);
   const signature = clientMessageTemplate({ id: "needs_signature", agentName: "Priya Shah", partyName: "Elena Vasquez", address: "410 Magnolia Street" });
   assert.equal(signature?.channel, "email");
   assert.match(signature?.subject ?? "", /410 Magnolia Street/);

@@ -427,6 +427,35 @@ export function migrateDealSteward(db: DB): void {
   ensureColumn(db, "deal_messages", "read_at", "TEXT");
   ensureColumn(db, "deals", "beds", "INTEGER");
   ensureColumn(db, "deals", "baths", "REAL");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS deal_vendors (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      owner_user_id TEXT,
+      company TEXT NOT NULL,
+      contact_name TEXT NOT NULL,
+      phone TEXT,
+      email TEXT,
+      website TEXT,
+      category TEXT NOT NULL,
+      service_area TEXT,
+      notes TEXT,
+      preferred INTEGER NOT NULL DEFAULT 0,
+      license_number TEXT,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS deal_vendors_company ON deal_vendors(company_id, category);
+    CREATE TABLE IF NOT EXISTS deal_vendor_assignments (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      vendor_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE(company_id, deal_id, vendor_id)
+    );
+  `);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

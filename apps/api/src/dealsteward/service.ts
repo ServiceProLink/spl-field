@@ -1308,6 +1308,18 @@ export async function approveDealMessage(deps: AppDeps, user: SessionUser, messa
   return { message: presentMessage(one<MessageRow>(deps.db, `SELECT * FROM deal_messages WHERE id = ? AND company_id = ?`, messageId, user.companyId)!) };
 }
 
+export function updateDraft(deps: AppDeps, user: SessionUser, messageId: string, body: Record<string, unknown>) {
+  const message = one<MessageRow>(deps.db, `SELECT * FROM deal_messages WHERE id = ? AND company_id = ?`, messageId, user.companyId);
+  if (!message) throw new ApiError(404, "NOT_FOUND", "Message not found.");
+  dealOrThrow(deps.db, user, message.deal_id);
+  if (message.status !== "draft") throw new ApiError(409, "BAD_REQUEST", "Only a draft can be edited.");
+  const next = text(body.body);
+  if (!next) throw new ApiError(400, "BAD_REQUEST", "Write the message before saving it.");
+  const subject = body.subject === undefined ? message.subject : text(body.subject) || null;
+  run(deps.db, `UPDATE deal_messages SET body = ?, subject = ? WHERE id = ? AND company_id = ?`, next, subject, messageId, user.companyId);
+  return { message: presentMessage(one<MessageRow>(deps.db, `SELECT * FROM deal_messages WHERE id = ? AND company_id = ?`, messageId, user.companyId)!) };
+}
+
 export function discardDraft(deps: AppDeps, user: SessionUser, messageId: string) {
   const message = one<MessageRow>(deps.db, `SELECT * FROM deal_messages WHERE id = ? AND company_id = ?`, messageId, user.companyId);
   if (!message) throw new ApiError(404, "NOT_FOUND", "Message not found.");
@@ -1417,10 +1429,13 @@ export function addComplianceDoc(deps: AppDeps, user: SessionUser, body: Record<
 }
 
 export function listTeam(deps: AppDeps, user: SessionUser) {
+  const everyone = canSeeEveryDeal(user.role);
   const people = many<{ id: string; name: string; email: string; role: string; active: number }>(
     deps.db,
-    `SELECT id, name, email, role, active FROM users WHERE company_id = ? AND active = 1 ORDER BY name`,
-    user.companyId,
+    everyone
+      ? `SELECT id, name, email, role, active FROM users WHERE company_id = ? AND active = 1 ORDER BY name`
+      : `SELECT id, name, email, role, active FROM users WHERE company_id = ? AND id = ? AND active = 1`,
+    ...(everyone ? [user.companyId] : [user.companyId, user.id]),
   );
   return {
     team: people.map((person) => ({

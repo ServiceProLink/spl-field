@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { DOCUMENT_CATEGORIES, REVIEW_STATUSES } from "@serviceprolink/shared";
+import { DOCUMENT_CATEGORIES, REVIEW_STATUSES, canSeeEveryDeal } from "@serviceprolink/shared";
 import { id, many, one, run } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
@@ -156,11 +156,17 @@ export function reviewDeal(deps: AppDeps, user: SessionUser, dealId: string, bod
 
 export function complianceQueue(deps: AppDeps, user: SessionUser) {
   officeOnly(user);
-  const documents = many<DocRow>(deps.db, `SELECT * FROM deal_documents WHERE company_id = ? AND review_status = 'pending_review' ORDER BY created_at`, user.companyId);
+  const mine = canSeeEveryDeal(user.role) ? "" : " AND d.agent_id = ?";
+  const params = canSeeEveryDeal(user.role) ? [user.companyId] : [user.companyId, user.id];
+  const documents = many<DocRow>(
+    deps.db,
+    `SELECT doc.* FROM deal_documents doc JOIN deals d ON d.id = doc.deal_id AND d.company_id = doc.company_id WHERE doc.company_id = ? AND doc.review_status = 'pending_review'${mine} ORDER BY doc.created_at`,
+    ...params,
+  );
   const deals = many<{ deal_id: string; status: string; property_address: string }>(
     deps.db,
-    `SELECT c.deal_id, c.status, d.property_address FROM deal_compliance c JOIN deals d ON d.id = c.deal_id AND d.company_id = c.company_id WHERE c.company_id = ? AND c.status = 'pending_review'`,
-    user.companyId,
+    `SELECT c.deal_id, c.status, d.property_address FROM deal_compliance c JOIN deals d ON d.id = c.deal_id AND d.company_id = c.company_id WHERE c.company_id = ? AND c.status = 'pending_review'${mine}`,
+    ...params,
   );
   return { documents: documents.map(present), deals };
 }

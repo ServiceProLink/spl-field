@@ -25,4 +25,6 @@ export * from "./dealstewardBrokerage";
 export * from "./dealstewardOffice";
 export * from "./dealstewardOversight";
 export * from "./dealstewardPlaybooks";
+export * from "./dealstewardForms";
 export * from "./dealstewardQuick";
+export * from "./dealstewardVendors";

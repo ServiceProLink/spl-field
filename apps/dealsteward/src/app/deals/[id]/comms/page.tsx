@@ -86,6 +86,7 @@ export default function CommsPage() {
                 <button className="rounded-full border border-teal px-3 py-2 text-sm">Log consent</button>
               </form>
             ) : null}
+            <p className="mt-2 text-xs text-muted">Texts need this consent and follow the <a className="underline" href="/sms-terms">SMS terms</a>. Reply STOP to opt out.</p>
             <ul className="mt-3 space-y-2 text-sm">
               {thread.messages.map((message) => (
                 <li key={message.id} className={`rounded-xl px-3 py-2 ${message.direction === "inbound" ? "bg-sand" : "bg-paper"}`}>

@@ -15,6 +15,7 @@ import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { createEvent } from "./calendar";
 import { addParty, createDeal, saveDealNote } from "./service";
+import { createVendor } from "./vendors";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -124,6 +125,21 @@ function addTask(deps: AppDeps, user: SessionUser, body: Record<string, unknown>
   return { kind: "task" as const, event: event.event };
 }
 
+function addVendor(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+  const saved = createVendor(deps, user, {
+    company: text(body.company) || text(body.title),
+    contactName: text(body.name) || text(body.contactName),
+    phone: text(body.phone),
+    email: text(body.email),
+    category: text(body.category) || "home_inspector",
+    serviceArea: text(body.serviceArea),
+    notes: text(body.notes) || text(body.body),
+    website: text(body.website),
+    licenseNumber: text(body.licenseNumber),
+  });
+  return { kind: "vendor" as const, vendor: saved.vendor };
+}
+
 function addNote(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
   const note = text(body.body) || text(body.notes);
   if (!note) throw new ApiError(400, "BAD_REQUEST", "Write the note before saving it.");
@@ -141,7 +157,7 @@ function addNote(deps: AppDeps, user: SessionUser, body: Record<string, unknown>
 /** One short form for the + button. Company-scoped. Does not text or email anyone. */
 export function quickAdd(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
   const kind = text(body.kind);
-  if (!isDealQuickAddKind(kind)) throw new ApiError(400, "BAD_REQUEST", "Choose a lead, buyer, seller, showing, deal, task, or note.");
+  if (!isDealQuickAddKind(kind)) throw new ApiError(400, "BAD_REQUEST", "Choose a lead, buyer, seller, showing, deal, task, note, or vendor.");
   const requestedAgent = text(body.agentId);
   if (requestedAgent && requestedAgent !== user.id && !canSeeEveryDeal(user.role)) {
     throw new ApiError(403, "FORBIDDEN", "You can only assign new work to yourself.");
@@ -149,6 +165,7 @@ export function quickAdd(deps: AppDeps, user: SessionUser, body: Record<string, 
   if (kind === "showing") return addShowing(deps, user, body);
   if (kind === "task") return addTask(deps, user, body);
   if (kind === "note") return addNote(deps, user, body);
+  if (kind === "vendor") return addVendor(deps, user, body);
   return personDeal(deps, user, kind, body);
 }
 

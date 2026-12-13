@@ -8,6 +8,7 @@ import type { AppDeps, SessionUser } from "../services/types";
 import { getPerson, homeFeed, listInbox, listPeople, saveDraft } from "./commsHub";
 import { registerDealStewardPhaseRoutes } from "./phaseRoutes";
 import { quickAdd } from "./quickAdd";
+import { assignVendor, createVendor, listVendors, updateVendor, vendorsForDeal } from "./vendors";
 import {
   addComplianceDoc,
   addListingPhotos,
@@ -21,6 +22,7 @@ import {
   createListingPack,
   createMlsPlaceholder,
   discardDraft,
+  updateDraft,
   draftDealReply,
   exportListingPack,
   generateContractPdf,
@@ -108,7 +110,12 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
     return c.json(saveDealNote(deps, actor(c), String(body.partyId ?? ""), String(body.body ?? "")), 201);
   });
 
+  app.get("/dealsteward/vendors", (c) => c.json(listVendors(deps, actor(c))));
+  app.post("/dealsteward/vendors", async (c) => c.json(createVendor(deps, actor(c), await readJson(c)), 201));
+  app.patch("/dealsteward/vendors/:id", async (c) => c.json(updateVendor(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.get("/dealsteward/deals", (c) => c.json(listDeals(deps, actor(c))));
+  app.post("/dealsteward/deals/:id/vendors/:vendorId", (c) => c.json(assignVendor(deps, actor(c), c.req.param("id"), c.req.param("vendorId"))));
+  app.get("/dealsteward/deals/:id/vendors", (c) => c.json({ vendors: vendorsForDeal(deps.db, actor(c), c.req.param("id")) }));
   app.post("/dealsteward/deals", async (c) => c.json(await createDeal(deps, actor(c), await readJson(c)), 201));
   app.get("/dealsteward/deals/:id", (c) => c.json(getDeal(deps, actor(c), c.req.param("id"))));
   app.patch("/dealsteward/deals/:id", async (c) => c.json(updateDeal(deps, actor(c), c.req.param("id"), await readJson(c))));
@@ -141,6 +148,7 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/deals/:id/drafts", async (c) => c.json(await draftDealReply(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
   app.post("/dealsteward/messages/release-queued", async (c) => c.json(await releaseQueuedMessages(deps, actor(c))));
   app.post("/dealsteward/messages/:id/approve", async (c) => c.json(await approveDealMessage(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.patch("/dealsteward/messages/:id", async (c) => c.json(updateDraft(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.post("/dealsteward/messages/:id/discard", (c) => c.json(discardDraft(deps, actor(c), c.req.param("id"))));
 
   app.get("/dealsteward/settings", (c) => c.json(getSettings(deps, actor(c))));

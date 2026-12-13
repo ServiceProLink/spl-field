@@ -5,7 +5,7 @@
 
 import type { DealSide, DealStage, PartyRole } from "./dealsteward";
 
-export const DEAL_QUICK_ADD_KINDS = ["lead", "buyer", "seller", "showing", "deal", "task", "note"] as const;
+export const DEAL_QUICK_ADD_KINDS = ["lead", "buyer", "seller", "showing", "deal", "task", "note", "vendor"] as const;
 export type DealQuickAddKind = (typeof DEAL_QUICK_ADD_KINDS)[number];
 
 export const DEAL_QUICK_ADD_LABEL: Record<DealQuickAddKind, string> = {
@@ -16,6 +16,7 @@ export const DEAL_QUICK_ADD_LABEL: Record<DealQuickAddKind, string> = {
   deal: "Deal / Offer",
   task: "Task",
   note: "Note",
+  vendor: "Vendor",
 };
 
 export function isDealQuickAddKind(value: string): value is DealQuickAddKind {
@@ -77,6 +78,20 @@ function firstName(name: string): string {
   return first || "there";
 }
 
+function streetLine(address: string): string {
+  const line = address.split(",")[0]?.trim();
+  return line || "the property";
+}
+
+/** "Friday, Dec 25" when a template was given a calendar date. Other phrases stay as written. */
+function humanWhen(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return value;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+}
+
 /** Fills a quick template. The caller stores it as a draft until a person approves it. */
 export function clientMessageTemplate(input: {
   id: string;
@@ -89,8 +104,8 @@ export function clientMessageTemplate(input: {
   if (!template) return null;
   const who = firstName(input.partyName);
   const agent = input.agentName.trim() || "your agent";
-  const place = input.address.trim() || "the property";
-  const when = input.whenLabel?.trim() || "the time we discussed";
+  const place = streetLine(input.address);
+  const when = humanWhen(input.whenLabel?.trim() || "the time we discussed");
   if (template.id === "showing_confirmation") {
     return {
       channel: "sms",

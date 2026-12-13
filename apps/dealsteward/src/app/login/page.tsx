@@ -2,6 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import Link from "next/link";
+import { EqualHousingMark } from "@/components/LegalChrome";
 import { api, setToken } from "@/lib/api";
 
 export default function LoginPage() {
@@ -80,6 +82,17 @@ export default function LoginPage() {
         ))}
       </div>
       <p className="mt-3 text-xs text-muted">Harbor &amp; Pine Realty is made-up data. It is not a live office, and it does not text or email anyone.</p>
+      <p className="mt-4 text-center text-xs text-muted" data-testid="login-legal">
+        <Link href="/terms">Terms</Link>
+        {" · "}
+        <Link href="/privacy">Privacy</Link>
+        {" · "}
+        <Link href="/sms-terms">SMS terms</Link>
+        {" · "}
+        <Link href="/data-deletion">Delete an account</Link>
+      </p>
+      <EqualHousingMark className="mt-3 justify-center" />
+      <p className="mt-2 text-center text-[11px] text-muted">DealSteward is software from Service Pro Link LLC. It is not a brokerage and not legal advice. admin@serviceprolink.io · (844) 484-3800</p>
     </div>
   );
 }

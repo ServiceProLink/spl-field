@@ -12,9 +12,10 @@ import {
   reorderScenes,
   updateTour,
 } from "./virtualTours";
-import { calendarFeed, calendarIcs, createEvent, deleteEvent, eventIcs, listEvents, previewEventReminder, sendEventReminder, updateEvent } from "./calendar";
+import { calendarFeed, calendarIcs, createDeadline, createEvent, deleteEvent, eventIcs, listEvents, previewEventReminder, sendEventReminder, updateDeadline, updateEvent } from "./calendar";
 import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
+import { attachLibraryForm, listFormLibrary } from "./formLibrary";
 import { brokerOversight, flagDocument, oversightDeal, requestRevision, signOffDeal } from "./oversight";
 import { dealDrawer, listStagePlaybooks, reminderDraftsForDeal, saveStagePlaybook, scanReminderDraftsForBroker } from "./playbooks";
 import { listShowingFeedback, queueShowingFeedback, recordShowingFeedback } from "./feedback";
@@ -51,6 +52,8 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/calendar/export.ics", (c) => c.text(calendarIcs(deps, actor(c), { from: c.req.query("from"), to: c.req.query("to"), dealId: c.req.query("dealId") }), 200, { "Content-Type": "text/calendar; charset=utf-8" }));
   app.get("/dealsteward/calendar/events", (c) => c.json(listEvents(deps, actor(c), { from: c.req.query("from"), to: c.req.query("to"), dealId: c.req.query("dealId"), eventType: c.req.query("eventType"), agentId: c.req.query("agentId") })));
   app.post("/dealsteward/calendar/events", async (c) => c.json(createEvent(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/calendar/deadlines", async (c) => c.json(createDeadline(deps, actor(c), await readJson(c)), 201));
+  app.patch("/dealsteward/calendar/deadlines/:id", async (c) => c.json(updateDeadline(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.patch("/dealsteward/calendar/events/:id", async (c) => c.json(updateEvent(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.delete("/dealsteward/calendar/events/:id", (c) => c.json(deleteEvent(deps, actor(c), c.req.param("id"))));
   app.get("/dealsteward/calendar/events/:id/ics", (c) => c.text(eventIcs(deps, actor(c), c.req.param("id")), 200, { "Content-Type": "text/calendar; charset=utf-8" }));
@@ -69,6 +72,8 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/playbooks", (c) => c.json(listStagePlaybooks(deps, actor(c))));
   app.put("/dealsteward/playbooks/:stage", async (c) => c.json(saveStagePlaybook(deps, actor(c), c.req.param("stage"), await readJson(c))));
   app.post("/dealsteward/automation/scan-reminders", (c) => c.json(scanReminderDraftsForBroker(deps, actor(c))));
+  app.get("/dealsteward/form-library", (c) => c.json(listFormLibrary()));
+  app.post("/dealsteward/deals/:id/form-library/:formId", (c) => c.json(attachLibraryForm(deps, actor(c), c.req.param("id"), c.req.param("formId")), 201));
   app.get("/dealsteward/deals/:id/documents", (c) => c.json(listDocuments(deps, actor(c), c.req.param("id"))));
   app.post("/dealsteward/deals/:id/documents", async (c) => c.json(uploadDocument(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
   app.get("/dealsteward/documents/:id/file", (c) => {

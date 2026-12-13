@@ -13,7 +13,8 @@ import { QuickSearch } from "@/components/QuickSearch";
 type Viewer = { label: string; key?: string; email?: string; name?: string; oversight?: boolean; demo?: boolean };
 type Persona = { key: string; name: string; title: string; email: string };
 
-const PUBLIC = (path: string) => path === "/login" || path === "/health" || path.startsWith("/sign") || path.startsWith("/tour") || path.startsWith("/api/");
+const PUBLIC_EXACT = new Set(["/login", "/health", "/terms", "/privacy", "/sms-terms", "/data-deletion"]);
+const PUBLIC = (path: string) => PUBLIC_EXACT.has(path) || path.startsWith("/sign") || path.startsWith("/tour") || path.startsWith("/api/");
 
 const ICONS = {
   home: Home,
@@ -33,6 +34,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [switching, setSwitching] = useState("");
   const [switchError, setSwitchError] = useState("");
+  const [demoOpen, setDemoOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [quick, setQuick] = useState(false);
   const [search, setSearch] = useState(false);
@@ -100,7 +102,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }
 
   const oversight = viewer?.oversight === true;
-  const canAssign = viewer?.key === "managing_broker" || viewer?.key === "transaction_coordinator";
+  const canAssign = viewer?.key === "managing_broker";
   const tabs = [
     { href: "/", label: "Home", icon: "home" as const },
     { href: "/pipeline", label: "Deals", icon: "deals" as const },
@@ -167,18 +169,30 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <div className="min-w-0">
         {viewer?.demo ? (
           <div className="border-b border-line bg-white px-3 py-2 md:px-5" data-testid="demo-banner">
-            <p className="text-[11px] font-medium text-muted">Sample brokerage. Nothing here is texted or emailed.</p>
-            <div className="mt-1.5 flex gap-1.5 overflow-x-auto">
-              {personas.map((persona) => {
-                const current = persona.email.toLowerCase() === (viewer.email || "").toLowerCase();
-                const short = persona.title === "Transaction Coordinator" ? "TC" : persona.title === "Managing Broker" ? "Broker" : "Agent";
-                return (
-                  <button key={persona.key} type="button" disabled={current || switching !== ""} data-testid={`demo-${persona.key}`} className={`shrink-0 rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors ${current ? "bg-ink text-white" : "bg-paper text-ink hover:bg-[#e8eaee]"}`} onClick={() => switchPersona(persona.key)}>
-                    {switching === persona.key ? "Opening…" : `${persona.name.split(" ")[0]} · ${short}`}
-                  </button>
-                );
-              })}
-              {switchError ? <span className="text-xs text-coral">{switchError}</span> : null}
+            <div className="relative inline-block">
+              <button type="button" className="rounded-full border border-line bg-paper px-3 py-1 text-[12px] font-medium text-ink" data-testid="demo-menu" aria-expanded={demoOpen} onClick={() => setDemoOpen((open) => !open)}>
+                {(() => {
+                  const current = personas.find((persona) => persona.email.toLowerCase() === (viewer.email || "").toLowerCase());
+                  const short = current?.title === "Transaction Coordinator" ? "TC" : current?.title === "Managing Broker" ? "Broker" : "Agent";
+                  const name = current?.name.split(" ")[0] || "sample";
+                  return `Demo: viewing as ${name} (${short}) ▾`;
+                })()}
+              </button>
+              {demoOpen ? (
+                <div className="absolute left-0 z-30 mt-1 w-64 rounded-xl border border-line bg-panel p-1 shadow-[var(--shadow-pop)]" role="menu">
+                  <p className="px-2 py-1.5 text-[11px] text-muted">Sample brokerage. Nothing here is texted or emailed. This menu only switches the sample sign-in.</p>
+                  {personas.map((persona) => {
+                    const current = persona.email.toLowerCase() === (viewer.email || "").toLowerCase();
+                    const short = persona.title === "Transaction Coordinator" ? "TC" : persona.title === "Managing Broker" ? "Broker" : "Agent";
+                    return (
+                      <button key={persona.key} type="button" role="menuitem" disabled={current || switching !== ""} data-testid={`demo-${persona.key}`} className={`block w-full rounded-lg px-2 py-1.5 text-left text-[13px] ${current ? "bg-ink font-medium text-white" : "hover:bg-paper"}`} onClick={() => { setDemoOpen(false); switchPersona(persona.key); }}>
+                        {switching === persona.key ? "Opening…" : `${persona.name} · ${short}`}
+                      </button>
+                    );
+                  })}
+                  {switchError ? <span className="px-2 text-xs text-coral">{switchError}</span> : null}
+                </div>
+              ) : null}
             </div>
           </div>
         ) : null}
