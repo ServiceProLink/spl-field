@@ -7,6 +7,7 @@ import { api, clearToken } from "@/lib/api";
 
 const LINKS = [
   { href: "/forms", label: "Forms library", detail: "Sample Florida disclosures and licensed-form placeholders" },
+  { href: "/feedback", label: "App feedback", detail: "Notes sent about DealSteward. Not showing feedback." },
   { href: "/compliance", label: "Compliance", detail: "Files waiting on a sign-off" },
   { href: "/settings", label: "Brokerage settings", detail: "Name, checklist, texting, and team" },
   { href: "/settings/integrations", label: "Integrations", detail: "API keys and webhooks" },

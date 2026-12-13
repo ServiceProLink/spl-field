@@ -9,6 +9,7 @@ import { initials } from "@/lib/format";
 import { LogoMark, PersonaFace } from "@/components/brand";
 import { QuickAdd } from "@/components/QuickAdd";
 import { QuickSearch } from "@/components/QuickSearch";
+import { AskPanel, FeedbackSheet } from "@/components/AskAndFeedback";
 
 type Viewer = { label: string; key?: string; email?: string; name?: string; oversight?: boolean; demo?: boolean };
 type Persona = { key: string; name: string; title: string; email: string };
@@ -38,6 +39,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [quick, setQuick] = useState(false);
   const [search, setSearch] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [unread, setUnread] = useState(0);
 
@@ -164,6 +167,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             ) : null}
           </div>
           <button className="mt-2 text-[12px] font-medium text-white/70 transition-colors hover:text-white" type="button" onClick={() => { clearToken(); router.push("/login"); }}>Sign out</button>
+          <button className="mt-1 block text-[12px] font-medium text-white/80" type="button" data-testid="ask-open" onClick={() => setAskOpen(true)}>Ask</button>
+          <button className="mt-1 block text-[12px] font-medium text-white/80" type="button" data-testid="feedback-open" onClick={() => setFeedbackOpen(true)}>Feedback</button>
         </div>
       </aside>
       <div className="min-w-0">
@@ -201,7 +206,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <LogoMark size={22} />
             DealSteward
           </Link>
-          <button type="button" className="rounded-lg p-1.5 text-muted" aria-label="Search" onClick={() => setSearch(true)}><Search size={18} /></button>
+          <div className="flex items-center gap-1">
+            <button type="button" className="rounded-lg px-2 py-1 text-[12px] font-semibold text-teal" data-testid="ask-open-mobile" onClick={() => setAskOpen(true)}>Ask</button>
+            <button type="button" className="rounded-lg px-2 py-1 text-[12px] font-semibold text-muted" data-testid="feedback-open-mobile" onClick={() => setFeedbackOpen(true)}>Feedback</button>
+            <button type="button" className="rounded-lg p-1.5 text-muted" aria-label="Search" onClick={() => setSearch(true)}><Search size={18} /></button>
+          </div>
         </header>
         <main className="page-in px-4 py-5 pb-28 md:px-8 md:py-6 md:pb-10" key={path}>{children}</main>
       </div>
@@ -223,6 +232,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </button>
       <QuickAdd open={quick} canAssign={canAssign} onClose={() => setQuick(false)} />
       <QuickSearch open={search} onClose={() => setSearch(false)} />
+      <AskPanel open={askOpen} onClose={() => setAskOpen(false)} />
+      <FeedbackSheet open={feedbackOpen} page={path} onClose={() => setFeedbackOpen(false)} />
       {toast ? <div className="toast-in fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-[13px] font-medium text-white shadow-lg md:bottom-6" role="status">{toast}</div> : null}
     </div>
   );

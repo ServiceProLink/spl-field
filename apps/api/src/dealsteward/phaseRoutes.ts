@@ -16,6 +16,9 @@ import { calendarFeed, calendarIcs, createDeadline, createEvent, deleteEvent, ev
 import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
 import { attachLibraryForm, listFormLibrary } from "./formLibrary";
+import { askDealSteward, askSuggestions } from "./ask";
+import { previewAutofill, saveAutofillDraft } from "./autofill";
+import { createDealStewardFeedback, listDealStewardFeedback } from "./productFeedback";
 import { brokerOversight, flagDocument, oversightDeal, requestRevision, signOffDeal } from "./oversight";
 import { dealDrawer, listStagePlaybooks, reminderDraftsForDeal, saveStagePlaybook, scanReminderDraftsForBroker } from "./playbooks";
 import { listShowingFeedback, queueShowingFeedback, recordShowingFeedback } from "./feedback";
@@ -109,6 +112,15 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/automation/scan-reminders", (c) => c.json(scanReminderDraftsForBroker(deps, actor(c))));
   app.get("/dealsteward/form-library", (c) => c.json(listFormLibrary()));
   app.post("/dealsteward/deals/:id/form-library/:formId", (c) => c.json(attachLibraryForm(deps, actor(c), c.req.param("id"), c.req.param("formId")), 201));
+  app.get("/dealsteward/ask", (c) => c.json({ suggestions: askSuggestions(), provider: "rules" }));
+  app.post("/dealsteward/ask", async (c) => {
+    const body = await readJson(c);
+    return c.json(await askDealSteward(deps, actor(c), String(body.question ?? "")));
+  });
+  app.post("/dealsteward/product-feedback", async (c) => c.json(await createDealStewardFeedback(deps, actor(c), await readJson(c)), 201));
+  app.get("/dealsteward/product-feedback", (c) => c.json(listDealStewardFeedback(deps, actor(c))));
+  app.post("/dealsteward/deals/:id/autofill/preview", async (c) => c.json(previewAutofill(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/autofill", async (c) => c.json(saveAutofillDraft(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
   app.get("/dealsteward/deals/:id/documents", (c) => c.json(listDocuments(deps, actor(c), c.req.param("id"))));
   app.post("/dealsteward/deals/:id/documents", async (c) => c.json(uploadDocument(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
   app.get("/dealsteward/documents/:id/file", (c) => {
