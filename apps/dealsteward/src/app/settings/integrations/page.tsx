@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { API_URL, api, getToken } from "@/lib/api";
-import { ProviderSettings } from "@/components/OfficePanels";
+import { ProviderSettings, LeadEmailCard } from "@/components/OfficePanels";
 
 type KeyRow = { id: string; label: string; prefix: string; revokedAt: string | null };
 type Hook = { id: string; label: string; targetUrl: string; events: string[]; enabled: boolean };
@@ -47,6 +47,7 @@ export default function IntegrationsPage() {
         <p className="text-sm text-muted">Zapier or your CRM can post a new lead to {API_URL}/dealsteward/webhooks/inbound/lead with the API key as Authorization: Bearer. A lead missing a phone or email is flagged on the deal for follow-up. Each outbound delivery is signed and includes source dealsteward.</p>
       </div>
       {error ? <p className="text-sm text-coral">{error}</p> : null}
+      <LeadEmailCard />
       <ProviderSettings />
       {freshKey ? <p className="rounded-xl bg-sand px-3 py-2 text-sm">Copy this key now. It will not be shown again: {freshKey}</p> : null}
       <section className="rounded-2xl border border-line bg-panel p-4">

@@ -9,7 +9,7 @@ import { PropertyHero } from "@/components/PropertyMedia";
 import { Avatar, SkeletonRows, StageChip } from "@/components/ui";
 import { pushToast } from "@/components/brand";
 import { api, getToken, type CheckItem, type Deadline, type Deal, type Party, type Warning } from "@/lib/api";
-import { duePhrase, formatDay, titleCase } from "@/lib/format";
+import { duePhrase, displayAddress, formatDay, titleCase } from "@/lib/format";
 
 type StageFile = {
   summary: string[];
@@ -61,8 +61,9 @@ export default function DealPage() {
       <div className="flex flex-wrap items-center gap-2">
         <StageChip stage={deal.stage} />
         <span className="text-[12px] font-medium uppercase tracking-[0.12em] text-faint">{titleCase(deal.side)} deal</span>
+        {deal.leadSource ? <span className="rounded-full bg-sand px-2 py-0.5 text-[12px] font-medium" data-testid="deal-lead-source">{deal.leadSource}</span> : null}
       </div>
-      <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.03em]">{deal.propertyAddress}</h1>
+      <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.03em]" data-testid="deal-address">{displayAddress(deal.propertyAddress)}</h1>
       <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-1">
         <p className="text-[32px] font-semibold tracking-[-0.03em]">{deal.purchasePrice ? `$${deal.purchasePrice.toLocaleString()}` : "Price not set"}</p>
         {deal.beds || deal.baths ? <p className="pb-1.5 text-[15px] text-muted">{deal.beds ?? "–"} bd · {deal.baths ?? "–"} ba</p> : null}

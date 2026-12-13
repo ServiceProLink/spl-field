@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { DEAL_STAGES } from "@serviceprolink/shared";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api, getToken, type Deal } from "@/lib/api";
-import { duePhrase, formatDay, titleCase } from "@/lib/format";
+import { duePhrase, displayAddress, formatDay, titleCase } from "@/lib/format";
 import { HouseThumb } from "@/components/PropertyMedia";
 import { EmptyState, PageHeader, SkeletonRows, StageChip } from "@/components/ui";
 import { pushToast } from "@/components/brand";
@@ -15,6 +15,7 @@ export default function PipelinePage() {
   const router = useRouter();
   const [deals, setDeals] = useState<Deal[] | null>(null);
   const [error, setError] = useState("");
+  const [source, setSource] = useState("all");
   const [dragging, setDragging] = useState("");
   const boardRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -71,11 +72,19 @@ export default function PipelinePage() {
     <div data-testid="deals-screen" className="min-w-0">
       <PageHeader title="Deals" detail="Drag a card to another stage, or use Move on the card. Scroll sideways for the rest of the board." />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
+      {deals && [...new Set(deals.map((deal) => deal.leadSource).filter(Boolean))].length > 0 ? (
+        <label className="mb-3 block text-sm">Source
+          <select className="ml-2 rounded-lg border border-line bg-panel px-2 py-1" data-testid="pipeline-source" value={source} onChange={(event) => setSource(event.target.value)}>
+            <option value="all">All sources</option>
+            {[...new Set(deals.map((deal) => deal.leadSource).filter((item): item is string => Boolean(item)))].map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </label>
+      ) : null}
       {deals === null && !error ? <SkeletonRows count={3} /> : (
         <div className="relative min-w-0">
         <div className="flex gap-3 overflow-x-auto pb-3 pr-4" data-testid="deal-board" ref={boardRef} onScroll={measure}>
           {DEAL_STAGES.map((stage) => {
-            const column = (deals ?? []).filter((deal) => deal.stage === stage.id);
+            const column = (deals ?? []).filter((deal) => deal.stage === stage.id && (source === "all" || deal.leadSource === source));
             const volume = column.reduce((sum, deal) => sum + (deal.purchasePrice || 0), 0);
             return (
               <section
@@ -103,9 +112,10 @@ export default function PipelinePage() {
                         <Link href={`/deals/${deal.id}`} className="block">
                           <HouseThumb address={deal.propertyAddress} className="h-16 w-full" />
                           <div className="p-3">
-                            <p className="text-[13px] font-medium leading-5">{deal.propertyAddress}</p>
+                            <p className="text-[13px] font-medium leading-5" data-testid={`deal-address-${deal.id}`}>{displayAddress(deal.propertyAddress)}</p>
                             <div className="mt-2 flex items-center justify-between gap-2">
                               <StageChip stage={deal.stage} label={titleCase(deal.side)} />
+                              {deal.leadSource ? <span className="rounded-full bg-sand px-2 py-0.5 text-[11px] font-medium text-ink" data-testid={`lead-source-${deal.id}`}>{deal.leadSource}</span> : null}
                               {deal.purchasePrice ? <span className="text-[12px] text-muted">${deal.purchasePrice.toLocaleString()}</span> : null}
                             </div>
                             {close ? <p className={`mt-2 text-[12px] ${close.overdue ? "text-coral" : "text-muted"}`}>{close.overdue ? close.text : `Closes ${formatDay(deal.closingDate || "")}`}</p> : null}

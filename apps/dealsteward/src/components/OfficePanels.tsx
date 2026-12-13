@@ -159,7 +159,7 @@ export function SignatureTools({ dealId }: { dealId: string }) {
         }).then((result) => { if (result) setNotice("Built-in signing link created. Nothing was sent."); }).catch((err: Error) => setNotice(err.message))}>Send with built-in signing</button>
       {providers.map((item) => (
         <p key={item.provider} className="mt-2 text-sm" data-testid={`provider-${item.provider}`}>
-          {item.label}: {item.configured ? (item.connected ? "connected to this brokerage" : "configured, not connected") : `not configured (${item.env.join(", ")})`}
+          {item.label}: {item.configured ? (item.connected ? "connected to this brokerage" : "configured, not connected") : "Not set up yet. Contact admin@serviceprolink.io or call (844) 484-3800."}
         </p>
       ))}
       {active?.configured && active.connected ? (
@@ -223,8 +223,8 @@ export function ProviderSettings() {
       <ul className="mt-3 space-y-2 text-sm">
         {providers.map((item) => (
           <li key={item.provider} data-testid={`connect-${item.provider}`}>
-            <p className="font-medium">{item.label} · {item.configured ? (item.connected ? item.accountLabel || "Connected" : "Not connected") : "Not configured"}</p>
-            <p className="text-xs text-muted">{item.env.join(", ")}{item.webhookSecret ? `, ${item.webhookSecret}` : ""}</p>
+            <p className="font-medium">{item.label} · {item.configured ? (item.connected ? item.accountLabel || "Connected" : "Not connected") : "Not set up yet"}</p>
+            {item.configured ? null : <p className="text-xs text-muted">Contact admin@serviceprolink.io or call (844) 484-3800.</p>}
             {item.configured && !item.connected ? <button className="mt-1 rounded-full bg-teal px-3 py-1 text-xs text-white" type="button" onClick={() => api<{ url: string }>(`/dealsteward/integrations/providers/${item.provider}/start`).then((data) => { window.location.href = data.url; })}>Connect your account</button> : null}
             {item.connected ? <button className="mt-1 text-xs text-coral" type="button" onClick={() => api(`/dealsteward/integrations/providers/${item.provider}`, { method: "DELETE" }).then(() => setProviders((rows) => rows.map((row) => row.provider === item.provider ? { ...row, connected: false } : row)))}>Disconnect</button> : null}
           </li>
@@ -234,6 +234,27 @@ export function ProviderSettings() {
       {feed ? <p className="mt-2 text-xs" data-testid="calendar-feed-url">{feed}</p> : null}
       <button className="mt-2 block text-sm underline" type="button" onClick={() => api("/dealsteward/integrations/calendars/sync", { method: "POST" }).then(() => setCalendar("Google and Outlook stay idle until those apps are configured and this brokerage connects them.")).catch((err: Error) => setCalendar(err.message))}>Sync Google and Outlook</button>
       {calendar ? <p className="mt-1 text-sm">{calendar}</p> : null}
+    </section>
+  );
+}
+
+export function LeadEmailCard() {
+  const [info, setInfo] = useState<{ configured: boolean; address: string | null; instructions: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    api<{ configured: boolean; address: string | null; instructions: string }>("/dealsteward/integrations/lead-email").then(setInfo).catch(() => setInfo(null));
+  }, []);
+  if (!info) return null;
+  return (
+    <section className="rounded-2xl border border-line bg-panel p-4" data-testid="lead-email-card">
+      <h2 className="text-xl">Lead email</h2>
+      <p className="mt-1 text-sm text-muted">{info.instructions}</p>
+      {info.configured && info.address ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <code className="rounded-lg bg-paper px-3 py-2 text-sm" data-testid="lead-email-address">{info.address}</code>
+          <button type="button" className="rounded-full bg-teal px-3 py-1 text-sm text-white" data-testid="lead-email-copy" onClick={() => { void navigator.clipboard.writeText(info.address || ""); setCopied(true); }}>{copied ? "Copied" : "Copy"}</button>
+        </div>
+      ) : null}
     </section>
   );
 }

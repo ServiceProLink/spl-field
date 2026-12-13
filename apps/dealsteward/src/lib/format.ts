@@ -63,6 +63,12 @@ export function titleCase(value: string): string {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+/** Blank addresses stay blank in the database. The screen says Address TBD. */
+export function displayAddress(value: string | null | undefined): string {
+  const trimmed = (value ?? "").trim();
+  return trimmed ? trimmed : "Address TBD";
+}
+
 const STAGE_CLASS: Record<string, string> = {
   lead: "bg-[#eef1f4] text-[#3c4654]",
   showing: "bg-[#e6f4f1] text-[#0c5c52]",
