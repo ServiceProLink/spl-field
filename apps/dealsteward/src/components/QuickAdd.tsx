@@ -2,8 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { CalendarPlus, ChevronRight, FileSignature, Home, ListTodo, StickyNote, UserPlus, UserRound } from "lucide-react";
-import { DEAL_QUICK_ADD_LABEL, type DealQuickAddKind } from "@serviceprolink/shared";
+import { CalendarPlus, ChevronRight, FileSignature, HardHat, Home, ListTodo, StickyNote, UserPlus, UserRound } from "lucide-react";
+import { DEAL_QUICK_ADD_LABEL, VENDOR_CATEGORIES, VENDOR_CATEGORY_LABEL, type DealQuickAddKind } from "@serviceprolink/shared";
 import { api } from "@/lib/api";
 import { AddressField } from "@/components/AddressField";
 import { pushToast } from "@/components/brand";
@@ -16,6 +16,7 @@ const KINDS: { kind: DealQuickAddKind; hint: string; icon: typeof UserPlus }[] =
   { kind: "deal", hint: "An offer. The file checklist fills in", icon: FileSignature },
   { kind: "task", hint: "Something you need to do", icon: ListTodo },
   { kind: "note", hint: "A note on a person. Nothing is sent", icon: StickyNote },
+  { kind: "vendor", hint: "A title company, inspector, or other pro", icon: HardHat },
 ];
 
 type Agent = { id: string; name: string; realtorRoleLabel: string };
@@ -35,6 +36,8 @@ export function QuickAdd({ open, canAssign, onClose }: { open: boolean; canAssig
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [agentId, setAgentId] = useState("");
+  const [company, setCompany] = useState("");
+  const [category, setCategory] = useState("home_inspector");
   const [agents, setAgents] = useState<Agent[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,11 +82,15 @@ export function QuickAdd({ open, canAssign, onClose }: { open: boolean; canAssig
           openHouse,
           title,
           body,
+          company,
+          category,
           agentId: agentId || undefined,
         }),
       });
       const dest = created.kind === "showing" || created.kind === "task"
         ? "/calendar"
+        : created.kind === "vendor"
+          ? "/people?tab=vendors"
         : created.kind === "note" && created.party
           ? `/people/${created.party.id}`
           : created.deal
@@ -102,7 +109,7 @@ export function QuickAdd({ open, canAssign, onClose }: { open: boolean; canAssig
   }
 
   const needsAddress = kind === "showing" || kind === "deal" || kind === "lead" || kind === "buyer" || kind === "seller";
-  const needsName = kind === "lead" || kind === "buyer" || kind === "seller" || kind === "note";
+  const needsName = kind === "lead" || kind === "buyer" || kind === "seller" || kind === "note" || kind === "vendor";
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-[#101418]/40 md:items-center" data-testid="quick-add-sheet">
@@ -134,21 +141,33 @@ export function QuickAdd({ open, canAssign, onClose }: { open: boolean; canAssig
         ) : (
           <form className="space-y-3" onSubmit={save}>
             {needsName || kind === "deal" ? (
-              <label className="block text-sm">Name{kind === "deal" ? " (optional)" : ""}
+              <label className="block text-sm">{kind === "vendor" ? "Contact name" : "Name"}{kind === "deal" ? " (optional)" : ""}
                 <input className={field} data-testid="quick-add-name" value={name} onChange={(event) => setName(event.target.value)} required={kind !== "deal"} />
               </label>
+            ) : null}
+            {kind === "vendor" ? (
+              <>
+                <label className="block text-sm">Company
+                  <input className={field} data-testid="quick-add-company" value={company} onChange={(event) => setCompany(event.target.value)} required />
+                </label>
+                <label className="block text-sm">Category
+                  <select className={field} data-testid="quick-add-category" value={category} onChange={(event) => setCategory(event.target.value)}>
+                    {VENDOR_CATEGORIES.map((item) => <option key={item} value={item}>{VENDOR_CATEGORY_LABEL[item]}</option>)}
+                  </select>
+                </label>
+              </>
             ) : null}
             {kind === "task" ? (
               <label className="block text-sm">What needs doing
                 <input className={field} data-testid="quick-add-title" value={title} onChange={(event) => setTitle(event.target.value)} required />
               </label>
             ) : null}
-            {kind === "lead" || kind === "buyer" || kind === "seller" || kind === "deal" ? (
+            {kind === "lead" || kind === "buyer" || kind === "seller" || kind === "deal" || kind === "vendor" ? (
               <label className="block text-sm">Phone
                 <input className={field} data-testid="quick-add-phone" value={phone} onChange={(event) => setPhone(event.target.value)} inputMode="tel" />
               </label>
             ) : null}
-            {kind === "lead" || kind === "buyer" || kind === "seller" || kind === "deal" ? (
+            {kind === "lead" || kind === "buyer" || kind === "seller" || kind === "deal" || kind === "vendor" ? (
               <label className="block text-sm">Email
                 <input className={field} data-testid="quick-add-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
               </label>

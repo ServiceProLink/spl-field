@@ -43,6 +43,7 @@ export default function SignPage() {
       <p className="mt-2 text-sm text-muted">{info.signerName} · {info.role.replaceAll("_", " ")} · document fingerprint {info.documentSha256.slice(0, 12)}</p>
       <a className="mt-3 inline-block text-sm underline" href={`${API_URL}/sign/${params.token}/document`}>Download the document</a>
       <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />{info.esignConsent}</label>
+      <p className="mt-2 text-xs text-muted"><a className="underline" href="/terms">Terms</a> · <a className="underline" href="/privacy">Privacy</a>. DealSteward is software, not a brokerage and not legal advice.</p>
       <input className="mt-3 w-full rounded-lg border border-line px-3 py-2" placeholder="Type your full name" value={typed} onChange={(event) => setTyped(event.target.value)} />
       <button className="mt-2 rounded-full bg-teal px-4 py-2 text-panel" onClick={() => submit("typed", typed)}>Sign with typed name</button>
       <canvas

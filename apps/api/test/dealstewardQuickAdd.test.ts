@@ -170,7 +170,8 @@ test("client history and drafts stay inside the role, and drafts do not send", a
   assert.equal(ada.status, 200, ada.text);
   assert.equal((ada.data.messages as { direction: string }[]).some((row) => row.direction === "inbound"), true);
   assert.equal((await call(ctx, priya, "GET", "/dealsteward/people/dpty_ds_ada")).status, 404);
-  assert.equal((await call(ctx, taylor, "GET", "/dealsteward/people/dpty_ds_elena")).status, 200);
+  assert.equal((await call(ctx, taylor, "GET", "/dealsteward/people/dpty_ds_elena")).status, 404);
+  assert.equal((await call(ctx, maya, "GET", "/dealsteward/people/dpty_ds_elena")).status, 200);
   assert.equal((await call(ctx, maya, "GET", "/dealsteward/inbox")).data.conversations.length > priyaInbox.data.conversations.length, true);
 
   const before = ctx.ghl.messages.length + ctx.ghl.emails.length;

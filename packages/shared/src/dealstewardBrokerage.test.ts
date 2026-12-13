@@ -21,7 +21,7 @@ test("brokerage roles stay distinct and agents do not see the whole office", () 
   assert.equal(realtorRoleFor("crew_member").label, "Agent");
   assert.equal(realtorRoleFor("unknown").key, "agent");
   assert.equal(canSeeEveryDeal("owner"), true);
-  assert.equal(canSeeEveryDeal("dispatcher"), true);
+  assert.equal(canSeeEveryDeal("dispatcher"), false);
   assert.equal(canSeeEveryDeal("crew_lead"), false);
   assert.equal(canManageBrokerage("crew_member"), false);
   assert.equal(canManageBrokerage("dispatcher"), true);

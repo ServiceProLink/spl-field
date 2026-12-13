@@ -81,3 +81,36 @@ export function renderApprovedPdf(title: string, lines: string[]): Buffer {
   body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${startxref}\n%%EOF`;
   return Buffer.from(body, "latin1");
 }
+
+/** A sample sheet with a diagonal SAMPLE mark. Used for public-domain notices and blank licensed-form covers. */
+export function renderSamplePdf(title: string, lines: string[]): Buffer {
+  const bodyLines = [`SAMPLE, for demo only. ${title}`, ...lines, "Sample template, not legal advice; confirm with your broker/attorney."];
+  const commands = [
+    "q",
+    "0.75 0.75 0.75 rg",
+    "BT /F1 54 Tf 0.707 0.707 -0.707 0.707 140 260 Tm (SAMPLE) Tj ET",
+    "Q",
+    "0 0 0 rg",
+    ...bodyLines.slice(0, 36).map((line, index) => `BT /F1 10 Tf 48 ${740 - index * 14} Td (${pdfEscape(line.slice(0, 110))}) Tj ET`),
+  ];
+  const stream = commands.join("\n");
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let body = `%PDF-1.4\n% ${pdfEscape(title)}\n`;
+  const offsets = [0];
+  objects.forEach((object, index) => {
+    offsets.push(Buffer.byteLength(body));
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const startxref = Buffer.byteLength(body);
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let index = 1; index < offsets.length; index += 1) xref += `${String(offsets[index]).padStart(10, "0")} 00000 n \n`;
+  body += xref;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${startxref}\n%%EOF`;
+  return Buffer.from(body, "latin1");
+}

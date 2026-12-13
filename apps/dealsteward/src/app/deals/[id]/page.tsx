@@ -19,6 +19,7 @@ type StageFile = {
 };
 type Reminder = { id: string; audience: string; recipientName: string; body: string };
 type Detail = { deal: Deal; parties: Party[]; deadlines: Deadline[]; deadlineWarnings: Warning[]; checklist: CheckItem[]; stageFile?: StageFile };
+type VendorRow = { id: string; company: string; contactName: string; phone: string | null; email: string | null; categoryLabel: string };
 
 export default function DealPage() {
   const params = useParams<{ id: string }>();
@@ -27,6 +28,9 @@ export default function DealPage() {
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [error, setError] = useState("");
   const [stage, setStage] = useState("lead");
+  const [assigned, setAssigned] = useState<VendorRow[]>([]);
+  const [catalog, setCatalog] = useState<VendorRow[]>([]);
+  const [pick, setPick] = useState("");
 
   async function load() {
     const data = await api<Detail>(`/dealsteward/deals/${params.id}`);
@@ -34,6 +38,11 @@ export default function DealPage() {
     setStage(data.deal.stage);
     const queued = await api<{ drafts: Reminder[] }>(`/dealsteward/deals/${params.id}/reminder-drafts`).catch(() => ({ drafts: [] as Reminder[] }));
     setReminders(queued.drafts);
+    const onFile = await api<{ vendors: VendorRow[] }>(`/dealsteward/deals/${params.id}/vendors`).catch(() => ({ vendors: [] as VendorRow[] }));
+    setAssigned(onFile.vendors);
+    const list = await api<{ vendors: VendorRow[] }>("/dealsteward/vendors").catch(() => ({ vendors: [] as VendorRow[] }));
+    setCatalog(list.vendors);
+    if (list.vendors[0]) setPick(list.vendors[0].id);
   }
 
   useEffect(() => {
@@ -147,6 +156,32 @@ export default function DealPage() {
             ))}
             {detail.parties.length === 0 ? <li className="text-muted">Add parties from Comms.</li> : null}
           </ul>
+          <h2 className="mt-5 text-[15px] font-semibold">Vendors</h2>
+          <ul className="mt-2 space-y-2 text-sm" data-testid="deal-vendors">
+            {assigned.map((vendor) => (
+              <li key={vendor.id} className="rounded-lg bg-paper px-3 py-2">
+                <p className="font-medium">{vendor.categoryLabel}: {vendor.company}</p>
+                <p className="text-xs text-muted">{vendor.contactName}</p>
+                <p className="text-xs">
+                  {vendor.phone ? <><a className="text-teal" href={`tel:${vendor.phone}`}>Call</a> · <a className="text-teal" href={`sms:${vendor.phone}`}>Text</a></> : null}
+                  {vendor.email ? <> · <a className="text-teal" href={`mailto:${vendor.email}`}>Email</a></> : null}
+                </p>
+              </li>
+            ))}
+            {assigned.length === 0 ? <li className="text-muted">No vendor on this file yet.</li> : null}
+          </ul>
+          {catalog.length > 0 ? (
+            <form className="mt-2 flex gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              if (!pick) return;
+              api(`/dealsteward/deals/${deal.id}/vendors/${pick}`, { method: "POST" }).then(() => load()).catch((err: Error) => setError(err.message));
+            }}>
+              <select className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-white px-2 text-sm" data-testid="deal-vendor-pick" value={pick} onChange={(event) => setPick(event.target.value)}>
+                {catalog.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.categoryLabel}: {vendor.company}</option>)}
+              </select>
+              <button type="submit" className="rounded-lg bg-ink px-3 text-sm text-white" data-testid="deal-vendor-assign">Assign</button>
+            </form>
+          ) : null}
         </section>
       </div>
       <div className="mt-4">

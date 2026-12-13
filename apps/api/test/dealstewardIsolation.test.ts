@@ -193,9 +193,12 @@ test("brokerage B cannot read, edit, or delete brokerage A records", async () =>
     const agentKeys = await call(ctx, agent, "GET", "/dealsteward/integrations/api-keys");
     assert.equal(agentKeys.status, 403);
     const coordinatorView = await call(ctx, coordinator, "GET", `/dealsteward/deals/${dealId}`);
-    assert.equal(coordinatorView.status, 200);
-    const coordinatorOwn = await call(ctx, coordinator, "GET", `/dealsteward/deals/${ownDealId}`);
+    assert.equal(coordinatorView.status, 404);
+    const coordinatorFile = await call(ctx, coordinator, "POST", "/dealsteward/deals", { side: "buyer", propertyAddress: "4 Coordinator Court" });
+    assert.equal(coordinatorFile.status, 201, coordinatorFile.text);
+    const coordinatorOwn = await call(ctx, coordinator, "GET", `/dealsteward/deals/${coordinatorFile.data.deal.id}`);
     assert.equal(coordinatorOwn.status, 200);
+    assert.equal((await call(ctx, coordinator, "GET", `/dealsteward/deals/${ownDealId}`)).status, 404);
     const stillThere = await call(ctx, officeA.token, "GET", `/dealsteward/deals/${dealId}`);
     assert.equal(stillThere.data.deal.propertyAddress, "18 Seagrape Lane, Jacksonville");
     const guide = await call(ctx, officeA.token, "GET", "/dealsteward/bootstrap");

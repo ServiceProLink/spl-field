@@ -28,7 +28,7 @@ const MANAGING_BROKER: RealtorRole = {
 const TRANSACTION_COORDINATOR: RealtorRole = {
   key: "transaction_coordinator",
   label: "Transaction coordinator",
-  summary: "Sees every deal in the brokerage, reviews the compliance queue, and can update brokerage settings.",
+  summary: "Sees the deals assigned to them, reviews those files, and can update brokerage settings.",
 };
 
 const AGENT: RealtorRole = {
@@ -44,8 +44,9 @@ export function realtorRoleFor(role: string): RealtorRole {
   return AGENT;
 }
 
+/** Managing broker sees every file. A coordinator or agent sees only deals assigned to them. */
 export function canSeeEveryDeal(role: string): boolean {
-  return role === "owner" || role === "dispatcher";
+  return role === "owner";
 }
 
 export function canManageBrokerage(role: string): boolean {

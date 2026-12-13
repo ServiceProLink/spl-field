@@ -139,7 +139,7 @@ export default function SettingsPage() {
       </section>
       <section className="rounded-2xl border border-line bg-panel p-4">
         <h2 className="text-xl">A2P 10DLC readiness</h2>
-        <p className="mt-1 text-sm text-muted">Outbound texts stay blocked until this status is approved. This is the brokerage&apos;s recorded carrier registration, not a live lookup. Automated texts also wait for 8:00 AM–8:00 PM in the GoHighLevel timezone on this brokerage, which DealSteward treats as the recipient&apos;s local time.</p>
+        <p className="mt-1 text-sm text-muted">Outbound texts stay blocked until this status is approved. This is the brokerage&apos;s recorded carrier registration, not a live lookup. Automated texts also wait for 8:00 AM–8:00 PM in the GoHighLevel timezone on this brokerage, which DealSteward treats as the recipient&apos;s local time. <a className="underline" href="/sms-terms">SMS terms</a>.</p>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
           <select className="rounded-lg border border-line px-3 py-2" value={a2pStatus} onChange={(event) => setA2pStatus(event.target.value)}>
             {["not_started", "pending", "approved", "rejected"].map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}

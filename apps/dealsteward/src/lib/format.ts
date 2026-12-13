@@ -18,6 +18,21 @@ export function formatDay(value: string): string {
   return `${MONTHS[date.getMonth()]} ${date.getDate()}`;
 }
 
+/** "Thu, Dec 10 · 8:42 AM". */
+export function formatMessageTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const day = date.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  const time = date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return `${day} · ${time}`;
+}
+
+export function messageDayLabel(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+}
+
 /** "Nov 26 · 9:00 AM" for a timestamp. */
 export function formatWhen(value: string): string {
   const date = new Date(value);
