@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { DealDrawer } from "@/components/DealDrawer";
 import { PageHeader } from "@/components/ui";
 import { API_URL, api, getToken } from "@/lib/api";
+import { calendarDropAction } from "@/lib/calendarChip";
 import { displayAddress, formatDay, formatWhen, titleCase } from "@/lib/format";
 
 type Item = {
@@ -141,6 +142,14 @@ export default function CalendarPage() {
     URL.revokeObjectURL(url);
   }
 
+  function openItem(item: Item) {
+    setSelected({ dealId: item.dealId ?? null, title: item.title });
+  }
+
+  function dropAction(item: Item, day: string, hour: number | null) {
+    return calendarDropAction(item.kind, item.startAt.slice(0, 10), localDay(item.startAt), new Date(item.startAt).getHours(), day, hour);
+  }
+
   function openAdd(day: string, hour: number | null) {
     if (suppressClick.current) return;
     setAdd({
@@ -182,7 +191,7 @@ export default function CalendarPage() {
   }
 
   function askMove(item: Item, day: string, hour: number | null) {
-    if (item.kind === "deadline" ? day === item.startAt.slice(0, 10) : localDay(item.startAt) === day && (hour == null || new Date(item.startAt).getHours() === hour)) return;
+    if (dropAction(item, day, hour) === "open") return;
     if (item.kind === "deadline") {
       setPending({ item, day, hour: null });
       return;
@@ -270,6 +279,10 @@ export default function CalendarPage() {
     suppressClick.current = true;
     window.setTimeout(() => { suppressClick.current = false; }, 0);
     if (!item) return;
+    if (dropAction(item, day, item.kind === "deadline" ? null : hour) === "open") {
+      openItem(item);
+      return;
+    }
     askMove(item, day, item.kind === "deadline" ? null : hour);
   }
 
@@ -287,7 +300,7 @@ export default function CalendarPage() {
           data-testid={`cal-item-${item.kind}-${item.id}`}
           title={label}
           className={`block w-full cursor-grab truncate rounded px-1 text-left text-xs ${COLORS[item.eventType] ?? "bg-line"} ${draggingId === `${item.kind}-${item.id}` ? "opacity-40" : ""}`}
-          onClick={(event) => { event.stopPropagation(); if (!suppressClick.current) setSelected({ dealId: item.dealId ?? null, title: item.title }); }}
+          onClick={(event) => { event.stopPropagation(); if (!suppressClick.current) openItem(item); }}
           onDragStart={(event) => {
             dragItem.current = item;
             setDraggingId(`${item.kind}-${item.id}`);
@@ -313,7 +326,12 @@ export default function CalendarPage() {
     const dropId = hour == null ? day : `${day}-${hour}`;
     return {
       "data-testid": hour == null ? `cal-day-${day}` : `cal-slot-${day}-${hour}`,
-      onDragOver: (event: React.DragEvent) => { event.preventDefault(); setOver(dropId); },
+      onDragOver: (event: React.DragEvent) => {
+        event.preventDefault();
+        const item = dragItem.current;
+        if (item && dropAction(item, day, hour) === "open") return;
+        setOver(dropId);
+      },
       onDrop: (event: React.DragEvent) => { event.preventDefault(); onDrop(day, hour); },
       onClick: () => openAdd(day, hour),
       className: over === dropId ? "bg-sand ring-2 ring-inset ring-teal" : "",
@@ -375,7 +393,7 @@ export default function CalendarPage() {
         <ul className="space-y-2">
           {items.map((item) => (
             <li key={`${item.kind}-${item.id}`}>
-              <button type="button" title={item.title} className="flex w-full items-center justify-between rounded-xl border border-line bg-panel px-3 py-2 text-left text-sm" onClick={() => setSelected({ dealId: item.dealId ?? null, title: item.title })}>
+              <button type="button" title={item.title} className="flex w-full items-center justify-between rounded-xl border border-line bg-panel px-3 py-2 text-left text-sm" onClick={() => openItem(item)}>
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${COLORS[item.eventType] ?? "bg-line"}`}>{titleCase(item.eventType)}</span>
                 <span className="flex-1 truncate px-3">{item.title}</span>
                 <span className="text-muted">{item.kind === "deadline" ? formatDay(item.startAt.slice(0, 10)) : formatWhen(item.startAt)}</span>
