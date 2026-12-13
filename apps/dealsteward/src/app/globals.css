@@ -1,18 +1,20 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink: #14261f;
-  --color-muted: #4d6158;
-  --color-paper: #f3f6f4;
+  --color-ink: #121417;
+  --color-muted: #5c6570;
+  --color-faint: #8b939e;
+  --color-paper: #f4f5f7;
   --color-panel: #ffffff;
-  --color-line: #d5e0da;
-  --color-teal: #1f6f5b;
-  --color-teal-deep: #143f34;
-  --color-brass: #8d6a32;
-  --color-sand: #e7f2ed;
-  --color-coral: #9c3b2e;
-  --font-sans: var(--font-inter), "Segoe UI", system-ui, sans-serif;
-  --font-display: var(--font-barlow), var(--font-inter), "Segoe UI", sans-serif;
+  --color-line: #e6e8ee;
+  --color-teal: #0f6e62;
+  --color-teal-deep: #101418;
+  --color-brass: #8a6a32;
+  --color-sand: #eef6f4;
+  --color-coral: #b42318;
+  --font-sans: var(--font-geist), "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-geist), "Segoe UI", system-ui, sans-serif;
+  --shadow-pop: 0 18px 50px rgba(16, 20, 24, 0.18);
 }
 
 html, body { min-height: 100%; }
@@ -20,14 +22,14 @@ body {
   background: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
 }
 h1, h2, h3, .display {
   font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
-h1 { font-weight: 800; }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 
@@ -45,3 +47,15 @@ button { cursor: pointer; }
 }
 
 main .grid > * { min-width: 0; }
+
+.sheet-rise {
+  animation: sheet-rise 180ms ease-out;
+}
+@keyframes sheet-rise {
+  from { transform: translateY(10px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}

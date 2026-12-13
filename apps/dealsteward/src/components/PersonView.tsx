@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CommsPanel } from "@/components/CommsPanel";
+import { Avatar } from "@/components/ui";
 import { api } from "@/lib/api";
+import { titleCase } from "@/lib/format";
 
 type Person = { id: string; name: string; role: string; phone: string | null; email: string | null; propertyAddress: string; dealId: string; smsConsentStatus: string; agentName: string | null };
 
@@ -18,12 +20,17 @@ export function PersonView({ personId }: { personId: string }) {
 
   if (!person) return <p className="text-sm text-muted">{error || "Loading…"}</p>;
   return (
-    <div data-testid="person-screen">
-      <p className="text-xs font-semibold uppercase tracking-wide text-brass">{person.role.replaceAll("_", " ")}</p>
-      <h1 className="text-2xl">{person.name}</h1>
-      <p className="mt-1 text-sm text-muted">{[person.phone, person.email].filter(Boolean).join(" · ") || "No phone or email yet"}</p>
-      <p className="text-sm"><Link className="font-semibold text-teal" href={`/deals/${person.dealId}`}>{person.propertyAddress}</Link>{person.agentName ? ` · ${person.agentName}` : ""}</p>
-      <p className="text-xs text-muted">Texting consent: {person.smsConsentStatus.replaceAll("_", " ")}</p>
+    <div data-testid="person-screen" className="mx-auto max-w-3xl">
+      <div className="flex items-center gap-3">
+        <Avatar name={person.name} />
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-faint">{titleCase(person.role)}</p>
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em]">{person.name}</h1>
+        </div>
+      </div>
+      <p className="mt-3 text-[13px] text-muted">{[person.phone, person.email].filter(Boolean).join(" · ") || "No phone or email yet"}</p>
+      <p className="text-[13px]"><Link className="font-medium text-teal" href={`/deals/${person.dealId}`}>{person.propertyAddress}</Link>{person.agentName ? ` · ${person.agentName}` : ""}</p>
+      <p className="text-[12px] text-faint">Texting consent: {person.smsConsentStatus.replaceAll("_", " ")}</p>
       <div className="mt-4">
         <CommsPanel partyId={personId} />
       </div>

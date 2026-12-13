@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { PageHeader, Panel } from "@/components/ui";
 import { api, clearToken } from "@/lib/api";
 
 const LINKS = [
@@ -26,19 +27,21 @@ export default function MorePage() {
   ];
 
   return (
-    <div data-testid="more-screen">
-      <h1 className="text-2xl">More</h1>
-      <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-white">
-        {links.map((link) => (
-          <li key={link.href}>
-            <Link href={link.href} className="block px-3 py-2">
-              <span className="font-semibold">{link.label}</span>
-              <span className="block text-xs text-muted">{link.detail}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      <button type="button" className="mt-4 text-sm font-semibold text-coral" onClick={() => { clearToken(); window.location.assign("/login"); }}>Sign out</button>
+    <div data-testid="more-screen" className="mx-auto max-w-3xl">
+      <PageHeader title="More" detail="Settings, compliance, and sign out." />
+      <Panel>
+        <ul>
+          {links.map((link) => (
+            <li key={link.href} className="border-b border-line last:border-b-0">
+              <Link href={link.href} className="block px-4 py-3 transition-colors hover:bg-paper">
+                <span className="text-[14px] font-medium">{link.label}</span>
+                <span className="block text-[12px] text-muted">{link.detail}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </Panel>
+      <button type="button" className="mt-4 text-[13px] font-medium text-coral" onClick={() => { clearToken(); window.location.assign("/login"); }}>Sign out</button>
     </div>
   );
 }

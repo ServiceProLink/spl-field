@@ -77,11 +77,11 @@ export function CommsPanel({ dealId, partyId }: { dealId?: string; partyId?: str
   }
 
   return (
-    <section className="rounded-xl border border-line bg-white p-4" data-testid="comms-panel">
+    <section className="mt-4 rounded-xl border border-line bg-panel p-4 shadow-[0_1px_2px_rgba(16,20,24,0.04)]" data-testid="comms-panel">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h2 className="text-lg">Communication</h2>
-          <p className="text-sm text-muted">Texts, emails, notes, and drafts. A draft is not sent until you approve it.</p>
+          <h2 className="text-[15px] font-semibold">Communication</h2>
+          <p className="text-[13px] text-muted">Texts, emails, notes, and drafts. Nothing sends until you approve it.</p>
         </div>
         {dealId ? <Link href={`/deals/${dealId}/comms`} className="text-sm font-semibold text-teal">Open the full thread</Link> : null}
       </div>

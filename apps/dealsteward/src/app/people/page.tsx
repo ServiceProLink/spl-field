@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { titleCase } from "@/lib/format";
+import { Avatar, EmptyState, PageHeader, Panel, SkeletonRows } from "@/components/ui";
 
 type Person = {
   id: string;
@@ -26,7 +28,7 @@ const FILTERS = [
 ] as const;
 
 export default function PeoplePage() {
-  const [people, setPeople] = useState<Person[]>([]);
+  const [people, setPeople] = useState<Person[] | null>(null);
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("all");
   const [error, setError] = useState("");
 
@@ -34,7 +36,7 @@ export default function PeoplePage() {
     api<{ people: Person[] }>("/dealsteward/people").then((data) => setPeople(data.people)).catch((err: Error) => setError(err.message));
   }, []);
 
-  const rows = people.filter((person) => {
+  const rows = (people ?? []).filter((person) => {
     if (filter === "all") return true;
     if (filter === "lead") return person.stage === "lead";
     if (filter === "buyer") return person.role === "buyer";
@@ -43,27 +45,28 @@ export default function PeoplePage() {
   });
 
   return (
-    <div data-testid="people-screen">
-      <h1 className="text-2xl">People</h1>
-      <p className="mt-1 text-sm text-muted">Leads, buyers, sellers, and everyone else on a file.</p>
-      {error ? <p className="mt-3 text-sm text-coral">{error}</p> : null}
-      <div className="mt-3 flex gap-2 overflow-x-auto">
+    <div data-testid="people-screen" className="mx-auto max-w-3xl">
+      <PageHeader title="People" detail="Leads, buyers, sellers, and everyone else on a file." />
+      {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
+      <div className="mb-3 flex gap-1.5 overflow-x-auto">
         {FILTERS.map(([id, label]) => (
-          <button key={id} type="button" className={`shrink-0 rounded-full px-3 py-1 text-sm ${filter === id ? "bg-teal font-semibold text-white" : "bg-white"}`} onClick={() => setFilter(id)}>{label}</button>
+          <button key={id} type="button" className={`shrink-0 rounded-full px-3 py-1 text-[13px] font-medium transition-colors ${filter === id ? "bg-ink text-white" : "bg-panel text-muted hover:text-ink"}`} onClick={() => setFilter(id)}>{label}</button>
         ))}
       </div>
-      <ul className="mt-3 divide-y divide-line rounded-xl border border-line bg-white">
-        {rows.map((person) => (
-          <li key={person.id}>
-            <Link href={`/people/${person.id}`} className="block px-3 py-2">
-              <span className="font-semibold">{person.name}</span>
-              <span className="text-muted"> · {person.role.replaceAll("_", " ")}</span>
-              <span className="block text-xs text-muted">{person.propertyAddress}{person.agentName ? ` · ${person.agentName}` : ""}</span>
+      {people === null && !error ? <Panel className="p-4"><SkeletonRows /></Panel> : (
+        <Panel>
+          {rows.length === 0 ? <EmptyState title="No one in this list" detail="Use + to add a lead, buyer, or seller." /> : rows.map((person) => (
+            <Link key={person.id} href={`/people/${person.id}`} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 transition-colors hover:bg-paper">
+              <Avatar name={person.name} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px] font-medium">{person.name}</span>
+                <span className="block truncate text-[12px] text-muted">{person.propertyAddress}{person.agentName ? ` · ${person.agentName}` : ""}</span>
+              </span>
+              <span className="shrink-0 text-[12px] text-faint">{titleCase(person.role)}</span>
             </Link>
-          </li>
-        ))}
-        {rows.length === 0 ? <li className="px-3 py-3 text-sm text-muted">No one in this list yet. Use + to add a lead, buyer, or seller.</li> : null}
-      </ul>
+          ))}
+        </Panel>
+      )}
     </div>
   );
 }

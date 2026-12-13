@@ -2,17 +2,18 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { CalendarPlus, ChevronRight, FileSignature, Home, ListTodo, StickyNote, UserPlus, UserRound } from "lucide-react";
 import { DEAL_QUICK_ADD_LABEL, type DealQuickAddKind } from "@serviceprolink/shared";
 import { api } from "@/lib/api";
 
-const KINDS: { kind: DealQuickAddKind; hint: string }[] = [
-  { kind: "lead", hint: "Someone who just inquired" },
-  { kind: "buyer", hint: "A buyer you're ready to show homes" },
-  { kind: "seller", hint: "A new listing" },
-  { kind: "showing", hint: "A showing or an open house" },
-  { kind: "deal", hint: "An offer. The file checklist fills in" },
-  { kind: "task", hint: "Something you need to do" },
-  { kind: "note", hint: "A note on a person. Nothing is sent" },
+const KINDS: { kind: DealQuickAddKind; hint: string; icon: typeof UserPlus }[] = [
+  { kind: "lead", hint: "Someone who just inquired", icon: UserPlus },
+  { kind: "buyer", hint: "A buyer you're ready to show homes", icon: UserRound },
+  { kind: "seller", hint: "A new listing", icon: Home },
+  { kind: "showing", hint: "A showing or an open house", icon: CalendarPlus },
+  { kind: "deal", hint: "An offer. The file checklist fills in", icon: FileSignature },
+  { kind: "task", hint: "Something you need to do", icon: ListTodo },
+  { kind: "note", hint: "A note on a person. Nothing is sent", icon: StickyNote },
 ];
 
 type Agent = { id: string; name: string; realtorRoleLabel: string };
@@ -101,26 +102,31 @@ export function QuickAdd({ open, canAssign, onClose }: { open: boolean; canAssig
   const needsName = kind === "lead" || kind === "buyer" || kind === "seller" || kind === "note";
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-[#14261f]/45 md:items-center" data-testid="quick-add-sheet">
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-[#101418]/40 md:items-center" data-testid="quick-add-sheet">
       <button className="absolute inset-0 cursor-default" type="button" aria-label="Close quick add" onClick={onClose} />
-      <div className="relative max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-white p-4 shadow-lg md:max-w-md md:rounded-2xl">
-        <div className="mb-2 flex items-center justify-between">
-          <h2 className="text-lg">{kind ? DEAL_QUICK_ADD_LABEL[kind] : "Add new"}</h2>
-          <button type="button" className="text-sm font-semibold text-teal" onClick={() => (kind ? reset(null) : onClose())}>{kind ? "Back" : "Close"}</button>
+      <div className="sheet-rise relative max-h-[88vh] w-full overflow-y-auto rounded-t-3xl bg-white p-4 shadow-[var(--shadow-pop)] md:max-w-[420px] md:rounded-2xl" style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}>
+        <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-[#e1e4ea] md:hidden" aria-hidden />
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-[17px] font-semibold tracking-[-0.02em]">{kind ? DEAL_QUICK_ADD_LABEL[kind] : "Add new"}</h2>
+          <button type="button" className="text-[13px] font-medium text-muted" onClick={() => (kind ? reset(null) : onClose())}>{kind ? "Back" : "Close"}</button>
         </div>
         {!kind ? (
           <ul>
-            {KINDS.map((item) => (
-              <li key={item.kind} className="border-t border-line first:border-t-0">
-                <button type="button" className="flex w-full items-center justify-between py-3 text-left" data-testid={`quick-add-${item.kind}`} onClick={() => reset(item.kind)}>
-                  <span>
-                    <span className="block text-base font-semibold">{DEAL_QUICK_ADD_LABEL[item.kind]}</span>
-                    <span className="text-xs text-muted">{item.hint}</span>
-                  </span>
-                  <span aria-hidden className="text-muted">›</span>
-                </button>
-              </li>
-            ))}
+            {KINDS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <li key={item.kind}>
+                  <button type="button" className="flex w-full items-center gap-3 rounded-xl px-1 py-2.5 text-left transition-colors hover:bg-paper" data-testid={`quick-add-${item.kind}`} onClick={() => reset(item.kind)}>
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-sand text-teal"><Icon size={18} strokeWidth={1.8} /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14px] font-medium">{DEAL_QUICK_ADD_LABEL[item.kind]}</span>
+                      <span className="text-[12px] text-muted">{item.hint}</span>
+                    </span>
+                    <ChevronRight size={16} className="text-faint" />
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <form className="space-y-3" onSubmit={save}>
@@ -201,7 +207,7 @@ export function QuickAdd({ open, canAssign, onClose }: { open: boolean; canAssig
               </label>
             ) : null}
             {error ? <p className="text-sm text-coral" role="alert">{error}</p> : null}
-            <button className="w-full rounded-lg bg-teal px-3 py-2 text-sm font-bold text-white" type="submit" disabled={busy} data-testid="quick-add-save">
+            <button className="h-10 w-full rounded-lg bg-teal text-sm font-semibold text-white disabled:opacity-60" type="submit" disabled={busy} data-testid="quick-add-save">
               {busy ? "Saving…" : "Save"}
             </button>
             <p className="text-xs text-muted">You can fill in the rest later. Nothing is texted or emailed from here.</p>

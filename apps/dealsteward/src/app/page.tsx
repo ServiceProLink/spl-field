@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { duePhrase, formatWhen, titleCase } from "@/lib/format";
+import { Avatar, EmptyState, PageHeader, Panel, SectionLabel, SkeletonRows, StageChip } from "@/components/ui";
 
 type Home = {
   overdue: { id: string; type: string; dueDate: string; dealId: string; propertyAddress: string }[];
@@ -11,12 +13,6 @@ type Home = {
   unread: { id: string; partyId: string; name: string; body: string; dealId: string; propertyAddress: string }[];
   upcoming: { id: string; title: string; startAt: string; eventType: string; location: string | null }[];
 };
-
-function when(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-}
 
 export default function HomePage() {
   const [home, setHome] = useState<Home | null>(null);
@@ -28,51 +24,74 @@ export default function HomePage() {
     api<Home>("/dealsteward/home").then(setHome).catch((err: Error) => setError(err.message));
   }, []);
 
+  const dates = home ? [...home.overdue, ...home.dueSoon] : [];
+
   return (
-    <div data-testid="home-screen">
-      <h1 className="text-2xl">{name ? `Hello, ${name}` : "Today"}</h1>
-      <p className="mt-1 text-sm text-muted">What needs you today.</p>
-      {error ? <p className="mt-3 text-sm text-coral">{error}</p> : null}
-      {!home ? <p className="mt-4 text-sm text-muted">{error ? "" : "Loading…"}</p> : (
-        <div className="mt-4 space-y-6">
+    <div data-testid="home-screen" className="mx-auto max-w-3xl">
+      <PageHeader title={name ? `Hello, ${name}` : "Today"} detail="What needs you today." />
+      {error ? <p className="mb-4 text-sm text-coral" role="alert">{error}</p> : null}
+      {!home ? <Panel className="p-4"><SkeletonRows /></Panel> : (
+        <div className="space-y-8">
           <section>
-            <h2 className="text-base">Due and overdue</h2>
-            <ul className="mt-2 divide-y divide-line rounded-xl border border-line bg-white">
-              {home.overdue.map((item) => (
-                <li key={item.id}><Link className="block px-3 py-2" href={`/deals/${item.dealId}`}><span className="font-semibold text-coral">Overdue</span> · {item.type.replaceAll("_", " ")} · {item.propertyAddress}<span className="block text-xs text-muted">{item.dueDate}</span></Link></li>
-              ))}
-              {home.dueSoon.map((item) => (
-                <li key={item.id}><Link className="block px-3 py-2" href={`/deals/${item.dealId}`}>{item.type.replaceAll("_", " ")} · {item.propertyAddress}<span className="block text-xs text-muted">Due {item.dueDate}</span></Link></li>
-              ))}
-              {home.overdue.length + home.dueSoon.length === 0 ? <li className="px-3 py-3 text-sm text-muted">Nothing due in the next week.</li> : null}
-            </ul>
+            <SectionLabel>Due and overdue</SectionLabel>
+            <Panel>
+              {dates.length === 0 ? <EmptyState title="Nothing due this week" detail="New dates show up here as soon as a file has them." /> : dates.map((item) => {
+                const due = duePhrase(item.dueDate);
+                return (
+                  <Link key={item.id} href={`/deals/${item.dealId}`} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 transition-colors hover:bg-paper">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${due.overdue ? "bg-coral" : "bg-teal"}`} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[14px] font-medium">{titleCase(item.type)}</span>
+                      <span className="block truncate text-[12px] text-muted">{item.propertyAddress}</span>
+                    </span>
+                    <span className={`shrink-0 text-[12px] font-medium ${due.overdue ? "text-coral" : "text-muted"}`}>{due.text}</span>
+                  </Link>
+                );
+              })}
+            </Panel>
           </section>
           <section>
-            <h2 className="text-base">New leads</h2>
-            <ul className="mt-2 divide-y divide-line rounded-xl border border-line bg-white">
-              {home.leads.map((lead) => (
-                <li key={lead.id}><Link className="block px-3 py-2" href={`/deals/${lead.id}`}>{lead.clientName || "New lead"} · {lead.propertyAddress}<span className="block text-xs capitalize text-muted">{lead.side}</span></Link></li>
+            <SectionLabel>New leads</SectionLabel>
+            <Panel>
+              {home.leads.length === 0 ? <EmptyState title="No new leads" detail="Use + when someone calls about a house." /> : home.leads.map((lead) => (
+                <Link key={lead.id} href={`/deals/${lead.id}`} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 transition-colors hover:bg-paper">
+                  <Avatar name={lead.clientName || "Lead"} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-medium">{lead.clientName || "New lead"}</span>
+                    <span className="block truncate text-[12px] text-muted">{lead.propertyAddress}</span>
+                  </span>
+                  <StageChip stage="lead" label={titleCase(lead.side)} />
+                </Link>
               ))}
-              {home.leads.length === 0 ? <li className="px-3 py-3 text-sm text-muted">No new leads.</li> : null}
-            </ul>
+            </Panel>
           </section>
           <section>
-            <h2 className="text-base">Unread client messages</h2>
-            <ul className="mt-2 divide-y divide-line rounded-xl border border-line bg-white">
-              {home.unread.map((item) => (
-                <li key={item.id}><Link className="block px-3 py-2" href={`/messages/${item.partyId}`}><span className="font-semibold">{item.name}</span> · {item.propertyAddress}<span className="block text-xs text-muted">{item.body}</span></Link></li>
+            <SectionLabel>Unread client messages</SectionLabel>
+            <Panel>
+              {home.unread.length === 0 ? <EmptyState title="You're caught up" detail="New texts from clients land here." /> : home.unread.map((item) => (
+                <Link key={item.id} href={`/messages/${item.partyId}`} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 transition-colors hover:bg-paper">
+                  <Avatar name={item.name} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-medium">{item.name}</span>
+                    <span className="block truncate text-[12px] text-muted">{item.body}</span>
+                  </span>
+                </Link>
               ))}
-              {home.unread.length === 0 ? <li className="px-3 py-3 text-sm text-muted">You're caught up.</li> : null}
-            </ul>
+            </Panel>
           </section>
           <section>
-            <h2 className="text-base">Coming up</h2>
-            <ul className="mt-2 divide-y divide-line rounded-xl border border-line bg-white">
-              {home.upcoming.map((item) => (
-                <li key={item.id} className="px-3 py-2">{item.title}<span className="block text-xs text-muted">{when(item.startAt)}{item.location ? ` · ${item.location}` : ""}</span></li>
+            <SectionLabel>Coming up</SectionLabel>
+            <Panel>
+              {home.upcoming.length === 0 ? <EmptyState title="The week is clear" detail="Showings and tasks you add appear here." /> : home.upcoming.map((item) => (
+                <div key={item.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-medium">{item.title}</span>
+                    <span className="block truncate text-[12px] text-muted">{item.location || titleCase(item.eventType)}</span>
+                  </span>
+                  <span className="shrink-0 text-[12px] text-muted">{formatWhen(item.startAt)}</span>
+                </div>
               ))}
-              {home.upcoming.length === 0 ? <li className="px-3 py-3 text-sm text-muted">Nothing on the calendar this week.</li> : null}
-            </ul>
+            </Panel>
           </section>
         </div>
       )}

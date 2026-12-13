@@ -1,0 +1,63 @@
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function dayDate(value: string): Date | null {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function startOfDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
+
+/** "Nov 26". Falls back to the original string when it is not a date. */
+export function formatDay(value: string): string {
+  const date = dayDate(value);
+  if (!date) return value;
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}`;
+}
+
+/** "Nov 26 · 9:00 AM" for a timestamp. */
+export function formatWhen(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return formatDay(value);
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return `${MONTHS[date.getMonth()]} ${date.getDate()} · ${time}`;
+}
+
+/** Spoken due date. Overdue counts are days, not ISO strings. */
+export function duePhrase(value: string, today = new Date()): { text: string; overdue: boolean } {
+  const date = dayDate(value);
+  if (!date) return { text: value, overdue: false };
+  const days = Math.round((startOfDay(today).getTime() - startOfDay(date).getTime()) / 86_400_000);
+  if (days > 1) return { text: `Overdue ${days} days`, overdue: true };
+  if (days === 1) return { text: "Overdue 1 day", overdue: true };
+  if (days === 0) return { text: "Due today", overdue: false };
+  if (days === -1) return { text: "Due tomorrow", overdue: false };
+  return { text: formatDay(value), overdue: false };
+}
+
+export function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean).slice(0, 2);
+  const letters = parts.map((part) => part[0]?.toUpperCase() ?? "").join("");
+  return letters || "?";
+}
+
+export function titleCase(value: string): string {
+  return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+const STAGE_CLASS: Record<string, string> = {
+  lead: "bg-[#eef1f4] text-[#3c4654]",
+  showing: "bg-[#e6f4f1] text-[#0c5c52]",
+  offer: "bg-[#f8f1e3] text-[#7a5410]",
+  under_contract: "bg-[#e7eef8] text-[#1c4b86]",
+  inspection_financing: "bg-[#f3eef8] text-[#5a3d84]",
+  clear_to_close: "bg-[#e6f6ee] text-[#0d6b3c]",
+  closed: "bg-[#f1f2f4] text-[#5e6772]",
+};
+
+export function stageClass(stage: string): string {
+  return STAGE_CLASS[stage] ?? "bg-[#f1f2f4] text-[#5e6772]";
+}
