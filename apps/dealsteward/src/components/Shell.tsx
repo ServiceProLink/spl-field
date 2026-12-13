@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Calendar, Eye, Home, Kanban, MessageSquare, MoreHorizontal, PanelLeft, Plus, Users } from "lucide-react";
+import { Calendar, Eye, Home, Kanban, MessageSquare, MoreHorizontal, PanelLeft, Plus, Search, Users } from "lucide-react";
 import { api, clearToken, getToken, setToken } from "@/lib/api";
 import { initials } from "@/lib/format";
+import { LogoMark, PersonaFace } from "@/components/brand";
 import { QuickAdd } from "@/components/QuickAdd";
+import { QuickSearch } from "@/components/QuickSearch";
 
 type Viewer = { label: string; key?: string; email?: string; name?: string; oversight?: boolean; demo?: boolean };
 type Persona = { key: string; name: string; title: string; email: string };
@@ -33,7 +35,29 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [switchError, setSwitchError] = useState("");
   const [collapsed, setCollapsed] = useState(false);
   const [quick, setQuick] = useState(false);
+  const [search, setSearch] = useState(false);
+  const [toast, setToast] = useState("");
   const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearch(true);
+      }
+    }
+    function onToast(event: Event) {
+      const message = (event as CustomEvent<string>).detail;
+      setToast(message);
+      window.setTimeout(() => setToast(""), 2400);
+    }
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("ds-toast", onToast);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("ds-toast", onToast);
+    };
+  }, []);
 
   useEffect(() => {
     if (PUBLIC(path)) return;
@@ -92,7 +116,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "68px 1fr" : "220px 1fr" }}>
       <aside className="sticky top-0 hidden h-screen flex-col bg-teal-deep text-white md:flex" data-testid="side-nav">
         <div className="flex items-center justify-between px-3 pt-4">
-          <Link href={oversight ? "/oversight" : "/"} className={`text-[15px] font-semibold tracking-[-0.02em] ${collapsed ? "sr-only" : ""}`}>DealSteward</Link>
+          <Link href={oversight ? "/oversight" : "/"} className={`flex items-center gap-2 text-[15px] font-semibold tracking-[-0.02em] ${collapsed ? "sr-only" : ""}`}>
+            <LogoMark size={22} />
+            DealSteward
+          </Link>
           <button className="rounded-md p-1 text-white/55 transition-colors hover:bg-white/10 hover:text-white" type="button" onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}>
             <PanelLeft size={16} />
           </button>
@@ -102,6 +129,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <button className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-teal text-[13px] font-semibold text-white transition-colors hover:bg-[#0c5c52]" type="button" data-testid="quick-add-open" onClick={() => setQuick(true)}>
             <Plus size={16} strokeWidth={2.4} />
             {collapsed ? <span className="sr-only">New</span> : "New"}
+          </button>
+          <button className="mt-1 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg text-[12px] text-white/70 hover:bg-white/10" type="button" onClick={() => setSearch(true)}>
+            <Search size={14} />
+            {collapsed ? <span className="sr-only">Search</span> : "Search"}
           </button>
         </div>
         <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-2" aria-label="Main">
@@ -119,7 +150,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </nav>
         <div className="border-t border-white/10 p-3">
           <div className="flex items-center gap-2">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold">{initials(viewer?.name || "?")}</span>
+            <span className="inline-flex h-7 w-7 items-center justify-center overflow-hidden rounded-full bg-white/10 text-[11px] font-semibold">
+              <PersonaFace name={viewer?.name || "?"} size={28} />
+              <span className="sr-only">{initials(viewer?.name || "?")}</span>
+            </span>
             {!collapsed ? (
               <span className="min-w-0">
                 <span className="block truncate text-[12px] font-semibold">{viewer?.name || ""}</span>
@@ -148,13 +182,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         ) : null}
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line bg-white/90 px-4 py-2.5 backdrop-blur md:hidden" style={{ paddingTop: "max(0.625rem, env(safe-area-inset-top))" }}>
-          <Link href={oversight ? "/oversight" : "/"} className="text-[15px] font-semibold tracking-[-0.02em]">DealSteward</Link>
-          <p className="truncate text-[12px] text-muted">{viewer?.name ? `${viewer.name}` : office}</p>
+        <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line bg-panel/90 px-4 py-2.5 backdrop-blur md:hidden" style={{ paddingTop: "max(0.625rem, env(safe-area-inset-top))" }}>
+          <Link href={oversight ? "/oversight" : "/"} className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.02em]">
+            <LogoMark size={22} />
+            DealSteward
+          </Link>
+          <button type="button" className="rounded-lg p-1.5 text-muted" aria-label="Search" onClick={() => setSearch(true)}><Search size={18} /></button>
         </header>
-        <main className="px-4 py-5 pb-28 md:px-8 md:py-6 md:pb-10">{children}</main>
+        <main className="page-in px-4 py-5 pb-28 md:px-8 md:py-6 md:pb-10" key={path}>{children}</main>
       </div>
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-white/95 backdrop-blur md:hidden" aria-label="Main" data-testid="tab-bar">
+      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-panel/95 backdrop-blur md:hidden" aria-label="Main" data-testid="tab-bar">
         {tabs.map((item) => {
           const Icon = ICONS[item.icon];
           const on = active(item.href);
@@ -171,6 +208,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <Plus size={26} strokeWidth={2.2} />
       </button>
       <QuickAdd open={quick} canAssign={canAssign} onClose={() => setQuick(false)} />
+      <QuickSearch open={search} onClose={() => setSearch(false)} />
+      {toast ? <div className="toast-in fixed bottom-24 left-1/2 z-50 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-[13px] font-medium text-white shadow-lg md:bottom-6" role="status">{toast}</div> : null}
     </div>
   );
 }

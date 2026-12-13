@@ -70,6 +70,8 @@ export type Deal = {
   purchasePrice: number | null;
   effectiveDate: string | null;
   closingDate: string | null;
+  beds?: number | null;
+  baths?: number | null;
   status: string;
 };
 

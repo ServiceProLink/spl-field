@@ -12,8 +12,9 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${sans.variable} h-full`}>
+    <html lang="en" className={`${sans.variable} h-full`} suppressHydrationWarning>
       <body className="min-h-full antialiased">
+        <script dangerouslySetInnerHTML={{ __html: "try{var m=localStorage.getItem('dealsteward-theme')||'system';var d=m==='dark'||(m==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';}catch(e){}" }} />
         <Shell>{children}</Shell>
       </body>
     </html>

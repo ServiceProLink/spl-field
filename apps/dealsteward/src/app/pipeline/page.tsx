@@ -3,62 +3,97 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { DEAL_STAGES } from "@serviceprolink/shared";
 import { api, getToken, type Deal } from "@/lib/api";
 import { duePhrase, formatDay, titleCase } from "@/lib/format";
+import { HouseThumb } from "@/components/PropertyMedia";
 import { EmptyState, PageHeader, SkeletonRows, StageChip } from "@/components/ui";
-
-const STAGES = [
-  ["lead", "Lead"],
-  ["showing", "Showing"],
-  ["offer", "Offer"],
-  ["under_contract", "Under Contract"],
-  ["inspection_financing", "Inspection"],
-  ["clear_to_close", "Clear to close"],
-  ["closed", "Closed"],
-] as const;
+import { pushToast } from "@/components/brand";
 
 export default function PipelinePage() {
   const router = useRouter();
   const [deals, setDeals] = useState<Deal[] | null>(null);
   const [error, setError] = useState("");
+  const [dragging, setDragging] = useState("");
+
+  function load() {
+    return api<{ deals: Deal[] }>("/dealsteward/deals").then((data) => setDeals(data.deals));
+  }
 
   useEffect(() => {
     if (!getToken()) {
       router.replace("/login");
       return;
     }
-    api<{ deals: Deal[] }>("/dealsteward/deals").then((data) => setDeals(data.deals)).catch((err: Error) => setError(err.message));
+    load().catch((err: Error) => setError(err.message));
   }, [router]);
+
+  async function move(id: string, stage: string) {
+    const current = deals?.find((deal) => deal.id === id);
+    if (!current || current.stage === stage) return;
+    setDeals((rows) => rows?.map((deal) => deal.id === id ? { ...deal, stage } : deal) ?? null);
+    try {
+      await api(`/dealsteward/deals/${id}`, { method: "PATCH", body: JSON.stringify({ stage }) });
+      pushToast(`Moved to ${titleCase(stage)}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not move that file.");
+      load().catch(() => undefined);
+    }
+  }
 
   return (
     <div data-testid="deals-screen">
-      <PageHeader title="Deals" detail="Every file, by stage. Use + to add a lead, buyer, seller, or offer." />
+      <PageHeader title="Deals" detail="Drag a card to another stage, or use Move on the card." />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
       {deals === null && !error ? <SkeletonRows count={3} /> : (
         <div className="flex gap-3 overflow-x-auto pb-2">
-          {STAGES.map(([id, label]) => {
-            const column = (deals ?? []).filter((deal) => deal.stage === id);
+          {DEAL_STAGES.map((stage) => {
+            const column = (deals ?? []).filter((deal) => deal.stage === stage.id);
+            const volume = column.reduce((sum, deal) => sum + (deal.purchasePrice || 0), 0);
             return (
-              <section key={id} className="w-[240px] shrink-0">
-                <header className="mb-2 flex items-center justify-between px-1">
-                  <h2 className="text-[13px] font-semibold">{label}</h2>
-                  <span className="text-[12px] text-faint">{column.length}</span>
+              <section
+                key={stage.id}
+                className="w-[250px] shrink-0"
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const id = event.dataTransfer.getData("text/plain") || dragging;
+                  if (id) void move(id, stage.id);
+                }}
+              >
+                <header className="mb-2 px-1">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-[13px] font-semibold">{stage.label}</h2>
+                    <span className="text-[12px] text-faint">{column.length}</span>
+                  </div>
+                  <p className="text-[11px] text-muted">{volume ? `$${volume.toLocaleString()}` : "No price yet"}</p>
                 </header>
-                <div className="space-y-2">
+                <div className="min-h-24 space-y-2 rounded-xl border border-dashed border-line p-1.5">
                   {column.map((deal) => {
                     const close = deal.closingDate ? duePhrase(deal.closingDate) : null;
                     return (
-                      <Link key={deal.id} href={`/deals/${deal.id}`} className="block rounded-xl border border-line bg-panel p-3 shadow-[0_1px_2px_rgba(16,20,24,0.04)] transition-colors hover:border-[#cfd3dc]">
-                        <p className="text-[13px] font-medium leading-5">{deal.propertyAddress}</p>
-                        <div className="mt-2 flex items-center justify-between gap-2">
-                          <StageChip stage={deal.stage} label={titleCase(deal.side)} />
-                          {deal.purchasePrice ? <span className="text-[12px] text-muted">${deal.purchasePrice.toLocaleString()}</span> : null}
-                        </div>
-                        {close ? <p className={`mt-2 text-[12px] ${close.overdue ? "text-coral" : "text-muted"}`}>{close.overdue ? close.text : `Closes ${formatDay(deal.closingDate || "")}`}</p> : null}
-                      </Link>
+                      <article key={deal.id} className="card-lift overflow-hidden rounded-xl border border-line bg-panel shadow-[0_1px_2px_rgba(16,20,24,0.04)]" draggable onDragStart={(event) => { setDragging(deal.id); event.dataTransfer.setData("text/plain", deal.id); event.dataTransfer.effectAllowed = "move"; }}>
+                        <Link href={`/deals/${deal.id}`} className="block">
+                          <HouseThumb address={deal.propertyAddress} className="h-16 w-full" />
+                          <div className="p-3">
+                            <p className="text-[13px] font-medium leading-5">{deal.propertyAddress}</p>
+                            <div className="mt-2 flex items-center justify-between gap-2">
+                              <StageChip stage={deal.stage} label={titleCase(deal.side)} />
+                              {deal.purchasePrice ? <span className="text-[12px] text-muted">${deal.purchasePrice.toLocaleString()}</span> : null}
+                            </div>
+                            {close ? <p className={`mt-2 text-[12px] ${close.overdue ? "text-coral" : "text-muted"}`}>{close.overdue ? close.text : `Closes ${formatDay(deal.closingDate || "")}`}</p> : null}
+                          </div>
+                        </Link>
+                        <label className="block border-t border-line px-3 py-2 text-[11px] text-muted">
+                          Move
+                          <select className="ml-2 rounded border border-line bg-transparent text-[12px]" aria-label={`Move ${deal.propertyAddress}`} value={deal.stage} onChange={(event) => void move(deal.id, event.target.value)}>
+                            {DEAL_STAGES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                          </select>
+                        </label>
+                      </article>
                     );
                   })}
-                  {column.length === 0 ? <div className="rounded-xl border border-dashed border-line"><EmptyState title="Empty" detail="Nothing in this stage." /></div> : null}
+                  {column.length === 0 ? <EmptyState title="Empty" detail="Drop a file here." /> : null}
                 </div>
               </section>
             );

@@ -5,7 +5,9 @@ import { useEffect, useState } from "react";
 import { DEAL_STAGES } from "@serviceprolink/shared";
 import { CommsPanel } from "@/components/CommsPanel";
 import { DealNav } from "@/components/Shell";
+import { PropertyHero } from "@/components/PropertyMedia";
 import { Avatar, SkeletonRows, StageChip } from "@/components/ui";
+import { pushToast } from "@/components/brand";
 import { api, getToken, type CheckItem, type Deadline, type Deal, type Party, type Warning } from "@/lib/api";
 import { duePhrase, formatDay, titleCase } from "@/lib/format";
 
@@ -51,7 +53,14 @@ export default function DealPage() {
         <StageChip stage={deal.stage} />
         <span className="text-[12px] font-medium uppercase tracking-[0.12em] text-faint">{titleCase(deal.side)} deal</span>
       </div>
-      <h1 className="mt-2 text-[22px] font-semibold tracking-[-0.02em]">{deal.propertyAddress}</h1>
+      <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.03em]">{deal.propertyAddress}</h1>
+      <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-1">
+        <p className="text-[32px] font-semibold tracking-[-0.03em]">{deal.purchasePrice ? `$${deal.purchasePrice.toLocaleString()}` : "Price not set"}</p>
+        {deal.beds || deal.baths ? <p className="pb-1.5 text-[15px] text-muted">{deal.beds ?? "–"} bd · {deal.baths ?? "–"} ba</p> : null}
+        <p className="pb-1.5 text-[15px]">{deal.closingDate ? (duePhrase(deal.closingDate).overdue ? duePhrase(deal.closingDate).text : `Closes ${formatDay(deal.closingDate)}`) : "No closing date"}</p>
+      </div>
+      <div className="mt-4"><PropertyHero address={deal.propertyAddress} /></div>
+      <Milestone stage={deal.stage} closing={deal.closingDate} />
       <DealNav id={deal.id} />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
       <section className="mb-4 rounded-xl border border-line bg-panel p-4 shadow-[0_1px_2px_rgba(16,20,24,0.04)]">
@@ -84,7 +93,7 @@ export default function DealPage() {
             </label>
             <button
               className="rounded-lg bg-teal px-3 py-1.5 text-[13px] font-semibold text-white"
-              onClick={() => api(`/dealsteward/deals/${deal.id}`, { method: "PATCH", body: JSON.stringify({ stage }) }).then(load).catch((err: Error) => setError(err.message))}
+              onClick={() => api(`/dealsteward/deals/${deal.id}`, { method: "PATCH", body: JSON.stringify({ stage }) }).then(() => { pushToast("Stage saved"); return load(); }).catch((err: Error) => setError(err.message))}
             >
               Save stage
             </button>
@@ -113,9 +122,10 @@ export default function DealPage() {
               <li key={item.id}>
                 <label className="flex gap-2">
                   <input
+                    className={item.done ? "check-done" : ""}
                     type="checkbox"
                     checked={item.done}
-                    onChange={(event) => api(`/dealsteward/deals/${deal.id}/checklist/${item.id}`, { method: "POST", body: JSON.stringify({ done: event.target.checked }) }).then(load).catch((err: Error) => setError(err.message))}
+                    onChange={(event) => api(`/dealsteward/deals/${deal.id}/checklist/${item.id}`, { method: "POST", body: JSON.stringify({ done: event.target.checked }) }).then(() => { pushToast(event.target.checked ? "Checked off" : "Unchecked"); return load(); }).catch((err: Error) => setError(err.message))}
                   />
                   <span>{item.label}</span>
                 </label>
@@ -142,6 +152,31 @@ export default function DealPage() {
       <div className="mt-4">
         <CommsPanel dealId={deal.id} />
       </div>
+    </div>
+  );
+}
+
+function Milestone({ stage, closing }: { stage: string; closing: string | null }) {
+  const index = Math.max(0, DEAL_STAGES.findIndex((item) => item.id === stage));
+  const due = closing ? duePhrase(closing) : null;
+  return (
+    <div className="mt-4 rounded-xl border border-line bg-panel p-4" data-testid="deal-timeline">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p className="text-[13px] font-medium">Path to close</p>
+        <p className={`text-[13px] ${due?.overdue ? "font-medium text-coral" : "text-muted"}`}>{due ? due.text : "Set a closing date"}</p>
+      </div>
+      <ol className="flex gap-1 overflow-x-auto">
+        {DEAL_STAGES.map((item, step) => {
+          const done = step < index;
+          const current = step === index;
+          return (
+            <li key={item.id} className="min-w-[72px] flex-1">
+              <div className={`mb-1 h-1.5 rounded-full ${done || current ? "bg-teal" : "bg-line"}`} />
+              <p className={`text-[10px] font-medium ${current ? "text-ink" : "text-faint"}`}>{done ? "✓ " : ""}{item.label}</p>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { duePhrase, formatWhen, titleCase } from "@/lib/format";
+import { HouseThumb } from "@/components/PropertyMedia";
+import { CommandCenter } from "@/components/CommandCenter";
 import { Avatar, EmptyState, PageHeader, Panel, SectionLabel, SkeletonRows, StageChip } from "@/components/ui";
 
 type Home = {
@@ -17,10 +19,21 @@ type Home = {
 export default function HomePage() {
   const [home, setHome] = useState<Home | null>(null);
   const [name, setName] = useState("");
+  const [oversight, setOversight] = useState(false);
   const [error, setError] = useState("");
+  const [board, setBoard] = useState<{ deals: { id: string; agentId?: string; stage: string; purchasePrice: number | null; closingDate: string | null; propertyAddress: string; status: string }[]; team: { id: string; name: string }[] } | null>(null);
 
   useEffect(() => {
-    api<{ viewer: { name?: string } }>("/dealsteward/bootstrap").then((boot) => setName(boot.viewer.name?.split(" ")[0] || "")).catch(() => setName(""));
+    api<{ viewer: { name?: string; oversight?: boolean } }>("/dealsteward/bootstrap").then((boot) => {
+      setName(boot.viewer.name?.split(" ")[0] || "");
+      setOversight(boot.viewer.oversight === true);
+      if (boot.viewer.oversight) {
+        Promise.all([
+          api<{ deals: { id: string; agentId?: string; stage: string; purchasePrice: number | null; closingDate: string | null; propertyAddress: string; status: string }[] }>("/dealsteward/deals"),
+          api<{ team: { id: string; name: string }[] }>("/dealsteward/team"),
+        ]).then(([deals, team]) => setBoard({ deals: deals.deals, team: team.team })).catch(() => setBoard(null));
+      }
+    }).catch(() => setName(""));
     api<Home>("/dealsteward/home").then(setHome).catch((err: Error) => setError(err.message));
   }, []);
 
@@ -32,6 +45,7 @@ export default function HomePage() {
       {error ? <p className="mb-4 text-sm text-coral" role="alert">{error}</p> : null}
       {!home ? <Panel className="p-4"><SkeletonRows /></Panel> : (
         <div className="space-y-8">
+          {oversight && board ? <CommandCenter deals={board.deals} team={board.team} atRisk={new Set(home.overdue.map((item) => item.dealId)).size} /> : null}
           <section>
             <SectionLabel>Due and overdue</SectionLabel>
             <Panel>
@@ -39,7 +53,7 @@ export default function HomePage() {
                 const due = duePhrase(item.dueDate);
                 return (
                   <Link key={item.id} href={`/deals/${item.dealId}`} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 transition-colors hover:bg-paper">
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${due.overdue ? "bg-coral" : "bg-teal"}`} />
+                    <HouseThumb address={item.propertyAddress} className="h-10 w-14 rounded-md" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-medium">{titleCase(item.type)}</span>
                       <span className="block truncate text-[12px] text-muted">{item.propertyAddress}</span>
@@ -55,7 +69,7 @@ export default function HomePage() {
             <Panel>
               {home.leads.length === 0 ? <EmptyState title="No new leads" detail="Use + when someone calls about a house." /> : home.leads.map((lead) => (
                 <Link key={lead.id} href={`/deals/${lead.id}`} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 transition-colors hover:bg-paper">
-                  <Avatar name={lead.clientName || "Lead"} />
+                  <HouseThumb address={lead.propertyAddress} className="h-10 w-14 rounded-md" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14px] font-medium">{lead.clientName || "New lead"}</span>
                     <span className="block truncate text-[12px] text-muted">{lead.propertyAddress}</span>

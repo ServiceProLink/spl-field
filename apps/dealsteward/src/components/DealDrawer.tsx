@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { HouseThumb } from "@/components/PropertyMedia";
 import { api } from "@/lib/api";
 
 type Tone = "danger" | "warn" | "good" | "neutral";
@@ -66,6 +67,7 @@ export function DealDrawer({
           <div>
             <p className="text-xs uppercase tracking-[0.16em] text-brass">Deal file</p>
             <h2 className="text-2xl">{file?.propertyAddress || title}</h2>
+            {file ? <HouseThumb address={file.propertyAddress} className="mt-3 h-24 w-full rounded-lg" /> : null}
           </div>
           <button type="button" className="rounded-full border border-line px-3 py-1 text-sm" onClick={onClose}>Close</button>
         </div>

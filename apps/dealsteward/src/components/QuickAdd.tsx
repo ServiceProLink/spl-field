@@ -5,6 +5,8 @@ import { useState } from "react";
 import { CalendarPlus, ChevronRight, FileSignature, Home, ListTodo, StickyNote, UserPlus, UserRound } from "lucide-react";
 import { DEAL_QUICK_ADD_LABEL, type DealQuickAddKind } from "@serviceprolink/shared";
 import { api } from "@/lib/api";
+import { AddressField } from "@/components/AddressField";
+import { pushToast } from "@/components/brand";
 
 const KINDS: { kind: DealQuickAddKind; hint: string; icon: typeof UserPlus }[] = [
   { kind: "lead", hint: "Someone who just inquired", icon: UserPlus },
@@ -90,6 +92,7 @@ export function QuickAdd({ open, canAssign, onClose }: { open: boolean; canAssig
       setBusy(false);
       onClose();
       reset(null);
+      pushToast("Saved");
       if (window.location.pathname === dest) window.location.reload();
       else router.push(dest);
     } catch (err) {
@@ -168,9 +171,7 @@ export function QuickAdd({ open, canAssign, onClose }: { open: boolean; canAssig
               </label>
             ) : null}
             {needsAddress ? (
-              <label className="block text-sm">{kind === "lead" || kind === "buyer" || kind === "seller" ? "Property, if you have it" : "Property address"}
-                <input className={field} data-testid="quick-add-address" value={address} onChange={(event) => setAddress(event.target.value)} required={kind === "showing" || kind === "deal"} placeholder="Street, city" />
-              </label>
+              <AddressField label={kind === "lead" || kind === "buyer" || kind === "seller" ? "Property, if you have it" : "Property address"} value={address} onChange={setAddress} required={kind === "showing" || kind === "deal"} testId="quick-add-address" />
             ) : null}
             {kind === "showing" ? (
               <>

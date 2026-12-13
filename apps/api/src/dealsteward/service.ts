@@ -54,6 +54,8 @@ type DealRow = {
   purchase_price: number | null;
   effective_date: string | null;
   closing_date: string | null;
+  beds?: number | null;
+  baths?: number | null;
   status: string;
   created_at: string;
   updated_at: string;
@@ -176,6 +178,8 @@ function presentDeal(row: DealRow) {
     purchasePrice: row.purchase_price,
     effectiveDate: row.effective_date,
     closingDate: row.closing_date,
+    beds: row.beds ?? null,
+    baths: row.baths ?? null,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

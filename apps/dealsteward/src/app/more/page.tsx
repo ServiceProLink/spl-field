@@ -11,6 +11,12 @@ const LINKS = [
   { href: "/settings/integrations", label: "Integrations", detail: "API keys and webhooks" },
 ];
 
+function setTheme(mode: "system" | "light" | "dark") {
+  localStorage.setItem("dealsteward-theme", mode);
+  const dark = mode === "dark" || (mode === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+
 export default function MorePage() {
   const [oversight, setOversight] = useState(false);
 
@@ -39,6 +45,15 @@ export default function MorePage() {
               </Link>
             </li>
           ))}
+          <li className="px-4 py-3">
+            <p className="text-[14px] font-medium">Appearance</p>
+            <div className="mt-2 flex gap-1" role="group" aria-label="Color theme">
+              {(["system", "light", "dark"] as const).map((mode) => (
+                <button key={mode} type="button" data-testid={`theme-${mode}`} className="rounded-lg bg-paper px-3 py-1 text-[13px] font-medium capitalize" onClick={() => setTheme(mode)}>{mode}</button>
+              ))}
+            </div>
+            <p className="mt-1 text-[12px] text-muted">System follows this device.</p>
+          </li>
         </ul>
       </Panel>
       <button type="button" className="mt-4 text-[13px] font-medium text-coral" onClick={() => { clearToken(); window.location.assign("/login"); }}>Sign out</button>

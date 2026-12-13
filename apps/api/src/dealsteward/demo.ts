@@ -485,6 +485,7 @@ function seedRows(db: DB, now: Date, uploadDir: string | null): void {
   );
   seedShowcaseDeals(db, now, uploadDir, checklist);
   seedConversations(db, now);
+  seedHomeFacts(db);
   ensureStarterPlaybooks(db, CO, now);
   applyPlaybooksForCompany(db, CO, now);
 }
@@ -858,12 +859,29 @@ function seedConversations(db: DB, now: Date): void {
   }
 }
 
+/** Beds and baths for the sample files. Only fills a blank, so a later edit is kept. */
+function seedHomeFacts(db: DB): void {
+  const facts: Record<string, [number, number]> = {
+    deal_ds_buyer: [3, 2],
+    deal_ds_seller: [4, 2],
+    deal_ds_jasmine: [3, 2],
+    deal_ds_magnolia: [4, 2.5],
+    deal_ds_palmetto: [3, 2],
+    deal_ds_marsh: [4, 3],
+    deal_ds_lighthouse: [3, 2],
+  };
+  for (const [idValue, [beds, baths]] of Object.entries(facts)) {
+    run(db, `UPDATE deals SET beds = ?, baths = ? WHERE id = ? AND company_id = ? AND beds IS NULL`, beds, baths, idValue, CO);
+  }
+}
+
 /** Inserts the sample brokerage when it is missing. Returns true when it inserted. */
 export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: string | null = null): boolean {
   if (one(db, `SELECT id FROM companies WHERE id = ?`, CO)) {
     tx(db, () => {
       seedShowcaseDeals(db, now, uploadDir, checklistForDemo(db));
       seedConversations(db, now);
+      seedHomeFacts(db);
       ensureStarterPlaybooks(db, CO, now);
       applyPlaybooksForCompany(db, CO, now);
     });
