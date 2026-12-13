@@ -1,0 +1,127 @@
+import { BYO_LICENSE_ATTESTATION, DEAL_SIDES, DEAL_STAGES, DEADLINE_TYPES, PARTY_ROLES } from "@serviceprolink/shared";
+import type { Hono } from "hono";
+import { ApiError } from "../services/errors";
+import { aiProviderStatus } from "../services/ai/provider";
+import type { AppDeps, SessionUser } from "../services/types";
+import {
+  addComplianceDoc,
+  addListingPhotos,
+  addParty,
+  approveContract,
+  approveDealMessage,
+  approveListingPack,
+  attestTemplate,
+  createContractDraft,
+  createDeal,
+  createListingPack,
+  createMlsPlaceholder,
+  discardDraft,
+  draftDealReply,
+  exportListingPack,
+  generateContractPdf,
+  generateListingPack,
+  getDeal,
+  getSettings,
+  listDeals,
+  listMlsConnections,
+  listTeam,
+  listTemplates,
+  listThreads,
+  readComplianceFile,
+  readContractPdf,
+  readTemplateFile,
+  recordConsent,
+  releaseQueuedMessages,
+  sendDealMessage,
+  setChecklist,
+  updateContractDraft,
+  updateDeal,
+  updateSettings,
+  uploadTemplate,
+} from "./service";
+
+function actor(c: { get: (key: string) => unknown }): SessionUser {
+  return c.get("user") as SessionUser;
+}
+
+async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400, "BAD_JSON", "JSON object required.");
+  return body as Record<string, unknown>;
+}
+
+function pdf(c: { body: (data: Uint8Array, status: 200, headers: Record<string, string>) => Response }, file: { bytes: Buffer; filename: string }) {
+  return c.body(new Uint8Array(file.bytes), 200, {
+    "Content-Type": "application/pdf",
+    "Content-Disposition": `attachment; filename="${file.filename.replace(/[^A-Za-z0-9._-]/g, "-")}"`,
+    "Cache-Control": "private, no-store",
+  });
+}
+
+export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
+  app.get("/dealsteward/bootstrap", (c) => {
+    const ai = aiProviderStatus();
+    return c.json({
+      product: "DealSteward",
+      stages: DEAL_STAGES,
+      sides: DEAL_SIDES,
+      partyRoles: PARTY_ROLES,
+      deadlineTypes: DEADLINE_TYPES,
+      licenseAttestation: BYO_LICENSE_ATTESTATION,
+      smsWindow: {
+        startHour: 8,
+        endHour: 20,
+        timeZoneBasis: "recipient local time, using the brokerage texting timezone",
+        rule: "Automated texts wait until 8:00 AM and stop at 8:00 PM in the recipient's local timezone.",
+      },
+      mlsSync: "unavailable",
+      ai: { provider: ai.provider, live: ai.live, model: ai.model },
+    });
+  });
+
+  app.get("/dealsteward/deals", (c) => c.json(listDeals(deps, actor(c))));
+  app.post("/dealsteward/deals", async (c) => c.json(await createDeal(deps, actor(c), await readJson(c)), 201));
+  app.get("/dealsteward/deals/:id", (c) => c.json(getDeal(deps, actor(c), c.req.param("id"))));
+  app.patch("/dealsteward/deals/:id", async (c) => c.json(updateDeal(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/checklist/:itemId", async (c) => {
+    const body = await readJson(c);
+    return c.json(setChecklist(deps, actor(c), c.req.param("id"), c.req.param("itemId"), body.done === true));
+  });
+  app.post("/dealsteward/deals/:id/parties", async (c) => c.json({ party: addParty(deps, actor(c), c.req.param("id"), await readJson(c)) }, 201));
+  app.post("/dealsteward/parties/:id/consent", async (c) => c.json({ party: recordConsent(deps, actor(c), c.req.param("id"), await readJson(c)) }));
+
+  app.get("/dealsteward/templates", (c) => c.json(listTemplates(deps, actor(c))));
+  app.post("/dealsteward/templates", async (c) => c.json({ template: uploadTemplate(deps, actor(c), await readJson(c)) }, 201));
+  app.post("/dealsteward/templates/:id/attest", async (c) => c.json({ template: attestTemplate(deps, actor(c), c.req.param("id"), await readJson(c)) }));
+  app.get("/dealsteward/templates/:id/file", (c) => pdf(c, readTemplateFile(deps, actor(c), c.req.param("id"))));
+
+  app.post("/dealsteward/deals/:id/contracts", async (c) => c.json({ contract: await createContractDraft(deps, actor(c), c.req.param("id"), await readJson(c)) }, 201));
+  app.patch("/dealsteward/contracts/:id", async (c) => c.json({ contract: updateContractDraft(deps, actor(c), c.req.param("id"), await readJson(c)) }));
+  app.post("/dealsteward/contracts/:id/approve", async (c) => c.json({ contract: approveContract(deps, actor(c), c.req.param("id"), await readJson(c)) }));
+  app.post("/dealsteward/contracts/:id/pdf", (c) => c.json({ contract: generateContractPdf(deps, actor(c), c.req.param("id")) }));
+  app.get("/dealsteward/contracts/:id/pdf", (c) => pdf(c, readContractPdf(deps, actor(c), c.req.param("id"))));
+
+  app.post("/dealsteward/deals/:id/listing-packs", async (c) => c.json({ pack: createListingPack(deps, actor(c), c.req.param("id"), await readJson(c)) }, 201));
+  app.post("/dealsteward/listing-packs/:id/photos", async (c) => c.json({ pack: addListingPhotos(deps, actor(c), c.req.param("id"), await readJson(c)) }));
+  app.post("/dealsteward/listing-packs/:id/generate", async (c) => c.json({ pack: await generateListingPack(deps, actor(c), c.req.param("id")) }));
+  app.post("/dealsteward/listing-packs/:id/approve", async (c) => c.json({ pack: approveListingPack(deps, actor(c), c.req.param("id"), await readJson(c)) }));
+  app.post("/dealsteward/listing-packs/:id/export", (c) => c.json(exportListingPack(deps, actor(c), c.req.param("id"))));
+
+  app.get("/dealsteward/deals/:id/threads", (c) => c.json(listThreads(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/deals/:id/messages", async (c) => c.json(await sendDealMessage(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/drafts", async (c) => c.json(await draftDealReply(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.post("/dealsteward/messages/release-queued", async (c) => c.json(await releaseQueuedMessages(deps, actor(c))));
+  app.post("/dealsteward/messages/:id/approve", async (c) => c.json(await approveDealMessage(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/messages/:id/discard", (c) => c.json(discardDraft(deps, actor(c), c.req.param("id"))));
+
+  app.get("/dealsteward/settings", (c) => c.json(getSettings(deps, actor(c))));
+  app.patch("/dealsteward/settings", async (c) => c.json(updateSettings(deps, actor(c), await readJson(c))));
+  app.post("/dealsteward/settings/compliance-docs", async (c) => c.json(addComplianceDoc(deps, actor(c), await readJson(c)), 201));
+  app.get("/dealsteward/compliance/:id/file", (c) => pdf(c, readComplianceFile(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/team", (c) => c.json(listTeam(deps, actor(c))));
+  app.get("/dealsteward/mls-connections", (c) => c.json(listMlsConnections(deps, actor(c))));
+  app.post("/dealsteward/mls-connections", async (c) => c.json(createMlsPlaceholder(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/mls-connections/:id/sync", () => {
+    throw new ApiError(404, "MLS_SYNC_UNAVAILABLE", "Live MLS board sync is not part of this release.");
+  });
+}

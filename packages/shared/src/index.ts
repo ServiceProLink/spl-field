@@ -20,3 +20,4 @@ export * from "./demoSignOut";
 export * from "./keyboardOverlap";
 export * from "./leadCompleteness";
 export * from "./trades";
+export * from "./dealsteward";

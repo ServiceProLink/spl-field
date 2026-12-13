@@ -118,6 +118,8 @@ import {
   updateExpense,
 } from "./services/profit";
 import { canSeeCosts } from "./services/priceBook";
+import { registerDealStewardRoutes } from "./dealsteward/routes";
+import { routeDealStewardInbound } from "./dealsteward/inbound";
 import { ingestWebhook } from "./services/webhooks";
 import { suggestTextReplies } from "./services/ai/textSuggest";
 import { getConversation as getCustomerThread, listConversations, markConversationRead, readMessageMedia, sendConversationMessage, simulateCustomerReply } from "./services/conversations";
@@ -400,6 +402,14 @@ export function createApp(deps: AppDeps) {
   app.post("/webhooks/ghl", async (c) => {
     const raw = await c.req.text();
     const result = await ingestWebhook(deps, raw, c.req.header("x-webhook-secret"), c.req.header("x-ghl-delivery"));
+    const duplicate = Boolean(result.body && typeof result.body === "object" && "duplicate" in result.body && (result.body as { duplicate?: boolean }).duplicate === true);
+    if (result.status === 200 && !duplicate) {
+      try {
+        routeDealStewardInbound(deps, raw);
+      } catch (error) {
+        console.error("DealSteward inbound", error instanceof Error ? error.message : error);
+      }
+    }
     return c.json(result.body, result.status as 200);
   });
 
@@ -2397,6 +2407,7 @@ export function createApp(deps: AppDeps) {
 
   registerParityRoutes(authed, deps, readJson);
   registerRound2Routes(authed, deps, readJson);
+  registerDealStewardRoutes(authed, deps);
 
   app.route("/", authed);
   return app;

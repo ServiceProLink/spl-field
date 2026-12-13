@@ -5,14 +5,16 @@
   "workspaces": [
     "apps/api",
     "apps/web",
+    "apps/dealsteward",
     "packages/shared"
   ],
   "scripts": {
     "dev:api": "npm run dev -w @serviceprolink/api",
     "start:api": "npm run start -w @serviceprolink/api",
     "dev:web": "npm run dev -w @serviceprolink/web",
+    "dev:dealsteward": "npm run dev -w @serviceprolink/dealsteward",
     "dev:mobile": "npm run web --prefix apps/mobile",
     "test": "npm run test -w @serviceprolink/shared && npm run test -w @serviceprolink/api",
-    "typecheck": "npm run typecheck -w @serviceprolink/shared && npm run typecheck -w @serviceprolink/api"
+    "typecheck": "npm run typecheck -w @serviceprolink/shared && npm run typecheck -w @serviceprolink/api && npm run typecheck -w @serviceprolink/dealsteward"
   }
 }
