@@ -4,6 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DealNav } from "@/components/Shell";
 import { api, fileToBase64, getToken, type Deal, type Pack } from "@/lib/api";
+import { displayAddress } from "@/lib/format";
 
 export default function ListingPage() {
   const params = useParams<{ id: string }>();
@@ -82,7 +83,7 @@ export default function ListingPage() {
   return (
     <div>
       <h1 className="text-3xl">Listing pack</h1>
-      <p className="text-sm text-muted">{deal.propertyAddress}. Remarks use the facts you enter. Nothing is exported until you approve it.</p>
+      <p className="text-sm text-muted">{displayAddress(deal.propertyAddress)}. Remarks use the facts you enter. Nothing is exported until you approve it.</p>
       <DealNav id={deal.id} />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
       <div className="grid gap-4 lg:grid-cols-2">

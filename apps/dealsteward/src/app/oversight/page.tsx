@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, getToken } from "@/lib/api";
+import { displayAddress } from "@/lib/format";
 import { FileReviewQueue } from "@/components/OfficePanels";
 
 type StageCount = { id: string; label: string; count: number };
@@ -347,7 +348,7 @@ export default function OversightPage() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-xs uppercase tracking-wide text-brass">{packet.deal.sideLabel} · {packet.deal.stageLabel}</p>
-                  <h3 className="text-2xl">{packet.deal.propertyAddress}</h3>
+                  <h3 className="text-2xl">{displayAddress(packet.deal.propertyAddress)}</h3>
                   <p className="mt-1 text-sm text-muted">
                     {packet.deal.agentName}
                     {packet.deal.clientName ? ` · ${packet.deal.clientName}` : ""}
@@ -425,11 +426,11 @@ export default function OversightPage() {
 
           <div className="space-y-3">
             {board.deals.map((deal) => (
-              <article key={deal.propertyAddress + deal.agentName} className={`rounded-2xl border bg-panel p-4 ${toneClass(deal.tone)}`}>
+              <article key={deal.id} className={`rounded-2xl border bg-panel p-4 ${toneClass(deal.tone)}`}>
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <p className="text-xs uppercase tracking-wide text-muted">{deal.sideLabel} · {deal.stageLabel}</p>
-                    <h3 className="text-xl">{deal.propertyAddress}</h3>
+                    <h3 className="text-xl">{displayAddress(deal.propertyAddress)}</h3>
                     <p className="mt-1 text-sm text-muted">
                       {deal.agentName}
                       {deal.clientName ? ` · ${deal.clientName}` : ""}

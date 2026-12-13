@@ -320,11 +320,11 @@ export function listDeals(deps: AppDeps, user: SessionUser) {
   };
 }
 
-export function createDeal(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+export function createDeal(deps: AppDeps, user: SessionUser, body: Record<string, unknown>, options?: { allowBlankAddress?: boolean }) {
   const side = text(body.side);
   if (!DEAL_SIDES.includes(side as DealSide)) throw new ApiError(400, "BAD_REQUEST", "Side must be buyer, seller, or dual.");
   const address = text(body.propertyAddress);
-  if (!address) throw new ApiError(400, "BAD_REQUEST", "Property address is required.");
+  if (!address && !options?.allowBlankAddress) throw new ApiError(400, "BAD_REQUEST", "Property address is required.");
   const stage = text(body.stage) || "lead";
   if (!isDealStage(stage)) throw new ApiError(400, "BAD_REQUEST", "Unknown deal stage.");
   const now = deps.now();
@@ -1435,7 +1435,7 @@ export function addComplianceDoc(deps: AppDeps, user: SessionUser, body: Record<
 }
 
 export function listTeam(deps: AppDeps, user: SessionUser) {
-  const everyone = canSeeEveryDeal(user.role);
+  const everyone = canManageBrokerage(user.role);
   const people = many<{ id: string; name: string; email: string; role: string; active: number }>(
     deps.db,
     everyone

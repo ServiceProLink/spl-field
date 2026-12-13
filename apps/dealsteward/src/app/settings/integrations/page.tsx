@@ -21,6 +21,7 @@ export default function IntegrationsPage() {
   const [url, setUrl] = useState("");
   const [picked, setPicked] = useState<string[]>(["deal.created"]);
   const [error, setError] = useState("");
+  const [canManage, setCanManage] = useState(false);
 
   async function load() {
     const [keyData, hookData] = await Promise.all([
@@ -36,7 +37,15 @@ export default function IntegrationsPage() {
       router.replace("/login");
       return;
     }
-    load().catch((err: Error) => setError(err.message));
+    api<{ viewer: { key?: string } }>("/dealsteward/bootstrap").then((boot) => {
+      const allowed = boot.viewer.key === "managing_broker" || boot.viewer.key === "transaction_coordinator";
+      setCanManage(allowed);
+      if (!allowed) {
+        setError("Only a managing broker or transaction coordinator can do that.");
+        return;
+      }
+      return load();
+    }).catch((err: Error) => setError(err.message));
   }, [router]);
 
   return (
@@ -47,9 +56,10 @@ export default function IntegrationsPage() {
         <p className="text-sm text-muted">Zapier or your CRM can post a new lead to {API_URL}/dealsteward/webhooks/inbound/lead with the API key as Authorization: Bearer. A lead missing a phone or email is flagged on the deal for follow-up. Each outbound delivery is signed and includes source dealsteward.</p>
       </div>
       {error ? <p className="text-sm text-coral">{error}</p> : null}
-      <LeadEmailCard />
+      {canManage ? <LeadEmailCard /> : null}
       <ProviderSettings />
       {freshKey ? <p className="rounded-xl bg-sand px-3 py-2 text-sm">Copy this key now. It will not be shown again: {freshKey}</p> : null}
+      {canManage ? <>
       <section className="rounded-2xl border border-line bg-panel p-4">
         <h2 className="text-xl">API keys</h2>
         <form className="mt-2 flex gap-2" onSubmit={(event) => { event.preventDefault(); api<{ apiKey: string }>("/dealsteward/integrations/api-keys", { method: "POST", body: JSON.stringify({ label }) }).then((row) => { setFreshKey(row.apiKey); return load(); }).catch((err: Error) => setError(err.message)); }}>
@@ -86,6 +96,7 @@ export default function IntegrationsPage() {
         {hooks.length === 0 ? <p className="mt-2 text-sm text-muted">No webhooks yet. Add an https catch hook when you are ready. Nothing is sent until you save one.</p> : null}
         {deliveries.length ? <ul className="mt-3 text-xs">{deliveries.map((row) => <li key={row.id}>{row.createdAt.slice(0, 16).replace("T", " ")} · {row.event} · {row.ok ? "delivered" : row.error || "not delivered"}</li>)}</ul> : null}
       </section>
+      </> : null}
     </div>
   );
 }

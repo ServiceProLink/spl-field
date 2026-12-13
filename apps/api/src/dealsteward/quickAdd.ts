@@ -52,8 +52,8 @@ function personDeal(deps: AppDeps, user: SessionUser, kind: "lead" | "buyer" | "
   const name = kind === "deal" ? text(body.name) : requireName(body);
   const side = sideForQuickAdd(kind, text(body.want) || text(body.side));
   const stage = stageForQuickAdd(kind);
-  const address = text(body.propertyAddress) || (kind === "deal" ? "" : text(body.want)) || (kind === "deal" ? "" : "Address not set yet");
-  if (kind === "deal" && !text(body.propertyAddress)) throw new ApiError(400, "BAD_REQUEST", "Property address is required.");
+  const address = text(body.propertyAddress);
+  if (kind === "deal" && !address) throw new ApiError(400, "BAD_REQUEST", "Property address is required.");
   const zone = companyZone(deps.db, user.companyId);
   const created = createDeal(deps, user, {
     side,
@@ -62,7 +62,7 @@ function personDeal(deps: AppDeps, user: SessionUser, kind: "lead" | "buyer" | "
     agentId: text(body.agentId) || undefined,
     effectiveDate: kind === "deal" ? (text(body.effectiveDate) || dateKeyInZone(deps.now(), zone)) : undefined,
     purchasePrice: typeof body.purchasePrice === "number" ? body.purchasePrice : undefined,
-  });
+  }, { allowBlankAddress: kind !== "deal" });
   const party = name
     ? addParty(deps, user, created.deal.id, {
       name,

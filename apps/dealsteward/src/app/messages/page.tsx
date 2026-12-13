@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { displayAddress } from "@/lib/format";
 import { Avatar, EmptyState, PageHeader, Panel, SkeletonRows } from "@/components/ui";
 
 type Row = {
@@ -47,7 +48,7 @@ export default function MessagesPage() {
                     <span className="truncate text-[14px] font-medium">{row.name}</span>
                     <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${status.className}`}>{status.text}</span>
                   </span>
-                  <span className="mt-0.5 block truncate text-[12px] text-muted">{row.propertyAddress}</span>
+                  <span className="mt-0.5 block truncate text-[12px] text-muted">{displayAddress(row.propertyAddress)}</span>
                   {row.lastBody ? <span className="mt-1 block truncate text-[13px] text-ink/80">{row.lastBody}</span> : null}
                 </span>
               </Link>

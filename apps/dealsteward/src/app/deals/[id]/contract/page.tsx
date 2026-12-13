@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { DealNav } from "@/components/Shell";
 import { AutopilotPanel, ContractReader } from "@/components/OfficePanels";
 import { API_URL, api, getToken, type Contract, type Deal, type Template, type Warning } from "@/lib/api";
+import { displayAddress } from "@/lib/format";
 
 export default function ContractPage() {
   const params = useParams<{ id: string }>();
@@ -112,7 +113,7 @@ export default function ContractPage() {
   return (
     <div>
       <h1 className="text-3xl">Contract studio</h1>
-      <p className="text-sm text-muted">{deal.propertyAddress}. Upload licensed forms from Brokerage settings. DealSteward does not supply FAR/BAR forms.</p>
+      <p className="text-sm text-muted">{displayAddress(deal.propertyAddress)}. Upload licensed forms from Brokerage settings. DealSteward does not supply FAR/BAR forms.</p>
       <DealNav id={deal.id} />
       <AutopilotPanel dealId={deal.id} />
       <ContractReader dealId={deal.id} />

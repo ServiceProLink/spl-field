@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { HouseThumb } from "@/components/PropertyMedia";
 import { api } from "@/lib/api";
+import { displayAddress } from "@/lib/format";
 
 type Tone = "danger" | "warn" | "good" | "neutral";
 type Row = { label: string; detail: string; stateLabel: string; tone: Tone };
@@ -66,7 +67,7 @@ export function DealDrawer({
         <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-4">
           <div>
             <p className="text-xs uppercase tracking-[0.16em] text-brass">Deal file</p>
-            <h2 className="text-2xl">{file?.propertyAddress || title}</h2>
+            <h2 className="text-2xl">{file ? displayAddress(file.propertyAddress) : title}</h2>
             {file ? <HouseThumb address={file.propertyAddress} className="mt-3 h-24 w-full rounded-lg" /> : null}
           </div>
           <button type="button" className="rounded-full border border-line px-3 py-1 text-sm" onClick={onClose}>Close</button>

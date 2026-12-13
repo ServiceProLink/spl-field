@@ -22,6 +22,12 @@ const GUIDE: Guide[] = [
 
 const ADMIN_EMAIL = "admin@serviceprolink.io";
 
+function addressLabel(value: string | null | undefined): string {
+  const trimmed = (value ?? "").trim().toLowerCase();
+  if (!trimmed || trimmed === "address not set yet" || trimmed === "address tbd" || trimmed === "buy" || trimmed === "sell" || trimmed === "both") return "Address TBD";
+  return (value ?? "").trim();
+}
+
 type DealRow = { id: string; property_address: string; stage: string; purchase_price: number | null; effective_date: string | null; closing_date: string | null; side: string };
 type DeadlineRow = { deal_id: string; type: string; due_date: string; status: string };
 type PartyRow = { deal_id: string; role: string; name: string };
@@ -74,7 +80,7 @@ export async function askDealSteward(deps: AppDeps, user: SessionUser, questionR
     const mine = deadlines.filter((row) => row.deal_id === matched.id);
     const thisWeek = mine.filter((row) => row.due_date.slice(0, 10) >= today && row.due_date.slice(0, 10) <= weekEnd);
     const people = parties.filter((row) => row.deal_id === matched.id).map((row) => `${row.role} ${row.name}`).join(", ");
-    lines.push(`${matched.property_address} is in ${matched.stage.replaceAll("_", " ")}.`);
+    lines.push(`${addressLabel(matched.property_address)} is in ${matched.stage.replaceAll("_", " ")}.`);
     if (matched.purchase_price) lines.push(`Price on the file: $${matched.purchase_price.toLocaleString("en-US")}.`);
     if (people) lines.push(`People on the file: ${people}.`);
     if (thisWeek.length) lines.push(`Due between ${humanDate(today)} and ${humanDate(weekEnd)}: ${thisWeek.map((row) => `${row.type.replaceAll("_", " ")} on ${humanDate(row.due_date)}`).join("; ")}.`);
@@ -83,7 +89,7 @@ export async function askDealSteward(deps: AppDeps, user: SessionUser, questionR
       lines.push(next ? `Nothing on that file is due in the next 7 days. The next date I have is ${humanDate(next)}.` : "I don't have any pending dates on that file.");
     }
     for (const row of (thisWeek.length ? thisWeek : mine).slice(0, 6)) {
-      citations.push({ label: matched.property_address, href: `/deals/${matched.id}`, detail: `${row.type.replaceAll("_", " ")} · ${humanDate(row.due_date)}` });
+      citations.push({ label: addressLabel(matched.property_address), href: `/deals/${matched.id}`, detail: `${row.type.replaceAll("_", " ")} · ${humanDate(row.due_date)}` });
     }
   } else if (aboutDates && !matched) {
     const thisWeek = deadlines.filter((row) => row.due_date.slice(0, 10) >= today && row.due_date.slice(0, 10) <= weekEnd);
@@ -92,8 +98,8 @@ export async function askDealSteward(deps: AppDeps, user: SessionUser, questionR
       lines.push(`Due on your files between ${humanDate(today)} and ${humanDate(weekEnd)}:`);
       for (const row of thisWeek.slice(0, 8)) {
         const deal = deals.find((item) => item.id === row.deal_id);
-        lines.push(`${deal?.property_address ?? "A file"}: ${row.type.replaceAll("_", " ")} on ${humanDate(row.due_date)}.`);
-        if (deal) citations.push({ label: deal.property_address, href: `/deals/${deal.id}`, detail: `${row.type.replaceAll("_", " ")} · ${humanDate(row.due_date)}` });
+        lines.push(`${deal ? addressLabel(deal.property_address) : "A file"}: ${row.type.replaceAll("_", " ")} on ${humanDate(row.due_date)}.`);
+        if (deal) citations.push({ label: addressLabel(deal.property_address), href: `/deals/${deal.id}`, detail: `${row.type.replaceAll("_", " ")} · ${humanDate(row.due_date)}` });
       }
     }
   }

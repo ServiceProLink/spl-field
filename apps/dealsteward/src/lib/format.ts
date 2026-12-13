@@ -63,10 +63,13 @@ export function titleCase(value: string): string {
   return value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+const ADDRESS_PLACEHOLDERS = new Set(["", "address not set yet", "address tbd", "buy", "sell", "both"]);
+
 /** Blank addresses stay blank in the database. The screen says Address TBD. */
 export function displayAddress(value: string | null | undefined): string {
   const trimmed = (value ?? "").trim();
-  return trimmed ? trimmed : "Address TBD";
+  if (ADDRESS_PLACEHOLDERS.has(trimmed.toLowerCase())) return "Address TBD";
+  return trimmed;
 }
 
 const STAGE_CLASS: Record<string, string> = {

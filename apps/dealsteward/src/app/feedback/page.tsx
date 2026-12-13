@@ -17,7 +17,14 @@ export default function FeedbackInboxPage() {
       router.replace("/login");
       return;
     }
-    api<{ feedback: Row[] }>("/dealsteward/product-feedback").then((data) => setRows(data.feedback)).catch((err: Error) => setError(err.message));
+    api<{ viewer: { key?: string } }>("/dealsteward/bootstrap").then((boot) => {
+      if (boot.viewer.key !== "managing_broker") {
+        setRows([]);
+        setError("Only the managing broker can read feedback for this brokerage.");
+        return;
+      }
+      return api<{ feedback: Row[] }>("/dealsteward/product-feedback").then((data) => setRows(data.feedback));
+    }).catch((err: Error) => setError(err.message));
   }, [router]);
 
   return (
@@ -33,7 +40,7 @@ export default function FeedbackInboxPage() {
           </li>
         ))}
       </ul>
-      {rows && rows.length === 0 ? <p className="text-sm text-muted">No app feedback yet.</p> : null}
+      {rows && rows.length === 0 && !error ? <p className="text-sm text-muted">No app feedback yet.</p> : null}
     </div>
   );
 }

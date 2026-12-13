@@ -124,7 +124,7 @@ export default function PipelinePage() {
                         </Link>
                         <label className="block border-t border-line px-3 py-2 text-[11px] text-muted">
                           Move
-                          <select className="ml-2 rounded border border-line bg-transparent text-[12px]" aria-label={`Move ${deal.propertyAddress}`} value={deal.stage} onChange={(event) => void move(deal.id, event.target.value)}>
+                          <select className="ml-2 rounded border border-line bg-transparent text-[12px]" aria-label={`Move ${displayAddress(deal.propertyAddress)}`} value={deal.stage} onChange={(event) => void move(deal.id, event.target.value)}>
                             {DEAL_STAGES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                           </select>
                         </label>
