@@ -30,8 +30,16 @@ export default function NetSheetPage() {
   };
 
   useEffect(() => {
-    if (!getToken()) router.replace("/login");
-  }, [router]);
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
+    api<Result & { sheet: Result["sheet"] | null }>(`/dealsteward/deals/${params.id}/net-sheet`)
+      .then((saved) => {
+        if (saved.sheet) setResult(saved);
+      })
+      .catch((err: Error) => setError(err.message));
+  }, [params.id, router]);
 
   return (
     <div>

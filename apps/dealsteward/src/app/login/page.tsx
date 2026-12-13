@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { API_URL, api, setToken } from "@/lib/api";
+import { api, setToken } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -30,7 +30,7 @@ export default function LoginPage() {
     <div className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4">
       <p className="text-xs uppercase tracking-[0.2em] text-brass">DealSteward</p>
       <h1 className="mt-2 text-4xl">The file, from offer to close.</h1>
-      <p className="mt-3 text-sm text-muted">Florida deals, contingency dates, your own contract forms, and messages that wait for your approval. API: {API_URL}</p>
+      <p className="mt-3 text-sm text-muted">Florida deals, contingency dates, your own contract forms, and messages that wait for your approval.</p>
       <form onSubmit={submit} className="mt-6 space-y-3 rounded-2xl border border-line bg-panel p-5">
         <label className="block text-sm">
           Email
@@ -43,6 +43,24 @@ export default function LoginPage() {
         {error ? <p className="text-sm text-coral">{error}</p> : null}
         <button className="w-full rounded-full bg-teal px-4 py-2 text-panel" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       </form>
+      <button
+        className="mt-4 text-sm text-teal underline"
+        type="button"
+        onClick={() => {
+          setBusy(true);
+          setError("");
+          api<{ token: string }>("/dealsteward/demo/session", { method: "POST" })
+            .then((result) => {
+              setToken(result.token);
+              router.push("/pipeline");
+            })
+            .catch((err: Error) => setError(err.message))
+            .finally(() => setBusy(false));
+        }}
+      >
+        Open the sample brokerage
+      </button>
+      <p className="mt-2 text-xs text-muted">Harbor &amp; Pine Realty is made-up data. It is not a live office, and it does not text or email anyone.</p>
     </div>
   );
 }

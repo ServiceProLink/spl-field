@@ -40,7 +40,7 @@ export default function SignPage() {
     <main className="mx-auto max-w-lg px-4 py-8">
       <p className="text-xs uppercase tracking-[0.18em] text-brass">DealSteward</p>
       <h1 className="text-3xl">{info.title}</h1>
-      <p className="mt-2 text-sm text-muted">{info.signerName} · {info.role.replaceAll("_", " ")} · SHA-256 {info.documentSha256.slice(0, 12)}…</p>
+      <p className="mt-2 text-sm text-muted">{info.signerName} · {info.role.replaceAll("_", " ")} · document fingerprint {info.documentSha256.slice(0, 12)}</p>
       <a className="mt-3 inline-block text-sm underline" href={`${API_URL}/sign/${params.token}/document`}>Download the document</a>
       <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />{info.esignConsent}</label>
       <input className="mt-3 w-full rounded-lg border border-line px-3 py-2" placeholder="Type your full name" value={typed} onChange={(event) => setTyped(event.target.value)} />

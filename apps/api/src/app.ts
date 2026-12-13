@@ -1,5 +1,7 @@
 import { createWebhook, deleteWebhook, listWebhookDeliveries, listWebhooks, revealWebhookSecret, rotateOutboundWebhookSecret, sendWebhookTest, updateWebhook } from "./services/outboundWebhooks";
 import { PUBLIC_DEMO_COMPANY_ID, PUBLIC_DEMO_OWNER_ID, ensurePublicDemoCompany, isPublicDemoCompany, publicDemoBlockedReason, publicDemoEnabled, publicDemoFetch, publicDemoInboundPath, publicDemoInfo } from "./publicDemo";
+import { DEALSTEWARD_DEMO_OWNER_ID, dealStewardDemoEnabled, ensureDealStewardDemo } from "./dealsteward/demo";
+import { DEALSTEWARD_PRODUCTION_ORIGINS } from "@serviceprolink/shared";
 import { runAsPublicDemo } from "./services/ai/publicDemoGuard";
 import { assigneeMatchSql } from "./services/assignees";
 import QRCode from "qrcode";
@@ -294,7 +296,10 @@ async function qrSvg(text: string): Promise<string> {
 
 export function createApp(deps: AppDeps) {
   const app = new Hono();
-  const corsOrigin = deps.corsOrigins && deps.corsOrigins.length > 0 ? deps.corsOrigins : "*";
+  const allowList = deps.corsOrigins && deps.corsOrigins.length > 0
+    ? [...new Set([...deps.corsOrigins, ...DEALSTEWARD_PRODUCTION_ORIGINS])]
+    : [];
+  const corsOrigin = allowList.length > 0 ? allowList : "*";
   // Website forms post from the contractor's own site (any origin). The company token, not the origin, is the check.
   app.use("/webhooks/web-form/*", cors({ origin: "*", allowMethods: ["POST", "OPTIONS"], allowHeaders: ["Content-Type", "X-Form-Token"] }));
   app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature", "X-Feedback-Key"], exposeHeaders: ["Content-Disposition"] }));
@@ -792,6 +797,27 @@ export function createApp(deps: AppDeps) {
     return c.json({ token, mustChangePassword: false, user: publicUser(user), publicDemo: publicDemoInfo() }, 200, { "Cache-Control": "no-store" });
   });
 
+  const dealStewardDemoHits = new Map<string, number[]>();
+  app.post("/dealsteward/demo/session", (c) => {
+    if (!dealStewardDemoEnabled()) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The sample brokerage isn't available on this install." } }, 404);
+    const ip = clientIp(c);
+    const nowMs = deps.now().getTime();
+    const limit = process.env.NODE_ENV === "test" ? 1000 : 30;
+    const recent = (dealStewardDemoHits.get(ip) ?? []).filter((at) => nowMs - at < 10 * 60_000);
+    if (recent.length >= limit) return c.json({ error: { code: "SLOW_DOWN", message: "Too many sample sessions from this network. Wait a few minutes and try again." } }, 429);
+    dealStewardDemoHits.set(ip, [...recent, nowMs]);
+    if (!one(deps.db, `SELECT id FROM companies WHERE id = ?`, "co_ds_demo")) ensureDealStewardDemo(deps.db, deps.now(), deps.uploadDir);
+    const user = loadUser(deps.db, DEALSTEWARD_DEMO_OWNER_ID);
+    if (!user || user.companyId !== "co_ds_demo") return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The sample brokerage isn't available right now." } }, 503);
+    const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 12);
+    return c.json({
+      token,
+      mustChangePassword: false,
+      user: publicUser(user),
+      demo: { company: "Harbor & Pine Realty (Demo)", email: user.email },
+    }, 200, { "Cache-Control": "no-store" });
+  });
+
   if (isDemoMode()) {
     // Demo only: "Send feedback" from testers (saved in its own file, never texted/emailed). Reading needs DEMO_FEEDBACK_KEY.
     app.post("/demo-feedback", async (c) => {
@@ -820,7 +846,7 @@ export function createApp(deps: AppDeps) {
     // Demo only: the sample companies the switcher can enter (names only).
     app.get("/auth/demo/companies", (c) =>
       c.json({
-        companies: many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM companies WHERE status != 'closed' AND COALESCE(created_via, '') NOT IN ('signup', 'intake') ORDER BY CASE id WHEN 'co_fortress' THEN 0 ELSE 1 END, created_at`).map((row) => ({ companyId: row.id, companyName: row.name })),
+        companies: many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM companies WHERE status != 'closed' AND COALESCE(created_via, '') NOT IN ('signup', 'intake', 'dealsteward_demo') ORDER BY CASE id WHEN 'co_fortress' THEN 0 ELSE 1 END, created_at`).map((row) => ({ companyId: row.id, companyName: row.name })),
       }),
     );
     app.post("/auth/demo", (c) => {
@@ -830,7 +856,7 @@ export function createApp(deps: AppDeps) {
       // Companies a visitor signed up in the demo are private to that visitor (normal password sign-in).
       const companyId = c.req.query("company");
       const companyOwner = companyId
-        ? one<{ id: string }>(deps.db, `SELECT u.id FROM users u JOIN companies co ON co.id = u.company_id WHERE u.company_id = ? AND u.role = 'owner' AND u.active = 1 AND co.status != 'closed' AND COALESCE(co.created_via, '') NOT IN ('signup', 'intake') ORDER BY u.created_at LIMIT 1`, companyId)?.id
+        ? one<{ id: string }>(deps.db, `SELECT u.id FROM users u JOIN companies co ON co.id = u.company_id WHERE u.company_id = ? AND u.role = 'owner' AND u.active = 1 AND co.status != 'closed' AND COALESCE(co.created_via, '') NOT IN ('signup', 'intake', 'dealsteward_demo') ORDER BY u.created_at LIMIT 1`, companyId)?.id
         : null;
       if (companyId && !companyOwner) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "That sample company isn't available." } }, 404);
       const user = loadUser(deps.db, companyOwner ?? (as === "dispatcher" ? "usr_dawn" : as === "crew" ? "usr_justin" : DEMO_USER_ID));

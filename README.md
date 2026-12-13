@@ -52,6 +52,10 @@ Realtors upload their own licensed form PDFs and must check the license attestat
 
 The realtor console also has a calendar (month, week, agenda, and `.ics` export), e-sign links at `/sign/:token`, a document vault and broker compliance queue, a seller net sheet, showing-feedback drafts, a room-to-room photo tour at `/tour/:slug` when published, and Integrations for tenant API keys plus signed outbound webhooks. Inbound leads post to `POST /dealsteward/webhooks/inbound/lead` with a brokerage API key.
 
+The sample brokerage is Harbor & Pine Realty (Demo), company `co_ds_demo`. It is created on API boot unless `DEALSTEWARD_DEMO=0`. It does not share rows with Fortress or with a brokerage someone signs up. Sign in as Maya Chen (managing broker) at `maya@harborpine-demo.example`, Taylor Brooks (transaction coordinator) at `taylor@harborpine-demo.example`, or Jordan Hale (agent) at `jordan@harborpine-demo.example`. The password is `HarborPine-demo` unless `DEALSTEWARD_DEMO_PASSWORD` is set before the first seed. The login page also has "Open the sample brokerage". Reset puts only that company back: `POST /dealsteward/demo/reset` as Maya, or the Reset sample data button. Approving a draft there does not text or email anyone.
+
+Production web is the Fly app `dealsteward-web` (`fly.dealsteward.toml`). Deploy it on its own with `bash scripts/deploy-fly.sh --dealsteward`. That command does not deploy `serviceprolink-web` or `serviceprolink-api`. The API allow-list adds `https://dealsteward.ai`, `https://www.dealsteward.ai`, and `https://dealsteward-web.fly.dev` beside the origins in `CORS_ORIGINS`. A production web build uses `https://serviceprolink-api.fly.dev` when `NEXT_PUBLIC_API_URL` is missing or still points at localhost.
+
 The API listens on `0.0.0.0`. The first boot seeds Fortress Floor Coatings, the Housecall Pro team, the Gulf Breeze crew, the 10-step coating checklist, the four approved texts, and two sample jobs (Pat Sample's garage today, Jordan Sample's unscheduled patio). Sample jobs are never texted or stage-synced when `GHL_MODE=live`.
 
 ### Pilot sign-in

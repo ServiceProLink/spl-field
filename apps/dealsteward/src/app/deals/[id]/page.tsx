@@ -78,7 +78,7 @@ export default function DealPage() {
                   <input
                     type="checkbox"
                     checked={item.done}
-                    onChange={(event) => api(`/dealsteward/deals/${deal.id}/checklist/${item.id}`, { method: "POST", body: JSON.stringify({ done: event.target.checked }) }).then(load)}
+                    onChange={(event) => api(`/dealsteward/deals/${deal.id}/checklist/${item.id}`, { method: "POST", body: JSON.stringify({ done: event.target.checked }) }).then(load).catch((err: Error) => setError(err.message))}
                   />
                   <span>{item.label}</span>
                 </label>
@@ -90,7 +90,9 @@ export default function DealPage() {
             {detail.parties.map((party) => (
               <li key={party.id} className="rounded-lg bg-sand/60 px-3 py-2">
                 <p>{party.name} · {party.role.replaceAll("_", " ")}</p>
-                <p className="text-xs text-muted">SMS consent: {party.smsConsentStatus}</p>
+                <p className="text-xs text-muted">{[party.phone, party.email].filter(Boolean).join(" · ") || "No phone or email yet"}</p>
+                {party.followUp?.label ? <p className="text-xs text-coral">{party.followUp.label}. Add it before you follow up.</p> : null}
+                <p className="text-xs text-muted">Texting consent: {party.smsConsentStatus.replaceAll("_", " ")}</p>
               </li>
             ))}
             {detail.parties.length === 0 ? <li className="text-muted">Add parties from Comms.</li> : null}

@@ -1,4 +1,4 @@
-import { BYO_LICENSE_ATTESTATION, DEAL_SIDES, DEAL_STAGES, DEADLINE_TYPES, PARTY_ROLES } from "@serviceprolink/shared";
+import { BYO_LICENSE_ATTESTATION, DEAL_SIDES, DEAL_STAGES, DEADLINE_TYPES, DEALSTEWARD_ROLE_GUIDE, PARTY_ROLES, realtorRoleFor } from "@serviceprolink/shared";
 import type { Hono } from "hono";
 import { ApiError } from "../services/errors";
 import { aiProviderStatus } from "../services/ai/provider";
@@ -69,6 +69,8 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
       partyRoles: PARTY_ROLES,
       deadlineTypes: DEADLINE_TYPES,
       licenseAttestation: BYO_LICENSE_ATTESTATION,
+      viewer: realtorRoleFor(actor(c).role),
+      roles: DEALSTEWARD_ROLE_GUIDE,
       smsWindow: {
         startHour: 8,
         endHour: 20,

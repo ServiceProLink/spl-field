@@ -1,8 +1,9 @@
 import {
   DEAL_EVENT_STATUSES,
   DEAL_EVENT_TYPES,
+  appointmentReminder,
   buildIcs,
-  canDispatch,
+  canSeeEveryDeal,
   dateKeyInZone,
   type DealEventStatus,
   type DealEventType,
@@ -14,7 +15,7 @@ import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { assertDeal } from "./access";
 import { queueShowingFeedback } from "./feedback";
-import { explainSmsGate, sendDealMessage } from "./service";
+import { explainSmsGate, queueSmsDraft, sendDealMessage } from "./service";
 
 type EventRow = {
   id: string;
@@ -66,7 +67,7 @@ function present(row: EventRow) {
 }
 
 function visibleSql(user: SessionUser): { sql: string; params: string[] } {
-  if (canDispatch(user.role)) return { sql: "", params: [] };
+  if (canSeeEveryDeal(user.role)) return { sql: "", params: [] };
   return { sql: " AND agent_id = ?", params: [user.id] };
 }
 
@@ -127,7 +128,7 @@ export function listEvents(deps: AppDeps, user: SessionUser, query: { from?: str
     filters.push("event_type = ?");
     params.push(query.eventType);
   }
-  if (query.agentId && canDispatch(user.role)) {
+  if (query.agentId && canSeeEveryDeal(user.role)) {
     filters.push("agent_id = ?");
     params.push(query.agentId);
   }
@@ -143,7 +144,7 @@ export function createEvent(deps: AppDeps, user: SessionUser, body: Record<strin
   const dealId = text(body.dealId) || null;
   if (dealId) assertDeal(deps.db, user, dealId);
   let agentId = text(body.agentId) || user.id;
-  if (!canDispatch(user.role)) agentId = user.id;
+  if (!canSeeEveryDeal(user.role)) agentId = user.id;
   else if (!one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, agentId, user.companyId)) throw new ApiError(400, "BAD_REQUEST", "That agent is not in this brokerage.");
   const timezone = text(body.timezone) || companyZone(deps.db, user.companyId);
   const startAt = toIso(text(body.startAt), timezone);
@@ -230,9 +231,9 @@ export function calendarFeed(deps: AppDeps, user: SessionUser, query: { from?: s
   if (!query.from || !query.to) throw new ApiError(400, "BAD_REQUEST", "from and to are required.");
   const eventType = query.eventType && DEAL_EVENT_TYPES.includes(query.eventType as DealEventType) ? query.eventType : undefined;
   const events = listEvents(deps, user, { ...query, eventType }).events.filter((event) => event.status !== "canceled");
-  const scope = canDispatch(user.role) ? "" : " AND d.agent_id = ?";
+  const scope = canSeeEveryDeal(user.role) ? "" : " AND d.agent_id = ?";
   const params: string[] = [user.companyId, query.from.slice(0, 10), query.to.slice(0, 10)];
-  if (!canDispatch(user.role)) params.push(user.id);
+  if (!canSeeEveryDeal(user.role)) params.push(user.id);
   let dealFilter = "";
   if (query.dealId) {
     assertDeal(deps.db, user, query.dealId);
@@ -298,24 +299,28 @@ function reminderParty(db: DB, user: SessionUser, event: EventRow, partyId: stri
   return party;
 }
 
-function reminderBody(event: EventRow): string {
+function reminderBody(event: EventRow, partyName?: string | null): string {
   const when = `${dateKeyInZone(new Date(event.start_at), event.timezone)} ${event.timezone}`;
-  return `Reminder: ${event.title} on ${when}${event.location ? ` at ${event.location}` : ""}.`;
+  return appointmentReminder({ partyName, title: event.title, whenLabel: when, location: event.location });
 }
 
 export function previewEventReminder(deps: AppDeps, user: SessionUser, eventId: string, partyId: string) {
   const event = eventOrThrow(deps.db, user, eventId);
   const party = reminderParty(deps.db, user, event, partyId);
   const gate = explainSmsGate(deps, user, party.id);
-  return { body: reminderBody(event), ...gate };
+  return { body: reminderBody(event, party.name), ...gate };
 }
 
-export async function sendEventReminder(deps: AppDeps, user: SessionUser, eventId: string, partyId: string) {
+export async function sendEventReminder(deps: AppDeps, user: SessionUser, eventId: string, partyId: string, confirm = false) {
   const event = eventOrThrow(deps.db, user, eventId);
   if (!event.reminder_enabled) throw new ApiError(409, "REMINDER_OFF", "Reminders are off for this appointment.");
   if (event.status === "canceled") throw new ApiError(409, "CANCELED", "This appointment is canceled.");
   const party = reminderParty(deps.db, user, event, partyId);
-  const sent = await sendDealMessage(deps, user, party.deal_id, { partyId: party.id, channel: "sms", body: reminderBody(event), automated: true });
+  if (!confirm) {
+    const queued = queueSmsDraft(deps, user, party.deal_id, party.id, reminderBody(event, party.name));
+    return { event: present(eventOrThrow(deps.db, user, eventId)), message: queued.message, needsApproval: true };
+  }
+  const sent = await sendDealMessage(deps, user, party.deal_id, { partyId: party.id, channel: "sms", body: reminderBody(event, party.name), automated: true });
   if (sent.message.status === "sent") {
     run(deps.db, `UPDATE deal_events SET reminder_sent_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), deps.now().toISOString(), eventId, user.companyId);
   }

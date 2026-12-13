@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { ESIGN_CONSENT } from "@serviceprolink/shared";
+import { esignInvite, ESIGN_CONSENT } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
@@ -186,7 +186,16 @@ export function createSignatureRequest(deps: AppDeps, user: SessionUser, dealId:
   if (created.length === 0) throw new ApiError(400, "BAD_REQUEST", "Add at least one signer.");
   audit(deps.db, user.companyId, requestId, null, "created", { hash, signers: created.map((item) => item.role) }, null, null, now);
   const row = one<RequestRow>(deps.db, `SELECT * FROM signature_requests WHERE id = ? AND company_id = ?`, requestId, user.companyId)!;
-  return { request: presentRequest(deps.db, row, true) };
+  const brokerage = one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, user.companyId)?.name || "the brokerage";
+  return {
+    request: presentRequest(deps.db, row, true),
+    invites: created.map((item) => ({
+      name: item.name,
+      role: item.role,
+      needsApproval: true,
+      draft: esignInvite({ signerName: item.name, agentName: user.name, brokerageName: brokerage, documentTitle: title }),
+    })),
+  };
 }
 
 export function listSignatureRequests(deps: AppDeps, user: SessionUser, dealId: string) {

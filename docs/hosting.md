@@ -63,3 +63,16 @@ bash scripts/deploy-fly.sh
 Expected URLs after a successful run: `https://serviceprolink-api.fly.dev` and `https://serviceprolink-web.fly.dev`. The webhook to add later in GoHighLevel is `POST https://serviceprolink-api.fly.dev/webhooks/ghl` with header `X-Webhook-Secret` set to `GHL_WEBHOOK_SECRET` from the secrets file.
 
 Use the script above instead of setting secrets by hand. Leave `GHL_ALLOW_OUTBOUND` and `FEATURE_PHASE2` unset. A volume snapshot (`fly volumes snapshots create`) is the backup for SQLite and photos. Fly volumes are not replicated across Machines, so do not scale the API past one Machine. Point `app.serviceprolink.io` at the web app and `api.serviceprolink.io` at the API when DNS is ready, then set `CORS_ORIGINS` and `PUBLIC_API_URL` to those names and rebuild the web image so `NEXT_PUBLIC_API_URL` matches.
+
+## DealSteward (`dealsteward.ai`)
+
+The realtor console is a separate Fly app, `dealsteward-web`, from `Dockerfile.dealsteward` and `fly.dealsteward.toml`. It listens on port 4313. `bash scripts/deploy-fly.sh --dealsteward` deploys only that app. It does not set API secrets and it does not deploy `serviceprolink-web`.
+
+The API image still has to be redeployed once so the process allow-list includes `https://dealsteward.ai`, `https://www.dealsteward.ai`, and `https://dealsteward-web.fly.dev` next to the existing `CORS_ORIGINS`. That redeploy is `fly deploy --config fly.toml` for `serviceprolink-api`. Do not point the DealSteward script at `fly.web.toml`.
+
+| DNS | Record |
+| --- | --- |
+| `dealsteward.ai` | CNAME `dealsteward-web.fly.dev` (or the A/AAAA records `fly certs add dealsteward.ai` prints) |
+| `www.dealsteward.ai` | CNAME `dealsteward-web.fly.dev` |
+
+After the app exists: `fly certs add dealsteward.ai -a dealsteward-web` and the same for `www`. The web image bakes `NEXT_PUBLIC_API_URL=https://serviceprolink-api.fly.dev`. Health checks are `GET /api/health` and `GET /health`. Leave `DEALSTEWARD_DEMO` unset (or `1`) on the API so the Harbor & Pine sample brokerage is there. Set `DEALSTEWARD_DEMO=0` only if that sample company should not be created. Set `DEALSTEWARD_DEMO_PASSWORD` before the first boot if the published sample password should not be used. The sample company never shares rows with Fortress.

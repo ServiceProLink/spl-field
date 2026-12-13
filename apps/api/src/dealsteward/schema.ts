@@ -386,4 +386,14 @@ export function migrateDealSteward(db: DB): void {
     );
     CREATE INDEX IF NOT EXISTS dealsteward_webhook_deliveries_hook ON dealsteward_webhook_deliveries(company_id, webhook_id, created_at);
   `);
+  ensureColumn(db, "realtor_settings", "display_name", "TEXT");
+  ensureColumn(db, "realtor_settings", "tagline", "TEXT");
+  ensureColumn(db, "realtor_settings", "checklist_json", "TEXT");
+  ensureColumn(db, "realtor_settings", "compliance_templates_json", "TEXT");
+}
+
+function ensureColumn(db: DB, table: string, column: string, definition: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (columns.some((item) => item.name === column)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }

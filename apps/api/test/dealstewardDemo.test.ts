@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { one } from "../src/db";
+import {
+  DEALSTEWARD_DEMO_AGENT_EMAIL,
+  DEALSTEWARD_DEMO_COMPANY_ID,
+  DEALSTEWARD_DEMO_COORDINATOR_EMAIL,
+  DEALSTEWARD_DEMO_OWNER_EMAIL,
+  DEALSTEWARD_DEMO_PASSWORD,
+  DEALSTEWARD_DEMO_SIGN_TOKEN,
+  DEALSTEWARD_DEMO_TOUR_SLUG,
+  ensureDealStewardDemo,
+  resetDealStewardDemo,
+} from "../src/dealsteward/demo";
+import { IDS } from "../src/seed";
+import { auth, createContext } from "./helpers";
+
+async function loginDemo(ctx: ReturnType<typeof createContext>, email: string) {
+  const response = await ctx.app.request("/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password: DEALSTEWARD_DEMO_PASSWORD }),
+  });
+  const data = (await response.json()) as { token: string; mustChangePassword: boolean };
+  assert.equal(response.status, 200, JSON.stringify(data));
+  assert.equal(data.mustChangePassword, false);
+  return data.token;
+}
+
+test("sample brokerage is isolated, repeatable, and ready to click through", async () => {
+  const ctx = createContext();
+  const fortressUsers = one<{ n: number }>(ctx.db, `SELECT count(*) AS n FROM users WHERE company_id = ?`, IDS.company)!.n;
+  const fortressName = one<{ name: string }>(ctx.db, `SELECT name FROM companies WHERE id = ?`, IDS.company)!.name;
+  assert.equal(ensureDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir), true);
+  assert.equal(ensureDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir), false);
+  assert.equal(one<{ n: number }>(ctx.db, `SELECT count(*) AS n FROM users WHERE company_id = ?`, IDS.company)!.n, fortressUsers);
+  assert.equal(one<{ name: string }>(ctx.db, `SELECT name FROM companies WHERE id = ?`, IDS.company)!.name, fortressName);
+  assert.equal(one<{ n: number }>(ctx.db, `SELECT count(*) AS n FROM deals WHERE company_id = ?`, IDS.company)!.n, 0);
+
+  const session = await ctx.app.request("/dealsteward/demo/session", { method: "POST" });
+  const sessionBody = (await session.json()) as { token: string; demo: { email: string } };
+  assert.equal(session.status, 200, JSON.stringify(sessionBody));
+  assert.equal(sessionBody.demo.email, DEALSTEWARD_DEMO_OWNER_EMAIL);
+
+  const maya = await loginDemo(ctx, DEALSTEWARD_DEMO_OWNER_EMAIL);
+  const jordan = await loginDemo(ctx, DEALSTEWARD_DEMO_AGENT_EMAIL);
+  const taylor = await loginDemo(ctx, DEALSTEWARD_DEMO_COORDINATOR_EMAIL);
+  const pipeline = await ctx.app.request("/dealsteward/deals", { headers: auth(maya) });
+  const deals = (await pipeline.json()) as { deals: { propertyAddress: string; id: string }[] };
+  assert.equal(pipeline.status, 200);
+  assert.equal(deals.deals.some((deal) => deal.propertyAddress.includes("Seagrape")), true);
+  assert.equal(deals.deals.some((deal) => deal.propertyAddress.includes("Oleander")), true);
+  assert.equal(deals.deals.some((deal) => deal.propertyAddress.includes("Cedar Key")), true);
+  const jordanList = (await (await ctx.app.request("/dealsteward/deals", { headers: auth(jordan) })).json()) as { deals: { propertyAddress: string }[] };
+  assert.equal(jordanList.deals.some((deal) => deal.propertyAddress.includes("Oleander")), false);
+  assert.equal(jordanList.deals.some((deal) => deal.propertyAddress.includes("Seagrape")), true);
+  const taylorList = (await (await ctx.app.request("/dealsteward/deals", { headers: auth(taylor) })).json()) as { deals: { propertyAddress: string }[] };
+  assert.equal(taylorList.deals.some((deal) => deal.propertyAddress.includes("Oleander")), true);
+  const team = (await (await ctx.app.request("/dealsteward/team", { headers: auth(maya) })).json()) as { team: { realtorRoleLabel: string }[] };
+  assert.deepEqual(team.team.map((person) => person.realtorRoleLabel).sort(), ["Agent", "Managing broker", "Transaction coordinator"]);
+
+  const calendar = await ctx.app.request(`/dealsteward/calendar?from=2026-10-01T00:00:00.000Z&to=2026-12-01T00:00:00.000Z`, { headers: auth(maya) });
+  const feed = (await calendar.json()) as { items: { title: string }[] };
+  assert.equal(feed.items.some((item) => item.title.includes("Oleander")), true);
+  assert.equal(feed.items.some((item) => item.title.includes("Inspection")), true);
+  assert.equal(feed.items.some((item) => /closing/i.test(item.title)), true);
+  const feedback = await ctx.app.request("/dealsteward/deals/deal_ds_seller/feedback", { headers: auth(maya) });
+  assert.equal(((await feedback.json()) as { feedback: { notes: string }[] }).feedback[0]?.notes.includes("lanai"), true);
+  const sheet = await ctx.app.request("/dealsteward/deals/deal_ds_seller/net-sheet", { headers: auth(maya) });
+  assert.equal(((await sheet.json()) as { sheet: { estimatedNet: number } }).sheet.estimatedNet > 0, true);
+  const queue = await ctx.app.request("/dealsteward/compliance/queue", { headers: auth(maya) });
+  assert.equal(((await queue.json()) as { documents: { name: string }[] }).documents.some((doc) => doc.name === "Seller disclosure"), true);
+  const missing = await ctx.app.request("/dealsteward/deals/deal_ds_nophone", { headers: auth(jordan) });
+  assert.equal(((await missing.json()) as { parties: { followUp: { label: string } }[] }).parties[0]?.followUp.label, "Missing phone");
+  const noEmail = await ctx.app.request("/dealsteward/deals/deal_ds_noemail", { headers: auth(taylor) });
+  assert.equal(((await noEmail.json()) as { parties: { followUp: { label: string } }[] }).parties[0]?.followUp.label, "Missing email");
+  const sign = await ctx.app.request(`/sign/${DEALSTEWARD_DEMO_SIGN_TOKEN}`);
+  assert.equal(sign.status, 200);
+  const tour = await ctx.app.request(`/tour/${DEALSTEWARD_DEMO_TOUR_SLUG}`);
+  assert.equal(tour.status, 200);
+  const tourBody = (await tour.json()) as { title: string };
+  assert.match(tourBody.title, /Oleander/);
+
+  const approved = await ctx.app.request("/dealsteward/messages/dmsg_ds_follow/approve", {
+    method: "POST",
+    headers: auth(jordan),
+    body: JSON.stringify({ confirm: true }),
+  });
+  const approvedBody = (await approved.json()) as { message?: { status: string }; error?: { code: string } };
+  assert.equal(approved.status, 200, JSON.stringify(approvedBody));
+  assert.equal(approvedBody.message?.status, "sent");
+  assert.equal(ctx.ghl.messages.length, 0);
+
+  const stranger = await ctx.app.request("/dealsteward/demo/reset", { method: "POST", headers: auth(jordan) });
+  assert.equal(stranger.status, 403);
+  resetDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir);
+  assert.equal(one<{ n: number }>(ctx.db, `SELECT count(*) AS n FROM users WHERE company_id = ?`, IDS.company)!.n, fortressUsers);
+  assert.equal(one<{ name: string }>(ctx.db, `SELECT name FROM companies WHERE id = ?`, IDS.company)!.name, fortressName);
+  assert.equal(one<{ id: string }>(ctx.db, `SELECT id FROM companies WHERE id = ?`, DEALSTEWARD_DEMO_COMPANY_ID)?.id, DEALSTEWARD_DEMO_COMPANY_ID);
+  const again = await loginDemo(ctx, DEALSTEWARD_DEMO_OWNER_EMAIL);
+  const after = await ctx.app.request("/dealsteward/deals", { headers: auth(again) });
+  assert.equal(after.status, 200);
+});

@@ -1,3 +1,4 @@
+import { canSeeEveryDeal, showingFeedbackRequest } from "@serviceprolink/shared";
 import { id, many, one, run } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
@@ -16,7 +17,7 @@ function text(value: unknown): string {
 
 function eventForFeedback(deps: AppDeps, user: SessionUser, eventId: string): EventBits {
   const row = one<EventBits>(deps.db, `SELECT id, company_id, deal_id, event_type, title, party_ids_json, feedback_draft_id, agent_id FROM deal_events WHERE id = ? AND company_id = ?`, eventId, user.companyId);
-  if (!row) throw new ApiError(404, "NOT_FOUND", "Event not found.");
+  if (!row || (!canSeeEveryDeal(user.role) && row.agent_id !== user.id)) throw new ApiError(404, "NOT_FOUND", "Event not found.");
   if (row.deal_id) assertDeal(deps.db, user, row.deal_id);
   return row;
 }
@@ -43,7 +44,7 @@ export function queueShowingFeedback(deps: AppDeps, user: SessionUser, eventId: 
   }
   const party = feedbackParty(deps, event);
   if (!party) return { draftId: null, alreadyQueued: false, reason: "Add the cooperating agent before requesting feedback." };
-  const body = `Hi ${party.name.split(" ")[0]}, thanks for showing ${event.title}. How interested is your buyer, and how did the price and condition land? A short reply helps.`;
+  const body = showingFeedbackRequest({ partyName: party.name, property: event.title });
   const queued = queueSmsDraft(deps, user, event.deal_id, party.id, body);
   run(deps.db, `UPDATE deal_events SET feedback_draft_id = ?, updated_at = ? WHERE id = ? AND company_id = ?`, queued.message.id, deps.now().toISOString(), event.id, user.companyId);
   return { draftId: queued.message.id, alreadyQueued: false, partyId: party.id };

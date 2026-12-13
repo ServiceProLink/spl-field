@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY apps/dealsteward/package.json apps/dealsteward/package.json
 COPY packages/shared/package.json packages/shared/package.json
 RUN npm ci --workspace @serviceprolink/web --include-workspace-root
 COPY packages/shared packages/shared

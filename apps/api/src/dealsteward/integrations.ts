@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import dns from "node:dns";
-import { DEAL_SIDES, normalizePhone, type DealSide } from "@serviceprolink/shared";
+import { contactFollowUp, DEAL_SIDES, normalizePhone, type DealSide } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { decryptSecret, encryptSecret } from "../services/ghlConnect";
 import { ApiError } from "../services/errors";
@@ -8,6 +8,7 @@ import { loadUser } from "../services/access";
 import { assertSafeWebhookTarget, type HostResolver, WebhookUrlError } from "../services/webhookSafety";
 import type { AppDeps, SessionUser } from "../services/types";
 import { officeOnly } from "./access";
+import { isDealStewardDemoCompany } from "./demo";
 
 export const DEALSTEWARD_WEBHOOK_EVENTS = [
   "deal.created",
@@ -172,7 +173,21 @@ export function listDeliveries(deps: AppDeps, user: SessionUser, webhookId: stri
 
 async function postOne(db: DB, companyId: string, hook: { id: string; target_url: string; signing_secret: string }, event: string, data: unknown, nowIso: string) {
   const deliveryId = id("dely");
-  const payload = JSON.stringify({ id: deliveryId, event, createdAt: nowIso, companyId, data });
+  const record = data && typeof data === "object" && !Array.isArray(data) ? { ...(data as Record<string, unknown>) } : { value: data };
+  const payload = JSON.stringify({ id: deliveryId, source: "dealsteward", event, createdAt: nowIso, data: { ...record, brokerageId: companyId } });
+  if (isDealStewardDemoCompany(companyId)) {
+    run(
+      db,
+      `INSERT INTO dealsteward_webhook_deliveries (id, company_id, webhook_id, event, status_code, ok, error, created_at) VALUES (?, ?, ?, ?, NULL, 0, ?, ?)`,
+      deliveryId,
+      companyId,
+      hook.id,
+      event,
+      "Sample brokerage does not call outside webhooks.",
+      nowIso,
+    );
+    return;
+  }
   const timestamp = String(Math.floor(Date.parse(nowIso) / 1000));
   let secret = "";
   try {
@@ -289,6 +304,7 @@ export function ingestInboundLead(deps: AppDeps, user: SessionUser, body: Record
     JSON.stringify({ source: text(body.source) || null, notes: text(body.notes) || null }),
     now,
   );
-  emitDealStewardEvent(deps.db, user.companyId, "deal.created", { dealId, propertyAddress: address, side, source: text(body.source) || null }, deps.now());
-  return { dealId, partyId, companyId: user.companyId };
+  const followUp = contactFollowUp({ phone: text(body.phone), email: text(body.email) });
+  emitDealStewardEvent(deps.db, user.companyId, "deal.created", { dealId, propertyAddress: address, side, source: text(body.source) || null, followUp }, deps.now());
+  return { dealId, partyId, companyId: user.companyId, followUp };
 }

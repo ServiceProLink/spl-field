@@ -121,7 +121,8 @@ test("realtor records stay inside the brokerage company", async () => {
   assert.equal(JSON.stringify(boards.data).includes("Sarasota"), false);
   const team = await call(ctx, dawn.token, "GET", "/dealsteward/team");
   assert.equal(JSON.stringify(team.data).includes("crew"), false);
-  assert.equal(JSON.stringify(team.data).includes("Broker"), true);
+  assert.equal(JSON.stringify(team.data).includes("Managing broker"), true);
+  assert.equal(JSON.stringify(team.data).includes("Transaction coordinator"), true);
 });
 
 test("BYO attestation, AcroForm fields, and the PDF approval gate", async () => {
