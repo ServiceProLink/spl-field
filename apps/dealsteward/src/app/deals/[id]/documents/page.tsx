@@ -43,9 +43,14 @@ export default function DocumentsPage() {
       <input className="mt-3 block text-sm" type="file" onChange={async (event) => {
         const file = event.target.files?.[0];
         if (!file) return;
-        await api(`/dealsteward/deals/${params.id}/documents`, { method: "POST", body: JSON.stringify({ name: file.name, category, contentType: file.type || "application/octet-stream", fileBase64: await fileToBase64(file) }) });
-        await load();
+        try {
+          await api(`/dealsteward/deals/${params.id}/documents`, { method: "POST", body: JSON.stringify({ name: file.name, category, contentType: file.type || "application/octet-stream", fileBase64: await fileToBase64(file) }) });
+          await load();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Upload failed.");
+        }
       }} />
+      {docs.length === 0 ? <p className="mt-4 text-sm text-muted">No documents in the vault yet. Upload the brokerage&apos;s own disclosure or contract file.</p> : null}
       <ul className="mt-4 space-y-2 text-sm">
         {docs.map((doc) => (
           <li key={doc.id} className="rounded-xl border border-line bg-panel px-3 py-2">

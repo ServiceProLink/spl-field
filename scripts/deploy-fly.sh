@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # Deploy the Dawn pilot to Fly.io. Does not buy credits, reserved capacity, or extra IPs.
 # Requires FLY_API_TOKEN and GHL_FORTRESS_PIT in the environment. Never echoes those values.
+# DealSteward web only: bash scripts/deploy-fly.sh --dealsteward
+# That flag does not deploy serviceprolink-api or serviceprolink-web.
 set -euo pipefail
 umask 077
 
 if [[ -z "${FLY_API_TOKEN:-}" ]]; then
   echo "Missing FLY_API_TOKEN. Export it in this shell. Do not commit it." >&2
-  exit 1
-fi
-if [[ -z "${GHL_FORTRESS_PIT:-}" ]]; then
-  echo "Missing GHL_FORTRESS_PIT. Export the Fortress private integration token. Do not commit it." >&2
   exit 1
 fi
 
@@ -28,6 +26,58 @@ else
 fi
 
 ORG="personal"
+
+app_exists() {
+  "$FLYCTL" apps list --org "$ORG" --json | python3 -c '
+import json, sys
+name = sys.argv[1]
+raw = json.load(sys.stdin)
+apps = raw if isinstance(raw, list) else raw.get("apps") or raw.get("Apps") or []
+ok = any((a.get("Name") or a.get("name")) == name for a in apps)
+sys.exit(0 if ok else 1)
+' "$1"
+}
+
+# DealSteward web only. Does not create, secret-set, or deploy serviceprolink-api or serviceprolink-web.
+if [[ "${1:-}" == "--dealsteward" ]]; then
+  DEAL_APP="dealsteward-web"
+  DEAL_URL="https://${DEAL_APP}.fly.dev"
+  API_URL="https://serviceprolink-api.fly.dev"
+  if ! app_exists "$DEAL_APP"; then
+    "$FLYCTL" apps create "$DEAL_APP" --org "$ORG"
+  fi
+  echo "Deploying ${DEAL_APP} only..."
+  "$FLYCTL" deploy --config fly.dealsteward.toml --remote-only --now \
+    --build-arg "NEXT_PUBLIC_API_URL=${API_URL}"
+  python3 - <<PY
+import json, ssl, time, urllib.request
+url = "${DEAL_URL}"
+ctx = ssl.create_default_context()
+ok = False
+for _ in range(12):
+    try:
+        with urllib.request.urlopen(url + "/api/health", timeout=20, context=ctx) as res:
+            body = json.loads(res.read().decode())
+            if res.status == 200 and body.get("ok") is True and body.get("service") == "dealsteward-web":
+                ok = True
+                break
+    except Exception:
+        pass
+    time.sleep(10)
+print("dealsteward_health: pass" if ok else "dealsteward_health: fail")
+print(f"dealsteward_url={url}")
+print(f"api_url=${API_URL}")
+if not ok:
+    raise SystemExit(1)
+PY
+  exit 0
+fi
+
+if [[ -z "${GHL_FORTRESS_PIT:-}" ]]; then
+  echo "Missing GHL_FORTRESS_PIT. Export the Fortress private integration token. Do not commit it." >&2
+  exit 1
+fi
+
 API_APP="serviceprolink-api"
 WEB_APP="serviceprolink-web"
 API_URL="https://${API_APP}.fly.dev"
@@ -54,17 +104,6 @@ set -a
 source "$SECRETS_FILE"
 set +a
 chmod 600 "$SECRETS_FILE"
-
-app_exists() {
-  "$FLYCTL" apps list --org "$ORG" --json | python3 -c '
-import json, sys
-name = sys.argv[1]
-raw = json.load(sys.stdin)
-apps = raw if isinstance(raw, list) else raw.get("apps") or raw.get("Apps") or []
-ok = any((a.get("Name") or a.get("name")) == name for a in apps)
-sys.exit(0 if ok else 1)
-' "$1"
-}
 
 if ! app_exists "$API_APP"; then
   "$FLYCTL" apps create "$API_APP" --org "$ORG"

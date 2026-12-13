@@ -21,4 +21,5 @@ export * from "./keyboardOverlap";
 export * from "./leadCompleteness";
 export * from "./trades";
 export * from "./dealsteward";
+export * from "./dealstewardBrokerage";
 export * from "./dealstewardOffice";

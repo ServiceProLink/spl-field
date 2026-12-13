@@ -9,7 +9,7 @@ import { DAWN_EMAIL, IDS, LOCAL_DEMO_PASSWORD, seedFortress } from "../src/seed"
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-export function createContext(options?: { inProgressStageId?: string }) {
+export function createContext(options?: { inProgressStageId?: string; corsOrigins?: string[] }) {
   const db = openDatabase(":memory:");
   migrate(db);
   const now = { value: new Date("2026-10-22T15:00:00.000Z") };
@@ -28,6 +28,7 @@ export function createContext(options?: { inProgressStageId?: string }) {
     authSecret: "test-secret",
     publicApiUrl: "http://api.test",
     publicWebUrl: "http://web.test",
+    corsOrigins: options?.corsOrigins,
   });
   return { db, ghl, app, now, uploadDir };
 }

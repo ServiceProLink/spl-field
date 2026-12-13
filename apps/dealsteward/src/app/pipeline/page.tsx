@@ -82,7 +82,7 @@ export default function PipelinePage() {
                     {deal.closingDate ? <p className="mt-1 text-xs text-brass">Close {deal.closingDate}</p> : null}
                   </Link>
                 ))}
-                {column.length === 0 ? <p className="px-1 text-xs text-muted">None</p> : null}
+                {column.length === 0 ? <p className="px-1 text-xs text-muted">No deals in this stage yet.</p> : null}
               </div>
             </section>
           );

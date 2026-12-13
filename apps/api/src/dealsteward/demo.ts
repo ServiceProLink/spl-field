@@ -1,0 +1,496 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { commissionSplit, esignInvite, sellerNetSheet, showingFeedbackRequest, STARTER_COMPLIANCE_TEMPLATES, STARTER_DEAL_CHECKLIST } from "@serviceprolink/shared";
+import { many, one, run, tx, type DB } from "../db";
+import { hashPassword } from "../password";
+import { defaultPermissions } from "../services/office";
+import { ensureCompanyBasics, ensureSubscription } from "../services/platform";
+
+/**
+ * Dedicated sample brokerage for DealSteward. Every row uses company id co_ds_demo.
+ * Reset deletes only that id. Fortress, the public contractor demo, and brokerages
+ * created later are never read or written here.
+ */
+export const DEALSTEWARD_DEMO_COMPANY_ID = "co_ds_demo";
+export const DEALSTEWARD_DEMO_OWNER_ID = "usr_ds_maya";
+export const DEALSTEWARD_DEMO_COORDINATOR_ID = "usr_ds_taylor";
+export const DEALSTEWARD_DEMO_AGENT_ID = "usr_ds_jordan";
+
+export const DEALSTEWARD_DEMO_PASSWORD = "HarborPine-demo";
+export const DEALSTEWARD_DEMO_OWNER_EMAIL = "maya@harborpine-demo.example";
+export const DEALSTEWARD_DEMO_COORDINATOR_EMAIL = "taylor@harborpine-demo.example";
+export const DEALSTEWARD_DEMO_AGENT_EMAIL = "jordan@harborpine-demo.example";
+
+export const DEALSTEWARD_DEMO_SIGN_TOKEN = "dsdemoHarborPineAda";
+export const DEALSTEWARD_DEMO_TOUR_SLUG = "harbor-pine-lanai";
+
+const CO = DEALSTEWARD_DEMO_COMPANY_ID;
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+
+export function isDealStewardDemoCompany(companyId: string): boolean {
+  return companyId === CO;
+}
+
+export function dealStewardDemoEnabled(): boolean {
+  return process.env.DEALSTEWARD_DEMO !== "0";
+}
+
+export function dealStewardDemoPassword(): string {
+  const fromEnv = process.env.DEALSTEWARD_DEMO_PASSWORD?.trim();
+  return fromEnv && fromEnv.length >= 10 ? fromEnv : DEALSTEWARD_DEMO_PASSWORD;
+}
+
+function companyTables(db: DB): string[] {
+  const tables = many<{ name: string }>(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'companies'");
+  return tables
+    .filter((table) => many<{ name: string }>(db, `PRAGMA table_info("${table.name.replace(/"/g, '""')}")`).some((col) => col.name === "company_id"))
+    .map((table) => table.name);
+}
+
+function at(base: Date, days: number, hourUtc: number): string {
+  const date = new Date(base.getTime() + days * 86_400_000);
+  date.setUTCHours(hourUtc, 0, 0, 0);
+  return date.toISOString();
+}
+
+function day(base: Date, days: number): string {
+  return at(base, days, 16).slice(0, 10);
+}
+
+function pdfBytes(title: string): Buffer {
+  return Buffer.from(`%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<<>>\n%%EOF\n% ${title}\n`);
+}
+
+function seedRows(db: DB, now: Date, uploadDir: string | null): void {
+  const stamp = now.toISOString();
+  const passwordHash = hashPassword(dealStewardDemoPassword());
+  run(
+    db,
+    `INSERT INTO companies (
+      id, name, slug, timezone, shop_phone, legal_name, created_at, address1, city, state, postal_code,
+      website, support_email, description, status, created_via, onboarding_json, trade
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'FL', ?, ?, ?, ?, 'active', 'dealsteward_demo', ?, 'general_service')`,
+    CO,
+    "Harbor & Pine Realty (Demo)",
+    "harbor-pine-realty-demo",
+    "America/New_York",
+    "(904) 555-0140",
+    "Harbor & Pine Realty (Demo)",
+    stamp,
+    "400 Sample Oak Street",
+    "Jacksonville",
+    "32202",
+    "https://dealsteward.ai",
+    DEALSTEWARD_DEMO_OWNER_EMAIL,
+    "Made-up sample brokerage for DealSteward. Not a real office. Nothing here is texted or emailed.",
+    JSON.stringify({ company: true, team: true }),
+  );
+  ensureCompanyBasics(db, CO, now);
+  ensureSubscription(db, CO, "partner", "active", now);
+  run(db, `UPDATE subscriptions SET free_note = 'DealSteward sample brokerage. Never billed.' WHERE company_id = ?`, CO);
+  run(
+    db,
+    `UPDATE companies SET ghl_direct_send = 0, web_form_auto_reply_enabled = 0, inbound_email_enabled = 0, inbound_email_auto_reply_enabled = 0, lead_sms_alert_enabled = 0 WHERE id = ?`,
+    CO,
+  );
+  const office = one<{ default_office_id: string }>(db, `SELECT default_office_id FROM companies WHERE id = ?`, CO)!.default_office_id;
+  const people = [
+    { id: DEALSTEWARD_DEMO_OWNER_ID, name: "Maya Chen", email: DEALSTEWARD_DEMO_OWNER_EMAIL, role: "owner", phone: "+19045550140" },
+    { id: DEALSTEWARD_DEMO_COORDINATOR_ID, name: "Taylor Brooks", email: DEALSTEWARD_DEMO_COORDINATOR_EMAIL, role: "dispatcher", phone: "+19045550141" },
+    { id: DEALSTEWARD_DEMO_AGENT_ID, name: "Jordan Hale", email: DEALSTEWARD_DEMO_AGENT_EMAIL, role: "crew_lead", phone: "+19045550142" },
+  ] as const;
+  for (const person of people) {
+    run(
+      db,
+      `INSERT INTO users (id, company_id, office_id, name, email, phone, role, password_hash, active, must_change_password, notes, created_at, permissions_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 'DealSteward sample brokerage. Not a real person.', ?, ?)`,
+      person.id,
+      CO,
+      office,
+      person.name,
+      person.email,
+      person.phone,
+      person.role,
+      passwordHash,
+      stamp,
+      JSON.stringify(defaultPermissions(person.role)),
+    );
+  }
+
+  const checklist = [
+    ...STARTER_DEAL_CHECKLIST,
+    "Confirm the listing agreement is the brokerage's own form",
+  ];
+  run(
+    db,
+    `INSERT INTO realtor_settings (
+      company_id, ai_tone, ai_rules, a2p_status, a2p_brand, a2p_campaign, a2p_notes, sms_timezone,
+      compliance_docs_json, updated_at, display_name, tagline, checklist_json, compliance_templates_json
+    ) VALUES (?, ?, ?, 'approved', ?, ?, ?, 'America/New_York', ?, ?, ?, ?, ?, ?)`,
+    CO,
+    "Warm, specific, and short. Sound like Maya or Jordan, not a script.",
+    "Do not invent contract terms. Do not say you are an assistant or an AI. Use the property address the agent already entered.",
+    "Harbor & Pine Realty",
+    "Sample campaign",
+    "Sample brokerage only. Approving a draft records it here and does not text or email anyone.",
+    JSON.stringify(STARTER_COMPLIANCE_TEMPLATES.map((item, index) => ({ id: `cdoc_ds_${index + 1}`, name: item.name, note: item.note, fileUrl: null, createdAt: stamp }))),
+    stamp,
+    "Harbor & Pine Realty",
+    "Jacksonville sample office",
+    JSON.stringify(checklist),
+    JSON.stringify(STARTER_COMPLIANCE_TEMPLATES),
+  );
+  run(
+    db,
+    `INSERT INTO mls_board_connections (id, company_id, board_name, board_code, status, notes, created_at) VALUES ('mls_ds_nefar', ?, 'Northeast Florida MLS', 'NEFAR', 'recorded', 'Board name on file. Live sync is not connected.', ?)`,
+    CO,
+    stamp,
+  );
+
+  const buyerEffective = day(now, -3);
+  const buyerClosing = day(now, 21);
+  const deals = [
+    {
+      id: "deal_ds_buyer",
+      agent: DEALSTEWARD_DEMO_AGENT_ID,
+      side: "buyer",
+      address: "18 Seagrape Lane, Jacksonville, FL 32250",
+      parcel: "012345-0000",
+      mls: "HP184420",
+      stage: "under_contract",
+      price: 485000,
+      effective: buyerEffective,
+      closing: buyerClosing,
+    },
+    {
+      id: "deal_ds_seller",
+      agent: DEALSTEWARD_DEMO_OWNER_ID,
+      side: "seller",
+      address: "742 Oleander Avenue, Jacksonville, FL 32205",
+      parcel: "998877-1000",
+      mls: "HP190102",
+      stage: "showing",
+      price: 629000,
+      effective: null,
+      closing: null,
+    },
+    {
+      id: "deal_ds_nophone",
+      agent: DEALSTEWARD_DEMO_AGENT_ID,
+      side: "buyer",
+      address: "15 Cedar Key Court, Jacksonville, FL 32225",
+      parcel: null,
+      mls: null,
+      stage: "lead",
+      price: null,
+      effective: null,
+      closing: null,
+    },
+    {
+      id: "deal_ds_noemail",
+      agent: DEALSTEWARD_DEMO_COORDINATOR_ID,
+      side: "seller",
+      address: "9 River Birch Way, Jacksonville, FL 32207",
+      parcel: null,
+      mls: null,
+      stage: "lead",
+      price: null,
+      effective: null,
+      closing: null,
+    },
+  ] as const;
+  for (const deal of deals) {
+    run(
+      db,
+      `INSERT INTO deals (
+        id, company_id, agent_id, side, property_address, parcel_id, mls_number, stage, purchase_price, effective_date, closing_date, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+      deal.id,
+      CO,
+      deal.agent,
+      deal.side,
+      deal.address,
+      deal.parcel,
+      deal.mls,
+      deal.stage,
+      deal.price,
+      deal.effective,
+      deal.closing,
+      stamp,
+      stamp,
+    );
+    checklist.forEach((label, position) => {
+      run(
+        db,
+        `INSERT INTO deal_checklist_items (id, deal_id, company_id, label, position, done) VALUES (?, ?, ?, ?, ?, 0)`,
+        `${deal.id}_chk_${position}`,
+        deal.id,
+        CO,
+        label,
+        position,
+      );
+    });
+  }
+  if (buyerEffective && buyerClosing) {
+    const deadlines = [
+      ["escrow", day(now, 0), "3 days after the effective date"],
+      ["inspection", day(now, 12), "15 days after the effective date"],
+      ["financing", day(now, 27), "30 days after the effective date"],
+      ["appraisal", day(now, 27), "30 days after the effective date"],
+      ["title", day(now, 16), "5 days before closing"],
+      ["closing", buyerClosing, "Closing date on the deal"],
+    ] as const;
+    for (const [type, due, basis] of deadlines) {
+      run(
+        db,
+        `INSERT INTO deal_deadlines (id, deal_id, company_id, type, due_date, status, basis) VALUES (?, 'deal_ds_buyer', ?, ?, ?, 'pending', ?)`,
+        `ddl_ds_${type}`,
+        CO,
+        type,
+        due,
+        basis,
+      );
+    }
+  }
+
+  const parties = [
+    ["dpty_ds_ada", "deal_ds_buyer", "buyer", "Ada Morales", "ada.morales@example.com", "+19045550150", "granted", "Signed the showing sheet in the office"],
+    ["dpty_ds_seller", "deal_ds_buyer", "seller", "Chris Dalton", "chris.dalton@example.com", "+19045550151", "unknown", null],
+    ["dpty_ds_coop", "deal_ds_seller", "co_op_agent", "Casey Nguyen", "casey.nguyen@example.com", "+19045550152", "granted", "Texted yes after the open house"],
+    ["dpty_ds_nophone", "deal_ds_nophone", "buyer", "Riley Nguyen", "riley.nguyen@example.com", null, "unknown", null],
+    ["dpty_ds_noemail", "deal_ds_noemail", "seller", "Sam Ortega", null, "+19045550153", "unknown", null],
+  ] as const;
+  for (const [idValue, dealId, role, name, email, phone, consent, source] of parties) {
+    run(
+      db,
+      `INSERT INTO deal_parties (id, deal_id, company_id, role, name, email, phone, sms_consent_status, sms_consent_source, sms_consent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      idValue,
+      dealId,
+      CO,
+      role,
+      name,
+      email,
+      phone,
+      consent,
+      source,
+      consent === "granted" ? stamp : null,
+    );
+  }
+
+  run(
+    db,
+    `INSERT INTO deal_messages (
+      id, company_id, deal_id, party_id, channel, direction, body, subject, status, automated, ai_draft, created_at
+    ) VALUES ('dmsg_ds_follow', ?, 'deal_ds_buyer', 'dpty_ds_ada', 'sms', 'outbound', ?, NULL, 'draft', 1, 1, ?)`,
+    CO,
+    `Hi Ada, it's Jordan Hale. Quick note on 18 Seagrape Lane, Jacksonville, FL 32250: the inspection date is ${day(now, 12)}. Call or text me if you want to walk through it.`,
+    stamp,
+  );
+
+  const events = [
+    ["devt_ds_show", "deal_ds_seller", DEALSTEWARD_DEMO_OWNER_ID, "showing", "Showing at 742 Oleander", at(now, 2, 18), at(now, 2, 19), "scheduled", '["dpty_ds_coop"]'],
+    ["devt_ds_inspect", "deal_ds_buyer", DEALSTEWARD_DEMO_AGENT_ID, "inspection", "Inspection at Seagrape", at(now, 4, 17), at(now, 4, 19), "scheduled", '["dpty_ds_ada"]'],
+    ["devt_ds_close", "deal_ds_buyer", DEALSTEWARD_DEMO_AGENT_ID, "closing", "Closing at Seagrape", at(now, 21, 18), at(now, 21, 19), "scheduled", '["dpty_ds_ada"]'],
+    ["devt_ds_done", "deal_ds_seller", DEALSTEWARD_DEMO_OWNER_ID, "showing", "Yesterday's Oleander showing", at(now, -1, 18), at(now, -1, 19), "completed", '["dpty_ds_coop"]'],
+  ] as const;
+  for (const [idValue, dealId, agent, type, title, start, end, status, partyJson] of events) {
+    run(
+      db,
+      `INSERT INTO deal_events (
+        id, company_id, deal_id, agent_id, event_type, title, start_at, end_at, timezone, location, notes, party_ids_json, status, reminder_enabled, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'America/New_York', ?, 'Sample appointment. Nothing is sent from this brokerage.', ?, ?, 1, ?, ?)`,
+      idValue,
+      CO,
+      dealId,
+      agent,
+      type,
+      title,
+      start,
+      end,
+      title.includes("Oleander") ? "742 Oleander Avenue, Jacksonville, FL 32205" : "18 Seagrape Lane, Jacksonville, FL 32250",
+      partyJson,
+      status,
+      stamp,
+      stamp,
+    );
+  }
+  run(
+    db,
+    `INSERT INTO showing_feedback (id, company_id, deal_id, event_id, interest_level, price_opinion, condition_rating, notes, recorded_by, recorded_at)
+     VALUES ('sfb_ds_1', ?, 'deal_ds_seller', 'devt_ds_done', 'high', 'at asking', 'good', 'Loved the kitchen and the lanai. Asked about the roof age.', ?, ?)`,
+    CO,
+    DEALSTEWARD_DEMO_OWNER_ID,
+    stamp,
+  );
+  run(
+    db,
+    `INSERT INTO deal_messages (
+      id, company_id, deal_id, party_id, channel, direction, body, status, automated, ai_draft, created_at
+    ) VALUES ('dmsg_ds_feedback', ?, 'deal_ds_seller', 'dpty_ds_coop', 'sms', 'outbound', ?, 'draft', 1, 1, ?)`,
+    CO,
+    showingFeedbackRequest({ partyName: "Casey Nguyen", property: "742 Oleander Avenue" }),
+    stamp,
+  );
+
+  const netInput = {
+    salePrice: 629000,
+    mortgagePayoffs: [240000],
+    miamiDade: false,
+    titleFees: 1800,
+    proratedTaxes: 2100,
+    hoaFees: 450,
+    sellerConcessions: 5000,
+    listingCommissionPercent: 3,
+    buyerBrokerPercent: 2.5,
+  };
+  const net = sellerNetSheet(netInput);
+  const split = commissionSplit({ gross: net.listingCommission, agentSplitPercent: 70, transactionFee: 395, referralPercent: 0 });
+  run(
+    db,
+    `INSERT INTO deal_net_sheets (id, company_id, deal_id, inputs_json, result_json, created_by, updated_at) VALUES ('ns_ds_1', ?, 'deal_ds_seller', ?, ?, ?, ?)`,
+    CO,
+    JSON.stringify(netInput),
+    JSON.stringify({ sheet: net, split, summaryText: "Sample seller net sheet for 742 Oleander Avenue." }),
+    DEALSTEWARD_DEMO_OWNER_ID,
+    stamp,
+  );
+
+  run(
+    db,
+    `INSERT INTO listing_packs (
+      id, deal_id, company_id, property_facts_json, photos_json, photo_order_json, public_remarks, broker_remarks, feature_highlights_json, mls_field_map_json, approval_status, created_at, updated_at
+    ) VALUES ('lpk_ds_1', 'deal_ds_seller', ?, ?, '[]', ?, ?, ?, ?, ?, 'draft', ?, ?)`,
+    CO,
+    JSON.stringify({ beds: 4, baths: 2, sqft: 2140, address: "742 Oleander Avenue, Jacksonville, FL 32205" }),
+    JSON.stringify([{ room: "Kitchen", caption: "Kitchen", filename: "kitchen.png" }, { room: "Exterior", caption: "Front", filename: "front.png" }]),
+    "4 bed, 2 bath on Oleander, with a screened lanai and an updated kitchen. Schedule a look this week.",
+    "Roof 2016. HVAC 2019. Survey in the file.",
+    JSON.stringify(["Updated kitchen", "Screened lanai", "Fenced yard"]),
+    JSON.stringify({ beds: "4", baths: "2", sqft: "2140" }),
+    stamp,
+    stamp,
+  );
+
+  const folder = uploadDir ? path.join(uploadDir, "dealsteward", CO) : null;
+  const disclosurePath = folder ? path.join(folder, "documents", "ddoc_ds_disclosure") : "";
+  const contractPath = folder ? path.join(folder, "signatures", "sig_ds_buyer.pdf") : "";
+  const scenePath = folder ? path.join(folder, "tours", "scene_ds_lanai") : "";
+  if (folder) {
+    mkdirSync(path.dirname(disclosurePath), { recursive: true });
+    mkdirSync(path.dirname(contractPath), { recursive: true });
+    mkdirSync(path.dirname(scenePath), { recursive: true });
+    writeFileSync(disclosurePath, pdfBytes("Seller disclosure sample"));
+    writeFileSync(contractPath, pdfBytes("Seagrape purchase contract sample"));
+    writeFileSync(scenePath, PNG);
+  }
+  const disclosureHash = createHash("sha256").update(pdfBytes("Seller disclosure sample")).digest("hex");
+  const contractHash = createHash("sha256").update(pdfBytes("Seagrape purchase contract sample")).digest("hex");
+  run(
+    db,
+    `INSERT INTO deal_documents (
+      id, company_id, deal_id, category, name, version, storage_path, file_url, sha256, content_type, uploaded_by, review_status, created_at
+    ) VALUES ('ddoc_ds_disclosure', ?, 'deal_ds_seller', 'disclosure', 'Seller disclosure', 1, ?, '/dealsteward/documents/ddoc_ds_disclosure/file', ?, 'application/pdf', ?, 'pending_review', ?)`,
+    CO,
+    disclosurePath || "pending-file",
+    disclosureHash,
+    DEALSTEWARD_DEMO_OWNER_ID,
+    stamp,
+  );
+  run(
+    db,
+    `INSERT INTO deal_compliance (deal_id, company_id, status) VALUES ('deal_ds_seller', ?, 'pending_review')`,
+    CO,
+  );
+  run(
+    db,
+    `INSERT INTO signature_requests (
+      id, company_id, deal_id, title, document_sha256, storage_path, status, created_by, created_at
+    ) VALUES ('sig_ds_buyer', ?, 'deal_ds_buyer', 'Purchase contract for 18 Seagrape Lane', ?, ?, 'pending', ?, ?)`,
+    CO,
+    contractHash,
+    contractPath || "pending-file",
+    DEALSTEWARD_DEMO_AGENT_ID,
+    stamp,
+  );
+  run(
+    db,
+    `INSERT INTO signature_signers (id, request_id, company_id, role, name, email, token, status) VALUES ('ssgn_ds_ada', 'sig_ds_buyer', ?, 'buyer', 'Ada Morales', 'ada.morales@example.com', ?, 'pending')`,
+    CO,
+    DEALSTEWARD_DEMO_SIGN_TOKEN,
+  );
+  run(
+    db,
+    `INSERT INTO deal_messages (
+      id, company_id, deal_id, party_id, channel, direction, body, subject, status, automated, ai_draft, created_at
+    ) VALUES ('dmsg_ds_invite', ?, 'deal_ds_buyer', 'dpty_ds_ada', 'email', 'outbound', ?, 'Signature for 18 Seagrape Lane', 'draft', 1, 0, ?)`,
+    CO,
+    esignInvite({
+      signerName: "Ada Morales",
+      agentName: "Jordan Hale",
+      brokerageName: "Harbor & Pine Realty",
+      documentTitle: "The purchase contract for 18 Seagrape Lane",
+    }),
+    stamp,
+  );
+  run(
+    db,
+    `INSERT INTO virtual_tours (id, company_id, deal_id, title, public_slug, status, created_at, updated_at) VALUES ('tour_ds_1', ?, 'deal_ds_seller', '742 Oleander walk-through', ?, 'published', ?, ?)`,
+    CO,
+    DEALSTEWARD_DEMO_TOUR_SLUG,
+    stamp,
+    stamp,
+  );
+  run(
+    db,
+    `INSERT INTO virtual_tour_scenes (
+      id, tour_id, company_id, name, room_type, image_url, storage_path, content_type, mode, sort_order, initial_yaw, initial_pitch
+    ) VALUES ('scene_ds_lanai', 'tour_ds_1', ?, 'Lanai', 'Pool', '/tour/${DEALSTEWARD_DEMO_TOUR_SLUG}/scenes/scene_ds_lanai/image', ?, 'image/png', 'photo_2d', 1, 0, 0)`,
+    CO,
+    scenePath || "pending-file",
+  );
+}
+
+/** Inserts the sample brokerage when it is missing. Returns true when it inserted. */
+export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: string | null = null): boolean {
+  if (one(db, `SELECT id FROM companies WHERE id = ?`, CO)) return false;
+  tx(db, () => seedRows(db, now, uploadDir));
+  return true;
+}
+
+/**
+ * Deletes only co_ds_demo and seeds it again. Refuses any other company id.
+ * Safe to run more than once.
+ */
+export function resetDealStewardDemo(db: DB, now = new Date(), uploadDir: string | null = null): { companyId: string; seededAt: string } {
+  if (CO !== "co_ds_demo") throw new Error("DealSteward demo id changed; refusing to reset.");
+  const tables = companyTables(db);
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec("PRAGMA defer_foreign_keys = ON");
+    const users = `SELECT id FROM users WHERE company_id = '${CO}'`;
+    const jobs = `SELECT id FROM jobs WHERE company_id = '${CO}'`;
+    for (const sql of [
+      `DELETE FROM job_assignees WHERE job_id IN (${jobs})`,
+      `DELETE FROM inbox_reads WHERE user_id IN (${users}) OR job_id IN (${jobs})`,
+      `DELETE FROM customer_reads WHERE user_id IN (${users})`,
+      `DELETE FROM team_reads WHERE user_id IN (${users})`,
+    ]) {
+      db.prepare(sql).run();
+    }
+    for (const table of tables) {
+      db.prepare(`DELETE FROM "${table.replace(/"/g, '""')}" WHERE company_id = ?`).run(CO);
+    }
+    db.prepare("DELETE FROM companies WHERE id = ?").run(CO);
+    seedRows(db, now, uploadDir);
+    db.exec("COMMIT");
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      /* already rolled back */
+    }
+    throw error;
+  }
+  return { companyId: CO, seededAt: now.toISOString() };
+}

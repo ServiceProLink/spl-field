@@ -5,6 +5,11 @@ import { useEffect, useState } from "react";
 import { api, fileToBase64, getToken, type Template } from "@/lib/api";
 
 type Settings = {
+  displayName: string;
+  tagline: string;
+  demo: boolean;
+  checklist: string[];
+  complianceTemplates: { name: string; note: string }[];
   aiTone: string;
   aiRules: string;
   a2p: { status: string; brand: string | null; campaign: string | null; ready: boolean; checklist: { item: string; done: boolean }[] };
@@ -19,6 +24,9 @@ export default function SettingsPage() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [attestation, setAttestation] = useState("");
   const [checked, setChecked] = useState(false);
+  const [displayName, setDisplayName] = useState("");
+  const [tagline, setTagline] = useState("");
+  const [checklistText, setChecklistText] = useState("");
   const [tone, setTone] = useState("");
   const [rules, setRules] = useState("");
   const [a2pStatus, setA2pStatus] = useState("not_started");
@@ -41,6 +49,9 @@ export default function SettingsPage() {
     ]);
     setAttestation(boot.licenseAttestation);
     setSettings(current.settings);
+    setDisplayName(current.settings.displayName);
+    setTagline(current.settings.tagline);
+    setChecklistText(current.settings.checklist.join("\n"));
     setTone(current.settings.aiTone);
     setRules(current.settings.aiRules);
     setA2pStatus(current.settings.a2p.status);
@@ -88,6 +99,18 @@ export default function SettingsPage() {
         <h1 className="text-3xl">Settings</h1>
       </div>
       {error ? <p className="text-sm text-coral">{error}</p> : null}
+      <section className="rounded-2xl border border-line bg-panel p-4">
+        <h2 className="text-xl">Brokerage profile</h2>
+        <p className="mt-1 text-sm text-muted">This name shows in the header and in signature notes. It starts blank for a new office. The sample brokerage is the only place with Harbor &amp; Pine already filled in.</p>
+        <input className="mt-2 w-full rounded-lg border border-line px-3 py-2" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Brokerage name" />
+        <input className="mt-2 w-full rounded-lg border border-line px-3 py-2" value={tagline} onChange={(event) => setTagline(event.target.value)} placeholder="Short line under the name" />
+        <label className="mt-3 block text-sm">Starter checklist for new deals
+          <textarea className="mt-1 min-h-28 w-full rounded-lg border border-line px-3 py-2" value={checklistText} onChange={(event) => setChecklistText(event.target.value)} />
+        </label>
+        <button className="mt-2 rounded-full bg-teal px-4 py-2 text-panel" onClick={() => api("/dealsteward/settings", { method: "PATCH", body: JSON.stringify({ displayName, tagline, checklist: checklistText.split("\n").map((line) => line.trim()).filter(Boolean) }) }).then(load).catch((err: Error) => setError(err.message))}>Save brokerage profile</button>
+        {settings.demo ? <button className="ml-2 mt-2 rounded-full border border-line px-4 py-2" onClick={() => api("/dealsteward/demo/reset", { method: "POST" }).then(() => load()).catch((err: Error) => setError(err.message))}>Reset sample data</button> : null}
+        <ul className="mt-3 text-sm text-muted">{settings.complianceTemplates.map((item) => <li key={item.name}>{item.name}. {item.note}</li>)}</ul>
+      </section>
       <section className="rounded-2xl border border-line bg-panel p-4">
         <h2 className="text-xl">Team</h2>
         <ul className="mt-2 divide-y divide-line text-sm">
@@ -141,7 +164,7 @@ export default function SettingsPage() {
         <p className="mt-1 text-sm text-muted">{notice || "Live board sync is not in this release."}</p>
         <form className="mt-2 flex gap-2" onSubmit={(event) => { event.preventDefault(); api("/dealsteward/mls-connections", { method: "POST", body: JSON.stringify({ boardName: board }) }).then(() => { setBoard(""); return load(); }).catch((err: Error) => setError(err.message)); }}>
           <input className="flex-1 rounded-lg border border-line px-3 py-2" placeholder="Board name" value={board} onChange={(event) => setBoard(event.target.value)} required />
-          <button className="rounded-full border border-line px-4 py-2">Save placeholder</button>
+          <button className="rounded-full border border-line px-4 py-2">Save board name</button>
         </form>
         <ul className="mt-2 text-sm">{boards.map((item) => <li key={item.id}>{item.boardName} · {item.status}. {item.notes}</li>)}</ul>
       </section>

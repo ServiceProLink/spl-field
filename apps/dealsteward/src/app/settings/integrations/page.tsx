@@ -43,7 +43,7 @@ export default function IntegrationsPage() {
       <div>
         <p className="text-xs uppercase tracking-[0.18em] text-brass">Brokerage</p>
         <h1 className="text-3xl">Integrations</h1>
-        <p className="text-sm text-muted">Inbound lead URL: {API_URL}/dealsteward/webhooks/inbound/lead. Send the API key as Authorization: Bearer.</p>
+        <p className="text-sm text-muted">Zapier or your CRM can post a new lead to {API_URL}/dealsteward/webhooks/inbound/lead with the API key as Authorization: Bearer. A lead missing a phone or email is flagged on the deal for follow-up. Each outbound delivery is signed and includes source dealsteward.</p>
       </div>
       {error ? <p className="text-sm text-coral">{error}</p> : null}
       {freshKey ? <p className="rounded-xl bg-sand px-3 py-2 text-sm">Copy this key now. It will not be shown again: {freshKey}</p> : null}
@@ -61,6 +61,7 @@ export default function IntegrationsPage() {
             </li>
           ))}
         </ul>
+        {keys.length === 0 ? <p className="mt-2 text-sm text-muted">No API keys yet.</p> : null}
       </section>
       <section className="rounded-2xl border border-line bg-panel p-4">
         <h2 className="text-xl">Outbound webhooks</h2>
@@ -79,7 +80,8 @@ export default function IntegrationsPage() {
             </li>
           ))}
         </ul>
-        {deliveries.length ? <ul className="mt-3 text-xs">{deliveries.map((row) => <li key={row.id}>{row.createdAt} · {row.event} · {row.ok ? "ok" : row.error} · {row.statusCode}</li>)}</ul> : null}
+        {hooks.length === 0 ? <p className="mt-2 text-sm text-muted">No webhooks yet. Add an https catch hook when you are ready. Nothing is sent until you save one.</p> : null}
+        {deliveries.length ? <ul className="mt-3 text-xs">{deliveries.map((row) => <li key={row.id}>{row.createdAt.slice(0, 16).replace("T", " ")} · {row.event} · {row.ok ? "delivered" : row.error || "not delivered"}</li>)}</ul> : null}
       </section>
     </div>
   );

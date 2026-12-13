@@ -1,4 +1,9 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4310";
+const PRODUCTION_API_URL = "https://serviceprolink-api.fly.dev";
+const configuredApi = process.env.NEXT_PUBLIC_API_URL?.trim() ?? "";
+const loopback = !configuredApi || configuredApi.includes("localhost") || configuredApi.includes("127.0.0.1");
+export const API_URL = process.env.NODE_ENV === "production"
+  ? (loopback ? PRODUCTION_API_URL : configuredApi)
+  : (configuredApi || "http://127.0.0.1:4310");
 
 const TOKEN_KEY = "dealsteward_token";
 
@@ -79,6 +84,7 @@ export type Party = {
   smsConsentSource: string | null;
   smsConsentAt: string | null;
   smsOptedOutAt: string | null;
+  followUp?: { missingPhone: boolean; missingEmail: boolean; label: string | null };
 };
 
 export type Deadline = { id: string; type: string; dueDate: string; status: string; basis: string | null; reminderSentAt: string | null };

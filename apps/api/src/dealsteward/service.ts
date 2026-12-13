@@ -18,27 +18,26 @@ import {
   type DeadlineType,
   type FieldSpec,
   type PartyRole,
-  canDispatch,
+  canManageBrokerage,
+  canSeeEveryDeal,
+  checklistLabels,
+  complianceTemplates,
+  contactFollowUp,
+  followUpDraft,
   normalizePhone,
+  realtorRoleFor,
   SMS_OPT_OUT_FOOTER,
+  STARTER_COMPLIANCE_TEMPLATES,
+  STARTER_DEAL_CHECKLIST,
 } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "../services/errors";
 import { ghlFor } from "../services/ghlConnect";
 import type { AppDeps, SessionUser } from "../services/types";
 import { extractFieldsWithModel, phraseListingCopy, tagPhotosWithVision } from "./ai";
+import { isDealStewardDemoCompany } from "./demo";
 import { emitDealStewardEvent } from "./integrations";
 import { parseAcroFormFields, renderApprovedPdf } from "./pdf";
-
-const CHECKLIST = [
-  "Confirm the side of the transaction",
-  "Collect each party's name and contact",
-  "Record SMS consent before any text",
-  "Enter the effective date",
-  "Track escrow, inspection, financing, appraisal, title, and closing",
-  "Review the contract draft against the uploaded form",
-  "Approve the contract before a PDF is generated",
-];
 
 type DealRow = {
   id: string;
@@ -118,6 +117,10 @@ type SettingsRow = {
   sms_timezone: string | null;
   compliance_docs_json: string;
   updated_at: string;
+  display_name: string | null;
+  tagline: string | null;
+  checklist_json: string | null;
+  compliance_templates_json: string | null;
 };
 
 function text(value: unknown): string {
@@ -132,21 +135,14 @@ function jsonParse<T>(value: string, fallback: T): T {
   }
 }
 
-function realtorRole(role: string): { key: "broker" | "associate" | "agent" | "assistant"; label: string } {
-  if (role === "owner") return { key: "broker", label: "Broker" };
-  if (role === "dispatcher") return { key: "associate", label: "Broker associate" };
-  if (role === "crew_lead") return { key: "agent", label: "Agent" };
-  return { key: "assistant", label: "Assistant" };
-}
-
 function assertOffice(user: SessionUser): void {
-  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only a broker or broker associate can change brokerage settings.");
+  if (!canManageBrokerage(user.role)) throw new ApiError(403, "FORBIDDEN", "Only a managing broker or transaction coordinator can change brokerage settings.");
 }
 
 function dealOrThrow(db: DB, user: SessionUser, dealId: string): DealRow {
   const deal = one<DealRow>(db, `SELECT * FROM deals WHERE id = ? AND company_id = ?`, dealId, user.companyId);
   if (!deal) throw new ApiError(404, "NOT_FOUND", "Deal not found.");
-  if (!canDispatch(user.role) && deal.agent_id !== user.id) throw new ApiError(404, "NOT_FOUND", "Deal not found.");
+  if (!canSeeEveryDeal(user.role) && deal.agent_id !== user.id) throw new ApiError(404, "NOT_FOUND", "Deal not found.");
   return deal;
 }
 
@@ -198,6 +194,7 @@ function presentParty(row: PartyRow) {
     smsConsentSource: row.sms_consent_source,
     smsConsentAt: row.sms_consent_at,
     smsOptedOutAt: row.sms_opted_out_at,
+    followUp: contactFollowUp({ phone: row.phone, email: row.email }),
   };
 }
 
@@ -206,9 +203,14 @@ function ensureSettings(db: DB, companyId: string, now: Date): SettingsRow {
   if (existing) return existing;
   run(
     db,
-    `INSERT INTO realtor_settings (company_id, ai_tone, ai_rules, a2p_status, compliance_docs_json, updated_at) VALUES (?, '', '', 'not_started', '[]', ?)`,
+    `INSERT INTO realtor_settings (
+      company_id, ai_tone, ai_rules, a2p_status, compliance_docs_json, updated_at, checklist_json, compliance_templates_json
+    ) VALUES (?, '', '', 'not_started', ?, ?, ?, ?)`,
     companyId,
+    JSON.stringify(STARTER_COMPLIANCE_TEMPLATES.map((item) => ({ id: id("cdoc"), name: item.name, note: item.note, fileUrl: null, createdAt: now.toISOString() }))),
     now.toISOString(),
+    JSON.stringify([...STARTER_DEAL_CHECKLIST]),
+    JSON.stringify(STARTER_COMPLIANCE_TEMPLATES),
   );
   return one<SettingsRow>(db, `SELECT * FROM realtor_settings WHERE company_id = ?`, companyId)!;
 }
@@ -221,10 +223,20 @@ function smsTimeZone(db: DB, companyId: string, settings: SettingsRow): string {
   return company?.timezone || "America/New_York";
 }
 
+function checklistFor(row: SettingsRow): string[] {
+  return checklistLabels(row.checklist_json ? jsonParse<unknown>(row.checklist_json, null) : null);
+}
+
 function presentSettings(db: DB, row: SettingsRow) {
   const docs = jsonParse<{ id: string; name: string; note: string; fileUrl: string | null; createdAt: string }[]>(row.compliance_docs_json, []);
+  const company = one<{ name: string }>(db, `SELECT name FROM companies WHERE id = ?`, row.company_id);
   return {
     companyId: row.company_id,
+    displayName: row.display_name?.trim() || company?.name || "Brokerage",
+    tagline: row.tagline ?? "",
+    checklist: checklistFor(row),
+    complianceTemplates: complianceTemplates(row.compliance_templates_json ? jsonParse<unknown>(row.compliance_templates_json, null) : null),
+    demo: isDealStewardDemoCompany(row.company_id),
     aiTone: row.ai_tone,
     aiRules: row.ai_rules,
     smsTimeZone: smsTimeZone(db, row.company_id, row),
@@ -282,8 +294,8 @@ function syncDeadlines(db: DB, user: SessionUser, deal: DealRow, now: Date): voi
 }
 
 export function listDeals(deps: AppDeps, user: SessionUser) {
-  const mine = canDispatch(user.role) ? "" : " AND agent_id = ?";
-  const params = canDispatch(user.role) ? [user.companyId] : [user.companyId, user.id];
+  const mine = canSeeEveryDeal(user.role) ? "" : " AND agent_id = ?";
+  const params = canSeeEveryDeal(user.role) ? [user.companyId] : [user.companyId, user.id];
   const rows = many<DealRow>(deps.db, `SELECT * FROM deals WHERE company_id = ?${mine} ORDER BY updated_at DESC`, ...params);
   const counts = new Map<string, number>();
   for (const stage of DEAL_STAGES) counts.set(stage.id, 0);
@@ -324,7 +336,8 @@ export function createDeal(deps: AppDeps, user: SessionUser, body: Record<string
     now.toISOString(),
     now.toISOString(),
   );
-  CHECKLIST.forEach((label, position) => {
+  const labels = checklistFor(ensureSettings(deps.db, user.companyId, now));
+  labels.forEach((label, position) => {
     run(
       deps.db,
       `INSERT INTO deal_checklist_items (id, deal_id, company_id, label, position, done) VALUES (?, ?, ?, ?, ?, 0)`,
@@ -1080,6 +1093,9 @@ function smsGate(deps: AppDeps, user: SessionUser, party: PartyRow, automated: b
 }
 
 async function deliver(deps: AppDeps, user: SessionUser, party: PartyRow, channel: "sms" | "email", bodyText: string, subject: string | null) {
+  if (isDealStewardDemoCompany(user.companyId)) {
+    return { messageId: "demo-not-delivered", conversationId: null };
+  }
   const connection = one<{ location_id: string; sms_from_number: string }>(
     deps.db,
     `SELECT location_id, sms_from_number FROM ghl_connections WHERE company_id = ?`,
@@ -1206,7 +1222,13 @@ export async function draftDealReply(deps: AppDeps, user: SessionUser, dealId: s
     dealId,
     user.companyId,
   );
-  const draft = `Hi ${party.name.split(" ")[0]}, this is ${user.name} about ${deal.property_address}. ${instruction || (deadline ? `The next date on the file is ${deadline.type} on ${deadline.due_date}.` : "Following up on the file.")}`;
+  const draft = followUpDraft({
+    agentName: user.name,
+    partyName: party.name,
+    address: deal.property_address,
+    deadline: deadline ? { type: deadline.type, dueDate: deadline.due_date } : null,
+    instruction,
+  });
   const settings = ensureSettings(deps.db, user.companyId, deps.now());
   const phrased = await phraseListingCopy({ tone: settings.ai_tone, rules: settings.ai_rules, draft });
   const safe = phrased.includes(deal.property_address) ? phrased : draft;
@@ -1332,9 +1354,11 @@ export function updateSettings(deps: AppDeps, user: SessionUser, body: Record<st
   const status = body.a2pStatus === undefined ? current.a2p_status : text(body.a2pStatus);
   if (!["not_started", "pending", "approved", "rejected"].includes(status)) throw new ApiError(400, "BAD_REQUEST", "Unknown A2P status.");
   const now = deps.now();
+  const checklist = body.checklist === undefined ? current.checklist_json : JSON.stringify(checklistLabels(body.checklist));
+  const templates = body.complianceTemplates === undefined ? current.compliance_templates_json : JSON.stringify(complianceTemplates(body.complianceTemplates));
   run(
     deps.db,
-    `UPDATE realtor_settings SET ai_tone = ?, ai_rules = ?, a2p_status = ?, a2p_brand = ?, a2p_campaign = ?, a2p_notes = ?, sms_timezone = ?, updated_at = ? WHERE company_id = ?`,
+    `UPDATE realtor_settings SET ai_tone = ?, ai_rules = ?, a2p_status = ?, a2p_brand = ?, a2p_campaign = ?, a2p_notes = ?, sms_timezone = ?, display_name = ?, tagline = ?, checklist_json = ?, compliance_templates_json = ?, updated_at = ? WHERE company_id = ?`,
     body.aiTone === undefined ? current.ai_tone : text(body.aiTone).slice(0, 500),
     body.aiRules === undefined ? current.ai_rules : text(body.aiRules).slice(0, 4000),
     status,
@@ -1342,6 +1366,10 @@ export function updateSettings(deps: AppDeps, user: SessionUser, body: Record<st
     body.a2pCampaign === undefined ? current.a2p_campaign : text(body.a2pCampaign) || null,
     body.a2pNotes === undefined ? current.a2p_notes : text(body.a2pNotes) || null,
     body.smsTimeZone === undefined ? current.sms_timezone : text(body.smsTimeZone) || null,
+    body.displayName === undefined ? current.display_name : text(body.displayName).slice(0, 80) || null,
+    body.tagline === undefined ? current.tagline : text(body.tagline).slice(0, 160),
+    checklist,
+    templates,
     now.toISOString(),
     user.companyId,
   );
@@ -1381,8 +1409,8 @@ export function listTeam(deps: AppDeps, user: SessionUser) {
       id: person.id,
       name: person.name,
       email: person.email,
-      realtorRole: realtorRole(person.role).key,
-      realtorRoleLabel: realtorRole(person.role).label,
+      realtorRole: realtorRoleFor(person.role).key,
+      realtorRoleLabel: realtorRoleFor(person.role).label,
     })),
   };
 }

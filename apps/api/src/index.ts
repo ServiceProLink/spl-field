@@ -1,4 +1,5 @@
 import { ensurePublicDemoCompany, schedulePublicDemoReset } from "./publicDemo";
+import { dealStewardDemoEnabled, ensureDealStewardDemo } from "./dealsteward/demo";
 import { runTaskReminders } from "./services/work";
 import { runDeliveryAlerts, runLateFees } from "./services/round2";
 import { runPlanBilling } from "./services/plans";
@@ -68,6 +69,11 @@ try {
   if (ensurePublicDemoCompany(db)) console.log("Public demo company seeded (co_public_demo).");
 } catch (error) {
   console.error("Public demo seed failed", error instanceof Error ? error.message : error);
+}
+try {
+  if (dealStewardDemoEnabled() && ensureDealStewardDemo(db, new Date(), uploadDir)) console.log("DealSteward sample brokerage ready (co_ds_demo).");
+} catch (error) {
+  console.error("DealSteward demo seed failed", error instanceof Error ? error.message : error);
 }
 if (!isDemoMode() || freshDatabase) {
   applyDemoData(db);

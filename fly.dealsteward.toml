@@ -1,0 +1,29 @@
+# DealSteward realtor console. Deploy on its own. Do not use this file for serviceprolink-web.
+# fly deploy --config fly.dealsteward.toml --build-arg NEXT_PUBLIC_API_URL=https://serviceprolink-api.fly.dev
+app = "dealsteward-web"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile.dealsteward"
+
+[build.args]
+  NEXT_PUBLIC_API_URL = "https://serviceprolink-api.fly.dev"
+
+[http_service]
+  internal_port = 4313
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "25s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/api/health"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "4313"
+  HOSTNAME = "0.0.0.0"

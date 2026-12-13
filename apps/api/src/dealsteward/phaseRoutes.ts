@@ -13,6 +13,7 @@ import {
   updateTour,
 } from "./virtualTours";
 import { calendarFeed, calendarIcs, createEvent, deleteEvent, eventIcs, listEvents, previewEventReminder, sendEventReminder, updateEvent } from "./calendar";
+import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
 import { listShowingFeedback, queueShowingFeedback, recordShowingFeedback } from "./feedback";
 import {
@@ -57,7 +58,7 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   });
   app.post("/dealsteward/calendar/events/:id/reminder/send", async (c) => {
     const body = await readJson(c);
-    return c.json(await sendEventReminder(deps, actor(c), c.req.param("id"), String(body.partyId ?? "")));
+    return c.json(await sendEventReminder(deps, actor(c), c.req.param("id"), String(body.partyId ?? ""), body.confirm === true));
   });
   app.post("/dealsteward/calendar/events/:id/feedback-draft", (c) => c.json(queueShowingFeedback(deps, actor(c), c.req.param("id"))));
 
@@ -105,6 +106,13 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/integrations/webhooks/:id/deliveries", (c) => c.json(listDeliveries(deps, actor(c), c.req.param("id"))));
   app.post("/dealsteward/integrations/webhooks/:id/test", (c) => sendWebhookTest(deps, actor(c), c.req.param("id")).then((body) => c.json(body)));
   app.post("/dealsteward/webhooks/inbound/lead", async (c) => c.json(ingestInboundLead(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/demo/reset", (c) => {
+    const user = actor(c);
+    if (!isDealStewardDemoCompany(user.companyId) || user.role !== "owner") {
+      throw new ApiError(403, "FORBIDDEN", "Only the sample brokerage owner can reset that sample data.");
+    }
+    return c.json(resetDealStewardDemo(deps.db, deps.now(), deps.uploadDir));
+  });
 }
 
 export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {

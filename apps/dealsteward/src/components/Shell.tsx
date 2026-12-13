@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { clearToken, getToken } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { api, clearToken, getToken } from "@/lib/api";
 
 const LINKS = [
   { href: "/pipeline", label: "Pipeline" },
@@ -12,19 +13,43 @@ const LINKS = [
   { href: "/settings/integrations", label: "Integrations" },
 ];
 
+const PUBLIC = (path: string) => path === "/login" || path === "/health" || path.startsWith("/sign") || path.startsWith("/tour") || path.startsWith("/api/");
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   const router = useRouter();
-  if (path === "/login" || path.startsWith("/sign") || path.startsWith("/tour")) return <>{children}</>;
+  const [office, setOffice] = useState("");
+  const [role, setRole] = useState("");
+  const signedIn = typeof window !== "undefined" && Boolean(getToken());
+  useEffect(() => {
+    if (PUBLIC(path)) return;
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
+    Promise.all([
+      api<{ viewer: { label: string } }>("/dealsteward/bootstrap"),
+      api<{ settings: { displayName: string } }>("/dealsteward/settings"),
+    ])
+      .then(([boot, settings]) => {
+        setRole(boot.viewer.label);
+        setOffice(settings.settings.displayName);
+      })
+      .catch(() => {
+        clearToken();
+        router.replace("/login");
+      });
+  }, [path, router]);
+  if (PUBLIC(path)) return <>{children}</>;
   return (
     <div className="min-h-screen">
       <header className="border-b border-line bg-teal-deep text-panel">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
-          <Link href="/pipeline" className="flex items-baseline gap-2">
+          <Link href="/pipeline" className="flex min-w-0 items-baseline gap-2">
             <span className="font-display text-xl">DealSteward</span>
-            <span className="text-xs tracking-wide text-sand">Florida brokerages</span>
+            <span className="truncate text-xs tracking-wide text-sand">{office || "Your brokerage"}{role ? ` · ${role}` : ""}</span>
           </Link>
-          <nav className="flex items-center gap-1 text-sm">
+          <nav className="flex w-full items-center gap-1 overflow-x-auto text-sm sm:w-auto">
             {LINKS.map((link) => (
               <Link key={link.href} href={link.href} className={`rounded-full px-3 py-1 ${path.startsWith(link.href) ? "bg-panel text-teal-deep" : "text-sand"}`}>
                 {link.label}
@@ -42,8 +67,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
-      {typeof window !== "undefined" && !getToken() ? null : null}
+      <main className="mx-auto max-w-6xl px-4 py-6">{signedIn || PUBLIC(path) ? children : <p className="text-muted">Opening sign-in…</p>}</main>
     </div>
   );
 }
