@@ -34,6 +34,14 @@ export function rememberPlacePoint(db: DB, address: string, lat: number, lng: nu
   run(db, `INSERT OR REPLACE INTO geocodes (query, lat, lng, source, created_at) VALUES (?, ?, ?, 'google:place', ?)`, key, lat, lng, now.toISOString());
 }
 
+/** Google said this address is not a house. Remember that so Text Search is not billed again. */
+export function rememberGoogleMiss(db: DB, address: string, now = new Date()): void {
+  const key = placeKey(address);
+  if (!key) return;
+  if (one(db, `SELECT query FROM geocodes WHERE query = ?`, key)) return;
+  run(db, `INSERT INTO geocodes (query, lat, lng, source, created_at) VALUES (?, 0, 0, 'google:none', ?)`, key, now.toISOString());
+}
+
 export async function resolveHousePoint(
   db: DB,
   input: { address: string; companyId: string; estimateId?: string | null },
@@ -45,12 +53,15 @@ export async function resolveHousePoint(
   }
   const key = placeKey(input.address);
   if (key) {
-    const saved = one<{ lat: number; lng: number }>(db, `SELECT lat, lng FROM geocodes WHERE query = ?`, key);
-    if (saved) return { lat: saved.lat, lng: saved.lng, source: "place", exact: true };
-    const google = await googleAddressPoint(input.address, fetchImpl).catch(() => null);
-    if (google) {
-      rememberPlacePoint(db, input.address, google.lat, google.lng);
-      return { ...google, source: "google", exact: true };
+    const saved = one<{ lat: number; lng: number; source: string }>(db, `SELECT lat, lng, source FROM geocodes WHERE query = ?`, key);
+    if (saved && saved.source !== "google:none") return { lat: saved.lat, lng: saved.lng, source: "place", exact: true };
+    if (!saved) {
+      const google = await googleAddressPoint(input.address, fetchImpl).catch(() => ({ status: "unavailable" as const }));
+      if (google.status === "point") {
+        rememberPlacePoint(db, input.address, google.lat, google.lng);
+        return { lat: google.lat, lng: google.lng, source: "google", exact: true };
+      }
+      if (google.status === "miss") rememberGoogleMiss(db, input.address);
     }
   }
   const located = await locateAddress(db, input.address, fetchImpl);

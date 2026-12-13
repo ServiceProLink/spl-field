@@ -1,22 +1,100 @@
 @import "tailwindcss";
 
 @theme {
-  --color-ink: #14261f;
-  --color-muted: #5c6b62;
-  --color-paper: #f3efe6;
-  --color-panel: #fffdf8;
-  --color-line: #e2d7c6;
-  --color-teal: #1f6f5b;
-  --color-teal-deep: #143f34;
-  --color-brass: #8d6a32;
-  --color-sand: #efe4d0;
-  --color-coral: #9c3b2e;
-  --font-sans: "Avenir Next", "Segoe UI", sans-serif;
-  --font-display: Palatino, "Iowan Old Style", Georgia, serif;
+  --color-ink: #121417;
+  --color-muted: #5c6570;
+  --color-faint: #8b939e;
+  --color-paper: #f4f5f7;
+  --color-panel: #ffffff;
+  --color-line: #e6e8ee;
+  --color-teal: #0f6e62;
+  --color-teal-deep: #101418;
+  --color-brass: #8a6a32;
+  --color-sand: #eef6f4;
+  --color-coral: #b42318;
+  --font-sans: var(--font-geist), "Segoe UI", system-ui, sans-serif;
+  --font-display: var(--font-geist), "Segoe UI", system-ui, sans-serif;
+  --shadow-pop: 0 18px 50px rgba(16, 20, 24, 0.18);
 }
 
 html, body { min-height: 100%; }
-body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-sans); }
-h1, h2, h3 { font-family: var(--font-display); font-weight: 600; letter-spacing: -0.02em; }
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, .display {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
+
+:where(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--color-teal);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+main .grid > * { min-width: 0; }
+
+.sheet-rise {
+  animation: sheet-rise 180ms ease-out;
+}
+@keyframes sheet-rise {
+  from { transform: translateY(10px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+
+html[data-theme="dark"] {
+  --color-ink: #f2f4f7;
+  --color-muted: #a7b0bb;
+  --color-faint: #8b939e;
+  --color-paper: #0e1114;
+  --color-panel: #171b20;
+  --color-line: #2a313a;
+  --color-sand: #16332f;
+  --color-teal-deep: #0b0e11;
+  color-scheme: dark;
+}
+html[data-theme="dark"] body { background: var(--color-paper); color: var(--color-ink); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-in { animation: page-in 180ms ease; }
+  .card-lift { transition: transform 160ms ease, box-shadow 160ms ease; }
+  .card-lift:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(16, 20, 24, 0.08); }
+  .check-done { animation: check-pop 180ms ease; }
+  .toast-in { animation: sheet-rise 160ms ease; }
+}
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes check-pop {
+  from { transform: scale(0.85); }
+  to { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet-rise, .page-in, .check-done, .toast-in { animation: none; }
+  .card-lift { transition: none; }
+}
+
+.safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  background: #12161b;
+  color: var(--color-ink);
+}

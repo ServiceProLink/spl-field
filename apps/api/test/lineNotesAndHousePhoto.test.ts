@@ -21,7 +21,9 @@ test("house photo: Street View when Google allows it", async () => {
     }) as typeof fetch;
     const photo = await housePhotoAt(30.42, -87.21, fetchImpl);
     assert.equal(photo?.source, "streetview");
-    assert.ok(urls.some((u) => u.includes("/maps/api/streetview?")));
+    const imageAt = urls.findIndex((u) => u.includes("/maps/api/streetview?"));
+    const metaAt = urls.findIndex((u) => u.includes("/streetview/metadata"));
+    assert.ok(metaAt >= 0 && imageAt > metaAt, "metadata is free and always runs before the static image");
   } finally {
     if (before.k === undefined) delete process.env.GOOGLE_PLACES_API_KEY; else process.env.GOOGLE_PLACES_API_KEY = before.k;
     if (before.f !== undefined) process.env.STREET_VIEW_ENABLED = before.f;
@@ -116,4 +118,43 @@ test("house photo route needs a signed-in user and an address", async () => {
   const empty = await ctx.app.request("/geocode/house-photo?q=", { headers: auth(dawn.token) });
   assert.ok(empty.status === 200 || empty.status === 400);
   if (empty.status === 200) assert.equal(JSON.parse(await empty.text()).found, false);
+});
+
+test("a property's Street View image is fetched once, and a miss never requests the static image", async () => {
+  const { cachedHousePhoto } = await import("../src/services/housePhoto");
+  const before = process.env.GOOGLE_PLACES_API_KEY;
+  process.env.GOOGLE_PLACES_API_KEY = "test-only-placeholder";
+  delete process.env.STREET_VIEW_ENABLED;
+  resetStreetViewDenial();
+  const ctx = createContext();
+  try {
+    const urls: string[] = [];
+    const fetchImpl = (async (url: string | URL) => {
+      const href = String(url);
+      urls.push(href);
+      if (href.includes("/streetview/metadata")) return new Response(JSON.stringify({ status: "OK", location: { lat: 30.42, lng: -87.22 } }));
+      return imageResponse();
+    }) as typeof fetch;
+    const address = "18 Seagrape Lane, Jacksonville, FL 32250";
+    const first = await cachedHousePhoto(ctx.db, address, 30.2864, -81.3934, fetchImpl);
+    const second = await cachedHousePhoto(ctx.db, address, 30.2864, -81.3934, fetchImpl);
+    assert.equal(first?.source, "streetview");
+    assert.equal(second?.source, "streetview");
+    assert.equal(urls.filter((href) => href.includes("streetview")).length, 2, "metadata plus one static image");
+    urls.length = 0;
+    const missFetch = (async (url: string | URL) => {
+      const href = String(url);
+      urls.push(href);
+      if (href.includes("/streetview/metadata")) return new Response(JSON.stringify({ status: "ZERO_RESULTS" }));
+      return imageResponse();
+    }) as typeof fetch;
+    const missed = await cachedHousePhoto(ctx.db, "77 Listing Street, Jacksonville, FL", 30.32, -81.65, missFetch);
+    await cachedHousePhoto(ctx.db, "77 Listing Street, Jacksonville, FL", 30.32, -81.65, missFetch);
+    assert.equal(missed?.source, "satellite");
+    assert.equal(urls.filter((href) => href.includes("/maps/api/streetview?")).length, 0);
+    assert.equal(urls.filter((href) => href.includes("/streetview/metadata")).length, 1);
+  } finally {
+    if (before === undefined) delete process.env.GOOGLE_PLACES_API_KEY; else process.env.GOOGLE_PLACES_API_KEY = before;
+    resetStreetViewDenial();
+  }
 });

@@ -28,7 +28,7 @@ export default function LoginPage() {
       .then(async (result) => {
         setToken(result.token);
         const boot = await api<{ viewer: { oversight?: boolean } }>("/dealsteward/bootstrap");
-        router.push(boot.viewer.oversight ? "/oversight" : "/pipeline");
+        router.push(boot.viewer.oversight ? "/oversight" : "/");
       })
       .catch((err: Error) => setError(err.message))
       .finally(() => setBusy(false));
@@ -42,7 +42,7 @@ export default function LoginPage() {
       const result = await api<{ token: string }>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
       setToken(result.token);
       const boot = await api<{ viewer: { oversight?: boolean } }>("/dealsteward/bootstrap");
-      router.push(boot.viewer.oversight ? "/oversight" : "/pipeline");
+      router.push(boot.viewer.oversight ? "/oversight" : "/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed.");
     } finally {

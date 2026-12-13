@@ -34,3 +34,26 @@ test("street view faces the house; satellite box is tight and centered", () => {
   assert.ok(Math.abs((w + e) / 2 + 87.27) < 1e-9 && Math.abs((s + n) / 2 - 30.35) < 1e-9, "centered on the house");
   assert.ok((n - s) * 111_000 < 70, "about 67 m tall");
 });
+
+test("Google text search for an address runs once, then the miss is reused", async () => {
+  const before = process.env.GOOGLE_PLACES_API_KEY;
+  process.env.GOOGLE_PLACES_API_KEY = "test-only-placeholder";
+  try {
+    const ctx = createContext();
+    const company = (ctx.db.prepare(`SELECT id FROM companies LIMIT 1`).get() as { id: string }).id;
+    const address = "9 Nowhere Lane, Jacksonville, FL 32250";
+    let searches = 0;
+    const fetchImpl = (async (url: string | URL) => {
+      if (String(url).includes("searchText")) searches += 1;
+      return new Response(JSON.stringify({ places: [] }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    await resolveHousePoint(ctx.db, { address, companyId: company }, fetchImpl);
+    await resolveHousePoint(ctx.db, { address, companyId: company }, fetchImpl);
+    assert.equal(searches, 1);
+    const saved = ctx.db.prepare(`SELECT source FROM geocodes WHERE query = ?`).get(placeKey(address)!) as { source: string };
+    assert.equal(saved.source, "google:none");
+  } finally {
+    if (before === undefined) delete process.env.GOOGLE_PLACES_API_KEY;
+    else process.env.GOOGLE_PLACES_API_KEY = before;
+  }
+});

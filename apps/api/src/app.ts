@@ -129,7 +129,7 @@ import { suggestTextReplies } from "./services/ai/textSuggest";
 import { getConversation as getCustomerThread, listConversations, markConversationRead, readMessageMedia, sendConversationMessage, simulateCustomerReply } from "./services/conversations";
 import { listTermsVersions } from "./services/compliance";
 import { locateAddress } from "./services/locate";
-import { housePhotoAt } from "./services/housePhoto";
+import { cachedHousePhoto } from "./services/housePhoto";
 import { convertLead } from "./services/leadConvert";
 import { getInboundEmailSettings, ingestInboundEmail, listInboundEmailsFor, regenerateInboundEmailToken, updateInboundEmailSettings, verifyInboundEmailToken } from "./services/inboundEmail";
 import { getLeadSmsAlertSettings, updateLeadSmsAlertSettings } from "./services/leadSmsAlerts";
@@ -1819,7 +1819,7 @@ export function createApp(deps: AppDeps) {
   // Pin for the estimate / job / customer map. Keyless (Census, Photon, offline town table), cached.
   // ZIP and exact street for a picked Google suggestion.
   authed.get("/geocode/place", async (c) => {
-    const address = await googlePlaceAddress(c.req.query("id") || "", geoFetch(c.get("user")), (c.req.query("session") || "").slice(0, 64) || undefined).catch(() => null);
+    const address = await googlePlaceAddress(c.req.query("id") || "", geoFetch(c.get("user")), (c.req.query("session") || "").slice(0, 64) || undefined, deps.db).catch(() => null);
     // Remember the picked place's rooftop point for this exact address (the house photo and maps use it).
     if (address?.lat != null && address.lng != null) rememberPlacePoint(deps.db, `${address.address1}, ${address.city}, ${address.state} ${address.postalCode}`, address.lat, address.lng, deps.now());
     return c.json({ address: address ? { address1: address.address1, city: address.city, state: address.state, postalCode: address.postalCode, label: address.label, ...(address.lat != null ? { lat: address.lat, lng: address.lng } : {}) } : null });
@@ -1841,7 +1841,7 @@ export function createApp(deps: AppDeps) {
     if (query.replace(/[,\s]/g, "").length < 3) return c.json({ found: false, reason: "empty" });
     const point = await resolveHousePoint(deps.db, { address: query, companyId: c.get("user").companyId, estimateId: c.req.query("estimateId") || null }, geoFetch(c.get("user")));
     if (!point) return c.json({ found: false, reason: "not_found" });
-    const photo = await housePhotoAt(point.lat, point.lng, geoFetch(c.get("user")));
+    const photo = await cachedHousePhoto(deps.db, query, point.lat, point.lng, geoFetch(c.get("user")));
     if (!photo) return c.json({ found: false, reason: "no_image" });
     return c.json({
       found: true,

@@ -330,6 +330,7 @@ function listReminderDrafts(deps: AppDeps, user: SessionUser, dealId: string) {
   const drafts = many<{
     id: string;
     audience: string;
+    party_id: string | null;
     recipient_name: string;
     channel: string;
     subject: string | null;
@@ -338,7 +339,7 @@ function listReminderDrafts(deps: AppDeps, user: SessionUser, dealId: string) {
     created_at: string;
   }>(
     deps.db,
-    `SELECT id, audience, recipient_name, channel, subject, body, reason_key, created_at
+    `SELECT id, audience, party_id, recipient_name, channel, subject, body, reason_key, created_at
      FROM deal_reminder_drafts WHERE company_id = ? AND deal_id = ? AND status = 'draft' ORDER BY created_at DESC LIMIT 12`,
     user.companyId,
     dealId,
@@ -347,6 +348,7 @@ function listReminderDrafts(deps: AppDeps, user: SessionUser, dealId: string) {
     drafts: drafts.map((row) => ({
       id: row.id,
       audience: row.audience,
+      partyId: row.party_id,
       recipientName: row.recipient_name,
       channel: row.channel,
       subject: row.subject,

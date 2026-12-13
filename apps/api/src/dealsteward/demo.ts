@@ -7,6 +7,7 @@ import { hashPassword } from "../password";
 import { defaultPermissions } from "../services/office";
 import { ensureCompanyBasics, ensureSubscription } from "../services/platform";
 import { applyPlaybooksForCompany, ensureStarterPlaybooks } from "./playbooks";
+import { placeKey } from "../services/housePoint";
 
 /**
  * Dedicated sample brokerage for DealSteward. Every row uses company id co_ds_demo.
@@ -484,6 +485,8 @@ function seedRows(db: DB, now: Date, uploadDir: string | null): void {
     scenePath || "pending-file",
   );
   seedShowcaseDeals(db, now, uploadDir, checklist);
+  seedConversations(db, now);
+  seedHomeFacts(db);
   ensureStarterPlaybooks(db, CO, now);
   applyPlaybooksForCompany(db, CO, now);
 }
@@ -682,11 +685,240 @@ function seedShowcaseDeals(db: DB, now: Date, uploadDir: string | null, checklis
   }
 }
 
+/**
+ * Sample texts, emails, notes, and drafts. Inserts rows only.
+ * Nothing here calls a provider, and the demo company never delivers on approve.
+ */
+function seedConversations(db: DB, now: Date): void {
+  const rows = [
+    {
+      id: "dmsg_ds_ada_sent",
+      deal: "deal_ds_buyer",
+      party: "dpty_ds_ada",
+      channel: "sms",
+      direction: "outbound",
+      body: "Thursday at 9 works. I'll confirm with the inspector and text you the window.",
+      subject: null as string | null,
+      status: "sent",
+      when: at(now, -3, 15),
+      provider: "demo-history",
+      readAt: at(now, -3, 15),
+    },
+    {
+      id: "dmsg_ds_ada_in",
+      deal: "deal_ds_buyer",
+      party: "dpty_ds_ada",
+      channel: "sms",
+      direction: "inbound",
+      body: "Jordan, can we walk through the inspection on Thursday morning? I can be there by 9.",
+      subject: null,
+      status: "received",
+      when: at(now, -1, 18),
+      provider: null,
+      readAt: null,
+    },
+    {
+      id: "dmsg_ds_elena_in",
+      deal: "deal_ds_magnolia",
+      party: "dpty_ds_elena",
+      channel: "sms",
+      direction: "inbound",
+      body: "The lender asked for one more pay stub. Can you send what they need?",
+      subject: null,
+      status: "received",
+      when: at(now, -1, 16),
+      provider: null,
+      readAt: null,
+    },
+    {
+      id: "dmsg_ds_elena_draft",
+      deal: "deal_ds_magnolia",
+      party: "dpty_ds_elena",
+      channel: "sms",
+      direction: "outbound",
+      body: "Hi Elena, it's Priya Shah. I'll send the extra pay stub to the lender today and confirm once they have it.",
+      subject: null,
+      status: "draft",
+      when: at(now, 0, 14),
+      provider: null,
+      readAt: null,
+    },
+    {
+      id: "dmsg_ds_noah_in",
+      deal: "deal_ds_palmetto",
+      party: "dpty_ds_noah",
+      channel: "sms",
+      direction: "inbound",
+      body: "Is the inspection still past due, or did they get on the calendar?",
+      subject: null,
+      status: "received",
+      when: at(now, -1, 19),
+      provider: null,
+      readAt: null,
+    },
+    {
+      id: "dmsg_ds_noah_draft",
+      deal: "deal_ds_palmetto",
+      party: "dpty_ds_noah",
+      channel: "sms",
+      direction: "outbound",
+      body: "Hi Noah, it's Luis Ortega. A reminder that closing for 88 Palmetto Drive is coming up. Call me if you want to walk through what's left.",
+      subject: null,
+      status: "draft",
+      when: at(now, 0, 15),
+      provider: null,
+      readAt: null,
+    },
+    {
+      id: "dmsg_ds_helen_note",
+      deal: "deal_ds_marsh",
+      party: "dpty_ds_helen",
+      channel: "note",
+      direction: "note",
+      body: "Helen wants the closing disclosure walked through on a call before she signs.",
+      subject: null,
+      status: "saved",
+      when: at(now, -2, 17),
+      provider: null,
+      readAt: null,
+    },
+    {
+      id: "dmsg_ds_helen_draft",
+      deal: "deal_ds_marsh",
+      party: "dpty_ds_helen",
+      channel: "email",
+      direction: "outbound",
+      body: "Hi Helen, it's Luis Ortega. The closing disclosure for 220 Marsh View Lane still needs your signature. Call me and we'll read it together.",
+      subject: "Signature needed for 220 Marsh View Lane",
+      status: "draft",
+      when: at(now, 0, 16),
+      provider: null,
+      readAt: null,
+    },
+    {
+      id: "dmsg_ds_casey_in",
+      deal: "deal_ds_seller",
+      party: "dpty_ds_coop",
+      channel: "sms",
+      direction: "inbound",
+      body: "Buyers liked the lanai. They're talking about writing this week.",
+      subject: null,
+      status: "received",
+      when: at(now, -1, 20),
+      provider: null,
+      readAt: null,
+    },
+    {
+      id: "dmsg_ds_chris_draft",
+      deal: "deal_ds_jasmine",
+      party: "dpty_ds_chris",
+      channel: "email",
+      direction: "outbound",
+      body: "Hi Chris, it's Jordan Hale. The offer paperwork for 55 Jasmine Court still needs your signature.",
+      subject: "Signature needed for 55 Jasmine Court",
+      status: "draft",
+      when: at(now, 0, 13),
+      provider: null,
+      readAt: null,
+    },
+    {
+      id: "dmsg_ds_robin_in",
+      deal: "deal_ds_lighthouse",
+      party: "dpty_ds_robin",
+      channel: "sms",
+      direction: "inbound",
+      body: "Thanks for getting us to the closing table. The keys worked.",
+      subject: null,
+      status: "received",
+      when: at(now, -10, 18),
+      provider: null,
+      readAt: at(now, -10, 19),
+    },
+  ] as const;
+  for (const row of rows) {
+    if (one(db, `SELECT id FROM deal_messages WHERE id = ?`, row.id)) continue;
+    if (!one(db, `SELECT id FROM deal_parties WHERE id = ? AND company_id = ?`, row.party, CO)) continue;
+    run(
+      db,
+      `INSERT INTO deal_messages (
+        id, company_id, deal_id, party_id, channel, direction, body, subject, status, automated, ai_draft,
+        provider_message_id, read_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)`,
+      row.id,
+      CO,
+      row.deal,
+      row.party,
+      row.channel,
+      row.direction,
+      row.body,
+      row.subject,
+      row.status,
+      row.provider,
+      row.readAt,
+      row.when,
+    );
+  }
+}
+
+/** Beds and baths for the sample files. Only fills a blank, so a later edit is kept. */
+function seedHomeFacts(db: DB): void {
+  const facts: Record<string, [number, number]> = {
+    deal_ds_buyer: [3, 2],
+    deal_ds_seller: [4, 2],
+    deal_ds_jasmine: [3, 2],
+    deal_ds_magnolia: [4, 2.5],
+    deal_ds_palmetto: [3, 2],
+    deal_ds_marsh: [4, 3],
+    deal_ds_lighthouse: [3, 2],
+  };
+  for (const [idValue, [beds, baths]] of Object.entries(facts)) {
+    run(db, `UPDATE deals SET beds = ?, baths = ? WHERE id = ? AND company_id = ? AND beds IS NULL`, beds, baths, idValue, CO);
+  }
+  seedMapPins(db);
+}
+
+/**
+ * The sample streets are made up, so Census and Photon often have no house to photograph.
+ * These pins are real spots in the matching Jacksonville neighborhoods. Street View still
+ * needs GOOGLE_MAPS_API_KEY on the API; without it the photo is the satellite picture of this point.
+ */
+function seedMapPins(db: DB, now = new Date()): void {
+  const pins: [string, number, number][] = [
+    ["18 Seagrape Lane, Jacksonville, FL 32250", 30.2864, -81.3934],
+    ["742 Oleander Avenue, Jacksonville, FL 32205", 30.3156, -81.6912],
+    ["15 Cedar Key Court, Jacksonville, FL 32225", 30.3482, -81.5194],
+    ["9 River Birch Way, Jacksonville, FL 32207", 30.3074, -81.6491],
+    ["55 Jasmine Court, Jacksonville, FL 32207", 30.3044, -81.6552],
+    ["410 Magnolia Street, Jacksonville, FL 32205", 30.3124, -81.6784],
+    ["88 Palmetto Drive, Jacksonville, FL 32211", 30.3316, -81.5982],
+    ["220 Marsh View Lane, Jacksonville, FL 32225", 30.3552, -81.5062],
+    ["12 Lighthouse Court, Jacksonville, FL 32233", 30.2914, -81.3914],
+    ["8 Dune Lane, Atlantic Beach, FL", 30.3364, -81.3986],
+    ["77 Listing Street, Jacksonville, FL", 30.3286, -81.6552],
+    ["200 Offer Avenue, Jacksonville, FL", 30.3204, -81.6624],
+    ["41 Palms Court, Jacksonville, FL", 30.3186, -81.6702],
+    ["100 Demo Dock Street, Jacksonville, FL", 30.3252, -81.6486],
+  ];
+  const stamp = now.toISOString();
+  for (const [address, lat, lng] of pins) {
+    const key = placeKey(address);
+    if (key && !one(db, `SELECT query FROM geocodes WHERE query = ?`, key)) {
+      run(db, `INSERT INTO geocodes (query, lat, lng, source, created_at) VALUES (?, ?, ?, 'seed:address', ?)`, key, lat, lng, stamp);
+    }
+    const locate = `locate:${address.replace(/\s+/g, " ").trim().toLowerCase()}`;
+    if (!one(db, `SELECT query FROM geocodes WHERE query = ?`, locate)) {
+      run(db, `INSERT INTO geocodes (query, lat, lng, source, created_at) VALUES (?, ?, ?, 'seed:address', ?)`, locate, lat, lng, stamp);
+    }
+  }
+}
+
 /** Inserts the sample brokerage when it is missing. Returns true when it inserted. */
 export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: string | null = null): boolean {
   if (one(db, `SELECT id FROM companies WHERE id = ?`, CO)) {
     tx(db, () => {
       seedShowcaseDeals(db, now, uploadDir, checklistForDemo(db));
+      seedConversations(db, now);
+      seedHomeFacts(db);
       ensureStarterPlaybooks(db, CO, now);
       applyPlaybooksForCompany(db, CO, now);
     });

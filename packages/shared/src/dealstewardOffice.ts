@@ -1,6 +1,6 @@
 /** Realtor calendar, Florida net-sheet math, and e-sign consent copy. No contractor scheduling. */
 
-export const DEAL_EVENT_TYPES = ["showing", "open_house", "inspection", "appraisal", "walkthrough", "closing", "client_meeting", "other"] as const;
+export const DEAL_EVENT_TYPES = ["showing", "open_house", "inspection", "appraisal", "walkthrough", "closing", "client_meeting", "task", "other"] as const;
 export type DealEventType = (typeof DEAL_EVENT_TYPES)[number];
 
 export const DEAL_EVENT_STATUSES = ["scheduled", "completed", "canceled"] as const;
