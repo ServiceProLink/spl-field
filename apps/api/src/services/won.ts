@@ -5,6 +5,7 @@ import { revertLeadWon, syncLeadToWon, type WonLeadSync } from "./leads";
 import { copyEstimateToJob, getEstimate } from "./office";
 import { trashRecord } from "./trash";
 import type { AppDeps, SessionUser } from "./types";
+import { emitWebhookEvent } from "./outboundWebhooks";
 
 // "Mark as won job": one server action used by the estimate page, the customer page and the pipeline board
 // (button, card menu, or dragging into the Won Job column). It reuses the existing copy-to-job flow, so the
@@ -71,6 +72,7 @@ export function markEstimateWon(deps: AppDeps, user: SessionUser, estimateId: st
   const undo = before.won_undo_json ?? JSON.stringify({ status: before.status, pipelineStage: before.pipeline_stage, jobId: created ? copied.jobId : null, leadId: lead.leadId, leadCreated: lead.created, leadPreviousStatus: lead.previousStatus });
   run(deps.db, `UPDATE estimates SET status = ?, pipeline_stage = ?, won_at = ?, won_by = ?, won_undo_json = ?, updated_at = ? WHERE id = ?`, status, WON_STAGE, now, user.id, undo, now, before.id);
   const number = jobNumber(deps.db, copied.jobId);
+  if (before.job_id && before.status !== "customer_approved" && before.status !== "pro_approved") emitWebhookEvent(deps.db, user.companyId, "estimate.approved", { kind: "estimate", id: before.id });
   activity(deps.db, user, before.id, "won", `Marked as a won job by ${user.name}${created ? `. Job ${number} created` : ""}. No message was sent.`, now);
   return { estimate: getEstimate(deps.db, user, before.id), jobId: copied.jobId, jobNumber: number, created, alreadyWon: false };
 }

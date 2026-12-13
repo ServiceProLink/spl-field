@@ -12,6 +12,7 @@ import { decodePngDataUrl } from "./png";
 import { renderInvoicePdfDocument } from "./invoiceDocument";
 import { assertPermission, estimateLink, getEstimate, hasPermission, loadCompany, presentCompany, recordCustomerSend, listNotifications } from "./office";
 import type { AppDeps, SessionUser } from "./types";
+import { emitWebhookEvent } from "./outboundWebhooks";
 
 /**
  * GB-6: payments, Housecall Pro style.
@@ -1045,8 +1046,14 @@ function invoiceEmailHtml(company: ReturnType<typeof presentCompany>, message: s
 }
 
 function markJobPaidIfSettled(db: DB, invoiceRow: InvoiceRow) {
+  const ledger = invoiceLedger(db, invoiceRow);
+  if (ledger.status === "paid") {
+    // Outbound webhook: fires once, when the payment just recorded is the one that settled the invoice.
+    const latest = [...ledger.rows].reverse().find((payment) => payment.status === "succeeded" && payment.amount > 0);
+    if (latest && round2(ledger.paid - latest.amount) < ledger.total) emitWebhookEvent(db, invoiceRow.company_id, "invoice.paid", { kind: "invoice", id: invoiceRow.id, extra: { paidAt: latest.created_at } });
+  }
   if (!invoiceRow.job_id) return;
-  if (invoiceLedger(db, invoiceRow).status === "paid") {
+  if (ledger.status === "paid") {
     run(db, `UPDATE jobs SET pipeline_stage = 'Paid' WHERE id = ? AND company_id = ?`, invoiceRow.job_id, invoiceRow.company_id);
     // Batch invoice: every job on it is paid.
     run(db, `UPDATE jobs SET pipeline_stage = 'Paid' WHERE company_id = ? AND id IN (SELECT job_id FROM invoice_jobs WHERE invoice_id = ?)`, invoiceRow.company_id, invoiceRow.id);

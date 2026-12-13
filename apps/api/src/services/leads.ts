@@ -11,6 +11,7 @@ import { assertPipelineStage } from "./pipelineStages";
 import { classifyService, cleanServiceType } from "./serviceTypes";
 import { companyServiceTypes } from "./tradeConfig";
 import type { AppDeps, SessionUser } from "./types";
+import { emitWebhookEvent } from "./outboundWebhooks";
 
 export { ESTIMATE_STAGES, JOB_STAGES, LEAD_STAGES, assertPipelineStage, pausePipelineMove } from "./pipelineStages";
 
@@ -201,6 +202,7 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
   void startAiConversation(deps, companyId, leadId).catch((error: unknown) => {
     console.error("AI rep start failed", error instanceof Error ? error.message : error);
   });
+  emitWebhookEvent(deps.db, companyId, "lead.created", { kind: "lead", id: leadId });
   return { leadId, deduped: false };
 }
 
@@ -328,6 +330,7 @@ export function createLead(deps: AppDeps, user: SessionUser, input: Record<strin
   );
   rememberSource(deps.db, user.companyId, source);
   if (serviceType) run(deps.db, `UPDATE leads SET service_type = ? WHERE id = ?`, serviceType, leadId);
+  emitWebhookEvent(deps.db, user.companyId, "lead.created", { kind: "lead", id: leadId });
   const lead = one<Record<string, unknown>>(
     deps.db,
     `SELECT l.*, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.id = ?`,

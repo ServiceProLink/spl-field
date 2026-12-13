@@ -14,6 +14,7 @@ import { customerGuide } from "./ai/companyKnowledge";
 import { getAiProvider } from "./ai/provider";
 import { recordAiUsage, withAiUsageLogging } from "./ai/usage";
 import type { AppDeps, SessionUser } from "./types";
+import { emitWebhookEvent } from "./outboundWebhooks";
 
 /**
  * SPL Field pipeline Phase 1 (Dec 12 2026): website forms straight into the pipeline, lead completeness,
@@ -427,6 +428,7 @@ export async function ingestWebForm(deps: AppDeps, companyId: string, fields: We
       form.source, form.notes, serviceType, now, now, now,
     );
     rememberSource(db, companyId, form.source);
+    emitWebhookEvent(db, companyId, "lead.created", { kind: "lead", id: leadId });
     for (const personId of officeRecipientIds(db, companyId)) {
       run(db, `INSERT INTO staff_notifications (id, company_id, user_id, lead_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`, id("note"), companyId, personId, leadId, "New lead " + leadNumber + " from the website form. This notice stays inside the office.", now);
     }

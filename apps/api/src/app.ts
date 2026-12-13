@@ -1,3 +1,4 @@
+import { createWebhook, deleteWebhook, listWebhookDeliveries, listWebhooks, revealWebhookSecret, rotateOutboundWebhookSecret, sendWebhookTest, updateWebhook } from "./services/outboundWebhooks";
 import { PUBLIC_DEMO_COMPANY_ID, PUBLIC_DEMO_OWNER_ID, ensurePublicDemoCompany, isPublicDemoCompany, publicDemoBlockedReason, publicDemoEnabled, publicDemoFetch, publicDemoInboundPath, publicDemoInfo } from "./publicDemo";
 import { runAsPublicDemo } from "./services/ai/publicDemoGuard";
 import { assigneeMatchSql } from "./services/assignees";
@@ -1719,6 +1720,24 @@ export function createApp(deps: AppDeps) {
 
   // Trade preset + the company's estimate job types and report service types (Dec 12 2026). Anyone signed in can read
   // them (the estimate and job pickers need them); only people who can update company settings can change them.
+  // Outbound webhooks (Zapier / Make / n8n / custom): owner and office staff only; secrets are masked except on create / rotate / Copy.
+  authed.get("/settings/webhooks", (c) => c.json(listWebhooks(deps.db, c.get("user"))));
+  authed.post("/settings/webhooks", async (c) => {
+    c.header("cache-control", "no-store");
+    return c.json(await createWebhook(deps, c.get("user"), await readJson(c)), 201);
+  });
+  authed.patch("/settings/webhooks/:id", async (c) => c.json(await updateWebhook(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.delete("/settings/webhooks/:id", (c) => c.json(deleteWebhook(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/settings/webhooks/:id/rotate-secret", (c) => {
+    c.header("cache-control", "no-store");
+    return c.json(rotateOutboundWebhookSecret(deps, c.get("user"), c.req.param("id")));
+  });
+  authed.get("/settings/webhooks/:id/secret", (c) => {
+    c.header("cache-control", "no-store");
+    return c.json(revealWebhookSecret(deps.db, c.get("user"), c.req.param("id")));
+  });
+  authed.post("/settings/webhooks/:id/test", async (c) => c.json(await sendWebhookTest(deps, c.get("user"), c.req.param("id"))));
+  authed.get("/settings/webhooks/:id/deliveries", (c) => c.json(listWebhookDeliveries(deps.db, c.get("user"), c.req.param("id"))));
   authed.get("/settings/trade", (c) => c.json({ tradeSettings: presentTradeSettings(deps.db, c.get("user").companyId) }));
   authed.patch("/settings/trade", async (c) => c.json({ tradeSettings: updateTradeSettings(deps, c.get("user"), await readJson(c)) }));
   authed.post("/settings/trade/checklist", async (c) => c.json({ checklist: addPresetChecklist(deps, c.get("user"), await readJson(c)) }, 201));

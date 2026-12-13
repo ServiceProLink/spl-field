@@ -10,6 +10,7 @@ import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow } from "./types";
 import { ghlFor } from "./ghlConnect";
 import { routeInboundToAiRep } from "./ai/rep";
 import { matchInboundCustomer, recordInboundText, recordProviderOutbound } from "./conversations";
+import { emitWebhookEvent } from "./outboundWebhooks";
 
 type Json = Record<string, unknown>;
 
@@ -215,6 +216,7 @@ async function opportunity(deps: AppDeps, connection: GhlConnectionRow, body: Js
   const appointmentId = pick(appointment, ["id"]) ?? pick(body, ["appointmentId"]);
   let jobId = existing?.id ?? "";
   let created = false;
+  let rescheduled = false;
 
   tx(deps.db, () => {
     const name = pick(opportunity, ["name"]) ?? pick(body, ["name", "opportunityName"]) ?? "Coating job";
@@ -280,6 +282,7 @@ async function opportunity(deps: AppDeps, connection: GhlConnectionRow, body: Js
       attention = "GoHighLevel is on Job Completed, and the crew has not finished the job in ServiceProLink.";
     }
     const notStarted = current.status === "scheduled" || current.status === "needs_attention";
+    if (notStarted && start && start !== current.scheduled_start) rescheduled = true;
     run(
       deps.db,
       `UPDATE jobs SET title = ?, ghl_appointment_id = COALESCE(?, ghl_appointment_id), monetary_value = COALESCE(?, monetary_value),
@@ -302,6 +305,7 @@ async function opportunity(deps: AppDeps, connection: GhlConnectionRow, body: Js
     );
   });
 
+  if (start && (created || rescheduled)) emitWebhookEvent(deps.db, connection.company_id, "job.scheduled", { kind: "job", id: jobId, extra: { rescheduled: !created } });
   let sms: string | null = null;
   if (created) {
     const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, jobId) as JobRow;

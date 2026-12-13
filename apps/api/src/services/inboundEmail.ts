@@ -13,6 +13,7 @@ import { recordAiUsage, withAiUsageLogging } from "./ai/usage";
 import { parseMarketplaceLead, type MarketplaceLead } from "./marketplaceLeads";
 import { completenessOf, findCustomerByContact, maybeAutoReply, officeRecipientIds, pushLeadReadyIfFlipped, pushNewLeadAlert } from "./webFormLeads";
 import type { AppDeps, SessionUser } from "./types";
+import { emitWebhookEvent } from "./outboundWebhooks";
 
 /**
  * SPL Field pipeline Phase 2 (Dec 12 2026): inbound email to lead.
@@ -638,6 +639,7 @@ async function ingestMarketplaceLead(deps: AppDeps, companyId: string, email: In
     leadId, companyId, leadNumber, customerId, mk.firstName || "Lead", mk.lastName ?? "", mk.phone, mk.email, mk.address1, mk.city, mk.state, mk.postalCode, mk.source, note, mk.externalId, serviceTypeForCompany(db, companyId, mk.serviceType, mk.notes), now, now, now,
   );
   rememberSource(db, companyId, mk.source);
+  emitWebhookEvent(db, companyId, "lead.created", { kind: "lead", id: leadId });
   for (const personId of officeRecipientIds(db, companyId)) {
     run(db, "INSERT INTO staff_notifications (id, company_id, user_id, lead_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)", id("note"), companyId, personId, leadId, "New " + mk.source + " lead " + leadNumber + " from an email. This notice stays inside the office.", now);
   }
@@ -791,6 +793,7 @@ export async function ingestInboundEmail(deps: AppDeps, companyId: string, field
     leadId, companyId, leadNumber, customerId, facts.firstName || "Lead", facts.lastName ?? "", facts.phone, email.fromEmail, facts.address1, facts.city, facts.state, facts.postalCode, emailNote(email, now), facts.serviceType, now, now, now,
   );
   rememberSource(db, companyId, "Email");
+  emitWebhookEvent(db, companyId, "lead.created", { kind: "lead", id: leadId });
   for (const personId of officeRecipientIds(db, companyId)) {
     run(db, "INSERT INTO staff_notifications (id, company_id, user_id, lead_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)", id("note"), companyId, personId, leadId, "New lead " + leadNumber + " from an email. This notice stays inside the office.", now);
   }

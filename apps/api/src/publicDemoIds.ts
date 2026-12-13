@@ -75,6 +75,7 @@ export function publicDemoBlockedReason(method: string, path: string): string | 
     [/^\/settings\/company/, "The demo company's profile is locked. In your own account you set your name, logo and contact info here."],
     [/^\/settings\/(ghl|payments\/(connect|refresh)|web-form|inbound-email|lead-alerts|reminders\/run)/, "Integrations are turned off in the public demo, so nothing can text, email or connect to outside accounts."],
     [/^\/integrations\//, "Integrations are turned off in the public demo."],
+    [/^\/settings\/webhooks/, "Outbound webhooks (Zapier / Make) are turned off in the public demo. In your own account you connect them here."],
     [/^\/accounting\//, "QuickBooks and Wave connections are turned off in the public demo."],
     [/^\/(import|price-book\/import)/, "Importing data is turned off in the public demo."],
     [/^\/(cards|customers\/[^/]+\/cards|invoices\/[^/]+\/field-charge|payments\/[^/]+\/refund|payments\/terminal|plan-charges\/)/, "Card payments are turned off in the public demo. Nothing is ever charged here."],

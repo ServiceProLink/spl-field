@@ -227,6 +227,32 @@ export function migrate(db: DB): void {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS inbound_emails_message ON inbound_emails(company_id, message_id) WHERE message_id IS NOT NULL");
   db.exec("CREATE INDEX IF NOT EXISTS inbound_emails_company ON inbound_emails(company_id, created_at)");
   db.exec("CREATE INDEX IF NOT EXISTS inbound_emails_customer ON inbound_emails(customer_id)");
+  // Outbound webhooks (Dec 12 2026): per-company Zapier / Make / n8n / custom endpoints. Additive and idempotent:
+  // two new tables and their indexes, no existing table or row is touched. signing_secret holds the encrypted secret.
+  db.exec(`CREATE TABLE IF NOT EXISTS outbound_webhooks (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    name TEXT NOT NULL,
+    target_url TEXT NOT NULL,
+    signing_secret TEXT NOT NULL,
+    events_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec("CREATE INDEX IF NOT EXISTS outbound_webhooks_company ON outbound_webhooks(company_id, enabled)");
+  db.exec(`CREATE TABLE IF NOT EXISTS outbound_webhook_deliveries (
+    id TEXT PRIMARY KEY,
+    webhook_id TEXT NOT NULL REFERENCES outbound_webhooks(id) ON DELETE CASCADE,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    event TEXT NOT NULL,
+    status_code INTEGER,
+    ok INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER,
+    error TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec("CREATE INDEX IF NOT EXISTS outbound_webhook_deliveries_webhook ON outbound_webhook_deliveries(webhook_id, created_at)");
   ensureColumn(db, "lead_sources", "archived", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "lead_sources", "position", "INTEGER NOT NULL DEFAULT 0");
   migrateTenancy(db);

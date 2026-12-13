@@ -16,6 +16,7 @@ import { createInvoiceForJob, invoiceForJob, sendInvoice } from "./payments";
 import { notifyUsers } from "./push";
 import { trashRecord } from "./trash";
 import type { AppDeps, SessionUser } from "./types";
+import { emitWebhookEvent } from "./outboundWebhooks";
 
 type JobFull = Record<string, string | number | null> & { id: string; company_id: string; customer_id: string; scheduled_start: string | null; scheduled_end: string | null; status: string };
 
@@ -80,6 +81,7 @@ export function copyJob(db: DB, user: SessionUser, source: JobFull, opts: { star
     else if (source.assignee_user_id) setJobAssignees(db, jobId, [String(source.assignee_user_id)]);
   });
   void user;
+  if (opts.start ?? source.scheduled_start) emitWebhookEvent(db, source.company_id, "job.scheduled", { kind: "job", id: jobId, extra: { rescheduled: false } });
   return jobId;
 }
 

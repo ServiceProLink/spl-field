@@ -45,6 +45,7 @@ import {
   upsertLegacyDiscount,
   writeAppliedDiscount,
 } from "./discountTypes";
+import { emitWebhookEvent } from "./outboundWebhooks";
 
 export const PERMISSIONS = [
   "add_edit_jobs",
@@ -1287,6 +1288,7 @@ export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId:
     );
   }
   run(deps.db, `UPDATE estimates SET status = 'awaiting_approval', sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?`, deps.now().toISOString(), deps.now().toISOString(), row.id);
+  emitWebhookEvent(deps.db, user.companyId, "estimate.sent", { kind: "estimate", id: row.id });
   return { estimate: getEstimate(deps.db, user, row.id), messages: results, outbound: outboundOpen() ? "open" : "blocked" };
 }
 
@@ -1404,6 +1406,8 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
   });
   const stamped = deps.now().toISOString();
   const synced = syncWonLeadFromEstimate(deps.db, user, row.id, stamped);
+  // Copy to job / Mark won approves the estimate for the customer; tell outside tools unless it was already approved.
+  if (row.status !== "customer_approved" && row.status !== "pro_approved") emitWebhookEvent(deps.db, user.companyId, "estimate.approved", { kind: "estimate", id: row.id });
   return { estimate: synced.estimate, jobId, lead: synced.lead };
 }
 
@@ -1596,6 +1600,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
   // Gap 12: an add-on estimate adds its approved lines to the existing job instead of creating a new one.
   appendAddonToJob(deps.db, row.id, picked, now);
   autoCreateJobIfEnabled(deps, row.company_id, row.id, "approved");
+  emitWebhookEvent(deps.db, row.company_id, "estimate.approved", { kind: "estimate", id: row.id });
   const company = loadCompany(deps.db, row.company_id);
   const team = listNotifications(deps.db, row.company_id).find((item) => item.key === "team_estimate_decided");
   if (team?.enabled) {
@@ -1925,7 +1930,7 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
     return { ok: true, conflicts: [] };
   }
   if (kind === "job") {
-    const job = one(db, `SELECT id FROM jobs WHERE id = ? AND company_id = ?`, itemId, user.companyId);
+    const job = one<{ id: string; scheduled_start: string | null }>(db, `SELECT id, scheduled_start FROM jobs WHERE id = ? AND company_id = ?`, itemId, user.companyId);
     if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
     run(
       db,
@@ -1939,6 +1944,7 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
     );
     // Several people on a job: moving to another person's row swaps just the person it was dragged from (or replaces everyone).
     if (assignee !== undefined) moveJobAssignee(db, itemId, assignee, fromAssignee);
+    if (start && start !== job.scheduled_start) emitWebhookEvent(db, user.companyId, "job.scheduled", { kind: "job", id: itemId, extra: { rescheduled: Boolean(job.scheduled_start) } });
   } else if (kind === "estimate") {
     const estimate = one(db, `SELECT id FROM estimates WHERE id = ? AND company_id = ?`, itemId, user.companyId);
     if (!estimate) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");

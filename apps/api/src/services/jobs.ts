@@ -19,6 +19,7 @@ import { ghlFor } from "./ghlConnect";
 import { checklistType, cleanAnswer, itemDone, parseOptions, parseValue } from "./checklistTypes";
 import { featureOn } from "./features";
 import { missingRequiredJobFields } from "./round2";
+import { emitWebhookEvent } from "./outboundWebhooks";
 
 export const IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -454,6 +455,7 @@ export async function createManualJob(deps: AppDeps, user: SessionUser, input: R
   });
   const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, jobId) as JobRow;
   event(deps.db, user, job, "created", null, "scheduled", "Created by the office.", now);
+  if (job.scheduled_start) emitWebhookEvent(deps.db, user.companyId, "job.scheduled", { kind: "job", id: jobId, extra: { rescheduled: false } });
   return getJobDetail(deps.db, user, jobId);
 }
 
@@ -529,6 +531,7 @@ export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: str
   if (edits.length) run(deps.db, `UPDATE jobs SET ${edits.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ?`, ...edits.map(([, value]) => value), job.id);
   event(deps.db, user, job, "scheduled", job.status, job.status, edits.length ? "Job details updated." : "Schedule or crew updated.", now);
   const updated = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;
+  if (updated.scheduled_start && updated.scheduled_start !== job.scheduled_start) emitWebhookEvent(deps.db, user.companyId, "job.scheduled", { kind: "job", id: job.id, extra: { rescheduled: Boolean(job.scheduled_start) } });
   if (input.scheduledStart !== undefined || input.scheduledEnd !== undefined) await pushAppointment(deps, updated);
   if (input.crewId !== undefined || input.scheduledStart !== undefined) await syncJobToGhl(deps, job.id, "fields");
   return getJobDetail(deps.db, user, job.id);
@@ -621,6 +624,7 @@ export async function completeJob(deps: AppDeps, user: SessionUser, jobId: strin
     now.toISOString(),
     job.id,
   );
+  emitWebhookEvent(deps.db, job.company_id, "job.completed", { kind: "job", id: job.id });
   event(deps.db, user, job, "completed", job.status, "complete", override && missing.length ? `Office override. Open steps: ${missing.join(", ")}` : skipped.length ? `Finished with the optional checklist not done: ${skipped.join(", ")}` : null, now);
   const sync = await syncJobToGhl(deps, job.id, "completed");
   const fresh = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;

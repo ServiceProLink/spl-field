@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { SettingsNav } from "@/components/settings-nav";
+import { OutboundWebhooksCard } from "@/components/outbound-webhooks";
 
 type Connector = { kind: string; enabled: boolean; secretMasked: string; webhookPath: string; lastReceivedAt: string | null; lastError: string | null };
 type WebForm = { url: string; urlWithToken: string; token: string; autoReplyEnabled: boolean; fields: string[] };
@@ -184,6 +185,7 @@ export default function IntegrationsPage() {
             <p className="mt-2 text-[11px] text-muted">Turn it on only if you want texts in addition to the app alerts. It is off until you choose. {alerts.enabled && !alerts.textingLive ? "Heads up: texting isn't live for this company yet, so no texts will go out until outbound texting is turned on." : ""}</p>
           </section>
         ) : null}
+        <OutboundWebhooksCard />
         <div className="mt-3 space-y-3">
           {connectors.map((item) => (
             <section key={item.kind} className="rounded-lg border border-line bg-white p-4">
