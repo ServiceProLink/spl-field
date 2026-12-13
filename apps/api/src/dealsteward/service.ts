@@ -36,6 +36,7 @@ import { ghlFor } from "../services/ghlConnect";
 import type { AppDeps, SessionUser } from "../services/types";
 import { extractFieldsWithModel, phraseListingCopy, tagPhotosWithVision } from "./ai";
 import { isDealStewardDemoCompany } from "./demo";
+import { applyStagePlaybook, playbookDeadlineTypes, stageFileForDeal } from "./playbooks";
 import { emitDealStewardEvent } from "./integrations";
 import { parseAcroFormFields, renderApprovedPdf } from "./pdf";
 
@@ -266,21 +267,23 @@ function dirFor(deps: AppDeps, companyId: string, ...parts: string[]): string {
 function syncDeadlines(db: DB, user: SessionUser, deal: DealRow, now: Date): void {
   if (!deal.effective_date) return;
   const drafts = floridaDeadlines({ effectiveDate: deal.effective_date, closingDate: deal.closing_date });
-  const existing = many<{ id: string; type: string; status: string }>(
+  const ownedByPlaybook = playbookDeadlineTypes(db, user.companyId, deal.stage);
+  const existing = many<{ id: string; type: string; status: string; origin: string | null }>(
     db,
-    `SELECT id, type, status FROM deal_deadlines WHERE deal_id = ? AND company_id = ?`,
+    `SELECT id, type, status, origin FROM deal_deadlines WHERE deal_id = ? AND company_id = ?`,
     deal.id,
     user.companyId,
   );
   for (const draft of drafts) {
     const current = existing.find((row) => row.type === draft.type);
+    if (current?.origin === "playbook" || ownedByPlaybook.has(draft.type)) continue;
     if (current && (current.status === "done" || current.status === "waived")) continue;
     if (current) {
       run(db, `UPDATE deal_deadlines SET due_date = ?, basis = ?, status = 'pending' WHERE id = ? AND company_id = ?`, draft.dueDate, draft.basis, current.id, user.companyId);
     } else {
       run(
         db,
-        `INSERT INTO deal_deadlines (id, deal_id, company_id, type, due_date, status, basis) VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
+        `INSERT INTO deal_deadlines (id, deal_id, company_id, type, due_date, status, basis, origin) VALUES (?, ?, ?, ?, ?, 'pending', ?, 'florida')`,
         id("ddl"),
         deal.id,
         user.companyId,
@@ -357,6 +360,7 @@ export function createDeal(deps: AppDeps, user: SessionUser, body: Record<string
 
 export function getDeal(deps: AppDeps, user: SessionUser, dealId: string) {
   const deal = dealOrThrow(deps.db, user, dealId);
+  applyStagePlaybook(deps.db, user.companyId, dealId, deps.now());
   const parties = many<PartyRow>(deps.db, `SELECT * FROM deal_parties WHERE deal_id = ? AND company_id = ? ORDER BY name`, dealId, user.companyId);
   const deadlines = many<Record<string, unknown>>(deps.db, `SELECT * FROM deal_deadlines WHERE deal_id = ? AND company_id = ? ORDER BY due_date`, dealId, user.companyId);
   const checklist = many<Record<string, unknown>>(deps.db, `SELECT * FROM deal_checklist_items WHERE deal_id = ? AND company_id = ? ORDER BY position`, dealId, user.companyId);
@@ -379,7 +383,9 @@ export function getDeal(deps: AppDeps, user: SessionUser, dealId: string) {
       done: row.done === 1,
       doneAt: row.done_at,
       doneBy: row.done_by,
+      playbookKey: row.playbook_key ?? null,
     })),
+    stageFile: stageFileForDeal(deps.db, user.companyId, dealId, deps.now()),
     contracts: drafts.map(presentDraft),
     listingPacks: packs.map((pack) => presentPack(pack, false)),
   };

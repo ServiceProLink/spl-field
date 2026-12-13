@@ -6,6 +6,7 @@ import { many, one, run, tx, type DB } from "../db";
 import { hashPassword } from "../password";
 import { defaultPermissions } from "../services/office";
 import { ensureCompanyBasics, ensureSubscription } from "../services/platform";
+import { applyPlaybooksForCompany, ensureStarterPlaybooks } from "./playbooks";
 
 /**
  * Dedicated sample brokerage for DealSteward. Every row uses company id co_ds_demo.
@@ -25,6 +26,35 @@ export const DEALSTEWARD_DEMO_COORDINATOR_EMAIL = "taylor@harborpine-demo.exampl
 export const DEALSTEWARD_DEMO_AGENT_EMAIL = "jordan@harborpine-demo.example";
 export const DEALSTEWARD_DEMO_PRIYA_EMAIL = "priya@harborpine-demo.example";
 export const DEALSTEWARD_DEMO_LUIS_EMAIL = "luis@harborpine-demo.example";
+
+export const DEALSTEWARD_DEMO_PERSONAS = [
+  { key: "maya", email: DEALSTEWARD_DEMO_OWNER_EMAIL, userId: DEALSTEWARD_DEMO_OWNER_ID, name: "Maya Chen", title: "Managing Broker" },
+  { key: "taylor", email: DEALSTEWARD_DEMO_COORDINATOR_EMAIL, userId: DEALSTEWARD_DEMO_COORDINATOR_ID, name: "Taylor Brooks", title: "Transaction Coordinator" },
+  { key: "jordan", email: DEALSTEWARD_DEMO_AGENT_EMAIL, userId: DEALSTEWARD_DEMO_AGENT_ID, name: "Jordan Hale", title: "Agent" },
+  { key: "priya", email: DEALSTEWARD_DEMO_PRIYA_EMAIL, userId: DEALSTEWARD_DEMO_PRIYA_ID, name: "Priya Shah", title: "Agent" },
+  { key: "luis", email: DEALSTEWARD_DEMO_LUIS_EMAIL, userId: DEALSTEWARD_DEMO_LUIS_ID, name: "Luis Ortega", title: "Agent" },
+] as const;
+
+export type DealStewardDemoPersona = (typeof DEALSTEWARD_DEMO_PERSONAS)[number];
+
+/**
+ * Resolves a sample-brokerage sign-in. Only the five Harbor & Pine people are
+ * accepted. An empty request stays Maya Chen so older clients keep working.
+ * Returns null when the name or email is not one of those people.
+ */
+export function resolveDealStewardDemoPersona(input: { persona?: unknown; email?: unknown }): DealStewardDemoPersona | null {
+  if (input.persona != null && input.persona !== "" && typeof input.persona !== "string") return null;
+  if (input.email != null && input.email !== "" && typeof input.email !== "string") return null;
+  const persona = typeof input.persona === "string" ? input.persona.trim().toLowerCase() : "";
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (!persona && !email) return DEALSTEWARD_DEMO_PERSONAS[0];
+  const byPersona = persona ? DEALSTEWARD_DEMO_PERSONAS.find((item) => item.key === persona || item.email === persona) ?? null : null;
+  const byEmail = email ? DEALSTEWARD_DEMO_PERSONAS.find((item) => item.email === email) ?? null : null;
+  if (persona && !byPersona) return null;
+  if (email && !byEmail) return null;
+  if (byPersona && byEmail && byPersona.key !== byEmail.key) return null;
+  return byPersona ?? byEmail;
+}
 
 export const DEALSTEWARD_DEMO_SIGN_TOKEN = "dsdemoHarborPineAda";
 export const DEALSTEWARD_DEMO_TOUR_SLUG = "harbor-pine-lanai";
@@ -454,6 +484,8 @@ function seedRows(db: DB, now: Date, uploadDir: string | null): void {
     scenePath || "pending-file",
   );
   seedShowcaseDeals(db, now, uploadDir, checklist);
+  ensureStarterPlaybooks(db, CO, now);
+  applyPlaybooksForCompany(db, CO, now);
 }
 
 const SHOWCASE_AGENTS = [
@@ -653,7 +685,11 @@ function seedShowcaseDeals(db: DB, now: Date, uploadDir: string | null, checklis
 /** Inserts the sample brokerage when it is missing. Returns true when it inserted. */
 export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: string | null = null): boolean {
   if (one(db, `SELECT id FROM companies WHERE id = ?`, CO)) {
-    tx(db, () => seedShowcaseDeals(db, now, uploadDir, checklistForDemo(db)));
+    tx(db, () => {
+      seedShowcaseDeals(db, now, uploadDir, checklistForDemo(db));
+      ensureStarterPlaybooks(db, CO, now);
+      applyPlaybooksForCompany(db, CO, now);
+    });
     return false;
   }
   tx(db, () => seedRows(db, now, uploadDir));

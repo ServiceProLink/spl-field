@@ -1,6 +1,6 @@
 import { createWebhook, deleteWebhook, listWebhookDeliveries, listWebhooks, revealWebhookSecret, rotateOutboundWebhookSecret, sendWebhookTest, updateWebhook } from "./services/outboundWebhooks";
 import { PUBLIC_DEMO_COMPANY_ID, PUBLIC_DEMO_OWNER_ID, ensurePublicDemoCompany, isPublicDemoCompany, publicDemoBlockedReason, publicDemoEnabled, publicDemoFetch, publicDemoInboundPath, publicDemoInfo } from "./publicDemo";
-import { DEALSTEWARD_DEMO_OWNER_ID, dealStewardDemoEnabled, ensureDealStewardDemo } from "./dealsteward/demo";
+import { dealStewardDemoEnabled, ensureDealStewardDemo, resolveDealStewardDemoPersona } from "./dealsteward/demo";
 import { DEALSTEWARD_PRODUCTION_ORIGINS } from "@serviceprolink/shared";
 import { runAsPublicDemo } from "./services/ai/publicDemoGuard";
 import { assigneeMatchSql } from "./services/assignees";
@@ -798,7 +798,7 @@ export function createApp(deps: AppDeps) {
   });
 
   const dealStewardDemoHits = new Map<string, number[]>();
-  app.post("/dealsteward/demo/session", (c) => {
+  app.post("/dealsteward/demo/session", async (c) => {
     if (!dealStewardDemoEnabled()) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The sample brokerage isn't available on this install." } }, 404);
     const ip = clientIp(c);
     const nowMs = deps.now().getTime();
@@ -806,15 +806,32 @@ export function createApp(deps: AppDeps) {
     const recent = (dealStewardDemoHits.get(ip) ?? []).filter((at) => nowMs - at < 10 * 60_000);
     if (recent.length >= limit) return c.json({ error: { code: "SLOW_DOWN", message: "Too many sample sessions from this network. Wait a few minutes and try again." } }, 429);
     dealStewardDemoHits.set(ip, [...recent, nowMs]);
-    if (!one(deps.db, `SELECT id FROM companies WHERE id = ?`, "co_ds_demo")) ensureDealStewardDemo(deps.db, deps.now(), deps.uploadDir);
-    const user = loadUser(deps.db, DEALSTEWARD_DEMO_OWNER_ID);
-    if (!user || user.companyId !== "co_ds_demo") return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The sample brokerage isn't available right now." } }, 503);
+    const raw = await c.req.text();
+    let body: Record<string, unknown> = {};
+    if (raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return c.json({ error: { code: "BAD_JSON", message: "JSON object required." } }, 400);
+        }
+        body = parsed as Record<string, unknown>;
+      } catch {
+        return c.json({ error: { code: "BAD_JSON", message: "JSON object required." } }, 400);
+      }
+    }
+    const persona = resolveDealStewardDemoPersona({ persona: body.persona, email: body.email });
+    if (!persona) return c.json({ error: { code: "BAD_REQUEST", message: "That sample person isn't part of Harbor & Pine Realty." } }, 400);
+    ensureDealStewardDemo(deps.db, deps.now(), deps.uploadDir);
+    const user = loadUser(deps.db, persona.userId);
+    if (!user || user.companyId !== "co_ds_demo" || user.email.toLowerCase() !== persona.email) {
+      return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The sample brokerage isn't available right now." } }, 503);
+    }
     const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 12);
     return c.json({
       token,
       mustChangePassword: false,
       user: publicUser(user),
-      demo: { company: "Harbor & Pine Realty (Demo)", email: user.email },
+      demo: { company: "Harbor & Pine Realty (Demo)", email: user.email, persona: persona.key, name: persona.name, title: persona.title },
     }, 200, { "Cache-Control": "no-store" });
   });
 

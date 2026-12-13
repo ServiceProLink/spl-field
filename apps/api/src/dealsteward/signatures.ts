@@ -8,6 +8,7 @@ import type { AppDeps, SessionUser } from "../services/types";
 import { assertDeal } from "./access";
 import { emitDealStewardEvent } from "./integrations";
 import { renderApprovedPdf } from "./pdf";
+import { syncPlaybookChecklist } from "./playbooks";
 import { generateContractPdf } from "./service";
 
 type RequestRow = {
@@ -267,6 +268,7 @@ function finishIfComplete(deps: AppDeps, request: RequestRow, now: string) {
   run(deps.db, `UPDATE signature_requests SET status = 'completed', completed_at = ?, certificate_path = ? WHERE id = ?`, now, storage, request.id);
   audit(deps.db, request.company_id, request.id, null, "completed", { hash: request.document_sha256 }, null, null, now);
   emitDealStewardEvent(deps.db, request.company_id, "signature.completed", { requestId: request.id, dealId: request.deal_id, documentSha256: request.document_sha256 }, new Date(now));
+  syncPlaybookChecklist(deps.db, request.company_id, request.deal_id, new Date(now));
 }
 
 export function signDocument(deps: AppDeps, rawToken: string, body: Record<string, unknown>, meta: { ip: string | null; userAgent: string | null }) {

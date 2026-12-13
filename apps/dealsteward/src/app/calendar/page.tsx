@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { DealDrawer } from "@/components/DealDrawer";
 import { API_URL, api, getToken } from "@/lib/api";
 
 type Item = { kind: "event" | "deadline"; id: string; title: string; startAt: string; eventType: string; dealId?: string | null; status?: string };
@@ -35,6 +36,7 @@ export default function CalendarPage() {
   const [eventType, setEventType] = useState("showing");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
+  const [selected, setSelected] = useState<{ dealId: string | null; title: string } | null>(null);
 
   const range = useMemo(() => {
     const startDate = view === "month" ? new Date(cursor.getFullYear(), cursor.getMonth(), 1) : new Date(cursor);
@@ -120,10 +122,12 @@ export default function CalendarPage() {
       {view === "agenda" ? (
         <ul className="space-y-2">
           {items.map((item) => (
-            <li key={`${item.kind}-${item.id}`} className="flex items-center justify-between rounded-xl border border-line bg-panel px-3 py-2 text-sm">
-              <span className={`rounded-full px-2 py-1 text-xs ${COLORS[item.eventType] ?? "bg-line"}`}>{item.eventType.replaceAll("_", " ")}</span>
-              <span className="flex-1 px-3">{item.title}</span>
-              <span className="text-muted">{item.startAt.slice(0, 16).replace("T", " ")}</span>
+            <li key={`${item.kind}-${item.id}`}>
+              <button type="button" className="flex w-full items-center justify-between rounded-xl border border-line bg-panel px-3 py-2 text-left text-sm" onClick={() => setSelected({ dealId: item.dealId ?? null, title: item.title })}>
+                <span className={`rounded-full px-2 py-1 text-xs ${COLORS[item.eventType] ?? "bg-line"}`}>{item.eventType.replaceAll("_", " ")}</span>
+                <span className="flex-1 px-3">{item.title}</span>
+                <span className="text-muted">{item.startAt.slice(0, 16).replace("T", " ")}</span>
+              </button>
             </li>
           ))}
         </ul>
@@ -135,12 +139,17 @@ export default function CalendarPage() {
             return (
               <section key={key} className="min-h-28 rounded-xl border border-line bg-panel p-2">
                 <p className="text-xs text-muted">{date.getDate()}</p>
-                {dayItems.map((item) => <p key={item.id} className={`mt-1 truncate rounded px-1 text-xs ${COLORS[item.eventType] ?? "bg-line"}`}>{item.title}</p>)}
+                {dayItems.map((item) => (
+                  <button key={`${item.kind}-${item.id}`} type="button" className={`mt-1 block w-full truncate rounded px-1 text-left text-xs ${COLORS[item.eventType] ?? "bg-line"}`} onClick={() => setSelected({ dealId: item.dealId ?? null, title: item.title })}>
+                    {item.title}
+                  </button>
+                ))}
               </section>
             );
           })}
         </div>
       )}
+      {selected ? <DealDrawer dealId={selected.dealId} title={selected.title} onClose={() => setSelected(null)} /> : null}
     </div>
   );
 }

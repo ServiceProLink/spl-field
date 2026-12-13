@@ -20,6 +20,7 @@ type AgentRow = {
   pendingSignOffs: number;
   overdueDeadlines: number;
   upcomingDeadlines: number;
+  blockers?: string[];
 };
 type DealCard = {
   id: string;
@@ -35,6 +36,7 @@ type DealCard = {
   attention: string[];
   tone: "danger" | "warn" | "good" | "neutral";
   readinessPercent: number | null;
+  blockers?: string[];
 };
 type Board = {
   brokerage: string;
@@ -57,6 +59,7 @@ type Packet = {
   documents: { id: string; name: string; categoryLabel: string; version: number; reviewLabel: string; notes: string | null }[];
   requiredDocuments: { label: string; present: boolean }[];
   deadlines: { label: string; dueLabel: string; stateLabel: string; tone: DealCard["tone"] }[];
+  blockers?: string[];
 };
 
 const FILTERS = [
@@ -119,7 +122,12 @@ export default function OversightPage() {
       router.replace("/login");
       return;
     }
-    loadBoard().catch((err: Error) => setError(err.message));
+    const deal = new URLSearchParams(window.location.search).get("deal");
+    loadBoard()
+      .then(() => {
+        if (deal) return openDeal(deal);
+      })
+      .catch((err: Error) => setError(err.message));
     // The first load uses the initial filters. Later changes call loadBoard directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
@@ -249,6 +257,7 @@ export default function OversightPage() {
                 <div><dt className="text-xs text-muted">Due this week</dt><dd>{agent.upcomingDeadlines}</dd></div>
               </dl>
               {agent.byStage.length > 0 ? <p className="mt-2 text-xs text-muted">{agent.byStage.map((item) => `${item.label} ${item.count}`).join(" · ")}</p> : null}
+              {agent.blockers && agent.blockers.length > 0 ? <p className="mt-2 text-xs text-brass">{agent.blockers.join(" · ")}</p> : null}
             </article>
           ))}
         </div>
@@ -272,6 +281,7 @@ export default function OversightPage() {
                   <td className="py-3 pr-3">
                     <button type="button" className="font-medium" onClick={() => apply({ agentId: agent.id })}>{agent.name}</button>
                     <p className="text-xs text-muted">{agent.roleLabel}{agent.byStage.length ? ` · ${agent.byStage.map((item) => `${item.label} ${item.count}`).join(", ")}` : ""}</p>
+                    {agent.blockers && agent.blockers.length > 0 ? <p className="text-xs text-brass">{agent.blockers.join(" · ")}</p> : null}
                   </td>
                   <td className="py-3 pr-3">{agent.activeDeals}{agent.closedDeals ? ` + ${agent.closedDeals} closed` : ""}</td>
                   <td className="py-3 pr-3">
@@ -345,6 +355,11 @@ export default function OversightPage() {
                 </div>
                 <button type="button" className="text-sm text-muted" onClick={() => setPacket(null)}>Close</button>
               </div>
+              {packet.blockers && packet.blockers.length > 0 ? (
+                <ul className="mt-3 flex flex-wrap gap-1">
+                  {packet.blockers.map((line) => <li key={line} className="rounded-full bg-sand px-2 py-1 text-xs">{line}</li>)}
+                </ul>
+              ) : null}
               <p className="mt-3 text-sm">{packet.deal.complianceLabel}</p>
               {packet.notes ? <p className="mt-1 text-sm text-muted">{packet.notes}</p> : null}
               {packet.packetRequired ? (
@@ -426,6 +441,9 @@ export default function OversightPage() {
                 <p className="mt-2 text-sm">{deal.complianceLabel}{deal.readinessPercent != null ? ` · ${deal.readinessPercent}% ready` : ""}</p>
                 <div className="mt-2 flex flex-wrap gap-1">
                   {deal.attention.map((item) => (
+                    <span key={item} className="rounded-full bg-sand px-2 py-0.5 text-xs">{item}</span>
+                  ))}
+                  {(deal.blockers ?? []).filter((item) => !deal.attention.includes(item)).map((item) => (
                     <span key={item} className="rounded-full bg-sand px-2 py-0.5 text-xs">{item}</span>
                   ))}
                 </div>

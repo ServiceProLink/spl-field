@@ -49,7 +49,8 @@ export function migrateDealSteward(db: DB): void {
       due_date TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending',
       reminder_sent_at TEXT,
-      basis TEXT
+      basis TEXT,
+      origin TEXT
     );
     CREATE INDEX IF NOT EXISTS deal_deadlines_deal ON deal_deadlines(company_id, deal_id, due_date);
 
@@ -61,7 +62,8 @@ export function migrateDealSteward(db: DB): void {
       position INTEGER NOT NULL,
       done INTEGER NOT NULL DEFAULT 0,
       done_at TEXT,
-      done_by TEXT
+      done_by TEXT,
+      playbook_key TEXT
     );
     CREATE INDEX IF NOT EXISTS deal_checklist_deal ON deal_checklist_items(company_id, deal_id, position);
 
@@ -385,8 +387,40 @@ export function migrateDealSteward(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS dealsteward_webhook_deliveries_hook ON dealsteward_webhook_deliveries(company_id, webhook_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_stage_playbooks (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      documents_json TEXT NOT NULL,
+      tasks_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(company_id, stage)
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_stage_playbooks_company ON dealsteward_stage_playbooks(company_id, stage);
+
+    CREATE TABLE IF NOT EXISTS deal_reminder_drafts (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      audience TEXT NOT NULL,
+      party_id TEXT,
+      recipient_user_id TEXT,
+      recipient_name TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      subject TEXT,
+      body TEXT NOT NULL,
+      reason_key TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft',
+      created_at TEXT NOT NULL,
+      UNIQUE(company_id, deal_id, audience, reason_key)
+    );
+    CREATE INDEX IF NOT EXISTS deal_reminder_drafts_company ON deal_reminder_drafts(company_id, deal_id, created_at);
   `);
   ensureColumn(db, "realtor_settings", "display_name", "TEXT");
+  ensureColumn(db, "deal_checklist_items", "playbook_key", "TEXT");
+  ensureColumn(db, "deal_deadlines", "origin", "TEXT");
   ensureColumn(db, "realtor_settings", "tagline", "TEXT");
   ensureColumn(db, "realtor_settings", "checklist_json", "TEXT");
   ensureColumn(db, "realtor_settings", "compliance_templates_json", "TEXT");
