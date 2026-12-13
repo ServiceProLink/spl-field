@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DEAL_STAGES } from "@serviceprolink/shared";
+import { ChevronRight } from "lucide-react";
 import { api, getToken, type Deal } from "@/lib/api";
 import { duePhrase, formatDay, titleCase } from "@/lib/format";
 import { HouseThumb } from "@/components/PropertyMedia";
@@ -15,6 +16,14 @@ export default function PipelinePage() {
   const [deals, setDeals] = useState<Deal[] | null>(null);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState("");
+  const boardRef = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+
+  function measure() {
+    const el = boardRef.current;
+    if (!el) return;
+    setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 24);
+  }
 
   function load() {
     return api<{ deals: Deal[] }>("/dealsteward/deals").then((data) => setDeals(data.deals));
@@ -27,6 +36,12 @@ export default function PipelinePage() {
     }
     load().catch((err: Error) => setError(err.message));
   }, [router]);
+
+  useEffect(() => {
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [deals]);
 
   async function move(id: string, stage: string) {
     const current = deals?.find((deal) => deal.id === id);
@@ -42,11 +57,12 @@ export default function PipelinePage() {
   }
 
   return (
-    <div data-testid="deals-screen">
-      <PageHeader title="Deals" detail="Drag a card to another stage, or use Move on the card." />
+    <div data-testid="deals-screen" className="min-w-0">
+      <PageHeader title="Deals" detail="Drag a card to another stage, or use Move on the card. Scroll sideways for the rest of the board." />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
       {deals === null && !error ? <SkeletonRows count={3} /> : (
-        <div className="flex gap-3 overflow-x-auto pb-2">
+        <div className="relative min-w-0">
+        <div className="flex gap-3 overflow-x-auto pb-3 pr-4" data-testid="deal-board" ref={boardRef} onScroll={measure}>
           {DEAL_STAGES.map((stage) => {
             const column = (deals ?? []).filter((deal) => deal.stage === stage.id);
             const volume = column.reduce((sum, deal) => sum + (deal.purchasePrice || 0), 0);
@@ -98,6 +114,15 @@ export default function PipelinePage() {
               </section>
             );
           })}
+        </div>
+        {more ? (
+          <>
+            <div className="pointer-events-none absolute inset-y-0 right-0 w-16 bg-gradient-to-l from-paper to-transparent" aria-hidden />
+            <div className="pointer-events-none absolute right-2 top-8 flex h-8 w-8 items-center justify-center rounded-full border border-line bg-panel text-muted shadow-sm" aria-hidden>
+              <ChevronRight size={16} />
+            </div>
+          </>
+        ) : null}
         </div>
       )}
     </div>

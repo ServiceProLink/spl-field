@@ -7,6 +7,7 @@ import { hashPassword } from "../password";
 import { defaultPermissions } from "../services/office";
 import { ensureCompanyBasics, ensureSubscription } from "../services/platform";
 import { applyPlaybooksForCompany, ensureStarterPlaybooks } from "./playbooks";
+import { placeKey } from "../services/housePoint";
 
 /**
  * Dedicated sample brokerage for DealSteward. Every row uses company id co_ds_demo.
@@ -872,6 +873,42 @@ function seedHomeFacts(db: DB): void {
   };
   for (const [idValue, [beds, baths]] of Object.entries(facts)) {
     run(db, `UPDATE deals SET beds = ?, baths = ? WHERE id = ? AND company_id = ? AND beds IS NULL`, beds, baths, idValue, CO);
+  }
+  seedMapPins(db);
+}
+
+/**
+ * The sample streets are made up, so Census and Photon often have no house to photograph.
+ * These pins are real spots in the matching Jacksonville neighborhoods. Street View still
+ * needs GOOGLE_MAPS_API_KEY on the API; without it the photo is the satellite picture of this point.
+ */
+function seedMapPins(db: DB, now = new Date()): void {
+  const pins: [string, number, number][] = [
+    ["18 Seagrape Lane, Jacksonville, FL 32250", 30.2864, -81.3934],
+    ["742 Oleander Avenue, Jacksonville, FL 32205", 30.3156, -81.6912],
+    ["15 Cedar Key Court, Jacksonville, FL 32225", 30.3482, -81.5194],
+    ["9 River Birch Way, Jacksonville, FL 32207", 30.3074, -81.6491],
+    ["55 Jasmine Court, Jacksonville, FL 32207", 30.3044, -81.6552],
+    ["410 Magnolia Street, Jacksonville, FL 32205", 30.3124, -81.6784],
+    ["88 Palmetto Drive, Jacksonville, FL 32211", 30.3316, -81.5982],
+    ["220 Marsh View Lane, Jacksonville, FL 32225", 30.3552, -81.5062],
+    ["12 Lighthouse Court, Jacksonville, FL 32233", 30.2914, -81.3914],
+    ["8 Dune Lane, Atlantic Beach, FL", 30.3364, -81.3986],
+    ["77 Listing Street, Jacksonville, FL", 30.3286, -81.6552],
+    ["200 Offer Avenue, Jacksonville, FL", 30.3204, -81.6624],
+    ["41 Palms Court, Jacksonville, FL", 30.3186, -81.6702],
+    ["100 Demo Dock Street, Jacksonville, FL", 30.3252, -81.6486],
+  ];
+  const stamp = now.toISOString();
+  for (const [address, lat, lng] of pins) {
+    const key = placeKey(address);
+    if (key && !one(db, `SELECT query FROM geocodes WHERE query = ?`, key)) {
+      run(db, `INSERT INTO geocodes (query, lat, lng, source, created_at) VALUES (?, ?, ?, 'seed:address', ?)`, key, lat, lng, stamp);
+    }
+    const locate = `locate:${address.replace(/\s+/g, " ").trim().toLowerCase()}`;
+    if (!one(db, `SELECT query FROM geocodes WHERE query = ?`, locate)) {
+      run(db, `INSERT INTO geocodes (query, lat, lng, source, created_at) VALUES (?, ?, ?, 'seed:address', ?)`, locate, lat, lng, stamp);
+    }
   }
 }
 

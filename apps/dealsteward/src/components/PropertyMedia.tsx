@@ -22,13 +22,11 @@ function useHousePhoto(address: string): Photo | null {
     let cancel = false;
     api<Photo>(`/geocode/house-photo?q=${encodeURIComponent(address.trim())}`)
       .then((data) => {
-        photos.set(key, data);
+        if (data.found) photos.set(key, data);
         if (!cancel) setPhoto(data);
       })
       .catch(() => {
-        const miss = { found: false as const };
-        photos.set(key, miss);
-        if (!cancel) setPhoto(miss);
+        if (!cancel) setPhoto({ found: false });
       });
     return () => { cancel = true; };
   }, [address, key]);
@@ -36,6 +34,7 @@ function useHousePhoto(address: string): Photo | null {
 }
 
 export function directionsUrl(address: string): string {
+  // A normal Google Maps link. This does not call the Directions API.
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address)}`;
 }
 
@@ -46,21 +45,30 @@ function mapImage(lat: number, lng: number): string {
   return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/export?bbox=${box}&bboxSR=4326&imageSR=3857&size=480,240&format=png&f=image`;
 }
 
-function Placeholder({ address }: { address: string }) {
+function streetLine(address: string): string {
+  const line = address.split(",")[0]?.trim();
+  return line && line !== "Address not set yet" ? line : "New home";
+}
+
+function DesignedThumb({ label, className = "" }: { label: string; className?: string }) {
   return (
-    <div className="flex h-full w-full items-end bg-[linear-gradient(160deg,#d7ebe6,#f4f5f7_55%,#e7eef8)] p-4 dark:bg-[linear-gradient(160deg,#16332f,#171b20)]" data-testid="house-placeholder">
-      <p className="text-[13px] font-medium text-ink/80">{address}</p>
-    </div>
+    <span className={`relative flex items-end overflow-hidden bg-[linear-gradient(145deg,#e7f3ef_0%,#f7f4ee_55%,#e7eef6_100%)] px-2 py-1.5 ${className}`} data-testid="house-placeholder">
+      <svg viewBox="0 0 64 40" className="pointer-events-none absolute inset-0 h-full w-full text-[#0f6e62]/25" aria-hidden>
+        <path d="M8 24 L32 8 L56 24" fill="none" stroke="currentColor" strokeWidth="2" />
+        <path d="M16 24 V36 H48 V24" fill="currentColor" opacity="0.35" />
+        <path d="M28 36 V26 H36 V36" fill="#f7f4ee" />
+      </svg>
+      <span className="relative truncate text-[10px] font-medium text-[#143f34]">{label}</span>
+    </span>
   );
 }
 
 export function HouseThumb({ address, className = "" }: { address: string; className?: string }) {
   const photo = useHousePhoto(address);
-  if (!address.trim() || address === "Address not set yet") return null;
-  if (!photo || !photo.found) {
-    return <span className={`block bg-[#d7ebe6] ${className}`} aria-hidden />;
+  if (photo?.found) {
+    return <img src={`data:${photo.contentType};base64,${photo.imageBase64}`} alt="" className={`object-cover ${className}`} />;
   }
-  return <img src={`data:${photo.contentType};base64,${photo.imageBase64}`} alt="" className={`object-cover ${className}`} />;
+  return <DesignedThumb label={streetLine(address)} className={className} />;
 }
 
 export function PropertyHero({ address }: { address: string }) {
@@ -81,7 +89,7 @@ export function PropertyHero({ address }: { address: string }) {
         {photo?.found ? (
           <img src={`data:${photo.contentType};base64,${photo.imageBase64}`} alt={`Front of ${address}`} className="h-full w-full object-cover" />
         ) : (
-          <Placeholder address={address} />
+          <DesignedThumb label={streetLine(address)} className="h-full w-full p-4 text-[13px]" />
         )}
         <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-medium text-white">{photo ? label : "Looking up the house"}</span>
       </div>

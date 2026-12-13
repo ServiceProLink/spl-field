@@ -1,3 +1,4 @@
+import { one, run, type DB } from "../db";
 import { zipTown } from "./places";
 
 export type AddressSuggestion = {
@@ -211,11 +212,11 @@ export function clearAddressCache(): void {
   remoteCache.clear();
 }
 
-async function cached(key: string, load: () => Promise<Located[]>, now = Date.now()): Promise<Located[]> {
+async function cached(key: string, load: () => Promise<Located[]>, now = Date.now(), keepEmpty = false): Promise<Located[]> {
   const hit = remoteCache.get(key);
   if (hit && now - hit.at < CACHE_TTL_MS) return hit.value;
   const value = await load();
-  if (value.length > 0) {
+  if (value.length > 0 || keepEmpty) {
     if (remoteCache.size >= CACHE_MAX) remoteCache.delete(remoteCache.keys().next().value as string);
     remoteCache.set(key, { at: now, value });
   }
@@ -264,13 +265,11 @@ type GoogleComponent = { longText?: string; shortText?: string; types?: string[]
  * Only predictions here (no per-row details call); the pick resolves the ZIP once via googlePlaceAddress.
  */
 async function googleSuggest(query: string, key: string, fetchImpl: typeof fetch, session?: string): Promise<Located[]> {
-  // Inside the service area first (Google's bias alone still lists other states), then anywhere in the US.
-  const [local, wide] = await Promise.all([
-    googleAutocomplete(query, key, fetchImpl, session, true).catch(() => [] as Located[]),
-    googleAutocomplete(query, key, fetchImpl, session, false),
-  ]);
-  const seen = new Set<string>();
-  return [...local, ...wide].filter((item) => (seen.has(item.placeId ?? item.label) ? false : (seen.add(item.placeId ?? item.label), true)));
+  // One autocomplete request per keystroke. The wider US search runs only when the service area has nothing,
+  // and it reuses the same session token so both calls stay on one Places bill.
+  const local = await googleAutocomplete(query, key, fetchImpl, session, true).catch(() => [] as Located[]);
+  if (local.length > 0) return local;
+  return googleAutocomplete(query, key, fetchImpl, session, false);
 }
 
 async function googleAutocomplete(query: string, key: string, fetchImpl: typeof fetch, session: string | undefined, insideArea: boolean): Promise<Located[]> {
@@ -304,10 +303,21 @@ async function googleAutocomplete(query: string, key: string, fetchImpl: typeof 
   return out;
 }
 
-/** Full street, city, state and ZIP for a picked Google suggestion (ends the billing session). */
-export async function googlePlaceAddress(placeId: string, fetchImpl: typeof fetch = fetch, session?: string): Promise<AddressSuggestion | null> {
+/** Full street, city, state and ZIP for a picked Google suggestion (ends the billing session). The same place is stored, so Google is asked once. */
+export async function googlePlaceAddress(placeId: string, fetchImpl: typeof fetch = fetch, session?: string, db?: DB): Promise<AddressSuggestion | null> {
   const key = process.env.GOOGLE_PLACES_API_KEY?.trim();
   if (!key || !/^[A-Za-z0-9_-]{10,300}$/.test(placeId)) return null;
+  if (db) {
+    const hit = one<{ payload: string }>(db, `SELECT payload FROM place_details_cache WHERE place_id = ?`, placeId);
+    if (hit?.payload) {
+      try {
+        const saved = JSON.parse(hit.payload) as AddressSuggestion;
+        if (saved?.address1 && saved.city) return saved;
+      } catch {
+        /* a bad row is looked up again */
+      }
+    }
+  }
   const url = `https://places.googleapis.com/v1/places/${encodeURIComponent(placeId)}${session ? `?sessionToken=${encodeURIComponent(session)}` : ""}`;
   // "location" = the rooftop point for this exact place. The house photo uses it, so it shows the picked home.
   const response = await fetchImpl(url, { headers: { "X-Goog-Api-Key": key, "X-Goog-FieldMask": "addressComponents,location" }, signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS) });
@@ -325,29 +335,43 @@ export async function googlePlaceAddress(placeId: string, fetchImpl: typeof fetc
   if (!address1 || !city) return null;
   const lat = Number(details.location?.latitude);
   const lng = Number(details.location?.longitude);
-  return { ...row(address1, city, state, postalCode), ...(Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) ? { lat, lng } : {}) };
+  const address = { ...row(address1, city, state, postalCode), ...(Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0) ? { lat, lng } : {}) };
+  if (db) run(db, `INSERT OR REPLACE INTO place_details_cache (place_id, payload, created_at) VALUES (?, ?, ?)`, placeId, JSON.stringify(address), new Date().toISOString());
+  return address;
 }
 
 /**
  * Rooftop point for a typed address (no suggestion picked) from Google Places Text Search.
  * Only accepted when Google matched an actual address (street_address / premise / subpremise), never a street or town.
+ * "miss" is a real answer (no house) and is safe to cache. "unavailable" is no key, a test run, or a network error.
  */
-export async function googleAddressPoint(query: string, fetchImpl: typeof fetch = fetch): Promise<{ lat: number; lng: number } | null> {
+export type GooglePointResult =
+  | { status: "point"; lat: number; lng: number }
+  | { status: "miss" }
+  | { status: "unavailable" };
+
+export async function googleAddressPoint(query: string, fetchImpl: typeof fetch = fetch): Promise<GooglePointResult> {
   const key = process.env.GOOGLE_PLACES_API_KEY?.trim();
-  if (!key || process.env.NODE_ENV === "test" || query.trim().length < 6) return null;
-  const response = await fetchImpl("https://places.googleapis.com/v1/places:searchText", {
-    method: "POST",
-    headers: { "content-type": "application/json", "X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.location,places.types" },
-    body: JSON.stringify({ textQuery: query, regionCode: "US", pageSize: 1 }),
-    signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
-  });
-  if (!response.ok) return null;
-  const place = ((await response.json()) as { places?: { location?: { latitude?: number; longitude?: number }; types?: string[] }[] }).places?.[0];
-  const types = place?.types ?? [];
-  if (!types.some((type) => type === "street_address" || type === "premise" || type === "subpremise")) return null;
-  const lat = Number(place?.location?.latitude);
-  const lng = Number(place?.location?.longitude);
-  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  if (!key || query.trim().length < 6) return { status: "unavailable" };
+  // Tests pass their own fetch when they mean to exercise this. The default fetch must not call Google during the suite.
+  if (process.env.NODE_ENV === "test" && fetchImpl === fetch) return { status: "unavailable" };
+  try {
+    const response = await fetchImpl("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Goog-Api-Key": key, "X-Goog-FieldMask": "places.location,places.types" },
+      body: JSON.stringify({ textQuery: query, regionCode: "US", pageSize: 1 }),
+      signal: AbortSignal.timeout(REMOTE_TIMEOUT_MS),
+    });
+    if (!response.ok) return { status: "unavailable" };
+    const place = ((await response.json()) as { places?: { location?: { latitude?: number; longitude?: number }; types?: string[] }[] }).places?.[0];
+    const types = place?.types ?? [];
+    if (!types.some((type) => type === "street_address" || type === "premise" || type === "subpremise")) return { status: "miss" };
+    const lat = Number(place?.location?.latitude);
+    const lng = Number(place?.location?.longitude);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { status: "point", lat, lng } : { status: "miss" };
+  } catch {
+    return { status: "unavailable" };
+  }
 }
 
 /**
@@ -371,7 +395,7 @@ export async function suggestAddresses(
   const cacheKey = query.trim().toLowerCase().replace(/\s+/g, " ");
   if (allowNetwork && googleKey) {
     try {
-      remote.push(...await cached(`g:${cacheKey}`, () => googleSuggest(query, googleKey, fetchImpl, options.session)));
+      remote.push(...await cached(`g:${cacheKey}`, () => googleSuggest(query, googleKey, fetchImpl, options.session), Date.now(), true));
     } catch {
       /* fall through to the keyless providers and local rows */
     }

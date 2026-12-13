@@ -1183,6 +1183,25 @@ CREATE TABLE IF NOT EXISTS intake_alerts (
 --   staff_knowledge   what the business sells and how it works (no prices); used by Ask for everyone in that company.
 --   pricing_knowledge internal price notes; only given to people who can see prices.
 --   customer_guide    rules and facts for customer-facing drafts (replies, text suggestions, AI rep wording).
+-- One resolved house photo per address and map point. Google Street View is asked at most once;
+-- a later key can still upgrade a satellite picture that was saved before Street View was checked.
+CREATE TABLE IF NOT EXISTS house_photo_cache (
+  cache_key TEXT PRIMARY KEY,
+  google_checked INTEGER NOT NULL DEFAULT 0,
+  source TEXT,
+  content_type TEXT,
+  image_base64 TEXT,
+  attribution TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Place Details (the paid end of an autocomplete session), once per Google place id.
+CREATE TABLE IF NOT EXISTS place_details_cache (
+  place_id TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS company_ai_knowledge (
   company_id TEXT PRIMARY KEY REFERENCES companies(id),
   staff_knowledge TEXT NOT NULL DEFAULT '',

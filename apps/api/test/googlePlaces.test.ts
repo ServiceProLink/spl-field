@@ -36,6 +36,7 @@ test("with a Places key set, half-typed lines use Google (New) and the pick fill
     assert.ok(!auto?.url.includes("test-only-placeholder"));
     assert.deepEqual(auto?.body?.includedRegionCodes, ["us"]);
     assert.equal(auto?.body?.sessionToken, "sess-1");
+    assert.equal(seen.filter((call) => call.url.endsWith("places:autocomplete")).length, 1, "a hit inside the service area is one autocomplete call");
     const picked = await googlePlaceAddress("ChIJsample2430", fetchImpl, "sess-1");
     assert.deepEqual(picked && { address1: picked.address1, city: picked.city, state: picked.state, postalCode: picked.postalCode }, { address1: "2430 Airport Blvd", city: "Pensacola", state: "FL", postalCode: "32504" });
 
@@ -48,6 +49,61 @@ test("with a Places key set, half-typed lines use Google (New) and the pick fill
     }) as typeof fetch;
     const fallback = await suggestAddresses("1750 Creighton Rd", [], googleDown, { network: true });
     assert.equal(fallback[0]?.label, "1750 Creighton Rd, Pensacola, FL 32504");
+  } finally {
+    if (before === undefined) delete process.env.GOOGLE_PLACES_API_KEY;
+    else process.env.GOOGLE_PLACES_API_KEY = before;
+  }
+});
+
+test("Places autocomplete stays on one session and only widens the search when the service area is empty", async () => {
+  const before = process.env.GOOGLE_PLACES_API_KEY;
+  process.env.GOOGLE_PLACES_API_KEY = "test-only-placeholder";
+  try {
+    clearAddressCache();
+    const bodies: Record<string, unknown>[] = [];
+    const fetchImpl = (async (_url: string | URL, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+      bodies.push(body);
+      const inside = "locationRestriction" in body;
+      if (inside) return json({ suggestions: [] });
+      return json({ suggestions: [{ placePrediction: { placeId: "ChIJwide", text: { text: "9 Far St, Atlanta, GA, USA" }, structuredFormat: { mainText: { text: "9 Far St" }, secondaryText: { text: "Atlanta, GA, USA" } } } }] });
+    }) as typeof fetch;
+    const result = await suggestAddresses("9 far", [], fetchImpl, { network: true, session: "sess-wide" });
+    assert.equal(result[0]?.placeId, "ChIJwide");
+    assert.equal(bodies.length, 2);
+    assert.equal(bodies[0]?.sessionToken, "sess-wide");
+    assert.equal(bodies[1]?.sessionToken, "sess-wide");
+    assert.ok("locationRestriction" in bodies[0]!);
+    assert.ok(!("locationRestriction" in bodies[1]!));
+  } finally {
+    if (before === undefined) delete process.env.GOOGLE_PLACES_API_KEY;
+    else process.env.GOOGLE_PLACES_API_KEY = before;
+    clearAddressCache();
+  }
+});
+
+test("the same Google place is fetched once", async () => {
+  const before = process.env.GOOGLE_PLACES_API_KEY;
+  process.env.GOOGLE_PLACES_API_KEY = "test-only-placeholder";
+  const { createContext } = await import("./helpers");
+  const ctx = createContext();
+  try {
+    let calls = 0;
+    const fetchImpl = (async () => {
+      calls += 1;
+      return json({ addressComponents: [
+        { longText: "18", shortText: "18", types: ["street_number"] },
+        { longText: "Seagrape Lane", shortText: "Seagrape Ln", types: ["route"] },
+        { longText: "Jacksonville", shortText: "Jacksonville", types: ["locality"] },
+        { longText: "Florida", shortText: "FL", types: ["administrative_area_level_1"] },
+        { longText: "32250", shortText: "32250", types: ["postal_code"] },
+      ], location: { latitude: 30.28, longitude: -81.39 } });
+    }) as typeof fetch;
+    const first = await googlePlaceAddress("ChIJonceplace1", fetchImpl, "sess-a", ctx.db);
+    const second = await googlePlaceAddress("ChIJonceplace1", fetchImpl, "sess-b", ctx.db);
+    assert.equal(first?.postalCode, "32250");
+    assert.equal(second?.address1, first?.address1);
+    assert.equal(calls, 1);
   } finally {
     if (before === undefined) delete process.env.GOOGLE_PLACES_API_KEY;
     else process.env.GOOGLE_PLACES_API_KEY = before;

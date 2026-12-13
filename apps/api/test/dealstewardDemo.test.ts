@@ -15,6 +15,7 @@ import {
   resetDealStewardDemo,
 } from "../src/dealsteward/demo";
 import { IDS } from "../src/seed";
+import { placeKey } from "../src/services/housePoint";
 import { auth, createContext } from "./helpers";
 
 async function loginDemo(ctx: ReturnType<typeof createContext>, email: string) {
@@ -53,6 +54,9 @@ test("sample brokerage is isolated, repeatable, and ready to click through", asy
   assert.equal(deals.deals.some((deal) => deal.propertyAddress.includes("Seagrape")), true);
   assert.equal(deals.deals.some((deal) => deal.propertyAddress.includes("Oleander")), true);
   assert.equal(deals.deals.some((deal) => deal.propertyAddress.includes("Cedar Key")), true);
+  const seagrapePin = one<{ lat: number; source: string }>(ctx.db, `SELECT lat, source FROM geocodes WHERE query = ?`, placeKey("18 Seagrape Lane, Jacksonville, FL 32250"));
+  assert.equal(seagrapePin?.source, "seed:address");
+  assert.ok(seagrapePin && seagrapePin.lat > 30);
   const jordanList = (await (await ctx.app.request("/dealsteward/deals", { headers: auth(jordan) })).json()) as { deals: { propertyAddress: string }[] };
   assert.equal(jordanList.deals.some((deal) => deal.propertyAddress.includes("Oleander")), false);
   assert.equal(jordanList.deals.some((deal) => deal.propertyAddress.includes("Seagrape")), true);
