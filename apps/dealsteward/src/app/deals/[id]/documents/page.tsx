@@ -1,0 +1,59 @@
+"use client";
+
+import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { DealNav } from "@/components/Shell";
+import { api, fileToBase64, getToken } from "@/lib/api";
+
+type Doc = { id: string; name: string; category: string; version: number; reviewStatus: string; reviewNotes: string | null };
+
+export default function DocumentsPage() {
+  const params = useParams<{ id: string }>();
+  const router = useRouter();
+  const [docs, setDocs] = useState<Doc[]>([]);
+  const [review, setReview] = useState("");
+  const [category, setCategory] = useState("disclosure");
+  const [error, setError] = useState("");
+
+  async function load() {
+    const data = await api<{ documents: Doc[]; dealReview: { status: string } }>(`/dealsteward/deals/${params.id}/documents`);
+    setDocs(data.documents);
+    setReview(data.dealReview.status);
+  }
+
+  useEffect(() => {
+    if (!getToken()) {
+      router.replace("/login");
+      return;
+    }
+    load().catch((err: Error) => setError(err.message));
+  }, [params.id, router]);
+
+  return (
+    <div>
+      <h1 className="text-3xl">Document vault</h1>
+      <p className="text-sm text-muted">Deal review: {review.replaceAll("_", " ")}</p>
+      <DealNav id={params.id} />
+      {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
+      <label className="text-sm">Category
+        <select className="ml-2 rounded-lg border border-line px-2 py-1" value={category} onChange={(event) => setCategory(event.target.value)}>
+          {["contract", "addendum", "disclosure", "earnest_money_receipt", "inspection_report", "appraisal", "title_commitment", "closing_disclosure", "other"].map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}
+        </select>
+      </label>
+      <input className="mt-3 block text-sm" type="file" onChange={async (event) => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        await api(`/dealsteward/deals/${params.id}/documents`, { method: "POST", body: JSON.stringify({ name: file.name, category, contentType: file.type || "application/octet-stream", fileBase64: await fileToBase64(file) }) });
+        await load();
+      }} />
+      <ul className="mt-4 space-y-2 text-sm">
+        {docs.map((doc) => (
+          <li key={doc.id} className="rounded-xl border border-line bg-panel px-3 py-2">
+            {doc.name} · v{doc.version} · {doc.category.replaceAll("_", " ")} · {doc.reviewStatus.replaceAll("_", " ")}
+            {doc.reviewNotes ? ` — ${doc.reviewNotes}` : ""}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

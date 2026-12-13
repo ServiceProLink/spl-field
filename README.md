@@ -10,8 +10,9 @@ Mock GoHighLevel is the default. Development and tests do not text customers or 
 
 | Path | What it is |
 | --- | --- |
-| `apps/api` | Hono API, SQLite, webhook intake, stage sync, messaging |
+| `apps/api` | Hono API, SQLite, webhook intake, stage sync, messaging. DealSteward routes live under `/dealsteward`. |
 | `apps/web` | Dispatcher console (Next.js) |
+| `apps/dealsteward` | DealSteward, the realtor console (Next.js). Separate from the contractor board. |
 | `apps/mobile` | Crew app (Expo / React Native). Own `node_modules`, not an npm workspace, so Expo's React is not hoisted. |
 | `packages/shared` | Checklist, templates, quiet hours, offline queue, types |
 
@@ -38,7 +39,18 @@ Three processes. Ports are fixed so they do not collide with common dev servers.
 npm run dev:api      # http://127.0.0.1:4310
 npm run dev:web      # http://127.0.0.1:4311
 npm run dev:mobile   # http://127.0.0.1:4312  (Expo web). iOS/Android: cd apps/mobile && npx expo start
+npm run dev:dealsteward  # http://127.0.0.1:4313
 ```
+
+### DealSteward
+
+DealSteward is a separate realtor console on port 4313. It uses the same API, sign-in, company isolation, and GoHighLevel connection as SPL Field. It does not show jobs, crews, price book, estimates, or timesheets.
+
+Sign in with a brokerage user (local pilot: Dawn Menke, `dmenke2222@gmail.com`, password `pilot-demo`). Set `NEXT_PUBLIC_API_URL` if the API is not on `http://127.0.0.1:4310`. AI calls use `AI_PROVIDER`, `AI_API_KEY`, `AI_MODEL`, and optional `AI_BASE_URL` — the same OpenAI-compatible settings as the rest of the API. With those unset, contract extraction and listing copy use the built-in rules engine.
+
+Realtors upload their own licensed form PDFs and must check the license attestation before a template can be used. DealSteward does not include Florida FAR/BAR forms. Outbound SMS requires a logged consent record, an A2P 10DLC status of approved on the brokerage settings page, and, for automated texts, the Florida 8:00 AM–8:00 PM window in the brokerage texting timezone. `STOP` opts the party out. Live MLS sync is not in this release.
+
+The realtor console also has a calendar (month, week, agenda, and `.ics` export), e-sign links at `/sign/:token`, a document vault and broker compliance queue, a seller net sheet, showing-feedback drafts, a room-to-room photo tour at `/tour/:slug` when published, and Integrations for tenant API keys plus signed outbound webhooks. Inbound leads post to `POST /dealsteward/webhooks/inbound/lead` with a brokerage API key.
 
 The API listens on `0.0.0.0`. The first boot seeds Fortress Floor Coatings, the Housecall Pro team, the Gulf Breeze crew, the 10-step coating checklist, the four approved texts, and two sample jobs (Pat Sample's garage today, Jordan Sample's unscheduled patio). Sample jobs are never texted or stage-synced when `GHL_MODE=live`.
 
