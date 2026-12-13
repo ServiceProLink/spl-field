@@ -60,6 +60,7 @@ export function ServiceTypeSelect({ value, onChange, label = "Service type", cla
   return (
     <select aria-label={label} className={className} value={value ?? ""} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
       <option value="">Automatic</option>
+      {value && !serviceTypes.includes(value) ? <option value={value}>{value} (not on list)</option> : null}
       {serviceTypes.map((type) => <option key={type} value={type}>{type}</option>)}
     </select>
   );

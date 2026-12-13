@@ -1,24 +1,16 @@
-/** GB-9 service types used for "revenue by service type". A job's type is set on the job, or guessed from its title and estimate lines. */
-export const SERVICE_TYPES = ["Garage floor", "Patio / porch", "Pool deck", "Driveway / walkway", "Commercial / shop", "Repair", "Other"] as const;
-export type ServiceType = (typeof SERVICE_TYPES)[number];
+import { COATING_SERVICE_TYPES, classifyServiceType, matchServiceType } from "@serviceprolink/shared";
 
-const RULES: [RegExp, ServiceType][] = [
-  [/pool/i, "Pool deck"],
-  [/garage|metallic|flake|epoxy floor/i, "Garage floor"],
-  [/patio|porch|lanai|deck/i, "Patio / porch"],
-  [/drive ?way|walkway|sidewalk/i, "Driveway / walkway"],
-  [/shop|warehouse|commercial|showroom|restaurant|kitchen|hangar/i, "Commercial / shop"],
-  [/crack|spall|repair|grind/i, "Repair"],
-];
+/** GB-9 service types used for "revenue by service type". A job's type is set on the job, or guessed from its title and estimate lines.
+ * SERVICE_TYPES is the concrete-coatings list; each company has its own list (tradeConfig.companyServiceTypes). */
+export const SERVICE_TYPES = COATING_SERVICE_TYPES;
+export type ServiceType = string;
 
-export function classifyService(text: string | null | undefined): ServiceType {
-  const value = text ?? "";
-  for (const [pattern, type] of RULES) if (pattern.test(value)) return type;
-  return "Other";
+/** Guesses the service type from free text, using the company's list (the coating list when none is given). */
+export function classifyService(text: string | null | undefined, serviceTypes: readonly string[] = SERVICE_TYPES): ServiceType {
+  return classifyServiceType(text, serviceTypes);
 }
 
-export function cleanServiceType(value: unknown): ServiceType | null {
-  if (value === null || value === undefined || value === "") return null;
-  const match = SERVICE_TYPES.find((type) => type.toLowerCase() === String(value).trim().toLowerCase());
-  return match ?? null;
+/** The exact service type a value names on the company's list (the coating list when none is given), or null. */
+export function cleanServiceType(value: unknown, serviceTypes: readonly string[] = SERVICE_TYPES): ServiceType | null {
+  return matchServiceType(value, serviceTypes);
 }

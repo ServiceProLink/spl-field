@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { ApiError, api } from "@/lib/api";
+import { AreaTypeSelect } from "@/components/trade-settings";
 
 type ChannelResponse = {
   channel: {
@@ -209,12 +210,7 @@ export default function BookingPage() {
             </div>
             <div>
               <Label htmlFor="areaType">Area</Label>
-              <select id="areaType" name="areaType" className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm">
-                <option value="garage">Garage</option>
-                <option value="patio">Patio</option>
-                <option value="pool_deck">Pool deck</option>
-                <option value="other">Other</option>
-              </select>
+              <AreaTypeSelect className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm" />
             </div>
             <div className="sm:col-span-2">
               <Label htmlFor="requestedWindow">Time they mentioned</Label>

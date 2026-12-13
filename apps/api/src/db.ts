@@ -187,6 +187,12 @@ export function migrate(db: DB): void {
   ensureColumn(db, "jobs", "lead_source", "TEXT");
   ensureColumn(db, "jobs", "service_type", "TEXT");
   ensureColumn(db, "leads", "service_type", "TEXT");
+  // Trade presets (Dec 12 2026): every company made before trades existed is concrete_coatings, and NULL lists
+  // follow the trade preset, so existing companies keep their exact job types, service types and checklists.
+  ensureColumn(db, "companies", "trade", "TEXT NOT NULL DEFAULT 'concrete_coatings'");
+  ensureColumn(db, "companies", "job_types_json", "TEXT");
+  ensureColumn(db, "companies", "service_types_json", "TEXT");
+  db.prepare("UPDATE companies SET trade = 'concrete_coatings' WHERE trade IS NULL OR trim(trade) = ''").run();
   // Pipeline Phase 1 (Dec 12 2026): per-company website form token + optional auto-reply (off by default),
   // and the one-time missing-info auto-reply marker on each lead.
   ensureColumn(db, "companies", "web_form_token", "TEXT");

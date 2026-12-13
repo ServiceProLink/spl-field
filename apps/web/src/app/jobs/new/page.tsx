@@ -7,6 +7,7 @@ import { Input, Label } from "@/components/ui/input";
 import { AddressFields } from "@/components/address-fields";
 import { ServiceTypeSelect, SourceSelect } from "@/components/pickers";
 import { api } from "@/lib/api";
+import { AreaTypeSelect } from "@/components/trade-settings";
 
 function Form() {
   const router = useRouter();
@@ -55,11 +56,7 @@ function Form() {
         <AddressFields value={address} onChange={setAddress} required />
         <div>
           <Label htmlFor="areaType">Area</Label>
-          <select id="areaType" name="areaType" className="h-8 w-full rounded-full border border-line px-3 text-xs">
-            <option value="garage">Garage</option>
-            <option value="patio">Patio</option>
-            <option value="pool_deck">Pool deck</option>
-          </select>
+          <AreaTypeSelect className="h-8 w-full rounded-full border border-line px-3 text-xs" />
         </div>
         <div className="grid gap-1"><Label htmlFor="leadSource">Lead source</Label><SourceSelect value={leadSource} onChange={setLeadSource} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
         <div className="grid gap-1"><Label htmlFor="serviceType">Service type</Label><ServiceTypeSelect value={serviceType} onChange={setServiceType} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>

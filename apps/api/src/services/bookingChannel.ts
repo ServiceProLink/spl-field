@@ -4,6 +4,7 @@ import { copyDefaultChecklist, nextNumber } from "../seed";
 import { requireDispatch } from "./access";
 import { ApiError } from "./errors";
 import type { SessionUser } from "./types";
+import { companyJobTypes } from "./tradeConfig";
 
 type PreferenceRow = { google_ai_mode_enabled: number; updated_at: string; updated_by: string | null };
 
@@ -119,7 +120,7 @@ export function createOfficeEstimate(db: DB, user: SessionUser, input: Record<st
     last,
     normalizePhone(typeof input.phone === "string" ? input.phone : null),
     typeof input.email === "string" && input.email.trim() ? input.email.trim() : null,
-    cleanArea(input.areaType),
+    cleanArea(input.areaType, companyJobTypes(db, user.companyId).map((type) => type.key)),
     textOrNull(input.notes),
     textOrNull(input.requestedWindow),
     user.id,
@@ -231,10 +232,12 @@ function textOrNull(value: unknown): string | null {
   return trimmed || null;
 }
 
-function cleanArea(value: unknown): string | null {
+function cleanArea(value: unknown, companyKeys: readonly string[] = []): string | null {
   const area = textOrNull(value);
   if (!area) return null;
   const normalized = area.toLowerCase().replace(/\s+/g, "_");
   if (normalized === "garage" || normalized === "patio" || normalized === "pool_deck" || normalized === "other") return normalized;
+  // The company's own job types (trade preset or Settings > Company).
+  if (companyKeys.includes(normalized)) return normalized;
   return "other";
 }

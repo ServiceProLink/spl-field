@@ -6,6 +6,7 @@ import { invoiceBalances } from "./payments";
 import { canSeeCosts } from "./priceBook";
 import { jobFinancials, resolvePeriod, type Period } from "./profit";
 import { classifyService } from "./serviceTypes";
+import { companyServiceTypes } from "./tradeConfig";
 import { hoursByUser } from "./timeclock";
 import type { AppDeps, SessionUser } from "./types";
 
@@ -80,6 +81,8 @@ export function reports(deps: AppDeps, user: SessionUser, periodKey: string | nu
 
   /* ---- base rows ---- */
   const fin = new Map(jobFinancials(db, companyId).map((job) => [job.jobId, job]));
+  // The company's own service types (trade preset or Settings > Company). A type saved on a job is kept as is, even if removed later.
+  const serviceList = companyServiceTypes(db, companyId);
   const estimates = loadEstimates(db, companyId);
   const estimateByJob = new Map(estimates.filter((row) => row.job_id).map((row) => [row.job_id as string, row]));
   const lineNames = new Map<string, string>();
@@ -100,7 +103,7 @@ export function reports(deps: AppDeps, user: SessionUser, periodKey: string | nu
     return {
       ...job,
       leadSource: job.lead_source || estimate?.lead_source || "Unknown",
-      serviceType: job.service_type || classifyService(`${job.title} ${lineNames.get(job.id) ?? ""}`),
+      serviceType: job.service_type || classifyService(`${job.title} ${lineNames.get(job.id) ?? ""}`, serviceList),
       revenue: f?.revenue ?? 0,
       earnedAt: f?.earnedAt ?? null,
     };

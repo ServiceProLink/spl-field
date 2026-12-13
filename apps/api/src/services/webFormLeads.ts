@@ -8,6 +8,7 @@ import { nextLeadNumber, recordIntake, rememberSource } from "./leads";
 import { notifyUsers } from "./push";
 import { sendLeadSmsAlert } from "./leadSmsAlerts";
 import { classifyService, cleanServiceType } from "./serviceTypes";
+import { companyServiceTypes } from "./tradeConfig";
 import { capReached, logAssist } from "./ai/assist";
 import { customerGuide } from "./ai/companyKnowledge";
 import { getAiProvider } from "./ai/provider";
@@ -357,7 +358,8 @@ export async function ingestWebForm(deps: AppDeps, companyId: string, fields: We
   const now = deps.now().toISOString();
   const form = parseWebForm(fields);
   if (!form.email && !form.phone && !form.phoneRaw && !form.firstName && !form.notes) throw new ApiError(400, "EMPTY_FORM", "The form had no name, email, phone or message.");
-  const serviceType = form.projectType ? cleanServiceType(form.projectType) ?? classifyService(form.projectType) : null;
+  const serviceList = companyServiceTypes(db, companyId);
+  const serviceType = form.projectType ? cleanServiceType(form.projectType, serviceList) ?? classifyService(form.projectType, serviceList) : null;
   const existing = findCustomerByContact(db, companyId, form.email, form.phone);
   let customerId: string;
   if (existing) {

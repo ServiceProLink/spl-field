@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { DEFAULT_CHECKLIST, TEMPLATE_SEEDS, normalizePhone, zonedTimeToUtc, type Role } from "@serviceprolink/shared";
+import { TEMPLATE_SEEDS, isTradeKey, normalizePhone, tradePreset, zonedTimeToUtc, type Role } from "@serviceprolink/shared";
+import { insertChecklistTemplate } from "./tradeConfig";
 import { id, many, one, run, tx, type DB } from "../db";
 import { hashPassword, verifyPassword } from "../password";
 import { ensureCalendar, ensureNotifications } from "../seedOffice";
@@ -184,27 +185,10 @@ export function ensureCompanyBasics(db: DB, companyId: string, now = new Date())
       template.sendLocalTime,
     );
   }
+  // Starter checklist from the company's trade preset, only when the company has no checklist yet (never overwrites).
   if (!one(db, `SELECT id FROM checklist_templates WHERE company_id = ?`, companyId)) {
-    const templateId = id("tpl");
-    run(db, `INSERT INTO checklist_templates (id, company_id, name, job_type, is_default, updated_at) VALUES (?, ?, 'Standard job', NULL, 1, ?)`, templateId, companyId, stamp);
-    DEFAULT_CHECKLIST.forEach((step, index) => {
-      run(
-        db,
-        `INSERT INTO checklist_template_items (id, template_id, company_id, position, step_key, label, instructions, require_photo, require_reading, reading_label, reading_unit)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        id("titem"),
-        templateId,
-        companyId,
-        index + 1,
-        step.key,
-        step.label,
-        step.instructions,
-        step.requirePhoto ? 1 : 0,
-        step.requireReading ? 1 : 0,
-        step.readingLabel ?? null,
-        step.readingUnit ?? null,
-      );
-    });
+    const trade = one<{ trade: string | null }>(db, `SELECT trade FROM companies WHERE id = ?`, companyId)?.trade ?? null;
+    insertChecklistTemplate(db, companyId, "Standard job", tradePreset(trade).checklist, true, stamp);
   }
   ensureNotifications(db, companyId);
   ensureCalendar(db, companyId, [company.city || "Main area"]);
@@ -293,6 +277,9 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
   const postal = cleanText(input.postalCode, 10);
   const timezone = cleanText(input.timezone, 40) || "America/Chicago";
   const plan = planOrThrow(input.plan ?? "standard");
+  // Trade preset: picks the starter checklist, estimate job types and report service types. Blank = concrete_coatings.
+  if (input.trade !== undefined && input.trade !== null && input.trade !== "" && !isTradeKey(input.trade)) throw new ApiError(400, "BAD_TRADE", "Pick your trade from the list.");
+  const trade = tradePreset(typeof input.trade === "string" ? input.trade : null).key;
   if (companyName.length < 2) throw new ApiError(400, "BAD_COMPANY", "Enter the company name.");
   if (ownerName.length < 2) throw new ApiError(400, "BAD_NAME", "Enter your name.");
   if (!validEmail(email)) throw new ApiError(400, "BAD_EMAIL", "Enter a valid email.");
@@ -316,8 +303,8 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
   tx(deps.db, () => {
     run(
       deps.db,
-      `INSERT INTO companies (id, name, slug, timezone, shop_phone, legal_name, created_at, city, state, postal_code, support_email, status, created_via, onboarding_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'signup', ?)`,
+      `INSERT INTO companies (id, name, slug, timezone, shop_phone, legal_name, created_at, city, state, postal_code, support_email, status, created_via, onboarding_json, trade)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 'signup', ?, ?)`,
       companyId,
       companyName,
       uniqueSlug(deps.db, companyName),
@@ -330,6 +317,7 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
       postal || null,
       email,
       JSON.stringify({ company: true }),
+      trade,
     );
     ensureCompanyBasics(deps.db, companyId, now);
     const officeId = one<{ default_office_id: string }>(deps.db, `SELECT default_office_id FROM companies WHERE id = ?`, companyId)?.default_office_id ?? null;
@@ -348,7 +336,7 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
       JSON.stringify(defaultPermissions("owner")),
     );
     ensureSubscription(deps.db, companyId, plan.key, "trialing", now, null); // 30-day clock starts when texting is turned on
-    audit(deps.db, companyId, userId, options?.admin ? "admin_create_company" : "signup", { plan: plan.key }, now);
+    audit(deps.db, companyId, userId, options?.admin ? "admin_create_company" : "signup", { plan: plan.key, trade }, now);
   });
   return { companyId, userId };
 }

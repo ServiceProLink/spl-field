@@ -9,6 +9,7 @@ import { Input, Label } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import { SettingsNav } from "@/components/settings-nav";
 import { Toast } from "@/components/toast";
+import { TradeSettingsCard } from "@/components/trade-settings";
 
 type DiscountType = {
   id?: string;
@@ -77,6 +78,7 @@ export default function CompanySettingsPage() {
   return (
     <div className="grid gap-4 lg:grid-cols-[200px_1fr]">
       <SettingsNav />
+      <div className="grid content-start gap-4">
       <form
         className="rounded-xl border border-line bg-white p-4 pb-0"
         onChange={() => setDirty(true)}
@@ -231,6 +233,8 @@ export default function CompanySettingsPage() {
         <Toast message={message} onClose={() => setMessage("")} tone={/n't|too big|error/i.test(message) ? "error" : "ok"} />
         </fieldset>
       </form>
+      <TradeSettingsCard canEdit={canEdit} />
+      </div>
     </div>
   );
 }

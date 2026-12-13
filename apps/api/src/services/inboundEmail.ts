@@ -6,6 +6,7 @@ import { nextLeadNumber, rememberSource } from "./leads";
 import { notifyUsers } from "./push";
 import { sendLeadSmsAlert } from "./leadSmsAlerts";
 import { classifyService } from "./serviceTypes";
+import { serviceTypeForCompany } from "./tradeConfig";
 import { capReached } from "./ai/assist";
 import { getAiProvider } from "./ai/provider";
 import { recordAiUsage, withAiUsageLogging } from "./ai/usage";
@@ -634,7 +635,7 @@ async function ingestMarketplaceLead(deps: AppDeps, companyId: string, email: In
   run(
     db,
     "INSERT INTO leads (id, company_id, number, customer_id, first_name, last_name, phone, email, address1, city, state, postal_code, source, notes, status, value, assignee_user_id, archived, external_id, service_type, created_at, updated_at, last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New Lead', 0, NULL, 0, ?, ?, ?, ?, ?)",
-    leadId, companyId, leadNumber, customerId, mk.firstName || "Lead", mk.lastName ?? "", mk.phone, mk.email, mk.address1, mk.city, mk.state, mk.postalCode, mk.source, note, mk.externalId, mk.serviceType, now, now, now,
+    leadId, companyId, leadNumber, customerId, mk.firstName || "Lead", mk.lastName ?? "", mk.phone, mk.email, mk.address1, mk.city, mk.state, mk.postalCode, mk.source, note, mk.externalId, serviceTypeForCompany(db, companyId, mk.serviceType, mk.notes), now, now, now,
   );
   rememberSource(db, companyId, mk.source);
   for (const personId of officeRecipientIds(db, companyId)) {
@@ -697,6 +698,7 @@ export async function ingestInboundEmail(deps: AppDeps, companyId: string, field
     return result({ action: "ignored", reason, inbound_id: logInbound(deps, companyId, email, "ignored", reason, {}) });
   }
   const facts = merge(rules, ai?.fields);
+  facts.serviceType = serviceTypeForCompany(db, companyId, facts.serviceType, email.subject + "\n" + email.text);
 
   /* Case A: an open lead that's missing info. Fill blanks only, then re-check completeness. */
   // Only a sender matched by their own email address can fill in a lead. A phone number found in the body (which

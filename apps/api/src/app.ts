@@ -31,7 +31,7 @@ import {
   unapproveShift,
 } from "./services/timeclock";
 import { reports } from "./services/reports";
-import { SERVICE_TYPES } from "./services/serviceTypes";
+import { addPresetChecklist, companyServiceTypes, presentTradeSettings, updateTradeSettings } from "./services/tradeConfig";
 import { readFileSync } from "node:fs";
 import { INTAKE_MAX_BODY_BYTES, createIntakeLink, getIntakeDetail, inviteLanding, issueSignupIntakeLink, listIntakeAlerts, listIntakeLinks, openIntakeForm, readIntakeFile, refreshIntakeSession, reissueInvite, resendIntakeLink, revealEin, revokeIntakeLink, submitIntake } from "./services/intake";
 import { checklistType, parseOptions } from "./services/checklistTypes";
@@ -1717,6 +1717,11 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/settings/company", (c) => c.json({ company: presentCompany(deps.db, loadCompany(deps.db, c.get("user").companyId)) }));
 
+  // Trade preset + the company's estimate job types and report service types (Dec 12 2026). Anyone signed in can read
+  // them (the estimate and job pickers need them); only people who can update company settings can change them.
+  authed.get("/settings/trade", (c) => c.json({ tradeSettings: presentTradeSettings(deps.db, c.get("user").companyId) }));
+  authed.patch("/settings/trade", async (c) => c.json({ tradeSettings: updateTradeSettings(deps, c.get("user"), await readJson(c)) }));
+  authed.post("/settings/trade/checklist", async (c) => c.json({ checklist: addPresetChecklist(deps, c.get("user"), await readJson(c)) }, 201));
   authed.get("/settings/terms", (c) => c.json({ versions: listTermsVersions(deps.db, c.get("user").companyId) }));
 
   authed.get("/geocode", async (c) => {
@@ -1912,7 +1917,7 @@ export function createApp(deps: AppDeps) {
   authed.post("/marketing/campaigns/:id/send", (c) => refuseCampaignSend(deps.db, c.get("user"), c.req.param("id")));
   authed.get("/marketing/website", (c) => c.json(websiteOverview(deps, c.get("user"))));
 
-  authed.get("/lead-sources", (c) => c.json({ sources: listSources(deps.db, c.get("user").companyId, c.req.query("all") === "1"), serviceTypes: SERVICE_TYPES }));
+  authed.get("/lead-sources", (c) => c.json({ sources: listSources(deps.db, c.get("user").companyId, c.req.query("all") === "1"), serviceTypes: companyServiceTypes(deps.db, c.get("user").companyId) }));
   authed.post("/lead-sources", async (c) => c.json({ source: createSource(deps.db, c.get("user"), await readJson(c)) }, 201));
   authed.patch("/lead-sources/:id", async (c) => c.json({ source: updateSource(deps.db, c.get("user"), c.req.param("id"), await readJson(c)) }));
 

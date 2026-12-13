@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { US_TIME_ZONES } from "@serviceprolink/shared";
+import { TRADE_PRESETS, US_TIME_ZONES } from "@serviceprolink/shared";
 import { API_URL, DEMO_MODE, DEMO_WEB_URL, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_PHONE_TEL } from "@/lib/api";
 
 type Plan = { key: string; name: string; monthlyCents: number | null; placeholder: string; features: string[] };
@@ -13,7 +13,7 @@ export default function SignupPage() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [trialDays, setTrialDays] = useState(30);
   const [cardRequired, setCardRequired] = useState(false);
-  const [form, setForm] = useState({ companyName: "", ownerName: "", email: "", password: "", phone: "", city: "", state: "", postalCode: "", timezone: "America/Chicago", plan: "standard", acceptTerms: false });
+  const [form, setForm] = useState({ companyName: "", ownerName: "", email: "", password: "", phone: "", city: "", state: "", postalCode: "", timezone: "America/Chicago", trade: "concrete_coatings", plan: "standard", acceptTerms: false });
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [open, setOpen] = useState<boolean | null>(null);
@@ -82,6 +82,11 @@ export default function SignupPage() {
           <section className="space-y-3 rounded-lg border border-line bg-white p-5">
             <h2 className="text-sm font-semibold">Company</h2>
             <div><Label htmlFor="companyName">Company name</Label><Input id="companyName" value={form.companyName} onChange={set("companyName")} required /></div>
+            <div>
+              <Label htmlFor="trade">Your trade</Label>
+              <select id="trade" data-testid="signup-trade" className="h-10 w-full rounded-md border border-line bg-panel px-2 text-sm" value={form.trade} onChange={set("trade")}>{TRADE_PRESETS.map((preset) => <option key={preset.key} value={preset.key}>{preset.label}</option>)}</select>
+              <p className="mt-1 text-[11px] text-muted">Sets your starter job checklist, estimate job types and report service types. You can change all of them later in Settings.</p>
+            </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div><Label htmlFor="phone">Business phone</Label><Input id="phone" value={form.phone} onChange={set("phone")} placeholder="(850) 555-0100" /></div>
               <div>

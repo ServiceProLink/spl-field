@@ -71,6 +71,7 @@ export function publicDemoBlockedReason(method: string, path: string): string | 
     [/^\/billing(\/|$)/, "Billing is turned off in the public demo."],
     [/^\/platform(\/|$)/, "Not available in the public demo."],
     [/^\/(team\/invite|users(\/|$)|invites?(\/|$))/, "Inviting people is turned off in the public demo. In your own account you can invite your whole team."],
+    [/^\/settings\/trade/, "The demo company's trade and job types are locked. In your own account you pick your trade and edit your job types here."],
     [/^\/settings\/company/, "The demo company's profile is locked. In your own account you set your name, logo and contact info here."],
     [/^\/settings\/(ghl|payments\/(connect|refresh)|web-form|inbound-email|lead-alerts|reminders\/run)/, "Integrations are turned off in the public demo, so nothing can text, email or connect to outside accounts."],
     [/^\/integrations\//, "Integrations are turned off in the public demo."],

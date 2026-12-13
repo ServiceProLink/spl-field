@@ -16,6 +16,7 @@ import type { AppDeps, SessionUser } from "./types";
 import { canSeeCosts, priceBookLookup, priceBookUnitByName } from "./priceBook";
 import { rememberSource, resolveSourceName, syncLeadToWon } from "./leads";
 import { classifyService } from "./serviceTypes";
+import { companyJobTypes, companyServiceTypes } from "./tradeConfig";
 import { internalEstimatePayments, publicDeposit, publicPaymentOptions, publicWebUrl } from "./payments";
 import {
   composeEstimateEmailText,
@@ -639,9 +640,13 @@ type EstimateRow = {
   updated_at: string;
 };
 
+/** The job type keys saved on an estimate, as saved (a type the company later removed still shows). */
 function parseJobTypes(raw: string | null | undefined): string[] {
   if (!raw) return [];
-  try { return cleanJobTypes(JSON.parse(raw)); } catch { return cleanJobTypes(raw); }
+  let list: unknown;
+  try { list = JSON.parse(raw); } catch { list = raw.split(","); }
+  const keys = (Array.isArray(list) ? list : []).map((key) => String(key).trim()).filter((key) => /^[a-z0-9_]{1,44}$/.test(key));
+  return [...new Set(keys)];
 }
 
 /** Saves the estimate's job types and the Misc / Other text (only when the request sent them). */
@@ -649,7 +654,12 @@ function saveJobTypes(db: DB, estimateId: string, input: Record<string, unknown>
   if (input.jobTypes === undefined && input.jobTypeOther === undefined) return;
   if (input.jobTypes !== undefined && !Array.isArray(input.jobTypes) && typeof input.jobTypes !== "string" && input.jobTypes !== null) throw new ApiError(400, "BAD_JOB_TYPES", "Pick job types from the list.");
   if (input.jobTypes !== undefined) {
-    const types = cleanJobTypes(input.jobTypes ?? []);
+    // Any type on the company's list (Settings > Company > Trade and job types), plus types already on this
+    // estimate (so an estimate made before the company changed its list keeps them). Unknown keys are dropped.
+    const row = one<{ company_id: string; job_types: string | null }>(db, `SELECT company_id, job_types FROM estimates WHERE id = ?`, estimateId);
+    const catalog = row ? companyJobTypes(db, row.company_id) : [];
+    const legacy = parseJobTypes(row?.job_types).filter((key) => !catalog.some((type) => type.key === key)).map((key) => ({ key, label: key }));
+    const types = cleanJobTypes(input.jobTypes ?? [], [...catalog.filter((type) => type.key !== "misc"), ...legacy, ...catalog.filter((type) => type.key === "misc")]);
     run(db, `UPDATE estimates SET job_types = ? WHERE id = ?`, types.length ? JSON.stringify(types) : null, estimateId);
     if (!types.includes("misc")) run(db, `UPDATE estimates SET job_type_other = NULL WHERE id = ?`, estimateId);
   }
@@ -743,7 +753,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     /** Job / area types chosen on the estimate ("garage", "patio", ...), plus the typed text for Misc / Other. */
     jobTypes: parseJobTypes(row.job_types),
     jobTypeOther: row.job_type_other ?? null,
-    jobTypeLabel: jobTypeLabel(parseJobTypes(row.job_types), row.job_type_other),
+    jobTypeLabel: jobTypeLabel(parseJobTypes(row.job_types), row.job_type_other, companyJobTypes(db, row.company_id)),
     /** Satellite pin the estimator confirmed or dragged (null until they do). */
     pin: row.pin_lat != null && row.pin_lng != null ? { lat: row.pin_lat, lng: row.pin_lng, status: row.pin_status ?? "confirmed", at: row.pin_at ?? null } : null,
     leadSource: row.lead_source,
@@ -1378,7 +1388,7 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
     carryEstimatePhotosToJob(deps, row.id, jobId);
     // GB-9: the job keeps the estimate's lead source and gets a service type for reporting.
     const lineNames = many<{ name: string }>(deps.db, `SELECT l.name FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = ? ORDER BY o.position, l.position`, row.id).map((line) => line.name).join(" ");
-    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, row.lead_source, classifyService(`${lineNames} ${estimate.summary ?? ""}`), jobId);
+    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, row.lead_source, classifyService(`${lineNames} ${estimate.summary ?? ""}`, companyServiceTypes(deps.db, row.company_id)), jobId);
     // The card moves to Won Job on the pipeline whichever button made the job.
     run(deps.db, `UPDATE estimates SET job_id = ?, status = 'customer_approved', pipeline_stage = 'Won Job', updated_at = ? WHERE id = ?`, jobId, now, row.id);
     run(

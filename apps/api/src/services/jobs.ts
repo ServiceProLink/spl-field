@@ -10,6 +10,7 @@ import { ApiError } from "./errors";
 import { resolveSourceName } from "./leads";
 import { stageAfterCrewStatus } from "./pipelineStages";
 import { cleanServiceType } from "./serviceTypes";
+import { companyServiceTypes } from "./tradeConfig";
 import { mirrorJobClock } from "./timeclock";
 import { sendJobMessage } from "./messages";
 import { pushAppointment, syncJobToGhl } from "./stageSync";
@@ -449,7 +450,7 @@ export async function createManualJob(deps: AppDeps, user: SessionUser, input: R
       run(deps.db, `UPDATE jobs SET recurrence = ? WHERE id = ?`, input.recurrence.trim(), jobId);
     }
     if (assigneeIds.length) setJobAssignees(deps.db, jobId, assigneeIds);
-    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), cleanServiceType(input.serviceType), jobId);
+    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), cleanServiceType(input.serviceType, companyServiceTypes(deps.db, user.companyId)), jobId);
   });
   const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, jobId) as JobRow;
   event(deps.db, user, job, "created", null, "scheduled", "Created by the office.", now);
@@ -497,7 +498,13 @@ export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: str
     job.id,
   );
   if (input.leadSource !== undefined) run(deps.db, `UPDATE jobs SET lead_source = ? WHERE id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), job.id);
-  if (input.serviceType !== undefined) run(deps.db, `UPDATE jobs SET service_type = ? WHERE id = ?`, cleanServiceType(input.serviceType), job.id);
+  if (input.serviceType !== undefined) {
+    // The company's list, plus the type already on this job (a type the company removed later can stay).
+    const list = companyServiceTypes(deps.db, user.companyId);
+    const saved = one<{ service_type: string | null }>(deps.db, "SELECT service_type FROM jobs WHERE id = ?", job.id)?.service_type ?? null;
+    const keep = saved && !list.includes(saved) ? [saved] : [];
+    run(deps.db, `UPDATE jobs SET service_type = ? WHERE id = ?`, cleanServiceType(input.serviceType, [...list, ...keep]), job.id);
+  }
   const nextAssignees = readAssigneeInput(deps.db, user.companyId, input);
   if (nextAssignees !== undefined) setJobAssignees(deps.db, job.id, nextAssignees);
   // Office edits of the job itself: title, price and job-site address.

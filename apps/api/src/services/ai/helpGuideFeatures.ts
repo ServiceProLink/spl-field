@@ -109,9 +109,10 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
     href: "/estimates/new",
     alsoCovers: ["/estimates/[id]"],
     audience: "office",
-    keywords: ["job type", "project type", "type of job", "garage", "pool deck", "patio", "driveway", "commercial", "misc", "other job type", "flake", "flake color", "color", "special flake", "other flake", "custom color", "custom flake", "color options"],
+    keywords: ["job type", "project type", "type of job", "trade", "job types list", "service types", "hvac", "plumbing", "garage", "pool deck", "patio", "driveway", "commercial", "misc", "other job type", "flake", "flake color", "color", "special flake", "other flake", "custom color", "custom flake", "color options"],
     steps: [
-      "On \"New estimate\", or later on the estimate itself, tap one or more \"Job type\" buttons: Garage, Pool deck, Patio, Driveway, Commercial or Misc / Other.",
+      "On \"New estimate\", or later on the estimate itself, tap one or more \"Job type\" buttons. The buttons are your company's job types (for a coating company: Garage, Pool deck, Patio, Driveway, Commercial or Misc / Other).",
+      "To change the list, go to Settings > Company > \"Trade and job types\": pick your trade (concrete coatings, HVAC, plumbing, electrical, roofing, painting, landscaping, cleaning, air duct cleaning or general service), then add, rename, reorder or remove job types and report service types, and press \"Save job and service types\". Estimates you already made keep their job types.",
       "For Misc / Other, type what it is in \"Describe the other job type\". It saves as you go on an existing estimate.",
       "Job types show on the customer's estimate page and the PDF.",
       "For colors, add a line from \"Add from price book\" and pick it in \"Color or flake option\". Items list their choices in the price book under \"Color / flake options (optional, comma separated)\".",

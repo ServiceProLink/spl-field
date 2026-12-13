@@ -5,6 +5,8 @@
  *
  * The owner password is read from the COMPANY_OWNER_PASSWORD env var (never a command-line argument, never printed).
  * Uses DATABASE_PATH like the API. Sends nothing (no texts, no emails).
+ * Add --trade hvac (or plumbing, electrical, roofing, painting, landscaping, cleaning, air_duct_cleaning, general_service;
+ * default concrete_coatings) for the starter checklist, estimate job types and report service types.
  * Add --free (or --plan partner) to start the company on free access; optional --note and --until (YYYY-MM-DD).
  */
 import { isValidTimeZone, US_TIME_ZONES } from "@serviceprolink/shared";
@@ -38,7 +40,7 @@ migrate(db);
 const deps = { db, ghl: new MockGhlClient(), now: () => new Date() } as unknown as AppDeps;
 const created = signup(
   deps,
-  { companyName: arg("company"), ownerName: arg("owner"), email: arg("email"), password, phone: arg("phone"), city: arg("city"), state: arg("state"), postalCode: arg("zip"), timezone, plan: "standard", acceptTerms: true },
+  { companyName: arg("company"), ownerName: arg("owner"), email: arg("email"), password, phone: arg("phone"), city: arg("city"), state: arg("state"), postalCode: arg("zip"), timezone, trade: arg("trade") || undefined, plan: "standard", acceptTerms: true },
   "cli",
   { admin: true },
 );

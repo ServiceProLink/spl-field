@@ -9,6 +9,7 @@ import { recordCustomerSend } from "./office";
 import { aiStatusByLead, startAiConversation } from "./ai/rep";
 import { assertPipelineStage } from "./pipelineStages";
 import { classifyService, cleanServiceType } from "./serviceTypes";
+import { companyServiceTypes } from "./tradeConfig";
 import type { AppDeps, SessionUser } from "./types";
 
 export { ESTIMATE_STAGES, JOB_STAGES, LEAD_STAGES, assertPipelineStage, pausePipelineMove } from "./pipelineStages";
@@ -267,7 +268,7 @@ export function createLead(deps: AppDeps, user: SessionUser, input: Record<strin
   const postal = existing?.postal_code ?? (typeof input.postalCode === "string" && input.postalCode.trim() ? input.postalCode.trim() : null);
   const source = resolveSourceName(deps.db, user.companyId, input.source ?? input.leadSource) ?? "Office";
   const notes = typeof input.notes === "string" && input.notes.trim() ? input.notes.trim().slice(0, 2000) : null;
-  const serviceType = leadServiceType(input.serviceType ?? input.projectType);
+  const serviceType = leadServiceType(input.serviceType ?? input.projectType, companyServiceTypes(deps.db, user.companyId));
   const value = Number(input.value);
   const customerId = existing?.id ?? id("cus");
   const leadId = id("lead");
@@ -449,11 +450,11 @@ function presentCompleteness(row: Record<string, unknown>) {
 }
 
 /** Free text from a form or the office ("garage epoxy") lands on one of the report service types. */
-export function leadServiceType(value: unknown): string | null {
+export function leadServiceType(value: unknown, serviceTypes?: readonly string[]): string | null {
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
   if (!text) return null;
-  return cleanServiceType(text) ?? classifyService(text);
+  return cleanServiceType(text, serviceTypes) ?? classifyService(text, serviceTypes);
 }
 
 function presentLead(row: Record<string, unknown>) {
@@ -742,7 +743,7 @@ export function updateLeadDetails(db: DB, user: SessionUser, leadId: string, inp
   const serviceInput = input.serviceType !== undefined ? input.serviceType : input.projectType;
   if (serviceInput !== undefined) {
     sets.push("service_type = ?");
-    values.push(leadServiceType(serviceInput));
+    values.push(leadServiceType(serviceInput, companyServiceTypes(db, user.companyId)));
   }
   if (sets.length) run(db, `UPDATE leads SET ${sets.join(", ")} WHERE id = ?`, ...values, lead.id);
   return loadPresentLead(db, lead.id);

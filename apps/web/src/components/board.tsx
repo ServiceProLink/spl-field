@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { ApiError, api, type Crew, type Job } from "@/lib/api";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
+import { AreaTypeSelect } from "@/components/trade-settings";
 
 
 function chicagoStamp(dateKey: string, hour: number, minute = 0) {
@@ -307,12 +308,7 @@ function NewJob({ crews, date, onClose, onCreated }: { crews: Crew[]; date: stri
       </div>
       <div>
         <Label htmlFor="areaType">Area</Label>
-        <select id="areaType" name="areaType" className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm">
-          <option value="garage">Garage</option>
-          <option value="patio">Patio</option>
-          <option value="pool_deck">Pool deck</option>
-          <option value="other">Other</option>
-        </select>
+        <AreaTypeSelect className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm" />
       </div>
       <div>
         <Label htmlFor="squareFootage">Sq ft</Label>
