@@ -32,7 +32,8 @@ export default function CompliancePage() {
     <div>
       <h1 className="text-3xl">Broker compliance queue</h1>
       <p className="text-sm text-muted">Review documents and deals waiting on the managing broker.</p>
-      {error ? <p className="mt-3 text-sm text-coral">{error}</p> : null}
+      {error ? <p className="mt-3 text-sm text-coral">{error}</p> : (
+        <>
       <input className="mt-3 w-full rounded-lg border border-line px-3 py-2" value={notes} onChange={(event) => setNotes(event.target.value)} />
       <section className="mt-4 space-y-2">
         {docs.map((doc) => (
@@ -49,11 +50,13 @@ export default function CompliancePage() {
       <section className="mt-6 space-y-2">
         {deals.map((deal) => (
           <div key={deal.deal_id} className="flex items-center justify-between rounded-xl border border-line bg-panel px-3 py-2 text-sm">
-            <span>{deal.property_address}</span>
+            <span>{deal.property_address || "Address TBD"}</span>
             <button className="rounded-full bg-ink px-3 py-1 text-panel" onClick={() => api(`/dealsteward/deals/${deal.deal_id}/compliance`, { method: "POST", body: JSON.stringify({ status: "approved", notes }) }).then(load)}>Approve deal</button>
           </div>
         ))}
       </section>
+        </>
+      )}
     </div>
   );
 }

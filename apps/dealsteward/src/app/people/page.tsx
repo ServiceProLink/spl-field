@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Star } from "lucide-react";
 import { api } from "@/lib/api";
-import { titleCase } from "@/lib/format";
+import { displayAddress, titleCase } from "@/lib/format";
 import { Avatar, EmptyState, PageHeader, Panel, SkeletonRows } from "@/components/ui";
 
 type Person = {
@@ -97,7 +97,7 @@ export default function PeoplePage() {
                   <Avatar name={person.name} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14px] font-medium">{person.name}</span>
-                    <span className="block truncate text-[12px] text-muted">{person.propertyAddress}{person.agentName ? ` · ${person.agentName}` : ""}</span>
+                    <span className="block truncate text-[12px] text-muted">{displayAddress(person.propertyAddress)}{person.agentName ? ` · ${person.agentName}` : ""}</span>
                   </span>
                   <span className="shrink-0 text-[12px] text-faint">{titleCase(person.role)}</span>
                 </Link>

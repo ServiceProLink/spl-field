@@ -47,7 +47,7 @@ function mapImage(lat: number, lng: number): string {
 
 function streetLine(address: string): string {
   const line = address.split(",")[0]?.trim();
-  if (!line || line === "Address not set yet" || line === "Address TBD") return "Address TBD";
+  if (!line || ["address not set yet", "address tbd", "buy", "sell", "both"].includes(line.toLowerCase())) return "Address TBD";
   return line;
 }
 

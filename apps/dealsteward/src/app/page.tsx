@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { duePhrase, formatWhen, titleCase } from "@/lib/format";
+import { displayAddress, duePhrase, formatWhen, titleCase } from "@/lib/format";
 import { HouseThumb } from "@/components/PropertyMedia";
 import { CommandCenter } from "@/components/CommandCenter";
 import { Avatar, EmptyState, PageHeader, Panel, SectionLabel, SkeletonRows, StageChip } from "@/components/ui";
@@ -56,7 +56,7 @@ export default function HomePage() {
                     <HouseThumb address={item.propertyAddress} className="h-10 w-14 rounded-md" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] font-medium">{titleCase(item.type)}</span>
-                      <span className="block truncate text-[12px] text-muted">{item.propertyAddress}</span>
+                      <span className="block truncate text-[12px] text-muted">{displayAddress(item.propertyAddress)}</span>
                     </span>
                     <span className={`shrink-0 text-[12px] font-medium ${due.overdue ? "text-coral" : "text-muted"}`}>{due.text}</span>
                   </Link>
@@ -72,7 +72,7 @@ export default function HomePage() {
                   <HouseThumb address={lead.propertyAddress} className="h-10 w-14 rounded-md" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14px] font-medium">{lead.clientName || "New lead"}</span>
-                    <span className="block truncate text-[12px] text-muted">{lead.propertyAddress}</span>
+                    <span className="block truncate text-[12px] text-muted">{displayAddress(lead.propertyAddress)}</span>
                   </span>
                   <StageChip stage="lead" label={titleCase(lead.side)} />
                 </Link>

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { displayAddress } from "@/lib/format";
 
 type Hit = { id: string; kind: "Deal" | "Person" | "Message"; title: string; detail: string; href: string };
 
@@ -24,9 +25,9 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
       api<{ conversations: { id: string; name: string; propertyAddress: string; lastBody: string | null }[] }>("/dealsteward/inbox"),
     ]).then(([deals, people, inbox]) => {
       const next: Hit[] = [
-        ...deals.deals.map((deal) => ({ id: deal.id, kind: "Deal" as const, title: deal.propertyAddress, detail: `${deal.side} · ${deal.stage.replaceAll("_", " ")}`, href: `/deals/${deal.id}` })),
-        ...people.people.map((person) => ({ id: person.id, kind: "Person" as const, title: person.name, detail: person.propertyAddress, href: `/people/${person.id}` })),
-        ...inbox.conversations.map((row) => ({ id: row.id, kind: "Message" as const, title: row.name, detail: row.lastBody || row.propertyAddress, href: `/messages/${row.id}` })),
+        ...deals.deals.map((deal) => ({ id: deal.id, kind: "Deal" as const, title: displayAddress(deal.propertyAddress), detail: `${deal.side} · ${deal.stage.replaceAll("_", " ")}`, href: `/deals/${deal.id}` })),
+        ...people.people.map((person) => ({ id: person.id, kind: "Person" as const, title: person.name, detail: displayAddress(person.propertyAddress), href: `/people/${person.id}` })),
+        ...inbox.conversations.map((row) => ({ id: row.id, kind: "Message" as const, title: row.name, detail: row.lastBody || displayAddress(row.propertyAddress), href: `/messages/${row.id}` })),
       ];
       setHits(next);
       setReady(true);

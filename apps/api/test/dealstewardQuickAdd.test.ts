@@ -139,6 +139,33 @@ test("quick add creates people and offers inside the brokerage, and playbooks fi
   assert.equal(ctx.ghl.emails.length, 0);
 });
 
+test("a lead or note without an address stays blank instead of storing buy or a placeholder", async () => {
+  const ctx = createContext();
+  ensureDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir);
+  const maya = await demo(ctx);
+  const lead = await call(ctx, maya, "POST", "/dealsteward/quick-add", {
+    kind: "lead",
+    name: "Pat Sample",
+    phone: "(904) 555-0108",
+    email: "pat.sample@example.com",
+    want: "buy",
+  });
+  assert.equal(lead.status, 201, lead.text);
+  assert.equal(lead.data.deal.propertyAddress, "");
+  assert.equal(lead.data.deal.side, "buyer");
+  const note = await call(ctx, maya, "POST", "/dealsteward/quick-add", {
+    kind: "note",
+    name: "Casey Sample",
+    body: "Fictional note. Nothing is sent.",
+  });
+  assert.equal(note.status, 201, note.text);
+  const detail = await call(ctx, maya, "GET", `/dealsteward/deals/${note.data.dealId}`);
+  assert.equal(detail.status, 200, detail.text);
+  assert.equal(detail.data.deal.propertyAddress, "");
+  const offer = await call(ctx, maya, "POST", "/dealsteward/quick-add", { kind: "deal", name: "No Address", want: "buy" });
+  assert.equal(offer.status, 400, offer.text);
+});
+
 test("client history and drafts stay inside the role, and drafts do not send", async () => {
   const ctx = createContext();
   ensureDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir);

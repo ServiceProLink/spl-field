@@ -6,7 +6,7 @@ import { DealDrawer } from "@/components/DealDrawer";
 import { PageHeader } from "@/components/ui";
 import { API_URL, api, getToken } from "@/lib/api";
 import { calendarDropAction } from "@/lib/calendarChip";
-import { formatDay, formatWhen, titleCase } from "@/lib/format";
+import { displayAddress, formatDay, formatWhen, titleCase } from "@/lib/format";
 
 type Item = {
   kind: "event" | "deadline";
@@ -483,7 +483,7 @@ export default function CalendarPage() {
             <label className="mt-2 block text-xs text-muted">{add.kind === "deadline" ? "Deal" : "Deal, if this belongs on a file"}
               <select className="mt-1 h-10 w-full rounded-lg border border-line px-2 text-sm text-ink" value={add.dealId} required={add.kind === "deadline"} onChange={(event) => setAdd({ ...add, dealId: event.target.value })}>
                 <option value="">{add.kind === "deadline" ? "Choose a deal" : "No deal"}</option>
-                {deals.map((deal) => <option key={deal.id} value={deal.id}>{deal.propertyAddress}</option>)}
+                {deals.map((deal) => <option key={deal.id} value={deal.id}>{displayAddress(deal.propertyAddress)}</option>)}
               </select>
             </label>
             <div className="mt-4 flex justify-end gap-2">

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { CommsPanel } from "@/components/CommsPanel";
 import { Avatar } from "@/components/ui";
 import { api } from "@/lib/api";
-import { titleCase } from "@/lib/format";
+import { displayAddress, titleCase } from "@/lib/format";
 
 type Person = { id: string; name: string; role: string; phone: string | null; email: string | null; propertyAddress: string; dealId: string; smsConsentStatus: string; agentName: string | null };
 
@@ -29,7 +29,7 @@ export function PersonView({ personId }: { personId: string }) {
         </div>
       </div>
       <p className="mt-3 text-[13px] text-muted">{[person.phone, person.email].filter(Boolean).join(" · ") || "No phone or email yet"}</p>
-      <p className="text-[13px]"><Link className="font-medium text-teal" href={`/deals/${person.dealId}`}>{person.propertyAddress}</Link>{person.agentName ? ` · ${person.agentName}` : ""}</p>
+      <p className="text-[13px]"><Link className="font-medium text-teal" href={`/deals/${person.dealId}`}>{displayAddress(person.propertyAddress)}</Link>{person.agentName ? ` · ${person.agentName}` : ""}</p>
       <p className="text-[12px] text-faint">Texting consent: {person.smsConsentStatus.replaceAll("_", " ")}</p>
       <div className="mt-4">
         <CommsPanel partyId={personId} />

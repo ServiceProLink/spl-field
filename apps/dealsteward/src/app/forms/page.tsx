@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { FORM_LIBRARY_DISCLAIMER } from "@serviceprolink/shared";
 import { PageHeader } from "@/components/ui";
 import { api, fileToBase64, getToken } from "@/lib/api";
-import { titleCase } from "@/lib/format";
+import { displayAddress, titleCase } from "@/lib/format";
 import { useRouter } from "next/navigation";
 
 type FormCard = {
@@ -75,7 +75,7 @@ export default function FormsPage() {
       {notice ? <p className="mb-3 text-sm text-teal">{notice}</p> : null}
       <label className="mb-4 block text-sm">Attach samples to
         <select className="ml-2 rounded-lg border border-line bg-panel px-2 py-1" value={dealId} onChange={(event) => setDealId(event.target.value)}>
-          {deals.map((deal) => <option key={deal.id} value={deal.id}>{deal.propertyAddress}</option>)}
+          {deals.map((deal) => <option key={deal.id} value={deal.id}>{displayAddress(deal.propertyAddress)}</option>)}
         </select>
       </label>
       <div className="grid gap-3 md:grid-cols-2">
