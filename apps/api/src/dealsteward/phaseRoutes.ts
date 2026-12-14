@@ -15,7 +15,7 @@ import {
 import { calendarFeed, calendarIcs, createDeadline, createEvent, deleteEvent, eventIcs, listEvents, previewEventReminder, sendEventReminder, updateDeadline, updateEvent } from "./calendar";
 import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
-import { attachLibraryForm, listFormLibrary } from "./formLibrary";
+import { attachLibraryForm, listFormLibrary, saveLicensedCopy } from "./formLibrary";
 import { askDealSteward, askSuggestions } from "./ask";
 import { previewAutofill, saveAutofillDraft } from "./autofill";
 import { createDealStewardFeedback, listDealStewardFeedback } from "./productFeedback";
@@ -110,8 +110,9 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/playbooks", (c) => c.json(listStagePlaybooks(deps, actor(c))));
   app.put("/dealsteward/playbooks/:stage", async (c) => c.json(saveStagePlaybook(deps, actor(c), c.req.param("stage"), await readJson(c))));
   app.post("/dealsteward/automation/scan-reminders", (c) => c.json(scanReminderDraftsForBroker(deps, actor(c))));
-  app.get("/dealsteward/form-library", (c) => c.json(listFormLibrary()));
+  app.get("/dealsteward/form-library", (c) => c.json(listFormLibrary(deps, actor(c))));
   app.post("/dealsteward/deals/:id/form-library/:formId", (c) => c.json(attachLibraryForm(deps, actor(c), c.req.param("id"), c.req.param("formId")), 201));
+  app.post("/dealsteward/form-library/:formId/licensed-copy", async (c) => c.json(await saveLicensedCopy(deps, actor(c), c.req.param("formId"), await readJson(c)), 201));
   app.get("/dealsteward/ask", (c) => c.json({ suggestions: askSuggestions(), provider: "rules" }));
   app.post("/dealsteward/ask", async (c) => {
     const body = await readJson(c);
@@ -119,13 +120,18 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   });
   app.post("/dealsteward/product-feedback", async (c) => c.json(await createDealStewardFeedback(deps, actor(c), await readJson(c)), 201));
   app.get("/dealsteward/product-feedback", (c) => c.json(listDealStewardFeedback(deps, actor(c))));
-  app.post("/dealsteward/deals/:id/autofill/preview", async (c) => c.json(previewAutofill(deps, actor(c), c.req.param("id"), await readJson(c))));
-  app.post("/dealsteward/deals/:id/autofill", async (c) => c.json(saveAutofillDraft(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.post("/dealsteward/deals/:id/autofill/preview", async (c) => c.json(await previewAutofill(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/autofill", async (c) => c.json(await saveAutofillDraft(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
   app.get("/dealsteward/deals/:id/documents", (c) => c.json(listDocuments(deps, actor(c), c.req.param("id"))));
   app.post("/dealsteward/deals/:id/documents", async (c) => c.json(uploadDocument(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
   app.get("/dealsteward/documents/:id/file", (c) => {
     const file = readDocumentFile(deps, actor(c), c.req.param("id"));
-    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType });
+    const filename = file.filename.replace(/[^A-Za-z0-9._ -]/g, "").trim().slice(0, 80) || "document.pdf";
+    return c.body(new Uint8Array(file.bytes), 200, {
+      "Content-Type": file.contentType || "application/pdf",
+      "Content-Disposition": `inline; filename="${filename}"`,
+      "Cache-Control": "private, no-store",
+    });
   });
   app.post("/dealsteward/documents/:id/review", async (c) => c.json(reviewDocument(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.post("/dealsteward/deals/:id/compliance", async (c) => c.json(reviewDeal(deps, actor(c), c.req.param("id"), await readJson(c))));
