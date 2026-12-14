@@ -145,7 +145,7 @@ test("inspection summary, status drafts, and voice notes are editable and draft-
   assert.equal(tasksAfter.n, tasksBefore.n + 1);
   const audio = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/voice-notes/preview", send("POST", jordan, { audioBase64: Buffer.from("not-audio").toString("base64"), contentType: "audio/webm" }))).json() as { needsTranscript: boolean; sourceLabel: string };
   assert.equal(audio.needsTranscript, true);
-  assert.match(audio.sourceLabel, /No audio transcription/);
+  assert.match(audio.sourceLabel, /No audio transcription|demo stays on built-in rules/);
   assert.equal((await ctx.app.request("/dealsteward/deals/deal_ds_buyer/voice-notes/preview", send("POST", priya, { transcript: "secret" }))).status, 404);
 });
 
@@ -249,15 +249,16 @@ test("a configured model that is over the daily cap or blocked in demo falls bac
     process.env.AI_API_KEY = "sk-test";
     process.env.AI_MODEL = "gpt-test";
     process.env.AI_DAILY_QUESTION_CAP = "1";
+    process.env.AI_LIVE_IN_DEMO = "1";
     delete process.env.DEMO_MODE;
-    delete process.env.AI_LIVE_IN_DEMO;
     ctx.db.prepare(`INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES ('ask_ds_cap', 'co_ds_demo', 'usr_ds_jordan', 'cap', '[]', 'demo', ?)`).run(ctx.now.value.toISOString());
     const capped = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/contract-read", send("POST", jordan, { text: "Buyer: Ada Morales\nEffective Date: 2026-12-01\n" }))).json() as { sourceLabel: string; fields: { buyer: string } };
     assert.match(capped.sourceLabel, /limit/);
     assert.equal(capped.fields.buyer, "Ada Morales");
+    delete process.env.AI_LIVE_IN_DEMO;
     process.env.DEMO_MODE = "1";
     const blocked = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/contract-read", send("POST", jordan, { text: "Buyer: Ada Morales\nSeller: Chris Dalton\n" }))).json() as { sourceLabel: string };
-    assert.match(blocked.sourceLabel, /no model configured/);
+    assert.match(blocked.sourceLabel, /demo stays on built-in rules/);
   } finally {
     const restore = (key: string, value: string | undefined) => { if (value === undefined) delete process.env[key]; else process.env[key] = value; };
     restore("AI_PROVIDER", previous.provider);

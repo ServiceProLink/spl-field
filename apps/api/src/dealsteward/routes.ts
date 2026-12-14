@@ -1,4 +1,5 @@
 import { BYO_LICENSE_ATTESTATION, DEAL_SIDES, DEAL_STAGES, DEADLINE_TYPES, DEALSTEWARD_ROLE_GUIDE, PARTY_ROLES, canOpenBrokerOversight, realtorRoleFor } from "@serviceprolink/shared";
+import { brokerageZone, todayKey } from "./clock";
 import { DEALSTEWARD_DEMO_PERSONAS, isDealStewardDemoCompany } from "./demo";
 import type { Hono } from "hono";
 import { ApiError } from "../services/errors";
@@ -70,7 +71,10 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/bootstrap", (c) => {
     const user = actor(c);
     const ai = aiProviderStatus();
+    const timeZone = brokerageZone(deps.db, user.companyId, user.id);
     return c.json({
+      timeZone,
+      today: todayKey(deps.now(), timeZone),
       product: "DealSteward",
       stages: DEAL_STAGES,
       sides: DEAL_SIDES,

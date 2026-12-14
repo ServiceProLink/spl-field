@@ -3,6 +3,7 @@ import { many, one, type DB } from "../db";
 import { getAiProvider } from "../services/ai/provider";
 import type { AppDeps, SessionUser } from "../services/types";
 import { dealsClosingThisMonth, missingOnDeal } from "./aiFeatures";
+import { brokerageZone, todayKey } from "./clock";
 import { humanDate } from "./humanDate";
 
 type Guide = { id: string; title: string; href: string; keywords: string[]; steps: string[] };
@@ -61,7 +62,7 @@ export async function askDealSteward(deps: AppDeps, user: SessionUser, questionR
   const question = questionRaw.trim();
   if (question.length < 2) return { question, answer: "Ask a question about the app or about one of your files.", citations: [], actions: [], known: false, provider: "rules" as const };
   const deals = visibleDeals(deps.db, user);
-  const today = deps.now().toISOString().slice(0, 10);
+  const today = todayKey(deps.now(), brokerageZone(deps.db, user.companyId, user.id));
   const weekEnd = addDaysKey(today, 7);
   const dealIds = deals.map((deal) => deal.id);
   const deadlines = dealIds.length === 0 ? [] : many<DeadlineRow>(deps.db, `SELECT deal_id, type, due_date, status FROM deal_deadlines WHERE company_id = ? AND deal_id IN (${dealIds.map(() => "?").join(",")}) AND status = 'pending'`, user.companyId, ...dealIds);

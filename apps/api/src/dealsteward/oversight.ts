@@ -13,6 +13,7 @@ import { id, many, one, run } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { oversightOnly } from "./access";
+import { brokerageZone } from "./clock";
 import { blockerSummaries } from "./playbooks";
 
 type DealRow = {
@@ -47,7 +48,7 @@ function loadCompany(deps: AppDeps, user: SessionUser) {
   const company = one<{ name: string; timezone: string | null }>(deps.db, `SELECT name, timezone FROM companies WHERE id = ?`, user.companyId);
   const settings = one<{ display_name: string | null }>(deps.db, `SELECT display_name FROM realtor_settings WHERE company_id = ?`, user.companyId);
   const brokerage = settings?.display_name?.trim() || company?.name || "Brokerage";
-  const today = dateKeyInZone(deps.now(), company?.timezone || "America/New_York");
+  const today = dateKeyInZone(deps.now(), brokerageZone(deps.db, user.companyId, user.id));
   const people = many<PersonRow>(deps.db, `SELECT id, name, email, role FROM users WHERE company_id = ? AND active = 1`, user.companyId);
   const deals = many<DealRow>(
     deps.db,

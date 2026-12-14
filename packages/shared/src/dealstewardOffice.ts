@@ -144,7 +144,7 @@ function nextDay(iso: string): string {
 }
 
 /** RFC 5545 calendar. Lines use CRLF. Short lines are not folded. */
-export function buildIcs(items: IcsItem[], calendarName: string, now: Date): string {
+export function buildIcs(items: IcsItem[], calendarName: string, now: Date, timeZone?: string): string {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
@@ -153,6 +153,7 @@ export function buildIcs(items: IcsItem[], calendarName: string, now: Date): str
     "METHOD:PUBLISH",
     `X-WR-CALNAME:${icsEscape(calendarName)}`,
   ];
+  if (timeZone) lines.push(`X-WR-TIMEZONE:${icsEscape(timeZone)}`);
   for (const item of items) {
     const status = item.status === "canceled" ? "CANCELLED" : "CONFIRMED";
     lines.push("BEGIN:VEVENT", `UID:${icsEscape(item.uid)}`, `DTSTAMP:${icsUtc(now.toISOString())}`);

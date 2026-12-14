@@ -77,7 +77,8 @@ test("demo session opens each Harbor & Pine person and nobody else", async () =>
   assert.equal(jordanDeals.data.deals.some((deal: { propertyAddress: string }) => deal.propertyAddress.includes("Magnolia")), false);
   assert.equal((await call(ctx, jordan.data.token, "GET", "/dealsteward/oversight")).status, 403);
   const priyaDeals = await call(ctx, priya.data.token, "GET", "/dealsteward/deals");
-  assert.deepEqual(priyaDeals.data.deals.map((deal: { propertyAddress: string }) => deal.propertyAddress), ["410 Magnolia Street, Jacksonville, FL 32205"]);
+  assert.equal(priyaDeals.data.deals.some((deal: { propertyAddress: string }) => deal.propertyAddress.includes("Magnolia")), true);
+  assert.equal(priyaDeals.data.deals.some((deal: { propertyAddress: string }) => deal.propertyAddress.includes("Seagrape") || deal.propertyAddress.includes("Marsh")), false);
   const boot = await call(ctx, priya.data.token, "GET", "/dealsteward/bootstrap");
   assert.equal(boot.data.viewer.demo, true);
   assert.equal(boot.data.viewer.oversight, false);

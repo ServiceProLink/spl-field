@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Calendar, Eye, Home, Kanban, MessageSquare, MoreHorizontal, PanelLeft, Plus, Search, Users } from "lucide-react";
 import { api, clearToken, getToken, setToken } from "@/lib/api";
-import { initials } from "@/lib/format";
+import { initials, rememberBrokerageToday } from "@/lib/format";
 import { LogoMark, PersonaFace } from "@/components/brand";
 import { QuickAdd } from "@/components/QuickAdd";
 import { QuickSearch } from "@/components/QuickSearch";
@@ -71,12 +71,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
       return;
     }
     Promise.all([
-      api<{ viewer: Viewer; demoPersonas?: Persona[] }>("/dealsteward/bootstrap"),
+      api<{ viewer: Viewer; demoPersonas?: Persona[]; today?: string }>("/dealsteward/bootstrap"),
       api<{ settings: { displayName: string } }>("/dealsteward/settings"),
     ])
       .then(([boot, settings]) => {
         setViewer(boot.viewer);
         setPersonas(boot.demoPersonas ?? []);
+        rememberBrokerageToday(boot.today);
         setOffice(settings.settings.displayName);
       })
       .catch(() => {
@@ -95,7 +96,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       const result = await api<{ token: string }>("/dealsteward/demo/session", { method: "POST", body: JSON.stringify({ persona }) });
       setToken(result.token);
       const boot = await api<{ viewer: { oversight?: boolean } }>("/dealsteward/bootstrap");
-      const dest = boot.viewer.oversight ? "/oversight" : "/";
+      const dest = "/";
       if (window.location.pathname === dest) window.location.reload();
       else window.location.assign(dest);
     } catch (err) {
@@ -121,7 +122,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "68px 1fr" : "220px 1fr" }}>
       <aside className="sticky top-0 hidden h-screen flex-col bg-teal-deep text-white md:flex" data-testid="side-nav">
         <div className="flex items-center justify-between px-3 pt-4">
-          <Link href={oversight ? "/oversight" : "/"} className={`flex items-center gap-2 text-[15px] font-semibold tracking-[-0.02em] ${collapsed ? "sr-only" : ""}`}>
+          <Link href="/" className={`flex items-center gap-2 text-[15px] font-semibold tracking-[-0.02em] ${collapsed ? "sr-only" : ""}`}>
             <LogoMark size={22} />
             DealSteward
           </Link>

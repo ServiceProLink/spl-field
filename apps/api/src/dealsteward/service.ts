@@ -950,6 +950,7 @@ export async function generateListingPack(deps: AppDeps, user: SessionUser, pack
       dataBase64: readFileSync(photo.storagePath).toString("base64"),
       index,
     })),
+    user.companyId,
   );
   const order = tagged.map((photo, position) => ({
     id: photos[photo.index]?.id ?? String(photo.index),
@@ -966,7 +967,7 @@ export async function generateListingPack(deps: AppDeps, user: SessionUser, pack
     .filter(Boolean)
     .join(" ");
   const settings = ensureSettings(deps.db, user.companyId, deps.now());
-  const publicRemarks = await phraseListingCopy({ tone: settings.ai_tone, rules: settings.ai_rules, draft: draftRemarks || "Agent to write public remarks from confirmed property facts." });
+  const publicRemarks = await phraseListingCopy({ tone: settings.ai_tone, rules: settings.ai_rules, draft: draftRemarks || "Agent to write public remarks from confirmed property facts.", companyId: user.companyId });
   const safeRemarks = summary && !publicRemarks.includes(String(summary).slice(0, 8)) ? draftRemarks : publicRemarks;
   const highlights = [summary, rooms.length ? `Rooms photographed: ${rooms.join(", ")}` : ""].filter(Boolean);
   if (facts.pool === true) highlights.push("Pool noted on the intake");
@@ -1257,7 +1258,7 @@ export async function draftDealReply(deps: AppDeps, user: SessionUser, dealId: s
     instruction,
   });
   const settings = ensureSettings(deps.db, user.companyId, deps.now());
-  const phrased = await phraseListingCopy({ tone: settings.ai_tone, rules: settings.ai_rules, draft });
+  const phrased = await phraseListingCopy({ tone: settings.ai_tone, rules: settings.ai_rules, draft, companyId: user.companyId });
   const safe = phrased.includes(deal.property_address) ? phrased : draft;
   const row = insertMessage(deps, user, {
     party, channel, body: safe, subject: channel === "email" ? `Following up on ${deal.property_address}` : null,

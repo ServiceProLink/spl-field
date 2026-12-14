@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { addDaysKey, commissionSplit, esignInvite, sellerNetSheet, showingFeedbackRequest, STARTER_COMPLIANCE_TEMPLATES, STARTER_DEAL_CHECKLIST } from "@serviceprolink/shared";
+import { addDaysKey, commissionSplit, dateKeyInZone, esignInvite, sellerNetSheet, showingFeedbackRequest, STARTER_COMPLIANCE_TEMPLATES, STARTER_DEAL_CHECKLIST } from "@serviceprolink/shared";
 import { many, one, run, tx, type DB } from "../db";
 import { hashPassword } from "../password";
 import { defaultPermissions } from "../services/office";
@@ -490,6 +490,9 @@ function seedRows(db: DB, now: Date, uploadDir: string | null): void {
   seedVendors(db, now);
   seedHomeFacts(db);
   seedAiShowcase(db, now, uploadDir);
+  seedDashboardBook(db, now);
+  restoreSeagrapeReview(db);
+  relabelDemoAi(db);
   ensureStarterPlaybooks(db, CO, now);
   applyPlaybooksForCompany(db, CO, now);
 }
@@ -980,8 +983,9 @@ MODERATE: GFCI outlet missing in the garage.
 MINOR: Loose cabinet hinge in the kitchen.
 `;
 
-function monthEnd(now: Date): string {
-  const [year, month] = now.toISOString().slice(0, 10).split("-").map(Number);
+function monthEnd(now: Date, zone = "America/New_York"): string {
+  const today = dateKeyInZone(now, zone);
+  const [year, month] = today.split("-").map(Number);
   return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
 }
 
@@ -1000,7 +1004,7 @@ function seedAiShowcase(db: DB, now: Date, uploadDir: string | null): void {
       db,
       `INSERT INTO deal_contract_reads (id, company_id, deal_id, fields_json, status, created_by, created_at) VALUES ('crd_ds_jasmine', ?, 'deal_ds_jasmine', ?, 'pending', ?, ?)`,
       CO,
-      JSON.stringify({ ...read.fields, extractions: read.extractions, parties: read.parties, dayCounts: read.dayCounts, bindingDate: read.bindingDate, sourceLabel: read.sourceLabel }),
+      JSON.stringify({ ...read.fields, extractions: read.extractions, parties: read.parties, dayCounts: read.dayCounts, bindingDate: read.bindingDate, sourceLabel: "Rule-based — the demo stays on built-in rules" }),
       DEALSTEWARD_DEMO_AGENT_ID,
       stamp,
     );
@@ -1046,7 +1050,7 @@ function seedAiShowcase(db: DB, now: Date, uploadDir: string | null): void {
     ];
     run(
       db,
-      `INSERT INTO deal_ai_artifacts (id, company_id, deal_id, user_id, kind, payload_json, source_label, status, created_at, updated_at) VALUES ('art_ds_inspect', ?, 'deal_ds_buyer', ?, 'inspection', ?, 'Rule-based — no model configured', 'draft', ?, ?)`,
+      `INSERT INTO deal_ai_artifacts (id, company_id, deal_id, user_id, kind, payload_json, source_label, status, created_at, updated_at) VALUES ('art_ds_inspect', ?, 'deal_ds_buyer', ?, 'inspection', ?, 'Rule-based — the demo stays on built-in rules', 'draft', ?, ?)`,
       CO,
       DEALSTEWARD_DEMO_AGENT_ID,
       JSON.stringify({
@@ -1093,7 +1097,7 @@ function seedAiShowcase(db: DB, now: Date, uploadDir: string | null): void {
   if (!one(db, `SELECT id FROM deal_ai_artifacts WHERE id = 'art_ds_voice'`)) {
     run(
       db,
-      `INSERT INTO deal_ai_artifacts (id, company_id, deal_id, user_id, kind, payload_json, source_label, status, created_at, updated_at) VALUES ('art_ds_voice', ?, 'deal_ds_buyer', ?, 'voice_sample', ?, 'No audio transcription is configured. Paste the note.', 'pending', ?, ?)`,
+      `INSERT INTO deal_ai_artifacts (id, company_id, deal_id, user_id, kind, payload_json, source_label, status, created_at, updated_at) VALUES ('art_ds_voice', ?, 'deal_ds_buyer', ?, 'voice_sample', ?, 'Rule-based — the demo stays on built-in rules. Paste the note.', 'pending', ?, ?)`,
       CO,
       DEALSTEWARD_DEMO_AGENT_ID,
       JSON.stringify({
@@ -1141,7 +1145,7 @@ function seedAiShowcase(db: DB, now: Date, uploadDir: string | null): void {
       flyer: "18 Seagrape Lane\n3 bd, 2 ba\nPrivate showings by appointment.\nDraft line held for review: perfect for families.",
       openHouseInvite: "You're invited to see 18 Seagrape Lane. Reply with a time and I will confirm. This message stays a draft until you approve it.",
       flags: [{ phrase: "perfect for families", reason: "Familial status or steering" }],
-      sourceLabel: "Rule-based — no model configured",
+      sourceLabel: "Rule-based — the demo stays on built-in rules",
     };
     run(
       db,
@@ -1158,6 +1162,181 @@ function seedAiShowcase(db: DB, now: Date, uploadDir: string | null): void {
   }
 }
 
+const BOOK_AGENTS = [
+  { id: "usr_ds_avery", name: "Avery Cole", email: "avery@harborpine-demo.example", phone: "+19045550143" },
+  { id: "usr_ds_samir", name: "Samir Patel", email: "samir@harborpine-demo.example", phone: "+19045550144" },
+] as const;
+
+const DEMO_RULES_LABEL = "Rule-based — the demo stays on built-in rules";
+
+/** Saved demo rows keep the demo label, not "no model configured". */
+function relabelDemoAi(db: DB): void {
+  run(
+    db,
+    `UPDATE deal_ai_artifacts SET source_label = ? WHERE company_id = ? AND source_label LIKE '%no model configured%'`,
+    DEMO_RULES_LABEL,
+    CO,
+  );
+  run(
+    db,
+    `UPDATE deal_contract_reads SET fields_json = json_set(fields_json, '$.sourceLabel', ?) WHERE company_id = ? AND fields_json LIKE '%no model configured%'`,
+    DEMO_RULES_LABEL,
+    CO,
+  );
+  const packs = many<{ id: string; kit_json: string }>(db, `SELECT id, kit_json FROM listing_packs WHERE company_id = ? AND kit_json LIKE '%no model configured%'`, CO);
+  for (const pack of packs) {
+    const kit = JSON.parse(pack.kit_json) as { sourceLabel?: string };
+    kit.sourceLabel = DEMO_RULES_LABEL;
+    run(db, `UPDATE listing_packs SET kit_json = ? WHERE id = ? AND company_id = ?`, JSON.stringify(kit), pack.id, CO);
+  }
+}
+
+/** Puts 18 Seagrape back to "not submitted" and drops a sample AS IS contract attached during testing. */
+function restoreSeagrapeReview(db: DB): void {
+  run(db, `DELETE FROM deal_file_reviews WHERE company_id = ? AND deal_id = 'deal_ds_buyer'`, CO);
+  run(
+    db,
+    `DELETE FROM deal_documents WHERE company_id = ? AND deal_id = 'deal_ds_buyer' AND id != 'ddoc_ds_inspect_sum'
+      AND (category = 'contract' OR lower(name) LIKE '%as is%' OR lower(name) LIKE '%as-is%')`,
+    CO,
+  );
+}
+
+/**
+ * Fictional 2026 closings so the agent and team dashboards are not empty.
+ * Sign-in stays the original five people. Avery and Samir are on the team list only.
+ */
+function seedDashboardBook(db: DB, now: Date): void {
+  const stamp = now.toISOString();
+  const today = dateKeyInZone(now, "America/New_York");
+  const office = one<{ default_office_id: string }>(db, `SELECT default_office_id FROM companies WHERE id = ?`, CO)?.default_office_id;
+  if (!office) return;
+  let passwordHash: string | null = null;
+  for (const person of BOOK_AGENTS) {
+    if (one(db, `SELECT id FROM users WHERE id = ?`, person.id)) continue;
+    passwordHash ??= hashPassword(dealStewardDemoPassword());
+    run(
+      db,
+      `INSERT INTO users (id, company_id, office_id, name, email, phone, role, password_hash, active, must_change_password, notes, created_at, permissions_json)
+       VALUES (?, ?, ?, ?, ?, ?, 'crew_lead', ?, 1, 0, 'DealSteward sample brokerage. Not a real person.', ?, ?)`,
+      person.id, CO, office, person.name, person.email, person.phone, passwordHash, stamp, JSON.stringify(defaultPermissions("crew_lead")),
+    );
+  }
+
+  const soon = (days: number) => day(now, days);
+  const rows: { id: string; agent: string; side: string; address: string; price: number; closing: string; source: string; stage?: string; commission: boolean; approved: boolean }[] = [
+    { id: "deal_ds_book_j1", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "buyer", address: "14 Sample Palm Court, Jacksonville, FL 32207", price: 425000, closing: "2026-01-16", source: "Zillow", commission: true, approved: true },
+    { id: "deal_ds_book_j2", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "buyer", address: "88 Fictional Oak Drive, Jacksonville, FL 32205", price: 510000, closing: "2026-03-04", source: "Realtor.com", commission: true, approved: true },
+    { id: "deal_ds_book_j3", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "seller", address: "3 Made Up Lane, Jacksonville, FL 32225", price: 380000, closing: "2026-05-22", source: "Sphere", commission: true, approved: true },
+    { id: "deal_ds_book_j4", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "buyer", address: "19 Storybook Way, Jacksonville, FL 32233", price: 640000, closing: "2026-08-11", source: "Open house", commission: true, approved: true },
+    { id: "deal_ds_book_j5", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "seller", address: "7 Invented Harbor Road, Jacksonville, FL 32250", price: 455000, closing: "2026-09-18", source: "Zillow", commission: true, approved: true },
+    { id: "deal_ds_book_j10", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "buyer", address: "16 October Sample Court, Jacksonville, FL 32216", price: 430000, closing: "2026-10-28", source: "Sphere", commission: true, approved: true },
+    { id: "deal_ds_book_j11", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "seller", address: "27 November Sample Lane, Jacksonville, FL 32224", price: 505000, closing: "2026-11-18", source: "Open house", commission: true, approved: true },
+    { id: "deal_ds_book_j6", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "buyer", address: "22 Pending Sample Street, Jacksonville, FL 32211", price: 490000, closing: soon(18), source: "Google Ads", stage: "under_contract", commission: true, approved: false },
+    { id: "deal_ds_book_j7", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "buyer", address: "5 Forecast Court, Jacksonville, FL 32216", price: 530000, closing: soon(48), source: "Realtor.com", stage: "inspection_financing", commission: true, approved: false },
+    { id: "deal_ds_book_j8", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "seller", address: "61 Later Sample Drive, Jacksonville, FL 32224", price: 610000, closing: soon(76), source: "Sphere", stage: "clear_to_close", commission: true, approved: false },
+    { id: "deal_ds_book_j9", agent: DEALSTEWARD_DEMO_AGENT_ID, side: "buyer", address: "4 No Commission Place, Jacksonville, FL 32210", price: 365000, closing: soon(12), source: "Zillow", stage: "under_contract", commission: false, approved: false },
+    { id: "deal_ds_book_p1", agent: DEALSTEWARD_DEMO_PRIYA_ID, side: "seller", address: "210 Sample Magnolia Court, Jacksonville, FL 32205", price: 560000, closing: "2026-02-12", source: "Sphere", commission: true, approved: true },
+    { id: "deal_ds_book_p2", agent: DEALSTEWARD_DEMO_PRIYA_ID, side: "buyer", address: "18 Fictional Azalea Street, Jacksonville, FL 32207", price: 490000, closing: "2026-06-09", source: "Zillow", commission: true, approved: true },
+    { id: "deal_ds_book_p3", agent: DEALSTEWARD_DEMO_PRIYA_ID, side: "buyer", address: "9 Priya Sample Way, Jacksonville, FL 32216", price: 445000, closing: soon(25), source: "Open house", stage: "under_contract", commission: true, approved: false },
+    { id: "deal_ds_book_l1", agent: DEALSTEWARD_DEMO_LUIS_ID, side: "buyer", address: "44 Luis Sample Boulevard, Jacksonville, FL 32211", price: 710000, closing: "2026-04-02", source: "Realtor.com", commission: true, approved: true },
+    { id: "deal_ds_book_l2", agent: DEALSTEWARD_DEMO_LUIS_ID, side: "seller", address: "12 Ortega Fiction Lane, Jacksonville, FL 32210", price: 530000, closing: "2026-07-28", source: "Sphere", commission: true, approved: true },
+    { id: "deal_ds_book_a1", agent: "usr_ds_avery", side: "buyer", address: "6 Avery Sample Court, Jacksonville, FL 32207", price: 395000, closing: "2026-01-28", source: "Zillow", commission: true, approved: true },
+    { id: "deal_ds_book_a2", agent: "usr_ds_avery", side: "seller", address: "31 Cole Fiction Street, Jacksonville, FL 32205", price: 475000, closing: "2026-04-19", source: "Google Ads", commission: true, approved: true },
+    { id: "deal_ds_book_a3", agent: "usr_ds_avery", side: "buyer", address: "80 Summer Sample Drive, Jacksonville, FL 32225", price: 620000, closing: "2026-08-03", source: "Open house", commission: true, approved: true },
+    { id: "deal_ds_book_a4", agent: "usr_ds_avery", side: "buyer", address: "2 Avery Pending Place, Jacksonville, FL 32233", price: 410000, closing: soon(14), source: "Zillow", stage: "under_contract", commission: true, approved: false },
+    { id: "deal_ds_book_s1", agent: "usr_ds_samir", side: "seller", address: "15 Patel Sample Road, Jacksonville, FL 32216", price: 580000, closing: "2026-02-20", source: "Sphere", commission: true, approved: true },
+    { id: "deal_ds_book_s2", agent: "usr_ds_samir", side: "buyer", address: "27 Fictional Cedar Court, Jacksonville, FL 32224", price: 350000, closing: "2026-05-08", source: "Realtor.com", commission: true, approved: true },
+    { id: "deal_ds_book_s3", agent: "usr_ds_samir", side: "seller", address: "90 Samir Listing Lane, Jacksonville, FL 32250", price: 699000, closing: "2026-09-02", source: "Zillow", commission: true, approved: true },
+    { id: "deal_ds_book_s4", agent: "usr_ds_samir", side: "seller", address: "11 Active Sample Listing, Jacksonville, FL 32205", price: 525000, closing: soon(40), source: "Open house", stage: "showing", commission: false, approved: false },
+    { id: "deal_ds_book_m1", agent: DEALSTEWARD_DEMO_OWNER_ID, side: "seller", address: "400 Broker Sample Avenue, Jacksonville, FL 32202", price: 810000, closing: "2026-03-30", source: "Sphere", commission: true, approved: true },
+    { id: "deal_ds_book_m2", agent: DEALSTEWARD_DEMO_OWNER_ID, side: "buyer", address: "8 Maya Pipeline Court, Jacksonville, FL 32207", price: 470000, closing: soon(36), source: "Realtor.com", stage: "under_contract", commission: true, approved: true },
+  ];
+
+  for (const deal of rows) {
+    if (one(db, `SELECT id FROM deals WHERE id = ?`, deal.id)) continue;
+    const past = deal.closing <= today;
+    const stage = deal.stage ?? (past ? "closed" : "under_contract");
+    const createdAt = past ? `${deal.closing}T15:00:00.000Z` : stamp;
+    run(
+      db,
+      `INSERT INTO deals (
+        id, company_id, agent_id, side, property_address, parcel_id, mls_number, stage, purchase_price, effective_date, closing_date, status, lead_source, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+      deal.id, CO, deal.agent, deal.side, deal.address, stage, deal.price, past ? "2026-01-02" : today, deal.closing, deal.source, createdAt, stamp,
+    );
+    run(
+      db,
+      `INSERT INTO deal_parties (id, deal_id, company_id, role, name, email, phone, sms_consent_status) VALUES (?, ?, ?, ?, ?, ?, '+19045550999', 'unknown')`,
+      `${deal.id}_party`, deal.id, CO, deal.side === "seller" ? "seller" : "buyer", "Sample Client", `${deal.id}@example.com`,
+    );
+    if (!deal.commission) continue;
+    const approved = deal.approved && past;
+    run(
+      db,
+      `INSERT INTO deal_commissions (
+        deal_id, company_id, agent_id, mode, gross_percent, gross_flat, sale_price, agent_split_percent, referral_percent, referral_flat, franchise_fee, transaction_fee, cap_amount, approved_by, approved_at, updated_at
+      ) VALUES (?, ?, ?, 'percent', 3, NULL, ?, 70, 0, 0, 250, 395, 120000, ?, ?, ?)`,
+      deal.id, CO, deal.agent, deal.price, approved ? DEALSTEWARD_DEMO_OWNER_ID : null, approved ? `${deal.closing}T18:00:00.000Z` : null, stamp,
+    );
+  }
+
+  const leads = [
+    { id: "deal_ds_lead_hot", agent: DEALSTEWARD_DEMO_AGENT_ID, name: "Hot Sample Lead", source: "Zillow", score: "hot", notes: "Pre-approved and ready to write this week." },
+    { id: "deal_ds_lead_warm", agent: DEALSTEWARD_DEMO_AGENT_ID, name: "Warm Sample Lead", source: "Realtor.com", score: "warm", notes: "Looking at a few houses this month." },
+    { id: "deal_ds_lead_cold", agent: DEALSTEWARD_DEMO_AGENT_ID, name: "Cold Sample Lead", source: "Google Ads", score: "cold", notes: "Just looking, maybe next year." },
+  ];
+  for (const lead of leads) {
+    if (one(db, `SELECT id FROM deals WHERE id = ?`, lead.id)) continue;
+    run(
+      db,
+      `INSERT INTO deals (
+        id, company_id, agent_id, side, property_address, stage, purchase_price, status, lead_source, created_at, updated_at
+      ) VALUES (?, ?, ?, 'buyer', '', 'lead', NULL, 'active', ?, ?, ?)`,
+      lead.id, CO, lead.agent, lead.source, stamp, stamp,
+    );
+    run(
+      db,
+      `INSERT INTO deal_parties (id, deal_id, company_id, role, name, email, sms_consent_status) VALUES (?, ?, ?, 'buyer', ?, ?, 'unknown')`,
+      `${lead.id}_party`, lead.id, CO, lead.name, `${lead.id}@example.com`,
+    );
+    run(
+      db,
+      `INSERT INTO deal_ai_artifacts (id, company_id, deal_id, user_id, kind, payload_json, source_label, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'lead_score', ?, 'Rule-based — the demo stays on built-in rules', 'draft', ?, ?)`,
+      `${lead.id}_score`, CO, lead.id, lead.agent, JSON.stringify({ score: lead.score, reasons: [lead.notes], reply: `Hi ${lead.name}, it's Jordan Hale. Thanks for reaching out. What timing are you hoping for?` }), stamp, stamp,
+    );
+  }
+
+  if (!one(db, `SELECT id FROM deal_events WHERE id = 'devt_ds_book_show'`)) {
+    run(
+      db,
+      `INSERT INTO deal_events (
+        id, company_id, deal_id, agent_id, event_type, title, start_at, end_at, timezone, party_ids_json, status, reminder_enabled, created_at, updated_at
+      ) VALUES ('devt_ds_book_show', ?, 'deal_ds_buyer', ?, 'showing', 'Showing at a sample listing', ?, ?, 'America/New_York', '[]', 'completed', 0, ?, ?)`,
+      CO, DEALSTEWARD_DEMO_AGENT_ID, at(now, -2, 18), at(now, -2, 19), stamp, stamp,
+    );
+  }
+
+  const goals = [
+    [DEALSTEWARD_DEMO_AGENT_ID, 180000, 18],
+    [DEALSTEWARD_DEMO_PRIYA_ID, 140000, 12],
+    [DEALSTEWARD_DEMO_LUIS_ID, 160000, 14],
+    ["usr_ds_avery", 120000, 10],
+    ["usr_ds_samir", 100000, 8],
+    [DEALSTEWARD_DEMO_OWNER_ID, 200000, 16],
+  ] as const;
+  const year = Number(today.slice(0, 4));
+  for (const [userId, gci, closings] of goals) {
+    if (one(db, `SELECT user_id FROM dealsteward_agent_goals WHERE user_id = ? AND year = ?`, userId, year)) continue;
+    run(
+      db,
+      `INSERT INTO dealsteward_agent_goals (user_id, company_id, year, gci_goal, closings_goal, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      userId, CO, year, gci, closings, stamp,
+    );
+  }
+}
+
 export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: string | null = null): boolean {
   if (one(db, `SELECT id FROM companies WHERE id = ?`, CO)) {
     tx(db, () => {
@@ -1166,6 +1345,9 @@ export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: strin
       seedVendors(db, now);
       seedHomeFacts(db);
       seedAiShowcase(db, now, uploadDir);
+      seedDashboardBook(db, now);
+      restoreSeagrapeReview(db);
+      relabelDemoAi(db);
       ensureStarterPlaybooks(db, CO, now);
       applyPlaybooksForCompany(db, CO, now);
     });

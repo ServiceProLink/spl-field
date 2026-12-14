@@ -29,3 +29,4 @@ export * from "./dealstewardForms";
 export * from "./dealstewardQuick";
 export * from "./dealstewardVendors";
 export * from "./dealstewardAutopilot";
+export * from "./dealstewardDashboard";

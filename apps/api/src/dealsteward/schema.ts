@@ -626,6 +626,24 @@ export function migrateDealSteward(db: DB): void {
       PRIMARY KEY (user_id, day)
     );
 
+    CREATE TABLE IF NOT EXISTS dealsteward_agent_goals (
+      user_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      year INTEGER NOT NULL,
+      gci_goal REAL,
+      closings_goal INTEGER,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, year)
+    );
+
+    CREATE TABLE IF NOT EXISTS dealsteward_user_prefs (
+      user_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      timezone TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, company_id)
+    );
+
     CREATE TABLE IF NOT EXISTS brokerage_licensed_forms (
       company_id TEXT NOT NULL,
       form_id TEXT NOT NULL,
