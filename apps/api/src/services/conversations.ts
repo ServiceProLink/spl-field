@@ -7,10 +7,13 @@
  * Who sees what: owner and office (dispatch roles) see every thread in their own company; field techs see only threads
  * for customers on jobs assigned to them (or their crew). Every query is scoped by company id.
  *
- * Demo safety: on the demo (DEMO_MODE=1) or with the mock GoHighLevel client nothing ever leaves the server.
- * Sends are recorded as "sent (demo)" and a demo-only "simulate customer reply" exercises the inbound path and push.
+ * Demo safety: nothing leaves the server when DEMO_MODE=1, when the GoHighLevel client is the mock, or when the
+ * company is one of the made-up demo companies (public Bayshore demo, Sample Coatings, Demo Floors). Those sends are
+ * recorded as "sent (demo)". On the internal demo server a "simulate customer reply" exercises the inbound path and push.
+ * A real contractor on a live install still needs a GoHighLevel contact and approved texting. co_fortress is Fortress
+ * on that install, so it is not in the demo-company list; DEMO_MODE is what marks it as the renamed internal demo.
  */
-import { isPublicDemoCompany } from "../publicDemoIds";
+import { PUBLIC_DEMO_COMPANY_ID, isPublicDemoCompany } from "../publicDemoIds";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -43,6 +46,18 @@ type CustomerBits = {
 
 export function isDemoTexting(deps: AppDeps): boolean {
   return process.env.DEMO_MODE === "1" || deps.ghl.mode === "mock";
+}
+
+/**
+ * Made-up companies whose inbox must work with no GoHighLevel contact and must never text a real phone.
+ * Sample Coatings and Demo Floors are seeded only off production (and on the DEMO_MODE server). The public
+ * Bayshore company is seeded on the live install. Fortress (co_fortress) is intentionally absent.
+ */
+const SIMULATED_INBOX_COMPANY_IDS = new Set<string>([PUBLIC_DEMO_COMPANY_ID, "co_sample", "co_demo"]);
+
+/** True when a thread reply is saved locally and is not handed to GoHighLevel, Twilio, or any other provider. */
+export function isSimulatedInbox(deps: AppDeps, companyId: string): boolean {
+  return isDemoTexting(deps) || SIMULATED_INBOX_COMPANY_IDS.has(companyId);
 }
 
 /** Customers a person may text with. Empty string = every customer in the company (owner / office). */
@@ -244,7 +259,8 @@ const TEMPLATE_LABEL: Record<string, string> = {
 /** The full thread for one customer, oldest first, plus quick replies and the jobs/estimates it can be tied to. */
 export function getConversation(deps: AppDeps, user: SessionUser, customerId: string, opts: { markRead?: boolean } = {}) {
   const customer = assertCustomerVisible(deps.db, user, customerId);
-  const demo = isDemoTexting(deps);
+  const publicDemo = isPublicDemoCompany(customer.company_id);
+  const demo = isSimulatedInbox(deps, customer.company_id);
   const rows = many<{
     id: string;
     job_id: string | null;
@@ -338,9 +354,13 @@ export function getConversation(deps: AppDeps, user: SessionUser, customerId: st
     canSimulateReply: demoSimulationAllowed(),
     // The app shows the AI suggest button only when the server has it (older servers don't).
     aiSuggest: !blocked,
-    note: demo
-      ? "Demo: texts are saved here but never sent to a real phone. Use “Simulate customer reply” to test a reply and the push alert."
-      : "Texts go out from your company's business number, not your cell.",
+    note: publicDemo
+      ? "Public demo: replies stay in this thread and are marked as not sent. Nothing goes to a real phone."
+      : demo && demoSimulationAllowed()
+        ? "Demo: texts are saved here but never sent to a real phone. Use “Simulate customer reply” to test a reply and the push alert."
+        : demo
+          ? "Demo: replies stay in this thread and are marked as not sent. Nothing goes to a real phone."
+          : "Texts go out from your company's business number, not your cell.",
   };
 }
 
@@ -389,7 +409,9 @@ function sendBlockReason(deps: AppDeps, customer: CustomerBits): string | null {
   if (customer.sms_opted_out) return "This customer replied STOP. Call them instead.";
   if (!customer.phone) return "No phone number on file for this customer.";
   if ((customer.phone_type ?? "mobile") !== "mobile") return "Texts only go to mobile numbers.";
-  if (isDemoTexting(deps)) return null;
+  // Demo inboxes skip the contact link and the A2P switch. Opt-out, missing phone, and landlines still block.
+  // Real companies keep both gates, including a live account whose customer has no GoHighLevel contact.
+  if (isSimulatedInbox(deps, customer.company_id)) return null;
   if (!customer.ghl_contact_id) return "This customer isn't linked to a GoHighLevel contact yet, so texts can't go out.";
   if (ghlDelivery(deps.db, customer.company_id) !== "direct") return "Texting is turned off for this company until A2P texting is approved and switched on.";
   return null;
@@ -485,9 +507,10 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
   const earlier = one<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM messages WHERE company_id = ? AND customer_id = ? AND direction = 'outbound' AND status = 'sent'`, user.companyId, customer.id)?.n ?? 0;
   const body = earlier === 0 && typed && !typed.includes(SMS_OPT_OUT_FOOTER) ? `${typed}\n\n${SMS_OPT_OUT_FOOTER}` : typed;
   const now = deps.now();
-  // Public demo company (GB-118): always simulated, even on a live install.
+  // Public Bayshore demo, Sample Coatings, Demo Floors, and the whole DEMO_MODE server: always simulated, even if this
+  // process's GoHighLevel client is live. A real company falls through and uses its own client.
   const publicDemo = isPublicDemoCompany(user.companyId);
-  const demo = isDemoTexting(deps) || publicDemo;
+  const demo = isSimulatedInbox(deps, user.companyId);
   let status: "sent" | "failed" = "sent";
   let error: string | null = null;
   let providerId: string | null = null;
@@ -522,8 +545,8 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
   run(
     deps.db,
     `INSERT INTO messages (id, company_id, job_id, customer_id, estimate_id, ghl_conversation_id, ghl_message_id, direction, body, template_key,
-       automated, sender_user_id, status, quiet_hours_warning, attempts, error, media_json, created_at, sent_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'outbound', ?, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?)`,
+       automated, sender_user_id, status, quiet_hours_warning, attempts, error, media_json, simulated, created_at, sent_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'outbound', ?, ?, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
     messageId,
     user.companyId,
     jobId,
@@ -538,6 +561,7 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
     status === "failed" ? 1 : 0,
     error,
     media.length ? JSON.stringify(media) : null,
+    demo ? 1 : 0,
     now.toISOString(),
     status === "sent" ? now.toISOString() : null,
   );
