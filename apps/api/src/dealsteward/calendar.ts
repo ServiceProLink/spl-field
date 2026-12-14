@@ -15,6 +15,7 @@ import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { assertDeal } from "./access";
+import { brokerageZone } from "./clock";
 import { inspectionVendorsByDeal } from "./vendors";
 import { queueShowingFeedback } from "./feedback";
 import { explainSmsGate, queueSmsDraft, sendDealMessage } from "./service";
@@ -80,8 +81,8 @@ function eventOrThrow(db: DB, user: SessionUser, eventId: string): EventRow {
   return row;
 }
 
-function companyZone(db: DB, companyId: string): string {
-  return one<{ timezone: string }>(db, `SELECT timezone FROM companies WHERE id = ?`, companyId)?.timezone || "America/New_York";
+function companyZone(db: DB, companyId: string, userId?: string): string {
+  return brokerageZone(db, companyId, userId);
 }
 
 function toIso(value: string, timeZone: string): string {
@@ -351,11 +352,11 @@ function icsItems(deps: AppDeps, user: SessionUser, query: { from?: string; to?:
 }
 
 export function eventIcs(deps: AppDeps, user: SessionUser, eventId: string): string {
-  return buildIcs(icsItems(deps, user, { eventId }), "DealSteward", deps.now());
+  return buildIcs(icsItems(deps, user, { eventId }), "DealSteward", deps.now(), companyZone(deps.db, user.companyId, user.id));
 }
 
 export function calendarIcs(deps: AppDeps, user: SessionUser, query: { from?: string; to?: string; dealId?: string }): string {
-  return buildIcs(icsItems(deps, user, query), "DealSteward", deps.now());
+  return buildIcs(icsItems(deps, user, query), "DealSteward", deps.now(), companyZone(deps.db, user.companyId, user.id));
 }
 
 function reminderParty(db: DB, user: SessionUser, event: EventRow, partyId: string) {

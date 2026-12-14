@@ -13,6 +13,7 @@ import {
   updateTour,
 } from "./virtualTours";
 import { calendarFeed, calendarIcs, createDeadline, createEvent, deleteEvent, eventIcs, listEvents, previewEventReminder, sendEventReminder, updateDeadline, updateEvent } from "./calendar";
+import { agentDashboard, saveAgentGoal, saveUserZone, teamDashboard } from "./dashboard";
 import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
 import { attachLibraryForm, listFormLibrary, saveLicensedCopy } from "./formLibrary";
@@ -242,6 +243,10 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/calendar/feed", (c) => c.json(ensureCalendarFeed(deps, actor(c))));
   app.post("/dealsteward/calendar/feed/revoke", (c) => c.json(revokeCalendarFeed(deps, actor(c))));
   app.post("/dealsteward/calendar/feed/regenerate", (c) => c.json(regenerateCalendarFeed(deps, actor(c))));
+  app.get("/dealsteward/dashboard", (c) => agentDashboard(deps, actor(c), { period: c.req.query("period"), agentId: c.req.query("agentId") }).then((body) => c.json(body)));
+  app.get("/dealsteward/team-dashboard", (c) => teamDashboard(deps, actor(c), { period: c.req.query("period") }).then((body) => c.json(body)));
+  app.put("/dealsteward/goals", async (c) => c.json(saveAgentGoal(deps, actor(c), await readJson(c))));
+  app.put("/dealsteward/timezone", async (c) => c.json(saveUserZone(deps, actor(c), await readJson(c))));
   app.get("/dealsteward/briefing", (c) => morningBriefing(deps, actor(c)).then((body) => c.json(body)));
   app.post("/dealsteward/briefing/email-draft", (c) => c.json(saveBriefingEmailDraft(deps, actor(c))));
   app.post("/dealsteward/automation/morning-briefing", (c) => runMorningBriefingJob(deps).then((body) => c.json(body)));

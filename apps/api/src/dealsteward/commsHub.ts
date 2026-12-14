@@ -1,8 +1,9 @@
-import { canSeeEveryDeal, dateKeyInZone, addDaysKey } from "@serviceprolink/shared";
+import { canSeeEveryDeal, dateKeyInZone, addDaysKey, zonedTimeToUtc } from "@serviceprolink/shared";
 import { many, one, run, type DB } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { listEvents } from "./calendar";
+import { brokerageZone } from "./clock";
 import { reminderDraftsForDeal } from "./playbooks";
 import { queueClientDraft } from "./service";
 
@@ -26,8 +27,8 @@ function scope(user: SessionUser): { sql: string; params: string[] } {
   return { sql: " AND d.agent_id = ?", params: [user.id] };
 }
 
-function zone(db: DB, companyId: string): string {
-  return one<{ timezone: string }>(db, `SELECT timezone FROM companies WHERE id = ?`, companyId)?.timezone || "America/New_York";
+function zone(db: DB, companyId: string, userId?: string): string {
+  return brokerageZone(db, companyId, userId);
 }
 
 function presentPerson(row: PersonRow) {
@@ -179,7 +180,8 @@ export function listInbox(deps: AppDeps, user: SessionUser) {
 
 export function homeFeed(deps: AppDeps, user: SessionUser) {
   const visible = scope(user);
-  const today = dateKeyInZone(deps.now(), zone(deps.db, user.companyId));
+  const timeZone = zone(deps.db, user.companyId, user.id);
+  const today = dateKeyInZone(deps.now(), timeZone);
   const soon = addDaysKey(today, 7);
   const deadlines = many<{ id: string; type: string; due_date: string; deal_id: string; property_address: string }>(
     deps.db,
@@ -212,8 +214,11 @@ export function homeFeed(deps: AppDeps, user: SessionUser) {
     user.companyId,
     ...visible.params,
   );
-  const start = `${today}T00:00:00.000Z`;
-  const end = `${addDaysKey(today, 8)}T00:00:00.000Z`;
+  const [year, month, day] = today.split("-").map(Number);
+  const start = zonedTimeToUtc({ year, month, day, hour: 0, minute: 0, second: 0 }, timeZone).toISOString();
+  const endKey = addDaysKey(today, 8);
+  const [endYear, endMonth, endDay] = endKey.split("-").map(Number);
+  const end = zonedTimeToUtc({ year: endYear, month: endMonth, day: endDay, hour: 0, minute: 0, second: 0 }, timeZone).toISOString();
   const events = listEvents(deps, user, { from: start, to: end }).events.slice(0, 8);
   const mapDeadline = (row: { id: string; type: string; due_date: string; deal_id: string; property_address: string }) => ({
     id: row.id,

@@ -9,13 +9,14 @@ import {
   type PartyRole,
 } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
-import { capReached } from "../services/ai/assist";
-import { chatRequestBody, getAiProvider } from "../services/ai/provider";
+import { chatRequestBody } from "../services/ai/provider";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { assertDeal } from "./access";
-import { phraseListingCopy } from "./ai";
+import { phraseListingCopyDetailed } from "./ai";
+import { brokerageZone, todayKey } from "./clock";
 import { humanDate } from "./humanDate";
+import { AUDIO_BYTE_LIMIT, aiAvailability, aiSourceLabel, audioFile, audioModelConfigured, audioModelName, completeForCompany, demoAiLocked, type AiLabelMode } from "./modelGate";
 import { extractPdfText, renderApprovedPdf } from "./pdf";
 import { applyStagePlaybook } from "./playbooks";
 
@@ -63,18 +64,16 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function sourceLabel(mode: "model" | "rules" | "capped"): string {
-  if (mode === "model") return "From the configured model";
-  if (mode === "capped") return "Rule-based — today's AI limit is used up";
-  return "Rule-based — no model configured";
+function sourceLabel(mode: AiLabelMode): string {
+  return aiSourceLabel(mode);
 }
 
-async function maybeModel(deps: AppDeps, user: SessionUser, system: string, userText: string, maxTokens: number): Promise<{ text: string | null; mode: "model" | "rules" | "capped" }> {
-  const provider = getAiProvider();
-  if (!provider.live) return { text: null, mode: "rules" };
-  if (capReached(deps.db, user.companyId, deps.now())) return { text: null, mode: "capped" };
-  const raw = await provider.complete({ system, user: userText, maxTokens });
-  return { text: raw, mode: raw ? "model" : "rules" };
+async function maybeModel(deps: AppDeps, user: SessionUser, system: string, userText: string, maxTokens: number): Promise<{ text: string | null; mode: AiLabelMode }> {
+  return completeForCompany(deps, user, { system, user: userText, maxTokens });
+}
+
+function officeToday(deps: AppDeps, user: SessionUser): string {
+  return todayKey(deps.now(), brokerageZone(deps.db, user.companyId, user.id));
 }
 
 function blankFields(): ContractRead["fields"] {
@@ -191,7 +190,7 @@ export function extractContractRules(source: string, pages?: { page: number; tex
       if (name) parties.push({ role: "co_op_agent", name: name.split(",")[0].trim(), quote: line, page: pageOf(source, line, pages) });
     }
   }
-  return { fields, extractions, parties, dayCounts, bindingDate, sourceLabel: sourceLabel("rules") };
+  return { fields, extractions, parties, dayCounts, bindingDate, sourceLabel: sourceLabel("unconfigured") };
 }
 
 function grounded(value: string, source: string): boolean {
@@ -221,7 +220,7 @@ export async function interpretContract(deps: AppDeps, user: SessionUser, source
     }
     return { ...rules, fields, sourceLabel: sourceLabel("model") };
   } catch {
-    return { ...rules, sourceLabel: sourceLabel("rules") };
+    return { ...rules, sourceLabel: sourceLabel("failed") };
   }
 }
 
@@ -231,10 +230,9 @@ export function pdfPages(pdf: Buffer): { page: number; text: string }[] {
   return [{ page: 1, text: whole }];
 }
 
-async function readScannedImage(deps: AppDeps, user: SessionUser, bytes: Buffer, contentType: string): Promise<{ text: string; mode: "model" | "rules" | "capped" }> {
-  const provider = getAiProvider();
-  if (!provider.live) return { text: "", mode: "rules" };
-  if (capReached(deps.db, user.companyId, deps.now())) return { text: "", mode: "capped" };
+async function readScannedImage(deps: AppDeps, user: SessionUser, bytes: Buffer, contentType: string): Promise<{ text: string; mode: AiLabelMode }> {
+  const gate = aiAvailability(deps, user);
+  if (gate !== "ready") return { text: "", mode: gate };
   try {
     const model = process.env.AI_MODEL!.trim();
     const key = process.env.AI_API_KEY!.trim();
@@ -248,11 +246,12 @@ async function readScannedImage(deps: AppDeps, user: SessionUser, bytes: Buffer,
       ], undefined, 1200)),
       signal: AbortSignal.timeout(20_000),
     });
-    if (!response.ok) return { text: "", mode: "rules" };
+    if (!response.ok) return { text: "", mode: "failed" };
     const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-    return { text: data.choices?.[0]?.message?.content?.trim() || "", mode: "model" };
+    const text = data.choices?.[0]?.message?.content?.trim() || "";
+    return { text, mode: text ? "model" : "failed" };
   } catch {
-    return { text: "", mode: "rules" };
+    return { text: "", mode: "failed" };
   }
 }
 
@@ -263,7 +262,7 @@ export async function buildContractRead(deps: AppDeps, user: SessionUser, body: 
   if (pasted.length < 8 && bytes.length < 8) throw new ApiError(400, "BAD_REQUEST", "Upload the contract PDF or paste the contract text.");
   let source = pasted;
   let pages = pasted ? undefined : bytes.length >= 8 && !contentType.startsWith("image/") ? pdfPages(bytes) : undefined;
-  let mode: "model" | "rules" | "capped" = "rules";
+  let mode: AiLabelMode = "unconfigured";
   if (!source && contentType.startsWith("image/")) {
     const scanned = await readScannedImage(deps, user, bytes, contentType);
     source = scanned.text;
@@ -370,7 +369,7 @@ export function riskAlertsFor(deps: AppDeps, user: SessionUser): RiskAlert[] {
   const deals = visibleDeals(deps.db, user);
   if (deals.length === 0) return [];
   const ids = deals.map((deal) => deal.id);
-  const today = deps.now().toISOString().slice(0, 10);
+  const today = officeToday(deps, user);
   const until = addDaysKey(today, 7);
   const deadlines = many<{ id: string; deal_id: string; type: string; due_date: string }>(
     deps.db,
@@ -411,7 +410,7 @@ export function riskAlertsFor(deps: AppDeps, user: SessionUser): RiskAlert[] {
       reason: rule.reason,
       partyId: party?.id ?? null,
       partyName: party?.name ?? null,
-      sourceLabel: sourceLabel("rules"),
+      sourceLabel: sourceLabel("unconfigured"),
     });
   }
   return alerts.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
@@ -461,7 +460,7 @@ function missingLabels(db: DB, companyId: string, deal: DealLite): string[] {
 
 export async function morningBriefing(deps: AppDeps, user: SessionUser) {
   const deals = visibleDeals(deps.db, user);
-  const today = deps.now().toISOString().slice(0, 10);
+  const today = officeToday(deps, user);
   const ids = deals.map((deal) => deal.id);
   const dueToday = ids.length === 0 ? [] : many<{ deal_id: string; type: string; due_date: string }>(
     deps.db,
@@ -526,7 +525,7 @@ export async function morningBriefing(deps: AppDeps, user: SessionUser) {
     atRisk,
     missingDocuments,
     quietClients,
-    sourceLabel: sourceLabel(usedModel ? "model" : model.mode === "capped" ? "capped" : "rules"),
+    sourceLabel: sourceLabel(usedModel ? "model" : model.mode === "model" ? "failed" : model.mode),
     sending: false,
   };
   run(
@@ -545,7 +544,7 @@ export async function morningBriefing(deps: AppDeps, user: SessionUser) {
 }
 
 export function saveBriefingEmailDraft(deps: AppDeps, user: SessionUser) {
-  const today = deps.now().toISOString().slice(0, 10);
+  const today = officeToday(deps, user);
   const row = one<{ payload_json: string }>(deps.db, `SELECT payload_json FROM deal_briefings WHERE user_id = ? AND company_id = ? AND day = ?`, user.id, user.companyId, today);
   const digest = row ? (JSON.parse(row.payload_json) as { digest?: string }).digest : null;
   const body = digest || "Your morning briefing is ready to review.";
@@ -556,7 +555,6 @@ export function saveBriefingEmailDraft(deps: AppDeps, user: SessionUser) {
 export async function runMorningBriefingJob(deps: AppDeps): Promise<{ users: number; emailDrafts: number; sending: false }> {
   const any = one(deps.db, `SELECT id FROM deals LIMIT 1`);
   if (!any) return { users: 0, emailDrafts: 0, sending: false };
-  const today = deps.now().toISOString().slice(0, 10);
   const people = many<{ id: string; company_id: string; name: string; email: string; role: string }>(
     deps.db,
     `SELECT DISTINCT u.id, u.company_id, u.name, u.email, u.role FROM users u
@@ -568,6 +566,7 @@ export async function runMorningBriefingJob(deps: AppDeps): Promise<{ users: num
   const queueEmail = process.env.DEALSTEWARD_BRIEFING_EMAIL === "1";
   for (const person of people) {
     const user: SessionUser = { id: person.id, companyId: person.company_id, officeId: null, name: person.name, email: person.email, phone: null, role: person.role as SessionUser["role"], notes: null, crewIds: [], mustChangePassword: false };
+    const today = officeToday(deps, user);
     const have = one(deps.db, `SELECT user_id FROM deal_briefings WHERE user_id = ? AND day = ?`, user.id, today);
     if (have && process.env.DEALSTEWARD_BRIEFING_FORCE !== "1") continue;
     await morningBriefing(deps, user);
@@ -615,7 +614,7 @@ export async function summarizeInspection(deps: AppDeps, user: SessionUser, deal
   const source = pasted || (bytes.length >= 8 ? extractPdfText(bytes) : "");
   if (source.trim().length < 8) throw new ApiError(400, "BAD_REQUEST", "Upload the inspection PDF or paste the report text.");
   let issues = issuesFromReport(source);
-  let mode: "model" | "rules" | "capped" = "rules";
+  let mode: AiLabelMode = "unconfigured";
   const model = await maybeModel(
     deps,
     user,
@@ -637,8 +636,9 @@ export async function summarizeInspection(deps: AppDeps, user: SessionUser, deal
         return [{ title: text(issue.title) || quote, severity, costRange: cost && quote.includes(cost.replace(/[^0-9]/g, "").slice(0, 3)) ? cost : (quote.match(/\$[\d,]+(?:\s*(?:to|-)\s*\$[\d,]+)?/)?.[0] ?? null), quote }];
       });
       if (kept.length) issues = kept;
+      else if (mode === "model") mode = "failed";
     } catch {
-      mode = "rules";
+      mode = "failed";
     }
   }
   const repairRequest = repairRequestFrom(addressOf(deal.property_address), issues);
@@ -730,7 +730,7 @@ export function statusUpdateSetting(deps: AppDeps, user: SessionUser, dealId: st
 export function queueStatusUpdates(deps: AppDeps, user: SessionUser) {
   const deals = visibleDeals(deps.db, user).filter((deal) => deal.stage !== "closed" && deal.stage !== "lead");
   const drafts: { id: string; dealId: string; status: "draft" }[] = [];
-  const week = deps.now().toISOString().slice(0, 10);
+  const week = officeToday(deps, user);
   for (const deal of deals) {
     const setting = one<{ weekly_status: number }>(deps.db, `SELECT weekly_status FROM deal_ai_settings WHERE deal_id = ? AND company_id = ?`, deal.id, user.companyId);
     if (setting?.weekly_status !== 1) continue;
@@ -770,7 +770,11 @@ export async function scoreAndDraftLead(deps: AppDeps, user: SessionUser, input:
     reply,
     200,
   );
-  if (model.text && model.text.includes(user.name) && model.text.length <= 500) reply = model.text.trim();
+  let labelMode: AiLabelMode = model.mode;
+  if (model.mode === "model" && model.text && model.text.length <= 500 && !/\$[\d,]/.test(model.text)) {
+    reply = model.text.trim();
+    labelMode = "model";
+  } else if (model.mode === "model") labelMode = "failed";
   const party = { id: input.partyId, deal_id: input.dealId };
   const draft = insertDraft(deps, user, party, "sms", reply, null, `lead:${input.dealId}`);
   const artifactId = id("art");
@@ -783,11 +787,11 @@ export async function scoreAndDraftLead(deps: AppDeps, user: SessionUser, input:
     input.dealId,
     user.id,
     JSON.stringify({ ...scored, draftId: draft.id, reply }),
-    sourceLabel(model.mode === "model" && reply === model.text ? "model" : model.mode),
+    sourceLabel(labelMode),
     now,
     now,
   );
-  return { ...scored, draftId: draft.id, reply, sourceLabel: sourceLabel(model.mode === "model" && reply === model.text ? "model" : model.mode), sent: false as const };
+  return { ...scored, draftId: draft.id, reply, sourceLabel: sourceLabel(labelMode), sent: false as const };
 }
 
 export function listLeadInbox(deps: AppDeps, user: SessionUser) {
@@ -811,7 +815,7 @@ export function listLeadInbox(deps: AppDeps, user: SessionUser) {
         reasons: parsed?.reasons ?? ["No score stored yet."],
         draftId: parsed?.draftId ?? null,
         reply: parsed?.reply ?? null,
-        sourceLabel: score?.source_label ?? sourceLabel("rules"),
+        sourceLabel: score?.source_label ?? sourceLabel("unconfigured"),
         sent: false,
       };
     }),
@@ -847,9 +851,8 @@ export async function buildListingKit(deps: AppDeps, user: SessionUser, packId: 
   const remarks = text(body.remarks) || pack.public_remarks || [beds && `${beds} bedroom`, baths && `${baths} bathroom`, address].filter(Boolean).join(", ");
   const notes = text(body.notes) || text(facts.publicNotes);
   let mls = remarks || `${address}. Facts are limited to what is on the listing.`;
-  const model = await maybeModel(deps, user, "Reword MLS remarks. Keep every fact. Do not add rooms, renovations, people, or neighborhood claims. No fair-housing steering.", mls, 400);
-  if (model.text && model.text.length < 1200) mls = model.text.trim();
-  else if (!model.text) mls = await phraseListingCopy({ tone: "clear and specific", rules: "Do not describe the people who should live here.", draft: mls });
+  const model = await phraseListingCopyDetailed({ tone: "clear and specific", rules: "Do not add rooms, renovations, people, or neighborhood claims. No fair-housing steering.", draft: mls, companyId: user.companyId, deps, user });
+  if (model.mode === "model" && model.text.length < 1200) mls = model.text.trim();
   const factBit = [beds && `${beds} bd`, baths && `${baths} ba`].filter(Boolean).join(", ");
   const posts = [
     { network: "facebook" as const, text: `${address}${factBit ? ` — ${factBit}` : ""}. Message me to set a time to see it.` },
@@ -859,7 +862,7 @@ export async function buildListingKit(deps: AppDeps, user: SessionUser, packId: 
   const flyer = [`${address}`, factBit || "See the listing for the room count.", "Private showings by appointment.", "Draft copy for the agent to edit."].join("\n");
   const openHouseInvite = `You're invited to see ${address}. Reply with a time and I will confirm. This message stays a draft until you approve it.`;
   const flags = fairHousingFlags([mls, notes, ...posts.map((post) => post.text), flyer, openHouseInvite].join("\n"));
-  const kit: ListingKit = { mlsRemarks: mls, posts, flyer, openHouseInvite, flags, sourceLabel: sourceLabel(model.mode) };
+  const kit: ListingKit = { mlsRemarks: mls, posts, flyer, openHouseInvite, flags, sourceLabel: sourceLabel(model.mode === "model" && mls === model.text.trim() ? "model" : model.mode === "model" ? "failed" : model.mode) };
   run(deps.db, `UPDATE listing_packs SET kit_json = ?, updated_at = ? WHERE id = ? AND company_id = ?`, JSON.stringify(kit), deps.now().toISOString(), packId, user.companyId);
   return { packId, dealId: pack.deal_id, kit };
 }
@@ -868,7 +871,7 @@ export function saveListingKit(deps: AppDeps, user: SessionUser, packId: string,
   const pack = one<{ id: string; deal_id: string; kit_json: string | null }>(deps.db, `SELECT id, deal_id, kit_json FROM listing_packs WHERE id = ? AND company_id = ?`, packId, user.companyId);
   if (!pack) throw new ApiError(404, "NOT_FOUND", "Listing pack not found.");
   assertDeal(deps.db, user, pack.deal_id);
-  const current = pack.kit_json ? JSON.parse(pack.kit_json) as ListingKit : { mlsRemarks: "", posts: [], flyer: "", openHouseInvite: "", flags: [], sourceLabel: sourceLabel("rules") };
+  const current = pack.kit_json ? JSON.parse(pack.kit_json) as ListingKit : { mlsRemarks: "", posts: [], flyer: "", openHouseInvite: "", flags: [], sourceLabel: sourceLabel("unconfigured") };
   if (typeof body.mlsRemarks === "string") current.mlsRemarks = body.mlsRemarks;
   if (typeof body.flyer === "string") current.flyer = body.flyer;
   if (typeof body.openHouseInvite === "string") current.openHouseInvite = body.openHouseInvite;
@@ -881,7 +884,7 @@ export function saveListingKit(deps: AppDeps, user: SessionUser, packId: string,
     });
   }
   current.flags = fairHousingFlags([current.mlsRemarks, current.flyer, current.openHouseInvite, ...current.posts.map((post) => post.text)].join("\n"));
-  current.sourceLabel = current.sourceLabel || sourceLabel("rules");
+  current.sourceLabel = current.sourceLabel || sourceLabel("unconfigured");
   run(deps.db, `UPDATE listing_packs SET kit_json = ?, updated_at = ? WHERE id = ? AND company_id = ?`, JSON.stringify(current), deps.now().toISOString(), packId, user.companyId);
   return { packId, kit: current };
 }
@@ -973,7 +976,7 @@ export async function summarizeShowingFeedback(deps: AppDeps, user: SessionUser,
     themes: themeList,
     priceSignals: prices,
     count: rows.length,
-    sourceLabel: sourceLabel(model.text && paragraph === model.text.trim() ? "model" : model.mode === "capped" ? "capped" : "rules"),
+    sourceLabel: sourceLabel(model.text && paragraph === model.text.trim() ? "model" : model.mode === "model" ? "failed" : model.mode),
   };
 }
 
@@ -1002,39 +1005,54 @@ function dueFromTranscript(transcript: string, today: string): { title: string; 
   return tasks.slice(0, 8);
 }
 
-async function transcribeAudio(deps: AppDeps, user: SessionUser, bytes: Buffer, contentType: string): Promise<{ transcript: string | null; mode: "model" | "rules" | "capped" }> {
-  const provider = getAiProvider();
-  if (!provider.live) return { transcript: null, mode: "rules" };
-  if (capReached(deps.db, user.companyId, deps.now())) return { transcript: null, mode: "capped" };
+async function transcribeAudio(deps: AppDeps, user: SessionUser, bytes: Buffer, contentType: string): Promise<{ transcript: string | null; mode: AiLabelMode; reason: "ok" | "empty" | "large" | "unconfigured" | "demo" | "capped" | "failed" }> {
+  if (bytes.length > AUDIO_BYTE_LIMIT) return { transcript: null, mode: "failed", reason: "large" };
+  if (bytes.length === 0) return { transcript: null, mode: "failed", reason: "empty" };
+  if (demoAiLocked(user.companyId)) return { transcript: null, mode: "demo", reason: "demo" };
+  const gate = aiAvailability(deps, user);
+  if (gate === "capped") return { transcript: null, mode: "capped", reason: "capped" };
+  if (!audioModelConfigured()) return { transcript: null, mode: "unconfigured", reason: "unconfigured" };
   try {
     const key = process.env.AI_API_KEY!.trim();
     const base = (process.env.AI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/$/, "");
-    const model = process.env.AI_AUDIO_MODEL?.trim() || "whisper-1";
+    const file = audioFile(contentType);
     const form = new FormData();
-    form.append("file", new Blob([new Uint8Array(bytes)], { type: contentType || "audio/webm" }), "note.webm");
-    form.append("model", model);
+    form.append("file", new Blob([new Uint8Array(bytes)], { type: file.mime }), file.filename);
+    form.append("model", audioModelName());
     const response = await fetch(`${base}/audio/transcriptions`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}` },
       body: form,
       signal: AbortSignal.timeout(25_000),
     });
-    if (!response.ok) return { transcript: null, mode: "rules" };
+    if (!response.ok) return { transcript: null, mode: "failed", reason: "failed" };
     const data = (await response.json()) as { text?: string };
-    return { transcript: data.text?.trim() || null, mode: data.text ? "model" : "rules" };
+    const transcript = data.text?.trim() || null;
+    return { transcript, mode: transcript ? "model" : "failed", reason: transcript ? "ok" : "failed" };
   } catch {
-    return { transcript: null, mode: "rules" };
+    return { transcript: null, mode: "failed", reason: "failed" };
   }
+}
+
+function voiceFallback(reason: "empty" | "large" | "unconfigured" | "demo" | "capped" | "failed" | "ok"): string {
+  if (reason === "capped") return sourceLabel("capped");
+  if (reason === "demo") return `${sourceLabel("demo")} Paste the note.`;
+  if (reason === "large") return "That recording is over 24 MB. Paste the note.";
+  if (reason === "empty") return "That recording was empty. Paste the note.";
+  if (reason === "failed") return "Audio transcription failed. Paste the note.";
+  return "No audio transcription is configured. Paste the note.";
 }
 
 export async function previewVoiceNote(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
   const deal = assertDeal(deps.db, user, dealId);
   let transcript = text(body.transcript);
-  let mode: "model" | "rules" | "capped" = transcript ? "rules" : "rules";
+  let mode: AiLabelMode = transcript ? "unconfigured" : "unconfigured";
+  let reason: "ok" | "empty" | "large" | "unconfigured" | "demo" | "capped" | "failed" = "unconfigured";
   if (!transcript && text(body.audioBase64)) {
     const audio = await transcribeAudio(deps, user, Buffer.from(text(body.audioBase64), "base64"), text(body.contentType) || "audio/webm");
     transcript = audio.transcript || "";
     mode = audio.mode;
+    reason = audio.reason;
   }
   if (!transcript) {
     return {
@@ -1044,10 +1062,10 @@ export async function previewVoiceNote(deps: AppDeps, user: SessionUser, dealId:
       followUp: null,
       needsTranscript: true,
       saved: false,
-      sourceLabel: mode === "capped" ? sourceLabel("capped") : "No audio transcription is configured. Paste the note.",
+      sourceLabel: voiceFallback(reason),
     };
   }
-  const today = deps.now().toISOString().slice(0, 10);
+  const today = officeToday(deps, user);
   const tasks = dueFromTranscript(transcript, today);
   const party = one<{ id: string; name: string }>(deps.db, `SELECT id, name FROM deal_parties WHERE company_id = ? AND deal_id = ? AND role IN ('buyer', 'seller') LIMIT 1`, user.companyId, dealId);
   const followUp = party
@@ -1099,7 +1117,7 @@ export function confirmVoiceNote(deps: AppDeps, user: SessionUser, dealId: strin
       deps.db,
       `INSERT INTO deal_events (
         id, company_id, deal_id, agent_id, event_type, title, start_at, end_at, timezone, party_ids_json, status, reminder_enabled, reminder_minutes_before, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'task', ?, ?, ?, 'America/New_York', '[]', 'scheduled', 0, 60, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, 'task', ?, ?, ?, ?, '[]', 'scheduled', 0, 60, ?, ?)`,
       id("devt"),
       user.companyId,
       dealId,
@@ -1107,6 +1125,7 @@ export function confirmVoiceNote(deps: AppDeps, user: SessionUser, dealId: strin
       title,
       `${due}T14:00:00.000Z`,
       `${due}T14:30:00.000Z`,
+      brokerageZone(deps.db, user.companyId, user.id),
       now,
       now,
     );
@@ -1130,7 +1149,7 @@ export function savedVoiceSample(deps: AppDeps, user: SessionUser, dealId: strin
 }
 
 export function dealsClosingThisMonth(deps: AppDeps, user: SessionUser) {
-  const month = deps.now().toISOString().slice(0, 7);
+  const month = officeToday(deps, user).slice(0, 7);
   return visibleDeals(deps.db, user).filter((deal) => (deal.closing_date || "").startsWith(month));
 }
 

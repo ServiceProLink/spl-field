@@ -9,17 +9,17 @@ import {
   type ListingRoom,
 } from "@serviceprolink/shared";
 import { chatRequestBody, getAiProvider } from "../services/ai/provider";
+import type { AppDeps, SessionUser } from "../services/types";
+import { completeForCompany, demoAiLocked, textModelConfigured, type AiLabelMode } from "./modelGate";
 
 type PhotoIn = { filename: string; contentType: string; dataBase64: string; index: number };
 
 export type TaggedPhoto = { index: number; filename: string; room: ListingRoom; tags: string[]; caption: string };
 
-function liveModelConfigured(): boolean {
-  const kind = (process.env.AI_PROVIDER || "demo").toLowerCase();
-  const key = process.env.AI_API_KEY?.trim();
-  const model = process.env.AI_MODEL?.trim();
-  const demoBlocked = process.env.DEMO_MODE === "1" && process.env.AI_LIVE_IN_DEMO !== "1";
-  return !demoBlocked && kind === "openai_compatible" && Boolean(key && model);
+function liveModelConfigured(companyId?: string): boolean {
+  if (companyId && demoAiLocked(companyId)) return false;
+  if (!companyId && process.env.DEMO_MODE === "1" && process.env.AI_LIVE_IN_DEMO !== "1") return false;
+  return textModelConfigured();
 }
 
 /**
@@ -79,9 +79,9 @@ export function tagPhotosFromNames(photos: { filename: string; index: number }[]
  * Vision pass through the same OpenAI-compatible provider used for Fortress (AI_PROVIDER, AI_API_KEY, AI_MODEL, AI_BASE_URL).
  * Falls back to filename rooms when no model is configured or the call fails. Never throws.
  */
-export async function tagPhotosWithVision(photos: PhotoIn[]): Promise<TaggedPhoto[]> {
+export async function tagPhotosWithVision(photos: PhotoIn[], companyId?: string): Promise<TaggedPhoto[]> {
   const fallback = tagPhotosFromNames(photos);
-  if (!liveModelConfigured() || photos.length === 0) return fallback;
+  if (!liveModelConfigured(companyId) || photos.length === 0) return fallback;
   try {
     const model = process.env.AI_MODEL!.trim();
     const key = process.env.AI_API_KEY!.trim();
@@ -128,13 +128,28 @@ export async function tagPhotosWithVision(photos: PhotoIn[]): Promise<TaggedPhot
   }
 }
 
-export async function phraseListingCopy(input: { tone: string; rules: string; draft: string }): Promise<string> {
+export async function phraseListingCopy(input: { tone: string; rules: string; draft: string; companyId?: string }): Promise<string> {
+  const detailed = await phraseListingCopyDetailed({ ...input });
+  return detailed.text;
+}
+
+export async function phraseListingCopyDetailed(input: { tone: string; rules: string; draft: string; companyId?: string; deps?: AppDeps; user?: SessionUser }): Promise<{ text: string; mode: AiLabelMode }> {
+  if (input.companyId && demoAiLocked(input.companyId)) return { text: input.draft, mode: "demo" };
+  if (!textModelConfigured()) return { text: input.draft, mode: "unconfigured" };
+  if (input.deps && input.user) {
+    const model = await completeForCompany(input.deps, input.user, {
+      system: `You reword MLS remarks for a Florida brokerage. Tone: ${input.tone || "clear and specific"}. Keep every fact in the draft. Do not add rooms, renovations, prices, or claims that are not in the draft. ${input.rules.slice(0, 2000)}`,
+      user: input.draft,
+      maxTokens: 500,
+    });
+    return { text: model.text?.trim() || input.draft, mode: model.mode };
+  }
   const provider = getAiProvider();
-  if (!provider.live) return input.draft;
+  if (!provider.live) return { text: input.draft, mode: "unconfigured" };
   const phrased = await provider.complete({
     system: `You reword MLS remarks for a Florida brokerage. Tone: ${input.tone || "clear and specific"}. Keep every fact in the draft. Do not add rooms, renovations, prices, or claims that are not in the draft. ${input.rules.slice(0, 2000)}`,
     user: input.draft,
     maxTokens: 500,
   });
-  return phrased?.trim() || input.draft;
+  return { text: phrased?.trim() || input.draft, mode: phrased ? "model" : "failed" };
 }

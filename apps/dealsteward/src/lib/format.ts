@@ -41,8 +41,21 @@ export function formatWhen(value: string): string {
   return `${MONTHS[date.getMonth()]} ${date.getDate()} · ${time}`;
 }
 
+let brokerageTodayKey: string | null = null;
+
+/** The API's civil "today" in the brokerage or user time zone, so the browser clock is not the source. */
+export function rememberBrokerageToday(key: string | null | undefined): void {
+  brokerageTodayKey = key && /^\d{4}-\d{2}-\d{2}$/.test(key) ? key : null;
+}
+
+function brokerageTodayDate(): Date {
+  if (!brokerageTodayKey) return new Date();
+  const [year, month, day] = brokerageTodayKey.split("-").map(Number);
+  return new Date(year, month - 1, day, 12, 0, 0, 0);
+}
+
 /** Spoken due date. Overdue counts are days, not ISO strings. */
-export function duePhrase(value: string, today = new Date()): { text: string; overdue: boolean } {
+export function duePhrase(value: string, today = brokerageTodayDate()): { text: string; overdue: boolean } {
   const date = dayDate(value);
   if (!date) return { text: value, overdue: false };
   const days = Math.round((startOfDay(today).getTime() - startOfDay(date).getTime()) / 86_400_000);

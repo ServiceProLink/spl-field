@@ -20,6 +20,7 @@ import {
   type StagePlaybook,
 } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
+import { brokerageZone } from "./clock";
 import { ApiError } from "../services/errors";
 import { isPlatformAdmin } from "../services/platform";
 import type { AppDeps, SessionUser } from "../services/types";
@@ -40,7 +41,7 @@ type DealCore = {
 const CLOSED_DEADLINE = new Set(["done", "waived", "canceled"]);
 
 function officeZone(db: DB, companyId: string): string {
-  return one<{ timezone: string | null }>(db, `SELECT timezone FROM companies WHERE id = ?`, companyId)?.timezone || "America/New_York";
+  return brokerageZone(db, companyId);
 }
 
 function officeToday(db: DB, companyId: string, now: Date): string {

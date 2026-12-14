@@ -80,8 +80,8 @@ test("sample brokerage is isolated, repeatable, and ready to click through", asy
   assert.equal(taylorList.deals.some((deal) => deal.propertyAddress.includes("Oleander")), false);
   assert.equal(taylorList.deals.some((deal) => deal.propertyAddress.includes("Seagrape")), false);
   const team = (await (await ctx.app.request("/dealsteward/team", { headers: auth(maya) })).json()) as { team: { name: string; realtorRoleLabel: string }[] };
-  assert.deepEqual(team.team.map((person) => person.name).sort(), ["Jordan Hale", "Luis Ortega", "Maya Chen", "Priya Shah", "Taylor Brooks"]);
-  assert.equal(team.team.filter((person) => person.realtorRoleLabel === "Agent").length, 3);
+  assert.deepEqual(team.team.map((person) => person.name).sort(), ["Avery Cole", "Jordan Hale", "Luis Ortega", "Maya Chen", "Priya Shah", "Samir Patel", "Taylor Brooks"]);
+  assert.equal(team.team.filter((person) => person.realtorRoleLabel === "Agent").length, 5);
   assert.equal(team.team.some((person) => person.name === "Maya Chen" && person.realtorRoleLabel === "Managing broker"), true);
 
   const calendar = await ctx.app.request(`/dealsteward/calendar?from=2026-10-01T00:00:00.000Z&to=2026-12-01T00:00:00.000Z`, { headers: auth(maya) });

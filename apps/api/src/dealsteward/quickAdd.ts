@@ -14,6 +14,7 @@ import { one } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { scoreAndDraftLead } from "./aiFeatures";
+import { brokerageZone } from "./clock";
 import { createEvent } from "./calendar";
 import { addParty, createDeal, saveDealNote } from "./service";
 import { createVendor } from "./vendors";
@@ -22,8 +23,8 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function companyZone(db: AppDeps["db"], companyId: string): string {
-  return one<{ timezone: string }>(db, `SELECT timezone FROM companies WHERE id = ?`, companyId)?.timezone || "America/New_York";
+function companyZone(db: AppDeps["db"], companyId: string, userId?: string): string {
+  return brokerageZone(db, companyId, userId);
 }
 
 function windowFrom(now: Date, timeZone: string, dayOffset: number, hour: number, minutes: number) {

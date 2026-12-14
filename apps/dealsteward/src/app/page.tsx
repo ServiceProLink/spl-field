@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { displayAddress, duePhrase, formatWhen, titleCase } from "@/lib/format";
 import { HouseThumb } from "@/components/PropertyMedia";
 import { CommandCenter } from "@/components/CommandCenter";
+import { AgentDashboard, TeamDashboard } from "@/components/Dashboard";
 import { Avatar, EmptyState, PageHeader, Panel, SectionLabel, SkeletonRows, StageChip } from "@/components/ui";
 
 type Home = {
@@ -40,7 +41,9 @@ export default function HomePage() {
   const dates = home ? [...home.overdue, ...home.dueSoon] : [];
 
   return (
-    <div data-testid="home-screen" className="mx-auto max-w-3xl">
+    <div data-testid="home-screen">
+      {oversight ? <TeamDashboard /> : <AgentDashboard />}
+      <div className="mx-auto mt-10 max-w-3xl">
       <PageHeader title={name ? `Hello, ${name}` : "Today"} detail="What needs you today." />
       {error ? <p className="mb-4 text-sm text-coral" role="alert">{error}</p> : null}
       <BriefingCard />
@@ -110,6 +113,7 @@ export default function HomePage() {
           </section>
         </div>
       )}
+      </div>
     </div>
   );
 }
