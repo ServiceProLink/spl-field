@@ -579,6 +579,18 @@ export function migrateDealSteward(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS dealsteward_feedback_company ON dealsteward_feedback(company_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS brokerage_licensed_forms (
+      company_id TEXT NOT NULL,
+      form_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      storage_path TEXT NOT NULL,
+      content_type TEXT NOT NULL,
+      fillable INTEGER NOT NULL DEFAULT 0,
+      uploaded_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (company_id, form_id)
+    );
   `);
   db.exec(`
     UPDATE deals SET lead_source = (

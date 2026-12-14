@@ -1,4 +1,5 @@
 import type { FieldSpec } from "@serviceprolink/shared";
+import { PDFDocument, PDFTextField, StandardFonts } from "pdf-lib";
 
 export type ParsedField = FieldSpec & { rawType: string };
 
@@ -122,4 +123,37 @@ export function renderSamplePdf(title: string, lines: string[]): Buffer {
   body += xref;
   body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${startxref}\n%%EOF`;
   return Buffer.from(body, "latin1");
+}
+
+export type AcroTextField = { name: string; type: "text" };
+
+/** Text fields on a brokerage PDF. A flat or unreadable file returns none. */
+export async function readAcroTextFields(pdf: Buffer): Promise<AcroTextField[]> {
+  try {
+    const doc = await PDFDocument.load(pdf, { ignoreEncryption: true });
+    const names = new Set<string>();
+    for (const field of doc.getForm().getFields()) {
+      if (!(field instanceof PDFTextField)) continue;
+      const name = field.getName().trim();
+      if (name) names.add(name);
+    }
+    return [...names].map((name) => ({ name, type: "text" as const }));
+  } catch {
+    return [];
+  }
+}
+
+/** Writes values into the brokerage PDF's own text fields. Does not add form text. */
+export async function fillAcroTextFields(pdf: Buffer, values: Record<string, string>): Promise<Buffer> {
+  const doc = await PDFDocument.load(pdf, { ignoreEncryption: true });
+  const form = doc.getForm();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (const field of form.getFields()) {
+    if (!(field instanceof PDFTextField)) continue;
+    const value = values[field.getName()];
+    if (!value) continue;
+    field.setText(value.slice(0, 500));
+  }
+  form.updateFieldAppearances(font);
+  return Buffer.from(await doc.save());
 }

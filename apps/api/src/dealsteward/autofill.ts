@@ -1,13 +1,13 @@
+import { readFileSync } from "node:fs";
 import { libraryForm } from "@serviceprolink/shared";
 import { many, one } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { assertDeal } from "./access";
 import { uploadDocument } from "./documents";
-import { parseAcroFormFields, renderSamplePdf } from "./pdf";
+import { fillAcroTextFields, parseAcroFormFields, readAcroTextFields, renderSamplePdf } from "./pdf";
 import { humanDate } from "./humanDate";
 import { providerConfigured } from "./providers";
-import { readFileSync } from "node:fs";
 
 export type FillField = { key: string; label: string; value: string; source: string };
 
@@ -51,7 +51,27 @@ function applyEdits(fields: FillField[], edits: unknown): FillField[] {
   return fields.map((field) => (typeof map[field.key] === "string" ? { ...field, value: (map[field.key] as string).trim() } : field));
 }
 
-export function previewAutofill(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
+type PdfMapping = { pdfField: string; key: string; label: string; value: string; source: string };
+
+function mapWidgets(widgets: { name: string }[], fields: FillField[]): PdfMapping[] {
+  return widgets.map((widget) => {
+    const hint = PDF_FIELD_HINTS.find((item) => item.test.test(widget.name));
+    const field = hint ? fields.find((item) => item.key === hint.key) : undefined;
+    return { pdfField: widget.name, key: field?.key ?? "", label: field?.label ?? widget.name, value: field?.value ?? "", source: field?.source ?? "Not mapped" };
+  });
+}
+
+function summaryLines(title: string, fields: FillField[]): string[] {
+  return [
+    `${title} — filled draft`,
+    "Field summary from the deal. This is not the official form.",
+    "Review this before anyone signs. Nothing has been sent.",
+    "Fields filled from the file:",
+    ...fields.filter((field) => field.value).map((field) => `${field.label}: ${field.value} (${field.source})`),
+  ];
+}
+
+export async function previewAutofill(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
   const fields = dealFields(deps, user, dealId);
   const formId = typeof body.formId === "string" ? body.formId : "";
   const documentId = typeof body.documentId === "string" ? body.documentId : "";
@@ -59,6 +79,27 @@ export function previewAutofill(deps: AppDeps, user: SessionUser, dealId: string
     const form = libraryForm(formId);
     if (!form) throw new ApiError(404, "NOT_FOUND", "That form is not in the library.");
     if (form.kind === "licensed_placeholder") {
+      const copy = one<{ name: string; storage_path: string }>(deps.db, `SELECT name, storage_path FROM brokerage_licensed_forms WHERE company_id = ? AND form_id = ?`, user.companyId, formId);
+      if (copy) {
+        const widgets = await readAcroTextFields(readFileSync(copy.storage_path));
+        const mapping = mapWidgets(widgets, fields);
+        const mapped = mapping.filter((row) => row.key);
+        if (widgets.length === 0 || mapped.length === 0) {
+          const notice = widgets.length === 0
+            ? "This PDF has no fillable fields. DealSteward cannot write names into it. Saving makes a field summary from this deal for you to copy onto the form. The form text is not stored here."
+            : "This PDF has fillable fields, but none match the deal's buyer, seller, address, price, or dates. Saving makes a field summary to copy by hand. The form text is not stored here.";
+          return { mode: "licensed_flat" as const, formId, title: form.title, canApply: true, notice, fields, mapping };
+        }
+        return {
+          mode: "licensed_upload" as const,
+          formId,
+          title: form.title,
+          canApply: true,
+          notice: "These values will be written into the brokerage's uploaded PDF, in the fillable fields that match. Review them, then save the draft. DealSteward does not keep that form's text in the library.",
+          fields,
+          mapping,
+        };
+      }
       const configured = providerConfigured("docusign") || providerConfigured("dotloop");
       return {
         mode: "licensed" as const,
@@ -66,8 +107,8 @@ export function previewAutofill(deps: AppDeps, user: SessionUser, dealId: string
         title: form.title,
         canApply: false,
         notice: configured
-          ? "This form is not stored in DealSteward. Connect the brokerage account, then prefill that account's own template. The values below are ready to review. The form text is not copied."
-          : "Florida Realtors forms are not stored here. Connect the brokerage's own DocuSign or Dotloop account (DOCUSIGN_CLIENT_ID or DOTLOOP_CLIENT_ID and the matching secret and redirect) to prefill that account's template. Nothing was copied.",
+          ? "This form is not stored in DealSteward. Upload the brokerage's licensed PDF, or connect that account and prefill its own template. The values below are ready to review. The form text is not copied."
+          : "Florida Realtors forms are not stored here. Upload the PDF your brokerage is licensed to use, or connect the brokerage's own DocuSign or Dotloop account (DOCUSIGN_CLIENT_ID or DOTLOOP_CLIENT_ID and the matching secret and redirect). Nothing was copied.",
         fields,
       };
     }
@@ -85,24 +126,51 @@ export function previewAutofill(deps: AppDeps, user: SessionUser, dealId: string
   return { mode: "template" as const, documentId, title: doc.name, canApply: true, notice: mapping.length ? "Mapped fillable fields. Change any value before saving the draft." : "This PDF has no fillable fields I can see. The draft will list the deal values for you to copy.", fields, mapping };
 }
 
-export function saveAutofillDraft(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
-  const preview = previewAutofill(deps, user, dealId, body);
+function draftCategory(mode: string, formId: string | undefined): string {
+  if (mode === "public") return "disclosure";
+  if (mode === "licensed_upload" || mode === "licensed_flat") return libraryForm(formId ?? "")?.category ?? "other";
+  return "other";
+}
+
+export async function saveAutofillDraft(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
+  const preview = await previewAutofill(deps, user, dealId, body);
   if (!preview.canApply) throw new ApiError(409, "NOT_CONFIGURED", preview.notice);
   const fields = applyEdits(preview.fields, body.fields);
-  const lines = [
-    `${preview.title} — filled draft`,
-    "Review this before anyone signs. Nothing has been sent.",
-    "Fields filled from the file:",
-    ...fields.filter((field) => field.value).map((field) => `${field.label}: ${field.value} (${field.source})`),
-  ];
+  const lines = summaryLines(preview.title, fields);
   if (preview.mode === "public" && preview.formId) {
     const form = libraryForm(preview.formId);
     if (form?.kind === "public_text") lines.push("", "Notice text, unchanged:", ...form.lines, "", `Source: ${form.sourceUrl}`);
   }
-  if (preview.mode === "template" && "mapping" in preview) {
+  if (preview.mode === "template" && preview.mapping) {
     lines.push("", "Template fields:", ...preview.mapping.map((row) => `${row.pdfField} → ${row.value || "(blank)"}`));
   }
-  const pdf = renderSamplePdf(preview.title, lines);
-  const saved = uploadDocument(deps, user, dealId, { name: `${preview.title} (filled draft)`, category: preview.mode === "public" ? "disclosure" : "other", contentType: "application/pdf", fileBase64: pdf.toString("base64") });
-  return { document: saved.document, fields, notice: "Filled draft saved on the file. Review it before sending for signature." };
+  let pdf = renderSamplePdf(preview.title, lines);
+  let notice = "Filled draft saved on the file. Review it before sending for signature.";
+  if (preview.mode === "licensed_upload" && preview.formId && preview.mapping) {
+    const copy = one<{ storage_path: string }>(deps.db, `SELECT storage_path FROM brokerage_licensed_forms WHERE company_id = ? AND form_id = ?`, user.companyId, preview.formId);
+    const byName: Record<string, string> = {};
+    for (const row of preview.mapping) {
+      if (!row.pdfField || !row.key) continue;
+      const value = fields.find((field) => field.key === row.key)?.value ?? "";
+      if (value) byName[row.pdfField] = value;
+    }
+    if (copy) {
+      try {
+        pdf = await fillAcroTextFields(readFileSync(copy.storage_path), byName);
+        notice = "Filled draft saved on the file. Names and the address were written into the brokerage PDF's form fields. Review it before sending for signature.";
+      } catch {
+        notice = "The uploaded PDF could not be filled. A field summary was saved instead. Review it before sending for signature.";
+      }
+    }
+  }
+  if (preview.mode === "licensed_flat") {
+    notice = "Filled draft saved on the file. The brokerage PDF has no fields DealSteward can fill, so this is a field summary to copy onto the form. Review it before sending for signature.";
+  }
+  const saved = uploadDocument(deps, user, dealId, {
+    name: `${preview.title} (filled draft)`,
+    category: draftCategory(preview.mode, preview.formId),
+    contentType: "application/pdf",
+    fileBase64: pdf.toString("base64"),
+  });
+  return { document: saved.document, fields, notice };
 }
