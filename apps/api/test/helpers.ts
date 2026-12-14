@@ -5,11 +5,12 @@ import { FORTRESS_GHL } from "@serviceprolink/shared";
 import { createApp } from "../src/app";
 import { migrate, one, openDatabase, type DB } from "../src/db";
 import { MockGhlClient } from "../src/ghl/mock";
+import type { GhlClient } from "../src/ghl/types";
 import { DAWN_EMAIL, IDS, LOCAL_DEMO_PASSWORD, seedFortress } from "../src/seed";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-export function createContext(options?: { inProgressStageId?: string; corsOrigins?: string[] }) {
+export function createContext(options?: { inProgressStageId?: string; corsOrigins?: string[]; ghl?: GhlClient }) {
   const db = openDatabase(":memory:");
   migrate(db);
   const now = { value: new Date("2026-10-22T15:00:00.000Z") };
@@ -18,7 +19,9 @@ export function createContext(options?: { inProgressStageId?: string; corsOrigin
     now: now.value,
     webhookSecret: "test-webhook-secret",
   });
-  const ghl = new MockGhlClient();
+  // Custom clients are only for tests that talk to the app over HTTP. Callers that read
+  // ghl.calls / ghl.messages use the default mock, so the return type stays MockGhlClient.
+  const ghl = (options?.ghl ?? new MockGhlClient()) as MockGhlClient;
   const uploadDir = mkdtempSync(path.join(tmpdir(), "spl-"));
   const app = createApp({
     db,
