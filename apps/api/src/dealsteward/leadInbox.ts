@@ -42,7 +42,7 @@ function sameToken(expected: string, given: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function ingestLeadEmail(deps: AppDeps, companyId: string, token: string, body: Record<string, unknown>) {
+export async function ingestLeadEmail(deps: AppDeps, companyId: string, token: string, body: Record<string, unknown>) {
   const row = one<{ token: string }>(deps.db, `SELECT token FROM dealsteward_lead_inbox WHERE company_id = ?`, companyId);
   if (!row || !token || !sameToken(row.token, token)) throw new ApiError(401, "UNAUTHORIZED", "That lead inbox is not valid.");
   const ownerId = one<{ id: string }>(deps.db, `SELECT id FROM users WHERE company_id = ? AND role = 'owner' AND active = 1 ORDER BY created_at LIMIT 1`, companyId)?.id;
@@ -52,7 +52,7 @@ export function ingestLeadEmail(deps: AppDeps, companyId: string, token: string,
   if (!parsed.name && !parsed.phone && !parsed.email) throw new ApiError(400, "BAD_REQUEST", "That email did not include a name, phone, or email.");
   const existing = duplicateLead(deps, user, parsed.phone, parsed.email);
   if (existing) return { dealId: existing, deduped: true, leadSource: parsed.source };
-  const created = ingestInboundLead(deps, user, {
+  const created = await ingestInboundLead(deps, user, {
     name: parsed.name,
     phone: parsed.phone,
     email: parsed.email,

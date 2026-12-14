@@ -117,6 +117,41 @@ export default function ListingPage() {
           {copyText ? <textarea className="mt-3 min-h-40 w-full rounded-lg border border-line px-3 py-2 text-sm" readOnly value={copyText} /> : null}
         </section>
       </div>
+      <section className="mt-4 rounded-2xl border border-line bg-panel p-4" data-testid="listing-kit">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl">Listing kit</h2>
+          <button className="rounded-full bg-teal px-4 py-2 text-sm text-white" type="button" onClick={() => ensurePack().then((id) => api<{ packId: string; kit: NonNullable<Pack["kit"]> }>(`/dealsteward/listing-packs/${id}/kit`, { method: "POST", body: JSON.stringify({ notes }) })).then((result) => setPack((current) => current ? { ...current, kit: result.kit } : current)).catch((err: Error) => setError(err.message))}>Build listing kit</button>
+        </div>
+        <p className="mt-1 text-sm text-muted">MLS remarks, three social posts, flyer copy, and an open-house text. Fair-housing wording is flagged. Nothing is posted.</p>
+        {pack?.kit ? (
+          <div className="mt-3 space-y-3 text-sm">
+            <p className="text-xs uppercase tracking-wide text-brass" data-testid="kit-source">{pack.kit.sourceLabel}</p>
+            <label className="block">MLS remarks
+              <textarea className="mt-1 min-h-20 w-full rounded-lg border border-line px-3 py-2" data-testid="kit-mls" value={pack.kit.mlsRemarks} onChange={(event) => setPack({ ...pack, kit: { ...pack.kit!, mlsRemarks: event.target.value } })} />
+            </label>
+            {pack.kit.posts.map((post, index) => (
+              <label key={`${post.network}-${index}`} className="block capitalize">{post.network} post
+                <textarea className="mt-1 min-h-16 w-full rounded-lg border border-line px-3 py-2" value={post.text} onChange={(event) => {
+                  const posts = pack.kit!.posts.map((item, itemIndex) => itemIndex === index ? { ...item, text: event.target.value } : item);
+                  setPack({ ...pack, kit: { ...pack.kit!, posts } });
+                }} />
+              </label>
+            ))}
+            <label className="block">Flyer
+              <textarea className="mt-1 min-h-20 w-full rounded-lg border border-line px-3 py-2" data-testid="kit-flyer" value={pack.kit.flyer} onChange={(event) => setPack({ ...pack, kit: { ...pack.kit!, flyer: event.target.value } })} />
+            </label>
+            <label className="block">Open-house invite
+              <textarea className="mt-1 min-h-16 w-full rounded-lg border border-line px-3 py-2" value={pack.kit.openHouseInvite} onChange={(event) => setPack({ ...pack, kit: { ...pack.kit!, openHouseInvite: event.target.value } })} />
+            </label>
+            <div data-testid="fair-housing">
+              {pack.kit.flags.length === 0 ? <p className="text-muted">No protected-class or steering language flagged.</p> : pack.kit.flags.map((flag) => (
+                <p key={`${flag.phrase}-${flag.reason}`} className="text-coral">Flagged: “{flag.phrase}” — {flag.reason}</p>
+              ))}
+            </div>
+            <button className="rounded-full bg-ink px-4 py-2 text-sm text-white" type="button" onClick={() => api<{ kit: NonNullable<Pack["kit"]> }>(`/dealsteward/listing-packs/${pack.id}/kit`, { method: "PUT", body: JSON.stringify(pack.kit) }).then((saved) => setPack({ ...pack, kit: saved.kit })).catch((err: Error) => setError(err.message))}>Save kit</button>
+          </div>
+        ) : <p className="mt-2 text-sm text-muted">Build the kit from the facts and photos on this listing.</p>}
+      </section>
     </div>
   );
 }

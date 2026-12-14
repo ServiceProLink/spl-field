@@ -59,6 +59,7 @@ type DealRow = {
   baths?: number | null;
   status: string;
   lead_source?: string | null;
+  binding_date?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -106,6 +107,7 @@ type PackRow = {
   broker_remarks: string | null;
   feature_highlights_json: string;
   mls_field_map_json: string;
+  kit_json?: string | null;
   approval_status: string;
   approved_by: string | null;
   approved_at: string | null;
@@ -184,6 +186,7 @@ function presentDeal(row: DealRow) {
     baths: row.baths ?? null,
     status: row.status,
     leadSource: row.lead_source ?? null,
+    bindingDate: row.binding_date ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -445,6 +448,7 @@ function presentPack(row: PackRow, includePaths: boolean) {
     brokerRemarks: row.broker_remarks,
     featureHighlights: jsonParse<string[]>(row.feature_highlights_json, []),
     mlsFieldMap: jsonParse<Record<string, string>>(row.mls_field_map_json, {}),
+    kit: jsonParse<Record<string, unknown> | null>(row.kit_json || "null", null),
     approvalStatus: row.approval_status,
     approvedBy: row.approved_by,
     approvedAt: row.approved_at,

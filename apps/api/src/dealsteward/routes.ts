@@ -103,7 +103,7 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/people", (c) => c.json(listPeople(deps, actor(c))));
   app.get("/dealsteward/people/:id", (c) => c.json(getPerson(deps, actor(c), c.req.param("id"))));
   app.get("/dealsteward/inbox", (c) => c.json(listInbox(deps, actor(c))));
-  app.post("/dealsteward/quick-add", async (c) => c.json(quickAdd(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/quick-add", async (c) => c.json(await quickAdd(deps, actor(c), await readJson(c)), 201));
   app.post("/dealsteward/messages/drafts", async (c) => c.json(saveDraft(deps, actor(c), await readJson(c)), 201));
   app.post("/dealsteward/notes", async (c) => {
     const body = await readJson(c);

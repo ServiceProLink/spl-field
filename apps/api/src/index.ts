@@ -29,6 +29,7 @@ import { assertBillingConfigSafe } from "./services/stripeBilling";
 import { convertAllDueTrials } from "./services/trial";
 import type { AppDeps } from "./services/types";
 import { scheduleNightlyDemoReset } from "./demoNightlyReset";
+import { runMorningBriefingJob } from "./dealsteward/aiFeatures";
 
 lockDownDemoEnv();
 assertBillingConfigSafe();
@@ -175,6 +176,7 @@ const parityTimer = setInterval(() => {
       console.error("Plan billing failed", error instanceof Error ? error.message : error);
     }
   }
+  runMorningBriefingJob(deps).catch((error: unknown) => console.error("DealSteward morning briefing failed", error instanceof Error ? error.message : error));
 }, 5 * 60_000);
 parityTimer.unref?.();
 

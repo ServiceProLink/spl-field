@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { commissionSplit, esignInvite, sellerNetSheet, showingFeedbackRequest, STARTER_COMPLIANCE_TEMPLATES, STARTER_DEAL_CHECKLIST } from "@serviceprolink/shared";
+import { addDaysKey, commissionSplit, esignInvite, sellerNetSheet, showingFeedbackRequest, STARTER_COMPLIANCE_TEMPLATES, STARTER_DEAL_CHECKLIST } from "@serviceprolink/shared";
 import { many, one, run, tx, type DB } from "../db";
 import { hashPassword } from "../password";
 import { defaultPermissions } from "../services/office";
 import { ensureCompanyBasics, ensureSubscription } from "../services/platform";
+import { extractContractRules } from "./aiFeatures";
 import { applyPlaybooksForCompany, ensureStarterPlaybooks } from "./playbooks";
 import { placeKey } from "../services/housePoint";
 
@@ -488,6 +489,7 @@ function seedRows(db: DB, now: Date, uploadDir: string | null): void {
   seedConversations(db, now);
   seedVendors(db, now);
   seedHomeFacts(db);
+  seedAiShowcase(db, now, uploadDir);
   ensureStarterPlaybooks(db, CO, now);
   applyPlaybooksForCompany(db, CO, now);
 }
@@ -952,6 +954,210 @@ function seedMapPins(db: DB, now = new Date()): void {
 }
 
 /** Inserts the sample brokerage when it is missing. Returns true when it inserted. */
+const SAMPLE_CONTRACT = `--- page 1 ---
+Buyer: Ada Morales
+Seller: Chris Dalton
+Property: 55 Jasmine Court, Jacksonville, FL 32207
+Purchase price: $389,000
+Escrow deposit: $7,500
+Deposit due: 3 days after Effective Date
+Effective Date: 2026-12-01
+Binding date: 2026-12-01
+Buyer's agent: Jordan Hale, Harbor & Pine Realty
+Seller's agent: Morgan Ellis, Sample Coast Realty
+Lender: Harbor Sample Mortgage
+Title company: Harbor Sample Title
+--- page 2 ---
+Inspection period: 10 days after Effective Date
+Financing and loan approval deadline: 21 days after Effective Date
+Appraisal: 17 days after Effective Date
+Title evidence: 15 days after Effective Date
+Closing date: 2027-01-20
+`;
+
+const SAMPLE_INSPECTION = `MATERIAL: Roof leak at the north valley. Cost: $1,800 to $2,400.
+MODERATE: GFCI outlet missing in the garage.
+MINOR: Loose cabinet hinge in the kitchen.
+`;
+
+function monthEnd(now: Date): string {
+  const [year, month] = now.toISOString().slice(0, 10).split("-").map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
+/** Fictional Harbor & Pine examples for the AI screens. Nothing here is a licensed form. */
+function seedAiShowcase(db: DB, now: Date, uploadDir: string | null): void {
+  const stamp = now.toISOString();
+  const today = stamp.slice(0, 10);
+  const close = monthEnd(now);
+  run(db, `UPDATE deals SET closing_date = ? WHERE id = 'deal_ds_jasmine' AND company_id = ? AND (closing_date IS NULL OR closing_date = '')`, close, CO);
+  if (!one(db, `SELECT id FROM deal_deadlines WHERE id = 'ddl_ds_jasmine_close'`)) {
+    run(db, `INSERT INTO deal_deadlines (id, deal_id, company_id, type, due_date, status, basis, origin) VALUES ('ddl_ds_jasmine_close', 'deal_ds_jasmine', ?, 'closing', ?, 'pending', 'Sample closing this month', 'manual')`, CO, close);
+  }
+  if (!one(db, `SELECT id FROM deal_contract_reads WHERE id = 'crd_ds_jasmine'`)) {
+    const read = extractContractRules(SAMPLE_CONTRACT);
+    run(
+      db,
+      `INSERT INTO deal_contract_reads (id, company_id, deal_id, fields_json, status, created_by, created_at) VALUES ('crd_ds_jasmine', ?, 'deal_ds_jasmine', ?, 'pending', ?, ?)`,
+      CO,
+      JSON.stringify({ ...read.fields, extractions: read.extractions, parties: read.parties, dayCounts: read.dayCounts, bindingDate: read.bindingDate, sourceLabel: read.sourceLabel }),
+      DEALSTEWARD_DEMO_AGENT_ID,
+      stamp,
+    );
+  }
+  if (!one(db, `SELECT id FROM deal_parties WHERE id = 'dpty_ds_morgan'`)) {
+    run(db, `INSERT INTO deal_parties (id, deal_id, company_id, role, name, email, phone, sms_consent_status) VALUES ('dpty_ds_morgan', 'deal_ds_buyer', ?, 'co_op_agent', 'Morgan Ellis', 'morgan.ellis@example.com', '+19045550170', 'unknown')`, CO);
+  }
+  if (!one(db, `SELECT id FROM deal_events WHERE id = 'devt_ds_show_sample'`)) {
+    run(
+      db,
+      `INSERT INTO deal_events (
+        id, company_id, deal_id, agent_id, event_type, title, start_at, end_at, timezone, party_ids_json, status, reminder_enabled, reminder_minutes_before, created_at, updated_at
+      ) VALUES ('devt_ds_show_sample', ?, 'deal_ds_buyer', ?, 'showing', 'Showing at Seagrape', ?, ?, 'America/New_York', '["dpty_ds_morgan"]', 'completed', 0, 60, ?, ?)`,
+      CO,
+      DEALSTEWARD_DEMO_AGENT_ID,
+      addDaysKey(today, -1) + "T18:00:00.000Z",
+      addDaysKey(today, -1) + "T18:30:00.000Z",
+      stamp,
+      stamp,
+    );
+  }
+  if (!one(db, `SELECT id FROM showing_feedback WHERE id = 'sfb_ds_sea_1'`)) {
+    run(db, `INSERT INTO showing_feedback (id, company_id, deal_id, event_id, interest_level, price_opinion, condition_rating, notes, recorded_by, recorded_at, via_token) VALUES ('sfb_ds_sea_1', ?, 'deal_ds_buyer', 'devt_ds_show_sample', 'high', 'a little high', 'good', 'Loved the kitchen. Thought the price was a little high.', ?, ?, 1)`, CO, DEALSTEWARD_DEMO_AGENT_ID, stamp);
+    run(db, `INSERT INTO showing_feedback (id, company_id, deal_id, event_id, interest_level, price_opinion, condition_rating, notes, recorded_by, recorded_at, via_token) VALUES ('sfb_ds_sea_2', ?, 'deal_ds_buyer', 'devt_ds_show_sample', 'medium', 'under asking', 'good', 'Bright rooms. Would offer under asking.', ?, ?, 1)`, CO, DEALSTEWARD_DEMO_AGENT_ID, stamp);
+  }
+  if (!one(db, `SELECT token FROM showing_feedback_links WHERE token = 'dsdemo-showing-seagrape'`)) {
+    run(db, `INSERT INTO showing_feedback_links (token, company_id, deal_id, event_id, created_by, created_at) VALUES ('dsdemo-showing-seagrape', ?, 'deal_ds_buyer', 'devt_ds_show_sample', ?, ?)`, CO, DEALSTEWARD_DEMO_AGENT_ID, stamp);
+  }
+  if (!one(db, `SELECT id FROM deal_messages WHERE id = 'dmsg_ds_show_ask'`)) {
+    run(
+      db,
+      `INSERT INTO deal_messages (id, company_id, deal_id, party_id, channel, direction, body, status, automated, ai_draft, created_at) VALUES ('dmsg_ds_show_ask', ?, 'deal_ds_buyer', 'dpty_ds_morgan', 'sms', 'outbound', ?, 'draft', 1, 1, ?)`,
+      CO,
+      "Hi Morgan, it's Jordan Hale. When you have a minute, how did the showing at 18 Seagrape Lane go? This text stays a draft until you approve it.",
+      stamp,
+    );
+  }
+  if (!one(db, `SELECT id FROM deal_ai_artifacts WHERE id = 'art_ds_inspect'`)) {
+    const issues = [
+      { title: "Roof leak at the north valley", severity: "material", costRange: "$1,800 to $2,400", quote: "MATERIAL: Roof leak at the north valley. Cost: $1,800 to $2,400." },
+      { title: "GFCI outlet missing in the garage", severity: "moderate", costRange: null, quote: "MODERATE: GFCI outlet missing in the garage." },
+      { title: "Loose cabinet hinge in the kitchen", severity: "minor", costRange: null, quote: "MINOR: Loose cabinet hinge in the kitchen." },
+    ];
+    run(
+      db,
+      `INSERT INTO deal_ai_artifacts (id, company_id, deal_id, user_id, kind, payload_json, source_label, status, created_at, updated_at) VALUES ('art_ds_inspect', ?, 'deal_ds_buyer', ?, 'inspection', ?, 'Rule-based — no model configured', 'draft', ?, ?)`,
+      CO,
+      DEALSTEWARD_DEMO_AGENT_ID,
+      JSON.stringify({
+        issues,
+        address: "18 Seagrape Lane, Jacksonville, FL 32250",
+        repairRequest: "Repair request notes for 18 Seagrape Lane.\nThis is DealSteward's own summary for the agent to edit. It is not a licensed form.\n- Roof leak at the north valley (cost stated in the report: $1,800 to $2,400)\n- GFCI outlet missing in the garage (cost not stated in the report)",
+        reportText: SAMPLE_INSPECTION,
+      }),
+      stamp,
+      stamp,
+    );
+  }
+  if (!one(db, `SELECT id FROM deal_documents WHERE id = 'ddoc_ds_inspect_sum'`)) {
+    const bytes = pdfBytes("Inspection summary for 18 Seagrape Lane. DealSteward notes. Not a licensed form.");
+    const folder = uploadDir ? path.join(uploadDir, "dealsteward", CO, "documents") : null;
+    if (folder) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(path.join(folder, "ddoc_ds_inspect_sum"), bytes);
+    }
+    run(
+      db,
+      `INSERT INTO deal_documents (
+        id, company_id, deal_id, category, name, version, storage_path, file_url, sha256, content_type, uploaded_by, review_status, created_at
+      ) VALUES ('ddoc_ds_inspect_sum', ?, 'deal_ds_buyer', 'inspection_report', 'Inspection summary', 1, ?, '/dealsteward/documents/ddoc_ds_inspect_sum/file', ?, 'application/pdf', ?, 'pending_review', ?)`,
+      CO,
+      folder ? path.join(folder, "ddoc_ds_inspect_sum") : "pending-file",
+      createHash("sha256").update(bytes).digest("hex"),
+      DEALSTEWARD_DEMO_AGENT_ID,
+      stamp,
+    );
+  }
+  if (!one(db, `SELECT deal_id FROM deal_ai_settings WHERE deal_id = 'deal_ds_buyer'`)) {
+    run(db, `INSERT INTO deal_ai_settings (deal_id, company_id, weekly_status, quiet_days, updated_at) VALUES ('deal_ds_buyer', ?, 1, 7, ?)`, CO, stamp);
+  }
+  if (!one(db, `SELECT id FROM deal_messages WHERE id = 'dmsg_ds_status'`)) {
+    run(
+      db,
+      `INSERT INTO deal_messages (id, company_id, deal_id, party_id, channel, direction, body, subject, status, automated, ai_draft, provider_message_id, created_at) VALUES ('dmsg_ds_status', ?, 'deal_ds_buyer', 'dpty_ds_ada', 'email', 'outbound', ?, 'Where 18 Seagrape Lane stands', 'draft', 1, 1, 'status:deal_ds_buyer:sample', ?)`,
+      CO,
+      "Hi Ada, it's Jordan Hale. Here is where 18 Seagrape Lane stands. The file is under contract. This note is a draft until you approve it.",
+      stamp,
+    );
+  }
+  if (!one(db, `SELECT id FROM deal_ai_artifacts WHERE id = 'art_ds_voice'`)) {
+    run(
+      db,
+      `INSERT INTO deal_ai_artifacts (id, company_id, deal_id, user_id, kind, payload_json, source_label, status, created_at, updated_at) VALUES ('art_ds_voice', ?, 'deal_ds_buyer', ?, 'voice_sample', ?, 'No audio transcription is configured. Paste the note.', 'pending', ?, ?)`,
+      CO,
+      DEALSTEWARD_DEMO_AGENT_ID,
+      JSON.stringify({
+        transcript: "Call Ada tomorrow about the inspection. Order the roof quote in 3 days. Follow up with the lender on Friday.",
+        notes: "Call Ada tomorrow about the inspection. Order the roof quote in 3 days. Follow up with the lender on Friday.",
+        tasks: [
+          { title: "Call Ada tomorrow about the inspection", dueDate: addDaysKey(today, 1), quote: "Call Ada tomorrow about the inspection" },
+          { title: "Order the roof quote in 3 days", dueDate: addDaysKey(today, 3), quote: "Order the roof quote in 3 days" },
+        ],
+        followUp: { partyId: "dpty_ds_ada", channel: "sms", body: "Hi Ada, it's Jordan Hale. Following up on 18 Seagrape Lane. I'm tracking the inspection call." },
+        needsTranscript: false,
+      }),
+      stamp,
+      stamp,
+    );
+  }
+  if (!one(db, `SELECT id FROM deal_ai_artifacts WHERE id = 'art_ds_lead'`)) {
+    run(
+      db,
+      `INSERT INTO deal_ai_artifacts (id, company_id, deal_id, user_id, kind, payload_json, source_label, status, created_at, updated_at) VALUES ('art_ds_lead', ?, 'deal_ds_nophone', ?, 'lead_score', ?, 'Rule-based — no model configured', 'draft', ?, ?)`,
+      CO,
+      DEALSTEWARD_DEMO_AGENT_ID,
+      JSON.stringify({ score: "cold", reasons: ["The note does not show a near-term plan."], draftId: "dmsg_ds_lead_reply", reply: "Hi Riley, it's Jordan Hale. Thanks for reaching out about 15 Cedar Key Court. I can help with the next step. What timing are you hoping for?" }),
+      stamp,
+      stamp,
+    );
+  }
+  if (!one(db, `SELECT id FROM deal_messages WHERE id = 'dmsg_ds_lead_reply'`)) {
+    run(
+      db,
+      `INSERT INTO deal_messages (id, company_id, deal_id, party_id, channel, direction, body, status, automated, ai_draft, provider_message_id, created_at) VALUES ('dmsg_ds_lead_reply', ?, 'deal_ds_nophone', 'dpty_ds_nophone', 'sms', 'outbound', ?, 'draft', 1, 1, 'lead:deal_ds_nophone', ?)`,
+      CO,
+      "Hi Riley, it's Jordan Hale. Thanks for reaching out about 15 Cedar Key Court. I can help with the next step. What timing are you hoping for?",
+      stamp,
+    );
+  }
+  if (!one(db, `SELECT id FROM listing_packs WHERE id = 'lpk_ds_seagrape'`)) {
+    const kit = {
+      mlsRemarks: "18 Seagrape Lane. 3 bedroom, 2 bathroom. Schedule a look this week.",
+      posts: [
+        { network: "facebook", text: "18 Seagrape Lane — 3 bd, 2 ba. Message me to set a time to see it." },
+        { network: "instagram", text: "New listing: 18 Seagrape Lane. 3 bd, 2 ba. Ask me for the details." },
+        { network: "facebook", text: "I'm scheduling showings at 18 Seagrape Lane. Tell me what day works." },
+      ],
+      flyer: "18 Seagrape Lane\n3 bd, 2 ba\nPrivate showings by appointment.\nDraft line held for review: perfect for families.",
+      openHouseInvite: "You're invited to see 18 Seagrape Lane. Reply with a time and I will confirm. This message stays a draft until you approve it.",
+      flags: [{ phrase: "perfect for families", reason: "Familial status or steering" }],
+      sourceLabel: "Rule-based — no model configured",
+    };
+    run(
+      db,
+      `INSERT INTO listing_packs (
+        id, deal_id, company_id, property_facts_json, photos_json, photo_order_json, public_remarks, broker_remarks, feature_highlights_json, mls_field_map_json, kit_json, approval_status, created_at, updated_at
+      ) VALUES ('lpk_ds_seagrape', 'deal_ds_buyer', ?, ?, '[]', '[]', ?, 'Sample remarks. Not sent to a board.', '[]', '{}', ?, 'draft', ?, ?)`,
+      CO,
+      JSON.stringify({ beds: 3, baths: 2, address: "18 Seagrape Lane, Jacksonville, FL 32250" }),
+      kit.mlsRemarks,
+      JSON.stringify(kit),
+      stamp,
+      stamp,
+    );
+  }
+}
+
 export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: string | null = null): boolean {
   if (one(db, `SELECT id FROM companies WHERE id = ?`, CO)) {
     tx(db, () => {
@@ -959,6 +1165,7 @@ export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: strin
       seedConversations(db, now);
       seedVendors(db, now);
       seedHomeFacts(db);
+      seedAiShowcase(db, now, uploadDir);
       ensureStarterPlaybooks(db, CO, now);
       applyPlaybooksForCompany(db, CO, now);
     });

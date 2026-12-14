@@ -72,6 +72,7 @@ export default function DealPage() {
       <div className="mt-4"><PropertyHero address={deal.propertyAddress} /></div>
       <Milestone stage={deal.stage} closing={deal.closingDate} />
       <DealNav id={deal.id} />
+      <StatusUpdates dealId={deal.id} />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
       <section className="mb-4 rounded-xl border border-line bg-panel p-4 shadow-[0_1px_2px_rgba(16,20,24,0.04)]">
         <h2 className="text-[15px] font-semibold">Needed for this stage</h2>
@@ -214,5 +215,28 @@ function Milestone({ stage, closing }: { stage: string; closing: string | null }
         })}
       </ol>
     </div>
+  );
+}
+
+function StatusUpdates({ dealId }: { dealId: string }) {
+  const [enabled, setEnabled] = useState(false);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    api<{ enabled: boolean }>(`/dealsteward/deals/${dealId}/status-updates`).then((data) => setEnabled(data.enabled)).catch(() => setEnabled(false));
+  }, [dealId]);
+  return (
+    <section className="mb-4 rounded-xl border border-line bg-panel p-4" data-testid="status-updates">
+      <h2 className="text-[15px] font-semibold">Weekly client update</h2>
+      <p className="mt-1 text-sm text-muted">Off by default. When it is on, a weekly “where the deal stands” note is saved as a draft for the buyer or seller. It is not sent.</p>
+      <label className="mt-2 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={enabled} onChange={(event) => {
+          const next = event.target.checked;
+          setEnabled(next);
+          api(`/dealsteward/deals/${dealId}/status-updates`, { method: "PUT", body: JSON.stringify({ enabled: next }) }).then(() => setNote(next ? "On for this file. Drafts wait for your approval." : "Off for this file.")).catch(() => setEnabled(!next));
+        }} />
+        Send a weekly draft
+      </label>
+      {note ? <p className="mt-1 text-sm">{note}</p> : null}
+    </section>
   );
 }

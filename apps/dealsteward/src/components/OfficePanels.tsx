@@ -8,6 +8,8 @@ const field = "mt-1 h-10 w-full rounded-lg border border-line bg-white px-3 text
 type Planned = { type: string; dueDate: string; basis: string };
 type Change = { type: string; from: string | null; to: string };
 type Fields = { buyer: string; seller: string; property: string; price: string; deposit: string; financing: string; effectiveDate: string; closingDate: string; inspectionDays: string };
+type Extraction = { key: string; label: string; value: string; quote: string; page: number; math: string | null };
+type Read = { readId: string; fields: Fields; extractions?: Extraction[]; sourceLabel?: string; applied?: boolean };
 
 export function AutopilotPanel({ dealId }: { dealId: string }) {
   const [effective, setEffective] = useState("2026-12-14");
@@ -69,33 +71,60 @@ export function AutopilotPanel({ dealId }: { dealId: string }) {
 
 export function ContractReader({ dealId }: { dealId: string }) {
   const [fields, setFields] = useState<Fields | null>(null);
+  const [extractions, setExtractions] = useState<Extraction[]>([]);
+  const [label, setLabel] = useState("");
   const [readId, setReadId] = useState("");
+  const [pasted, setPasted] = useState("");
   const [notice, setNotice] = useState("");
+
+  function show(data: Read) {
+    setReadId(data.readId);
+    setFields(data.fields);
+    setExtractions(data.extractions ?? []);
+    setLabel(data.sourceLabel || "");
+    setNotice(data.applied ? "Those fields are already on the deal." : "Review every value, quote, and day-count. Nothing is saved until you confirm.");
+  }
+
+  useEffect(() => {
+    api<{ read: Read | null }>(`/dealsteward/deals/${dealId}/contract-read`).then((data) => { if (data.read) show(data.read); }).catch(() => undefined);
+  }, [dealId]);
 
   async function onFile(file: File) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     let binary = "";
     bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
-    const data = await api<{ readId: string; fields: Fields }>(`/dealsteward/deals/${dealId}/contract-read`, { method: "POST", body: JSON.stringify({ fileBase64: btoa(binary) }) });
-    setReadId(data.readId);
-    setFields(data.fields);
-    setNotice("Review every field. Nothing is on the deal until you apply it.");
+    const data = await api<Read>(`/dealsteward/deals/${dealId}/contract-read`, { method: "POST", body: JSON.stringify({ fileBase64: btoa(binary), contentType: file.type || "application/pdf" }) });
+    show(data);
   }
 
   return (
     <section className="mt-4 rounded-2xl border border-line bg-panel p-4" data-testid="contract-reader">
       <h2 className="text-xl">Read a signed contract</h2>
-      <p className="mt-1 text-sm text-muted">Upload a PDF. Confirm or edit each field before it is applied.</p>
-      <input className="mt-3 block text-sm" data-testid="contract-file" type="file" accept="application/pdf" onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file).catch((err: Error) => setNotice(err.message)); }} />
+      <p className="mt-1 text-sm text-muted">Upload a PDF or paste the contract text. Dates stay off the file until you confirm the quote and the math.</p>
+      <input className="mt-3 block text-sm" data-testid="contract-file" type="file" accept="application/pdf,image/jpeg,image/png,text/plain" onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file).catch((err: Error) => setNotice(err.message)); }} />
+      <textarea className="mt-2 min-h-20 w-full rounded-lg border border-line px-3 py-2 text-sm" data-testid="contract-paste" placeholder="Or paste contract text" value={pasted} onChange={(event) => setPasted(event.target.value)} />
+      <button className="mt-2 rounded-full border border-line px-3 py-1 text-sm" type="button" onClick={() => api<Read>(`/dealsteward/deals/${dealId}/contract-read`, { method: "POST", body: JSON.stringify({ text: pasted }) }).then(show).catch((err: Error) => setNotice(err.message))}>Read pasted text</button>
+      {label ? <p className="mt-2 text-xs uppercase tracking-wide text-brass" data-testid="reader-source">{label}</p> : null}
       {notice ? <p className="mt-2 text-sm" data-testid="reader-note">{notice}</p> : null}
+      {extractions.length > 0 ? (
+        <ul className="mt-3 space-y-2 text-sm" data-testid="reader-extractions">
+          {extractions.map((item) => (
+            <li key={`${item.key}-${item.quote}`} className="rounded-lg border border-line bg-white px-3 py-2">
+              <span className="font-medium">{item.label}: {item.value}</span>
+              <span className="mt-1 block text-muted">Page {item.page} · “{item.quote}”</span>
+              {item.math ? <span className="mt-1 block">{item.math}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {fields ? (
-        <form className="mt-3 grid gap-2 sm:grid-cols-2" data-testid="reader-fields" onSubmit={(event) => { event.preventDefault(); api(`/dealsteward/deals/${dealId}/contract-read/${readId}/apply`, { method: "POST", body: JSON.stringify(fields) }).then(() => setNotice("Applied the fields you confirmed.")).catch((err: Error) => setNotice(err.message)); }}>
+        <form className="mt-3 grid gap-2 sm:grid-cols-2" data-testid="reader-fields" onSubmit={(event) => { event.preventDefault(); api(`/dealsteward/deals/${dealId}/contract-read/${readId}/apply`, { method: "POST", body: JSON.stringify(fields) }).then(() => setNotice("Saved the fields you confirmed. Deadlines, people, and tasks are on the file.")).catch((err: Error) => setNotice(err.message)); }}>
           {(Object.keys(fields) as (keyof Fields)[]).map((key) => (
             <label key={key} className="text-sm capitalize">{key.replace(/([A-Z])/g, " $1")}
               <input className={field} value={fields[key]} onChange={(event) => setFields({ ...fields, [key]: event.target.value })} />
             </label>
           ))}
-          <button className="rounded-full bg-ink px-4 py-2 text-sm text-white sm:col-span-2" type="submit" data-testid="reader-apply">Apply confirmed fields</button>
+          <button className="rounded-full bg-ink px-4 py-2 text-sm text-white sm:col-span-2" type="submit" data-testid="reader-apply">Confirm and save</button>
         </form>
       ) : null}
     </section>

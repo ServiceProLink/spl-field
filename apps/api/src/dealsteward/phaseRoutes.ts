@@ -17,6 +17,29 @@ import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
 import { attachLibraryForm, listFormLibrary, saveLicensedCopy } from "./formLibrary";
 import { askDealSteward, askSuggestions } from "./ask";
+import {
+  buildListingKit,
+  confirmVoiceNote,
+  createShowingFeedbackLink,
+  draftRiskAlert,
+  getInspectionSummary,
+  inspectionRepairDraft,
+  listLeadInbox,
+  morningBriefing,
+  previewVoiceNote,
+  queueStatusUpdates,
+  riskAlertsFor,
+  runMorningBriefingJob,
+  saveBriefingEmailDraft,
+  saveListingKit,
+  savedVoiceSample,
+  statusUpdateSetting,
+  publicShowingFeedbackForm,
+  submitPublicShowingFeedback,
+  summarizeInspection,
+  summarizeShowingFeedback,
+  updateInspectionSummary,
+} from "./aiFeatures";
 import { previewAutofill, saveAutofillDraft } from "./autofill";
 import { createDealStewardFeedback, listDealStewardFeedback } from "./productFeedback";
 import { brokerOversight, flagDocument, oversightDeal, requestRevision, signOffDeal } from "./oversight";
@@ -44,6 +67,9 @@ import {
   createShare,
   decideFile,
   ensureCalendarFeed,
+  latestContractRead,
+  regenerateCalendarFeed,
+  revokeCalendarFeed,
   fileReviewFor,
   getCommission,
   getLifecycleSettings,
@@ -147,6 +173,22 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.put("/dealsteward/deals/:id/net-sheet", async (c) => c.json(saveNetSheet(deps, actor(c), c.req.param("id"), await readJson(c))));
 
   app.get("/dealsteward/deals/:id/feedback", (c) => c.json(listShowingFeedback(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/deals/:id/feedback/summary", (c) => summarizeShowingFeedback(deps, actor(c), c.req.param("id")).then((body) => c.json(body)));
+  app.post("/dealsteward/deals/:id/feedback-links", async (c) => c.json(createShowingFeedbackLink(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.get("/dealsteward/deals/:id/inspection-summary", (c) => c.json(getInspectionSummary(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/deals/:id/inspection-summary", async (c) => c.json(await summarizeInspection(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.put("/dealsteward/deals/:id/inspection-summary/:artifactId", async (c) => c.json(updateInspectionSummary(deps, actor(c), c.req.param("id"), c.req.param("artifactId"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/inspection-summary/:artifactId/repair-draft", (c) => c.json(inspectionRepairDraft(deps, actor(c), c.req.param("id"), c.req.param("artifactId")), 201));
+  app.get("/dealsteward/deals/:id/status-updates", (c) => c.json(statusUpdateSetting(deps, actor(c), c.req.param("id"))));
+  app.put("/dealsteward/deals/:id/status-updates", async (c) => {
+    const body = await readJson(c);
+    return c.json(statusUpdateSetting(deps, actor(c), c.req.param("id"), body.enabled === true));
+  });
+  app.post("/dealsteward/deals/:id/voice-notes/preview", async (c) => c.json(await previewVoiceNote(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/deals/:id/voice-notes/confirm", async (c) => c.json(confirmVoiceNote(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.get("/dealsteward/deals/:id/voice-notes/sample", (c) => c.json(savedVoiceSample(deps, actor(c), c.req.param("id"))));
+  app.post("/dealsteward/listing-packs/:id/kit", async (c) => c.json(await buildListingKit(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.put("/dealsteward/listing-packs/:id/kit", async (c) => c.json(saveListingKit(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.post("/dealsteward/deals/:id/feedback", async (c) => c.json(recordShowingFeedback(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
 
   app.get("/dealsteward/deals/:id/signatures", (c) => c.json(listSignatureRequests(deps, actor(c), c.req.param("id"))));
@@ -175,7 +217,7 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/integrations/webhooks", async (c) => c.json(await createWebhook(deps, actor(c), await readJson(c)), 201));
   app.get("/dealsteward/integrations/webhooks/:id/deliveries", (c) => c.json(listDeliveries(deps, actor(c), c.req.param("id"))));
   app.post("/dealsteward/integrations/webhooks/:id/test", (c) => sendWebhookTest(deps, actor(c), c.req.param("id")).then((body) => c.json(body)));
-  app.post("/dealsteward/webhooks/inbound/lead", async (c) => c.json(ingestInboundLead(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/webhooks/inbound/lead", async (c) => c.json(await ingestInboundLead(deps, actor(c), await readJson(c)), 201));
   app.get("/dealsteward/integrations/lead-email", (c) => c.json(leadEmailSettings(deps, actor(c))));
   app.post("/dealsteward/demo/reset", (c) => {
     const user = actor(c);
@@ -198,6 +240,15 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   });
   app.post("/dealsteward/integrations/calendars/sync", (c) => syncCalendars(deps, actor(c)).then((body) => c.json(body)));
   app.post("/dealsteward/calendar/feed", (c) => c.json(ensureCalendarFeed(deps, actor(c))));
+  app.post("/dealsteward/calendar/feed/revoke", (c) => c.json(revokeCalendarFeed(deps, actor(c))));
+  app.post("/dealsteward/calendar/feed/regenerate", (c) => c.json(regenerateCalendarFeed(deps, actor(c))));
+  app.get("/dealsteward/briefing", (c) => morningBriefing(deps, actor(c)).then((body) => c.json(body)));
+  app.post("/dealsteward/briefing/email-draft", (c) => c.json(saveBriefingEmailDraft(deps, actor(c))));
+  app.post("/dealsteward/automation/morning-briefing", (c) => runMorningBriefingJob(deps).then((body) => c.json(body)));
+  app.get("/dealsteward/risk-alerts", (c) => c.json({ alerts: riskAlertsFor(deps, actor(c)), sourceLabel: "Rule-based — no model configured" }));
+  app.post("/dealsteward/risk-alerts/draft", async (c) => c.json(draftRiskAlert(deps, actor(c), await readJson(c)), 201));
+  app.get("/dealsteward/leads", (c) => c.json(listLeadInbox(deps, actor(c))));
+  app.post("/dealsteward/automation/status-updates", (c) => c.json(queueStatusUpdates(deps, actor(c))));
   app.get("/dealsteward/lifecycle", (c) => c.json(getLifecycleSettings(deps, actor(c))));
   app.put("/dealsteward/lifecycle", async (c) => c.json(saveLifecycleSettings(deps, actor(c), await readJson(c))));
   app.put("/dealsteward/required-docs", async (c) => c.json(saveRequiredDocs(deps, actor(c), await readJson(c))));
@@ -207,6 +258,7 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/deals/:id/dates/preview", async (c) => c.json(previewDates(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.post("/dealsteward/deals/:id/dates/apply", async (c) => c.json(applyDates(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.post("/dealsteward/deals/:id/dates/undo", (c) => c.json(undoDates(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/deals/:id/contract-read", (c) => c.json(latestContractRead(deps, actor(c), c.req.param("id"))));
   app.post("/dealsteward/deals/:id/contract-read", async (c) => c.json(await readContract(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.post("/dealsteward/deals/:id/contract-read/:readId/apply", async (c) => c.json(applyContractRead(deps, actor(c), c.req.param("id"), c.req.param("readId"), await readJson(c))));
   app.get("/dealsteward/deals/:id/file-review", (c) => c.json(fileReviewFor(deps, actor(c), c.req.param("id"))));
@@ -254,6 +306,8 @@ export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
     return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType, "Cache-Control": "public, max-age=3600" });
   });
   app.get("/client/:token", (c) => c.json(publicClientPage(deps, c.req.param("token"))));
+  app.get("/showing-feedback/:token", (c) => c.json(publicShowingFeedbackForm(deps, c.req.param("token"))));
+  app.post("/showing-feedback/:token", async (c) => c.json(submitPublicShowingFeedback(deps, c.req.param("token"), await readJson(c)), 201));
   app.get("/dealsteward/calendar/feed/:token", (c) => c.text(publicCalendarFeed(deps, c.req.param("token").replace(/\.ics$/, "")), 200, { "Content-Type": "text/calendar; charset=utf-8" }));
   app.get("/dealsteward/integrations/oauth/:provider/callback", async (c) => {
     const provider = c.req.param("provider");
@@ -265,6 +319,6 @@ export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/hooks/dotloop", async (c) => c.json(await handleSignatureWebhook(deps, "dotloop", await c.req.text(), c.req.header("x-dotloop-signature") ?? null)));
   app.post("/dealsteward/webhooks/inbound-email/:companyId", async (c) => {
     const token = c.req.header("x-dealsteward-inbound-token") || c.req.query("token") || "";
-    return c.json(ingestLeadEmail(deps, c.req.param("companyId"), token, await readJson(c)));
+    return c.json(await ingestLeadEmail(deps, c.req.param("companyId"), token, await readJson(c)));
   });
 }
