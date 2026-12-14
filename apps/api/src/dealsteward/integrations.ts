@@ -8,6 +8,7 @@ import { loadUser } from "../services/access";
 import { assertSafeWebhookTarget, type HostResolver, WebhookUrlError } from "../services/webhookSafety";
 import type { AppDeps, SessionUser } from "../services/types";
 import { officeOnly } from "./access";
+import { scoreAndDraftLead } from "./aiFeatures";
 import { isDealStewardDemoCompany } from "./demo";
 
 export const DEALSTEWARD_WEBHOOK_EVENTS = [
@@ -257,7 +258,7 @@ export async function sendWebhookTest(deps: AppDeps, user: SessionUser, webhookI
   return listDeliveries(deps, user, webhookId);
 }
 
-export function ingestInboundLead(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+export async function ingestInboundLead(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
   const name = leadName(body);
   const phone = leadPhone(body);
   const email = leadEmail(body);
@@ -311,7 +312,8 @@ export function ingestInboundLead(deps: AppDeps, user: SessionUser, body: Record
   );
   const followUp = contactFollowUp({ phone, email });
   emitDealStewardEvent(deps.db, user.companyId, "deal.created", { dealId, propertyAddress: address, side, source, followUp }, deps.now());
-  return { dealId, partyId, companyId: user.companyId, followUp, leadSource: source, addressPending: address.length === 0 };
+  const intel = await scoreAndDraftLead(deps, user, { dealId, partyId, name: name || "there", notes, address, source: source || "" }).catch(() => null);
+  return { dealId, partyId, companyId: user.companyId, followUp, leadSource: source, addressPending: address.length === 0, leadScore: intel?.score ?? null, leadReasons: intel?.reasons ?? [], draftId: intel?.draftId ?? null, sent: false as const };
 }
 
 /** A lead needs a name, or a phone or email when the form has no name. Property address is optional. */

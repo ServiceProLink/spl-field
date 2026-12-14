@@ -43,6 +43,7 @@ export default function HomePage() {
     <div data-testid="home-screen" className="mx-auto max-w-3xl">
       <PageHeader title={name ? `Hello, ${name}` : "Today"} detail="What needs you today." />
       {error ? <p className="mb-4 text-sm text-coral" role="alert">{error}</p> : null}
+      <BriefingCard />
       {!home ? <Panel className="p-4"><SkeletonRows /></Panel> : (
         <div className="space-y-8">
           {oversight && board ? <CommandCenter deals={board.deals} team={board.team} atRisk={new Set(home.overdue.map((item) => item.dealId)).size} /> : null}
@@ -65,7 +66,7 @@ export default function HomePage() {
             </Panel>
           </section>
           <section>
-            <SectionLabel>New leads</SectionLabel>
+            <div className="mb-2 flex items-center justify-between"><SectionLabel>New leads</SectionLabel><Link href="/leads" className="text-[12px] font-medium text-teal">Lead inbox</Link></div>
             <Panel>
               {home.leads.length === 0 ? <EmptyState title="No new leads" detail="Use + when someone calls about a house." /> : home.leads.map((lead) => (
                 <Link key={lead.id} href={`/deals/${lead.id}`} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0 transition-colors hover:bg-paper">
@@ -110,5 +111,20 @@ export default function HomePage() {
         </div>
       )}
     </div>
+  );
+}
+
+function BriefingCard() {
+  const [brief, setBrief] = useState<{ digest: string; sourceLabel: string; atRisk: { id: string }[]; dueToday: { id: string }[] } | null>(null);
+  useEffect(() => {
+    api<{ digest: string; sourceLabel: string; atRisk: { id: string }[]; dueToday: { id: string }[] }>("/dealsteward/briefing").then(setBrief).catch(() => setBrief(null));
+  }, []);
+  if (!brief) return null;
+  return (
+    <Link href="/briefing" data-testid="briefing-card" className="mb-6 block rounded-xl border border-line bg-panel p-4 shadow-[0_1px_2px_rgba(16,20,24,0.04)]">
+      <p className="text-[12px] font-medium uppercase tracking-[0.12em] text-faint">Morning briefing</p>
+      <p className="mt-1 text-[14px]">{brief.digest}</p>
+      <p className="mt-2 text-[12px] text-muted">{brief.sourceLabel} · {brief.dueToday.length} due today · {brief.atRisk.length} at risk · Open the full note</p>
+    </Link>
   );
 }

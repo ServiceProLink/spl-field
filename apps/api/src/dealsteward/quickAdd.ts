@@ -13,6 +13,7 @@ import {
 import { one } from "../db";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
+import { scoreAndDraftLead } from "./aiFeatures";
 import { createEvent } from "./calendar";
 import { addParty, createDeal, saveDealNote } from "./service";
 import { createVendor } from "./vendors";
@@ -155,7 +156,7 @@ function addNote(deps: AppDeps, user: SessionUser, body: Record<string, unknown>
 }
 
 /** One short form for the + button. Company-scoped. Does not text or email anyone. */
-export function quickAdd(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
+export async function quickAdd(deps: AppDeps, user: SessionUser, body: Record<string, unknown>) {
   const kind = text(body.kind);
   if (!isDealQuickAddKind(kind)) throw new ApiError(400, "BAD_REQUEST", "Choose a lead, buyer, seller, showing, deal, task, note, or vendor.");
   const requestedAgent = text(body.agentId);
@@ -166,7 +167,19 @@ export function quickAdd(deps: AppDeps, user: SessionUser, body: Record<string, 
   if (kind === "task") return addTask(deps, user, body);
   if (kind === "note") return addNote(deps, user, body);
   if (kind === "vendor") return addVendor(deps, user, body);
-  return personDeal(deps, user, kind, body);
+  const created = personDeal(deps, user, kind, body);
+  if (kind === "lead" && created.party) {
+    const intel = await scoreAndDraftLead(deps, user, {
+      dealId: created.deal.id,
+      partyId: created.party.id,
+      name: created.party.name,
+      notes: text(body.notes) || text(body.body),
+      address: created.deal.propertyAddress,
+      source: text(body.source) || "Quick add",
+    }).catch(() => null);
+    return { ...created, leadScore: intel?.score ?? null, leadReasons: intel?.reasons ?? [], draftId: intel?.draftId ?? null, reply: intel?.reply ?? null, sent: false as const };
+  }
+  return created;
 }
 
 export type { DealQuickAddKind };

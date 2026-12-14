@@ -123,5 +123,6 @@ export type Pack = {
   photoOrder: { room: string; caption: string; filename: string }[];
   mlsFieldMap: Record<string, string>;
   approvalStatus: string;
+  kit?: { mlsRemarks: string; posts: { network: string; text: string }[]; flyer: string; openHouseInvite: string; flags: { phrase: string; reason: string }[]; sourceLabel: string } | null;
 };
 export type Thread = { party: Party; messages: { id: string; direction: string; channel: string; body: string; status: string; aiDraft: boolean; createdAt: string }[] };

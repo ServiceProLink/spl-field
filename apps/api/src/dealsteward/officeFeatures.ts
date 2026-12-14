@@ -13,12 +13,12 @@ import {
   type PlannedDate,
 } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
-import { getAiProvider } from "../services/ai/provider";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import { assertDeal } from "./access";
+import { applyConfirmedContract, buildContractRead, type ContractRead } from "./aiFeatures";
 import { calendarIcs } from "./calendar";
-import { extractPdfText, renderApprovedPdf } from "./pdf";
+import { renderApprovedPdf } from "./pdf";
 import {
   companyForAccount,
   connectionStatus,
@@ -179,59 +179,41 @@ export type ContractFields = {
   inspectionDays: string;
 };
 
-function blankFields(): ContractFields {
-  return { buyer: "", seller: "", property: "", price: "", deposit: "", financing: "", effectiveDate: "", closingDate: "", inspectionDays: "" };
-}
-
-function fieldsFromText(source: string): ContractFields {
-  const fields = blankFields();
-  const grab = (label: string) => source.match(new RegExp(`^${label}:\\s*(.+)$`, "im"))?.[1]?.trim() ?? "";
-  fields.buyer = grab("Buyer");
-  fields.seller = grab("Seller");
-  fields.property = grab("Property");
-  fields.price = grab("Price");
-  fields.deposit = grab("Deposit");
-  fields.financing = grab("Financing");
-  fields.effectiveDate = grab("Effective");
-  fields.closingDate = grab("Closing");
-  fields.inspectionDays = grab("Inspection days");
-  return fields;
-}
-
 export async function readContract(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
   assertDeal(deps.db, user, dealId);
-  const bytes = Buffer.from(text(body.fileBase64), "base64");
-  if (bytes.length < 8) throw new ApiError(400, "BAD_REQUEST", "Upload the signed contract PDF.");
-  const extracted = extractPdfText(bytes);
-  let fields = fieldsFromText(extracted);
-  const provider = getAiProvider();
-  if (provider.live && extracted) {
-    const raw = await provider.complete({
-      system: "Extract contract facts as JSON with keys buyer, seller, property, price, deposit, financing, effectiveDate, closingDate, inspectionDays. Use empty strings when unknown. Do not invent numbers.",
-      user: extracted.slice(0, 12000),
-      maxTokens: 400,
-    });
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as Partial<ContractFields>;
-        fields = { ...fields, ...Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, typeof value === "string" ? value : ""])) };
-      } catch {
-        fields = fieldsFromText(extracted);
-      }
-    }
-  }
+  const read = await buildContractRead(deps, user, body);
   const readId = id("crd");
+  const stored = { ...read.fields, extractions: read.extractions, parties: read.parties, dayCounts: read.dayCounts, bindingDate: read.bindingDate, sourceLabel: read.sourceLabel };
   run(
     deps.db,
     `INSERT INTO deal_contract_reads (id, company_id, deal_id, fields_json, status, created_by, created_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
     readId,
     user.companyId,
     dealId,
-    JSON.stringify(fields),
+    JSON.stringify(stored),
     user.id,
     deps.now().toISOString(),
   );
-  return { readId, fields, applied: false, note: "Nothing is saved onto the deal until you confirm each field." };
+  return { readId, fields: read.fields, extractions: read.extractions, sourceLabel: read.sourceLabel, applied: false, note: read.note };
+}
+
+export function latestContractRead(deps: AppDeps, user: SessionUser, dealId: string) {
+  assertDeal(deps.db, user, dealId);
+  const row = one<{ id: string; fields_json: string; status: string }>(deps.db, `SELECT id, fields_json, status FROM deal_contract_reads WHERE company_id = ? AND deal_id = ? ORDER BY created_at DESC LIMIT 1`, user.companyId, dealId);
+  if (!row) return { read: null };
+  const stored = JSON.parse(row.fields_json) as ContractRead["fields"] & { extractions?: ContractRead["extractions"]; sourceLabel?: string };
+  const fields = {
+    buyer: stored.buyer || "",
+    seller: stored.seller || "",
+    property: stored.property || "",
+    price: stored.price || "",
+    deposit: stored.deposit || "",
+    financing: stored.financing || "",
+    effectiveDate: stored.effectiveDate || "",
+    closingDate: stored.closingDate || "",
+    inspectionDays: stored.inspectionDays || "",
+  };
+  return { read: { readId: row.id, status: row.status, fields, extractions: stored.extractions ?? [], sourceLabel: stored.sourceLabel ?? "Rule-based — no model configured", applied: row.status === "applied" } };
 }
 
 export function applyContractRead(deps: AppDeps, user: SessionUser, dealId: string, readId: string, body: Record<string, unknown>) {
@@ -239,8 +221,9 @@ export function applyContractRead(deps: AppDeps, user: SessionUser, dealId: stri
   const row = one<{ fields_json: string; status: string }>(deps.db, `SELECT fields_json, status FROM deal_contract_reads WHERE id = ? AND company_id = ? AND deal_id = ?`, readId, user.companyId, dealId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "That contract read was not found.");
   if (row.status === "applied") throw new ApiError(409, "CONFLICT", "Those fields were already applied.");
-  const edited = { ...JSON.parse(row.fields_json) as ContractFields };
-  for (const key of Object.keys(edited) as (keyof ContractFields)[]) {
+  const stored = JSON.parse(row.fields_json) as ContractFields & { extractions?: ContractRead["extractions"]; parties?: ContractRead["parties"]; dayCounts?: ContractRead["dayCounts"]; bindingDate?: string; sourceLabel?: string };
+  const edited = { ...stored };
+  for (const key of ["buyer", "seller", "property", "price", "deposit", "financing", "effectiveDate", "closingDate", "inspectionDays"] as const) {
     if (body[key] !== undefined) edited[key] = text(body[key]);
   }
   const now = deps.now().toISOString();
@@ -259,10 +242,15 @@ export function applyContractRead(deps: AppDeps, user: SessionUser, dealId: stri
     dates = applyDates(deps, user, dealId, {
       effectiveDate: edited.effectiveDate,
       closingDate: /^\d{4}-\d{2}-\d{2}$/.test(edited.closingDate) ? edited.closingDate : null,
-      inspectionDays: Number(edited.inspectionDays) || undefined,
+      inspectionDays: edited.dayCounts?.inspectionDays ?? (Number(edited.inspectionDays) || undefined),
+      financingDays: edited.dayCounts?.financingDays,
+      appraisalDays: edited.dayCounts?.appraisalDays,
+      titleEvidenceDays: edited.dayCounts?.titleEvidenceDays,
+      depositDays: edited.dayCounts?.depositDays,
     });
   }
-  return { fields: edited, dates };
+  const extras = applyConfirmedContract(deps, user, dealId, edited);
+  return { fields: edited, dates, extras, applied: true };
 }
 
 function storePdf(deps: AppDeps, user: SessionUser, dealId: string, name: string, bytes: Buffer, source: { provider: string; externalId: string; signedAt: string | null }): string {
@@ -759,16 +747,30 @@ export function queuePostCloseDrafts(deps: AppDeps, user: SessionUser, dealId: s
 }
 
 export function ensureCalendarFeed(deps: AppDeps, user: SessionUser) {
-  const existing = one<{ token: string }>(deps.db, `SELECT token FROM deal_calendar_feeds WHERE user_id = ? AND company_id = ?`, user.id, user.companyId);
-  if (existing) return { path: `/dealsteward/calendar/feed/${existing.token}.ics` };
+  const existing = one<{ token: string; revoked_at: string | null }>(deps.db, `SELECT token, revoked_at FROM deal_calendar_feeds WHERE user_id = ? AND company_id = ?`, user.id, user.companyId);
+  if (existing && !existing.revoked_at) return { path: `/dealsteward/calendar/feed/${existing.token}.ics`, revoked: false };
+  if (existing?.revoked_at) return { path: null, revoked: true };
   const token = randomBytes(32).toString("base64url");
   run(deps.db, `INSERT INTO deal_calendar_feeds (user_id, company_id, token, created_at) VALUES (?, ?, ?, ?)`, user.id, user.companyId, token, deps.now().toISOString());
-  return { path: `/dealsteward/calendar/feed/${token}.ics` };
+  return { path: `/dealsteward/calendar/feed/${token}.ics`, revoked: false };
+}
+
+export function revokeCalendarFeed(deps: AppDeps, user: SessionUser) {
+  run(deps.db, `UPDATE deal_calendar_feeds SET revoked_at = ? WHERE user_id = ? AND company_id = ?`, deps.now().toISOString(), user.id, user.companyId);
+  return { revoked: true, path: null };
+}
+
+export function regenerateCalendarFeed(deps: AppDeps, user: SessionUser) {
+  const token = randomBytes(32).toString("base64url");
+  const existing = one(deps.db, `SELECT user_id FROM deal_calendar_feeds WHERE user_id = ? AND company_id = ?`, user.id, user.companyId);
+  if (existing) run(deps.db, `UPDATE deal_calendar_feeds SET token = ?, revoked_at = NULL, created_at = ? WHERE user_id = ? AND company_id = ?`, token, deps.now().toISOString(), user.id, user.companyId);
+  else run(deps.db, `INSERT INTO deal_calendar_feeds (user_id, company_id, token, created_at) VALUES (?, ?, ?, ?)`, user.id, user.companyId, token, deps.now().toISOString());
+  return { path: `/dealsteward/calendar/feed/${token}.ics`, revoked: false };
 }
 
 export function publicCalendarFeed(deps: AppDeps, token: string): string {
-  const feed = one<{ user_id: string; company_id: string }>(deps.db, `SELECT user_id, company_id FROM deal_calendar_feeds WHERE token = ?`, token);
-  if (!feed) throw new ApiError(404, "NOT_FOUND", "This calendar link is not active.");
+  const feed = one<{ user_id: string; company_id: string; revoked_at: string | null }>(deps.db, `SELECT user_id, company_id, revoked_at FROM deal_calendar_feeds WHERE token = ?`, token);
+  if (!feed || feed.revoked_at) throw new ApiError(404, "NOT_FOUND", "This calendar link is not active.");
   const row = one<{ id: string; name: string; email: string; role: string }>(deps.db, `SELECT id, name, email, role FROM users WHERE id = ? AND company_id = ?`, feed.user_id, feed.company_id);
   if (!row) throw new ApiError(404, "NOT_FOUND", "This calendar link is not active.");
   const from = "2020-01-01";

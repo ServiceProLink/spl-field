@@ -2,6 +2,7 @@ import { addDaysKey, canSeeEveryDeal } from "@serviceprolink/shared";
 import { many, one, type DB } from "../db";
 import { getAiProvider } from "../services/ai/provider";
 import type { AppDeps, SessionUser } from "../services/types";
+import { dealsClosingThisMonth, missingOnDeal } from "./aiFeatures";
 import { humanDate } from "./humanDate";
 
 type Guide = { id: string; title: string; href: string; keywords: string[]; steps: string[] };
@@ -74,6 +75,29 @@ export async function askDealSteward(deps: AppDeps, user: SessionUser, questionR
     return { question, answer: "I don't see a file matching that on your deals. I only answer from files assigned to you.", citations: [], actions: [{ label: "Your deals", href: "/pipeline" }], known: false, provider: "rules" as const };
   }
 
+  if (/which of my deals close|clos(?:e|ing) this month/i.test(question)) {
+    const closing = dealsClosingThisMonth(deps, user);
+    if (closing.length === 0) {
+      return { question, answer: "None of your files have a closing date this month.", citations: [], actions: [{ label: "Your deals", href: "/pipeline" }], known: true, provider: "rules" as const };
+    }
+    const citations = closing.map((deal) => ({ label: addressLabel(deal.property_address), href: `/deals/${deal.id}`, detail: `Closes ${humanDate(deal.closing_date || "")}` }));
+    return { question, answer: closing.map((deal) => `${addressLabel(deal.property_address)} closes ${humanDate(deal.closing_date || "")}.`).join(" "), citations, actions: citations.slice(0, 4).map((item) => ({ label: item.label, href: item.href })), known: true, provider: "rules" as const };
+  }
+
+  if (/missing/i.test(question) && matched) {
+    const missing = missingOnDeal(deps, user, matched.id);
+    const docLine = missing && missing.documents.length ? `Still missing: ${missing.documents.join(", ")}.` : "I don't have a missing-document list on that file.";
+    const taskLine = missing && missing.tasks.length ? `Open tasks: ${missing.tasks.slice(0, 6).join(", ")}.` : "";
+    return {
+      question,
+      answer: `${addressLabel(matched.property_address)}. ${docLine} ${taskLine}`.trim(),
+      citations: [{ label: addressLabel(matched.property_address), href: `/deals/${matched.id}`, detail: "Missing items" }],
+      actions: [{ label: addressLabel(matched.property_address), href: `/deals/${matched.id}` }],
+      known: true,
+      provider: "rules" as const,
+    };
+  }
+
   const citations: { label: string; href: string; detail: string }[] = [];
   const lines: string[] = [];
   if (matched && (aboutDates || !howTo)) {
@@ -137,5 +161,5 @@ export async function askDealSteward(deps: AppDeps, user: SessionUser, questionR
 }
 
 export function askSuggestions(): string[] {
-  return ["What's due this week on Seagrape?", "How do I add a vendor?", "How do drafts get sent?", "How do I fill a form from the deal?"];
+  return ["What's due this week on Seagrape?", "Which of my deals close this month?", "What's still missing on 18 Seagrape?", "How do drafts get sent?"];
 }

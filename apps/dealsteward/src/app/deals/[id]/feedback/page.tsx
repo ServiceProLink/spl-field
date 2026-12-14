@@ -16,6 +16,9 @@ export default function FeedbackPage() {
   const [condition, setCondition] = useState("good");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
+  const [summary, setSummary] = useState<{ paragraph: string; themes: string[]; priceSignals: string[]; sourceLabel: string } | null>(null);
+  const [link, setLink] = useState("");
+  const [draftNote, setDraftNote] = useState("");
 
   async function load() {
     setRows((await api<{ feedback: Row[] }>(`/dealsteward/deals/${params.id}/feedback`)).feedback);
@@ -27,6 +30,7 @@ export default function FeedbackPage() {
       return;
     }
     load().catch((err: Error) => setError(err.message));
+    api<{ paragraph: string; themes: string[]; priceSignals: string[]; sourceLabel: string }>(`/dealsteward/deals/${params.id}/feedback/summary`).then(setSummary).catch(() => setSummary(null));
   }, [params.id, router]);
 
   return (
@@ -42,6 +46,20 @@ export default function FeedbackPage() {
         <input className="rounded-lg border border-line px-3 py-2" placeholder="Notes" value={notes} onChange={(event) => setNotes(event.target.value)} />
         <button className="rounded-full bg-teal px-4 py-2 text-panel sm:col-span-2">Save feedback</button>
       </form>
+      <section className="mt-4 rounded-2xl border border-line bg-panel p-4" data-testid="feedback-summary">
+        <h2 className="text-xl">Seller summary</h2>
+        {summary ? (
+          <>
+            <p className="mt-2 text-sm" data-testid="feedback-paragraph">{summary.paragraph}</p>
+            <p className="mt-2 text-xs uppercase tracking-wide text-brass">{summary.sourceLabel}</p>
+            <p className="mt-2 text-sm">Themes: {summary.themes.join(", ") || "none yet"}</p>
+            <p className="text-sm">Price signals: {summary.priceSignals.join("; ") || "none yet"}</p>
+          </>
+        ) : <p className="mt-2 text-sm text-muted">No summary yet.</p>}
+        <button className="mt-3 rounded-full bg-ink px-4 py-2 text-sm text-white" type="button" data-testid="feedback-link" onClick={() => api<{ path: string; sent: boolean; draft: { status: string } | null }>(`/dealsteward/deals/${params.id}/feedback-links`, { method: "POST", body: "{}" }).then((saved) => { setLink(saved.path); setDraftNote(saved.sent ? "Sent." : "The request to the buyer's agent is a draft. The link itself does not text anyone."); }).catch((err: Error) => setError(err.message))}>Create feedback link</button>
+        {link ? <p className="mt-2 text-sm" data-testid="feedback-path">{link}</p> : null}
+        {draftNote ? <p className="text-sm text-muted">{draftNote}</p> : null}
+      </section>
       <ul className="mt-4 space-y-2 text-sm">{rows.map((row) => <li key={row.id} className="rounded-xl border border-line bg-panel px-3 py-2">{row.recordedAt.slice(0, 16)} · {row.interestLevel} interest · price {row.priceOpinion} · {row.conditionRating} · {row.notes}</li>)}</ul>
     </div>
   );

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { DealDrawer } from "@/components/DealDrawer";
 import { PageHeader } from "@/components/ui";
 import { API_URL, api, getToken } from "@/lib/api";
+import { CalendarSubscribe } from "@/components/CalendarSubscribe";
 import { calendarDropAction } from "@/lib/calendarChip";
 import { displayAddress, formatDay, formatWhen, titleCase } from "@/lib/format";
 
@@ -364,6 +365,7 @@ export default function CalendarPage() {
           <button className="rounded-lg bg-teal px-2.5 py-1 font-semibold text-white" onClick={downloadIcs}>Download .ics</button>
         </div>
       </div>
+      <CalendarSubscribe />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
       {undo ? (
         <p className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-line bg-panel px-3 py-2 text-sm" data-testid="cal-undo">

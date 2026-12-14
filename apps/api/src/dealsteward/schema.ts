@@ -436,6 +436,9 @@ export function migrateDealSteward(db: DB): void {
   ensureColumn(db, "realtor_settings", "required_docs_json", "TEXT");
   ensureColumn(db, "realtor_settings", "review_link", "TEXT");
   ensureColumn(db, "realtor_settings", "lifecycle_json", "TEXT");
+  ensureColumn(db, "deals", "binding_date", "TEXT");
+  ensureColumn(db, "listing_packs", "kit_json", "TEXT");
+  ensureColumn(db, "showing_feedback", "via_token", "INTEGER NOT NULL DEFAULT 0");
   db.exec(`
     CREATE TABLE IF NOT EXISTS deal_vendors (
       id TEXT PRIMARY KEY,
@@ -580,6 +583,49 @@ export function migrateDealSteward(db: DB): void {
     );
     CREATE INDEX IF NOT EXISTS dealsteward_feedback_company ON dealsteward_feedback(company_id, created_at);
 
+    CREATE TABLE IF NOT EXISTS deal_ai_artifacts (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT,
+      user_id TEXT,
+      kind TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      source_label TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS deal_ai_artifacts_lookup ON deal_ai_artifacts(company_id, kind, deal_id);
+
+    CREATE TABLE IF NOT EXISTS deal_ai_settings (
+      deal_id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      weekly_status INTEGER NOT NULL DEFAULT 0,
+      quiet_days INTEGER NOT NULL DEFAULT 7,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS showing_feedback_links (
+      token TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT NOT NULL,
+      event_id TEXT,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      revoked_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS deal_briefings (
+      user_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      day TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      source_label TEXT NOT NULL,
+      email_draft TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (user_id, day)
+    );
+
     CREATE TABLE IF NOT EXISTS brokerage_licensed_forms (
       company_id TEXT NOT NULL,
       form_id TEXT NOT NULL,
@@ -610,6 +656,7 @@ export function migrateDealSteward(db: DB): void {
           AND json_extract(a.detail_json, '$.source') != ''
       );
   `);
+  ensureColumn(db, "deal_calendar_feeds", "revoked_at", "TEXT");
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {
