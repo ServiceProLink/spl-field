@@ -1,8 +1,8 @@
 import { addDaysKey, canSeeEveryDeal } from "@serviceprolink/shared";
 import { many, one, type DB } from "../db";
-import { getAiProvider } from "../services/ai/provider";
 import type { AppDeps, SessionUser } from "../services/types";
 import { dealsClosingThisMonth, missingOnDeal } from "./aiFeatures";
+import { completeForCompany } from "./modelGate";
 import { brokerageZone, todayKey } from "./clock";
 import { humanDate } from "./humanDate";
 
@@ -143,19 +143,16 @@ export async function askDealSteward(deps: AppDeps, user: SessionUser, questionR
 
   let answer = lines.join(" ");
   let provider: "rules" | "model" = "rules";
-  const model = getAiProvider();
-  if (model.live) {
-    const polished = await model.complete({
-      system: `Rewrite the FACTS in plain sentences. Do not add dates, prices, names, or steps that are not in the FACTS. If you cannot, repeat the FACTS. Never say a message was sent. The product contact is ${ADMIN_EMAIL}.`,
-      user: `FACTS:\n${lines.join("\n")}`,
-      maxTokens: 400,
-    });
-    const factsBlob = lines.join(" ").toLowerCase();
-    const inventedDate = polished ? (polished.match(/\d{4}-\d{2}-\d{2}/g) ?? []).some((date) => !factsBlob.includes(date)) : false;
-    if (polished && !inventedDate) {
-      answer = polished;
-      provider = "model";
-    }
+  const model = await completeForCompany(deps, user, {
+    system: `Rewrite the FACTS in plain sentences. Do not add dates, prices, names, or steps that are not in the FACTS. If you cannot, repeat the FACTS. Never say a message was sent. The product contact is ${ADMIN_EMAIL}.`,
+    user: `FACTS:\n${lines.join("\n")}`,
+    maxTokens: 400,
+  });
+  const factsBlob = lines.join(" ").toLowerCase();
+  const inventedDate = model.text ? (model.text.match(/\d{4}-\d{2}-\d{2}/g) ?? []).some((date) => !factsBlob.includes(date)) : false;
+  if (model.mode === "model" && model.text && !inventedDate) {
+    answer = model.text;
+    provider = "model";
   }
   const actions = citations.filter((item, index, list) => list.findIndex((other) => other.href === item.href) === index).slice(0, 4).map((item) => ({ label: item.label, href: item.href }));
   return { question, answer, citations, actions, known: true, provider };

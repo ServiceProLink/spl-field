@@ -9,6 +9,7 @@ import {
   type PartyRole,
 } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
+import { capReached } from "../services/ai/assist";
 import { chatRequestBody } from "../services/ai/provider";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
@@ -1034,9 +1035,37 @@ async function transcribeAudio(deps: AppDeps, user: SessionUser, bytes: Buffer, 
   }
 }
 
+export type VoiceAvailability = "available" | "demo" | "capped" | "unconfigured";
+
+/** What the Voice notes screen should say before anyone records or pastes. */
+export function voiceAvailability(deps: AppDeps, user: SessionUser): { status: VoiceAvailability; label: string; audioModel: string | null } {
+  if (demoAiLocked(user.companyId)) {
+    return { status: "demo", label: "Rule-based — the demo stays on built-in rules. Paste the note.", audioModel: null };
+  }
+  if (!audioModelConfigured()) {
+    return { status: "unconfigured", label: "No audio transcription is configured. Paste the note.", audioModel: null };
+  }
+  if (capReachedForVoice(deps, user)) {
+    return { status: "capped", label: `${sourceLabel("capped")} Paste the note.`, audioModel: audioModelName() };
+  }
+  const model = audioModelName();
+  return { status: "available", label: `Audio transcription is available (${model}). Record or upload a note.`, audioModel: model };
+}
+
+function capReachedForVoice(deps: AppDeps, user: SessionUser): boolean {
+  return capReached(deps.db, user.companyId, deps.now());
+}
+
+function pasteLabel(status: VoiceAvailability): string {
+  if (status === "demo") return "Rule-based — the demo stays on built-in rules";
+  if (status === "capped") return sourceLabel("capped");
+  if (status === "unconfigured") return "No audio transcription is configured. Paste the note.";
+  return "Pasted note. Tasks are read from the text.";
+}
+
 function voiceFallback(reason: "empty" | "large" | "unconfigured" | "demo" | "capped" | "failed" | "ok"): string {
   if (reason === "capped") return sourceLabel("capped");
-  if (reason === "demo") return `${sourceLabel("demo")} Paste the note.`;
+  if (reason === "demo") return "Rule-based — the demo stays on built-in rules. Paste the note.";
   if (reason === "large") return "That recording is over 24 MB. Paste the note.";
   if (reason === "empty") return "That recording was empty. Paste the note.";
   if (reason === "failed") return "Audio transcription failed. Paste the note.";
@@ -1045,9 +1074,11 @@ function voiceFallback(reason: "empty" | "large" | "unconfigured" | "demo" | "ca
 
 export async function previewVoiceNote(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
   const deal = assertDeal(deps.db, user, dealId);
-  let transcript = text(body.transcript);
-  let mode: AiLabelMode = transcript ? "unconfigured" : "unconfigured";
-  let reason: "ok" | "empty" | "large" | "unconfigured" | "demo" | "capped" | "failed" = "unconfigured";
+  const availability = voiceAvailability(deps, user);
+  const pasted = text(body.transcript);
+  let transcript = pasted;
+  let mode: AiLabelMode = availability.status === "available" ? "unconfigured" : availability.status;
+  let reason: "ok" | "empty" | "large" | "unconfigured" | "demo" | "capped" | "failed" = availability.status === "available" ? "unconfigured" : availability.status;
   if (!transcript && text(body.audioBase64)) {
     const audio = await transcribeAudio(deps, user, Buffer.from(text(body.audioBase64), "base64"), text(body.contentType) || "audio/webm");
     transcript = audio.transcript || "";
@@ -1078,8 +1109,13 @@ export async function previewVoiceNote(deps: AppDeps, user: SessionUser, dealId:
     followUp,
     needsTranscript: false,
     saved: false,
-    sourceLabel: sourceLabel(mode),
+    sourceLabel: pasted ? pasteLabel(availability.status) : sourceLabel(mode),
   };
+}
+
+export function voiceNoteStatus(deps: AppDeps, user: SessionUser, dealId: string) {
+  assertDeal(deps.db, user, dealId);
+  return voiceAvailability(deps, user);
 }
 
 export function confirmVoiceNote(deps: AppDeps, user: SessionUser, dealId: string, body: Record<string, unknown>) {
