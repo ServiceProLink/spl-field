@@ -7,16 +7,18 @@ import { api, fileToBase64 } from "@/lib/api";
 
 type Task = { title: string; dueDate: string; quote: string; humanDue?: string };
 type Preview = { transcript: string; notes: string; tasks: Task[]; followUp: { partyId: string; channel: string; body: string } | null; needsTranscript: boolean; saved: boolean; sourceLabel: string };
+type VoiceStatus = { status: "available" | "demo" | "capped" | "unconfigured"; label: string; audioModel: string | null };
 
 export default function VoicePage() {
   const params = useParams<{ id: string }>();
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [paste, setPaste] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api<{ sample: Preview | null }>(`/dealsteward/deals/${params.id}/voice-notes/sample`).then((data) => { if (data.sample) setPreview(data.sample); }).catch(() => undefined);
+    api<VoiceStatus>(`/dealsteward/deals/${params.id}/voice-notes/status`).then(setStatus).catch((err: Error) => setError(err.message));
   }, [params.id]);
 
   async function record() {
@@ -44,17 +46,20 @@ export default function VoicePage() {
       <p className="text-sm text-muted">Record or paste. Tasks and the follow-up stay here until you confirm. The follow-up is a draft.</p>
       <DealNav id={params.id} />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
-      <div className="flex flex-wrap gap-2">
-        <button className="rounded-full bg-teal px-4 py-2 text-sm text-white" type="button" onClick={() => record().catch((err: Error) => setError(err.message))}>Record 4 seconds</button>
-        <label className="rounded-full border border-line px-4 py-2 text-sm">Upload audio
-          <input className="sr-only" type="file" accept="audio/*" onChange={(event) => {
+      <p className="text-sm text-brass" data-testid="voice-status">{status?.label || "Checking audio…"}</p>
+      {status?.status === "available" ? (
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className="rounded-full bg-teal px-4 py-2 text-sm text-white" type="button" data-testid="voice-record" onClick={() => record().catch((err: Error) => setError(err.message))}>Record</button>
+        <label className="rounded-full border border-line px-4 py-2 text-sm">Upload
+          <input className="sr-only" type="file" accept="audio/*" data-testid="voice-upload" onChange={(event) => {
             const file = event.target.files?.[0];
             if (!file) return;
             fileToBase64(file).then((audioBase64) => api<Preview>(`/dealsteward/deals/${params.id}/voice-notes/preview`, { method: "POST", body: JSON.stringify({ audioBase64, contentType: file.type }) })).then((data) => { setPreview(data); setNotice(data.sourceLabel); }).catch((err: Error) => setError(err.message));
           }} />
         </label>
       </div>
-      <textarea className="mt-3 min-h-24 w-full rounded-lg border border-line px-3 py-2 text-sm" data-testid="voice-paste" placeholder="Paste a transcript if recording is not available" value={paste} onChange={(event) => setPaste(event.target.value)} />
+      ) : null}
+      <textarea className="mt-3 min-h-24 w-full rounded-lg border border-line px-3 py-2 text-sm" data-testid="voice-paste" placeholder={status?.status === "available" ? "Or paste a transcript" : "Paste the note"} value={paste} onChange={(event) => setPaste(event.target.value)} />
       <button className="mt-2 rounded-full border border-line px-3 py-1 text-sm" type="button" onClick={() => api<Preview>(`/dealsteward/deals/${params.id}/voice-notes/preview`, { method: "POST", body: JSON.stringify({ transcript: paste }) }).then((data) => { setPreview(data); setNotice("Review before saving."); }).catch((err: Error) => setError(err.message))}>Use pasted text</button>
       {notice ? <p className="mt-2 text-sm">{notice}</p> : null}
       {preview ? (

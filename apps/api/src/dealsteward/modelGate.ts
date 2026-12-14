@@ -55,9 +55,18 @@ export function audioFile(contentType: string): { filename: string; mime: string
   return { filename: "note.webm", mime: "audio/webm" };
 }
 
+/**
+ * Harbor & Pine may use the configured model when either flag is 1.
+ * DEALSTEWARD_AI_LIVE_IN_DEMO is read only here. AI_LIVE_IN_DEMO is still honored
+ * so older deployments keep working. SPL Field's provider does not read the new flag.
+ */
+export function dealstewardDemoLive(): boolean {
+  return process.env.DEALSTEWARD_AI_LIVE_IN_DEMO === "1" || process.env.AI_LIVE_IN_DEMO === "1";
+}
+
 /** Sample brokerage only. A real company is not blocked by DEMO_MODE. */
 export function demoAiLocked(companyId: string): boolean {
-  return isDealStewardDemoCompany(companyId) && process.env.AI_LIVE_IN_DEMO !== "1";
+  return isDealStewardDemoCompany(companyId) && !dealstewardDemoLive();
 }
 
 export function aiAvailability(deps: AppDeps, user: SessionUser): Exclude<AiLabelMode, "model" | "failed"> | "ready" {
@@ -70,7 +79,9 @@ export function aiAvailability(deps: AppDeps, user: SessionUser): Exclude<AiLabe
 /**
  * One completion for a real brokerage. Uses the shared provider when it is live,
  * and the same chat endpoint directly when DEMO_MODE has forced that provider
- * into rules mode. Demo companies never reach this unless AI_LIVE_IN_DEMO=1.
+ * into rules mode. The Harbor & Pine demo stays on rules unless
+ * DEALSTEWARD_AI_LIVE_IN_DEMO=1 or, for older deployments, AI_LIVE_IN_DEMO=1.
+ * The daily cap still applies when the demo is unlocked.
  */
 export async function completeForCompany(deps: AppDeps, user: SessionUser, input: { system: string; user: string; maxTokens?: number }): Promise<{ text: string | null; mode: AiLabelMode }> {
   const gate = aiAvailability(deps, user);

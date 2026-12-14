@@ -10,7 +10,7 @@ import {
 } from "@serviceprolink/shared";
 import { chatRequestBody, getAiProvider } from "../services/ai/provider";
 import type { AppDeps, SessionUser } from "../services/types";
-import { completeForCompany, demoAiLocked, textModelConfigured, type AiLabelMode } from "./modelGate";
+import { completeForCompany, dealstewardDemoLive, demoAiLocked, textModelConfigured, type AiLabelMode } from "./modelGate";
 
 type PhotoIn = { filename: string; contentType: string; dataBase64: string; index: number };
 
@@ -18,7 +18,7 @@ export type TaggedPhoto = { index: number; filename: string; room: ListingRoom; 
 
 function liveModelConfigured(companyId?: string): boolean {
   if (companyId && demoAiLocked(companyId)) return false;
-  if (!companyId && process.env.DEMO_MODE === "1" && process.env.AI_LIVE_IN_DEMO !== "1") return false;
+  if (!companyId && process.env.DEMO_MODE === "1" && !dealstewardDemoLive()) return false;
   return textModelConfigured();
 }
 

@@ -28,6 +28,7 @@ import {
   listLeadInbox,
   morningBriefing,
   previewVoiceNote,
+  voiceNoteStatus,
   queueStatusUpdates,
   riskAlertsFor,
   runMorningBriefingJob,
@@ -185,6 +186,7 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
     const body = await readJson(c);
     return c.json(statusUpdateSetting(deps, actor(c), c.req.param("id"), body.enabled === true));
   });
+  app.get("/dealsteward/deals/:id/voice-notes/status", (c) => c.json(voiceNoteStatus(deps, actor(c), c.req.param("id"))));
   app.post("/dealsteward/deals/:id/voice-notes/preview", async (c) => c.json(await previewVoiceNote(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.post("/dealsteward/deals/:id/voice-notes/confirm", async (c) => c.json(confirmVoiceNote(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.get("/dealsteward/deals/:id/voice-notes/sample", (c) => c.json(savedVoiceSample(deps, actor(c), c.req.param("id"))));

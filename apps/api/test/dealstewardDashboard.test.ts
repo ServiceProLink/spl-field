@@ -4,6 +4,7 @@ import { commissionBreakdown } from "@serviceprolink/shared";
 import { DAWN_EMAIL } from "../src/seed";
 import { ensureDealStewardDemo } from "../src/dealsteward/demo";
 import { audioFile, audioModelName } from "../src/dealsteward/modelGate";
+import { getAiProvider } from "../src/services/ai/provider";
 import { auth, createContext, login } from "./helpers";
 
 async function session(ctx: ReturnType<typeof createContext>, persona: string) {
@@ -155,6 +156,97 @@ test("a real company is not blocked by DEMO_MODE when a model is configured", as
     restore("DEMO_MODE", previous.demo);
     restore("AI_LIVE_IN_DEMO", previous.live);
     restore("AI_BASE_URL", previous.base);
+  }
+});
+
+test("voice status names the real reason, and the DealSteward demo flag does not unlock SPL Field", async () => {
+  const ctx = createContext();
+  ensureDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir);
+  const jordan = await session(ctx, "jordan");
+  const previous = {
+    provider: process.env.AI_PROVIDER,
+    key: process.env.AI_API_KEY,
+    model: process.env.AI_MODEL,
+    audio: process.env.AI_AUDIO_MODEL,
+    base: process.env.AI_BASE_URL,
+    live: process.env.AI_LIVE_IN_DEMO,
+    demoLive: process.env.DEALSTEWARD_AI_LIVE_IN_DEMO,
+    demo: process.env.DEMO_MODE,
+    cap: process.env.AI_DAILY_QUESTION_CAP,
+  };
+  const restore = () => {
+    const put = (key: string, value: string | undefined) => { if (value === undefined) delete process.env[key]; else process.env[key] = value; };
+    put("AI_PROVIDER", previous.provider);
+    put("AI_API_KEY", previous.key);
+    put("AI_MODEL", previous.model);
+    put("AI_AUDIO_MODEL", previous.audio);
+    put("AI_BASE_URL", previous.base);
+    put("AI_LIVE_IN_DEMO", previous.live);
+    put("DEALSTEWARD_AI_LIVE_IN_DEMO", previous.demoLive);
+    put("DEMO_MODE", previous.demo);
+    put("AI_DAILY_QUESTION_CAP", previous.cap);
+  };
+  try {
+    delete process.env.AI_PROVIDER;
+    delete process.env.AI_API_KEY;
+    delete process.env.AI_MODEL;
+    delete process.env.AI_AUDIO_MODEL;
+    delete process.env.AI_LIVE_IN_DEMO;
+    delete process.env.DEALSTEWARD_AI_LIVE_IN_DEMO;
+    delete process.env.DEMO_MODE;
+    const locked = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/voice-notes/status", { headers: auth(jordan) })).json() as { status: string; label: string };
+    assert.equal(locked.status, "demo");
+    assert.match(locked.label, /demo stays on built-in rules/);
+    assert.equal(/No audio transcription is configured/.test(locked.label), false);
+    const pasted = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/voice-notes/preview", {
+      method: "POST",
+      headers: { ...auth(jordan), "content-type": "application/json" },
+      body: JSON.stringify({ transcript: "Call Ada tomorrow about the inspection." }),
+    })).json() as { sourceLabel: string };
+    assert.match(pasted.sourceLabel, /demo stays on built-in rules/);
+    assert.equal(/no model configured/i.test(pasted.sourceLabel), false);
+
+    process.env.AI_PROVIDER = "openai-compatible";
+    process.env.AI_API_KEY = "sk-test";
+    process.env.AI_MODEL = "gpt-test";
+    process.env.AI_BASE_URL = "http://127.0.0.1:9";
+    process.env.DEMO_MODE = "1";
+    process.env.DEALSTEWARD_AI_LIVE_IN_DEMO = "1";
+    assert.equal(getAiProvider().live, false, "SPL Field stays on the demo engine");
+    assert.equal(getAiProvider().name, "demo");
+    const live = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/voice-notes/status", { headers: auth(jordan) })).json() as { status: string; label: string; audioModel: string };
+    assert.equal(live.status, "available");
+    assert.equal(live.audioModel, "whisper-1");
+    assert.match(live.label, /Record or upload/);
+    assert.equal(/No audio transcription is configured/.test(live.label), false);
+    const read = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/contract-read", {
+      method: "POST",
+      headers: { ...auth(jordan), "content-type": "application/json" },
+      body: JSON.stringify({ text: "Buyer: Ada Morales\nSeller: Chris Dalton\n" }),
+    })).json() as { sourceLabel: string };
+    assert.match(read.sourceLabel, /model call did not return usable text/);
+    assert.equal(/demo stays/.test(read.sourceLabel), false);
+
+    delete process.env.DEALSTEWARD_AI_LIVE_IN_DEMO;
+    process.env.AI_LIVE_IN_DEMO = "1";
+    const legacy = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/voice-notes/status", { headers: auth(jordan) })).json() as { status: string };
+    assert.equal(legacy.status, "available");
+
+    delete process.env.AI_LIVE_IN_DEMO;
+    process.env.DEALSTEWARD_AI_LIVE_IN_DEMO = "1";
+    process.env.AI_DAILY_QUESTION_CAP = "1";
+    ctx.db.prepare(`INSERT INTO ask_log (id, company_id, user_id, question, tools_json, provider, created_at) VALUES ('ask_ds_voice_cap', 'co_ds_demo', 'usr_ds_jordan', 'cap', '[]', 'demo', ?)`).run(ctx.now.value.toISOString());
+    const capped = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/voice-notes/status", { headers: auth(jordan) })).json() as { status: string; label: string };
+    assert.equal(capped.status, "capped");
+    assert.match(capped.label, /limit is used up/);
+    const cappedPaste = await (await ctx.app.request("/dealsteward/deals/deal_ds_buyer/voice-notes/preview", {
+      method: "POST",
+      headers: { ...auth(jordan), "content-type": "application/json" },
+      body: JSON.stringify({ transcript: "Remind me tomorrow." }),
+    })).json() as { sourceLabel: string };
+    assert.match(cappedPaste.sourceLabel, /limit is used up/);
+  } finally {
+    restore();
   }
 });
 
