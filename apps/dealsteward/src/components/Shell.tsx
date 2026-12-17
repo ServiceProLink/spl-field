@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Calendar, Eye, Home, Kanban, MessageSquare, MoreHorizontal, PanelLeft, Plus, Search, Users } from "lucide-react";
+import { Calendar, Eye, Home, Kanban, MessageSquare, MessagesSquare, MoreHorizontal, PanelLeft, Plus, Search, Users } from "lucide-react";
 import { api, clearToken, getToken, setToken } from "@/lib/api";
 import { initials, rememberBrokerageToday } from "@/lib/format";
 import { LogoMark, PersonaFace } from "@/components/brand";
@@ -23,6 +23,7 @@ const ICONS = {
   calendar: Calendar,
   people: Users,
   messages: MessageSquare,
+  team: MessagesSquare,
   oversight: Eye,
   more: MoreHorizontal,
 } as const;
@@ -43,6 +44,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [unread, setUnread] = useState(0);
+  const [teamUnread, setTeamUnread] = useState(0);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -85,7 +87,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
         router.replace("/login");
       });
     api<{ unread: number }>("/dealsteward/inbox").then((data) => setUnread(data.unread)).catch(() => setUnread(0));
+    api<{ unread: number }>("/dealsteward/team-chat/unread").then((data) => setTeamUnread(data.unread)).catch(() => setTeamUnread(0));
   }, [path, router]);
+
+  useEffect(() => {
+    if (PUBLIC(path)) return;
+    const refresh = () => {
+      if (!getToken()) return;
+      api<{ unread: number }>("/dealsteward/team-chat/unread").then((data) => setTeamUnread(data.unread)).catch(() => undefined);
+    };
+    const timer = window.setInterval(refresh, 30_000);
+    window.addEventListener("ds-team-chat-read", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("ds-team-chat-read", refresh);
+    };
+  }, [path]);
 
   if (PUBLIC(path)) return <>{children}</>;
 
@@ -113,6 +130,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     { href: "/calendar", label: "Calendar", icon: "calendar" as const },
     { href: "/people", label: "People", icon: "people" as const },
     { href: "/messages", label: "Messages", icon: "messages" as const },
+    { href: "/team-chat", label: "Team chat", icon: "team" as const, desktopOnly: true },
     ...(oversight ? [{ href: "/oversight", label: "Oversight", icon: "oversight" as const }] : []),
     { href: "/more", label: "More", icon: "more" as const },
   ];
@@ -150,6 +168,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 <Icon size={16} strokeWidth={1.8} />
                 {collapsed ? <span className="sr-only">{item.label}</span> : <span className="flex-1">{item.label}</span>}
                 {!collapsed && item.href === "/messages" && unread > 0 ? <span className="rounded-full bg-teal px-1.5 text-[10px] font-semibold text-white">{unread}</span> : null}
+                {!collapsed && item.href === "/team-chat" && teamUnread > 0 ? <span className="rounded-full bg-teal px-1.5 text-[10px] font-semibold text-white">{teamUnread}</span> : null}
               </Link>
             );
           })}
@@ -216,7 +235,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <main className="page-in px-4 py-5 pb-28 md:px-8 md:py-6 md:pb-10" key={path}>{children}</main>
       </div>
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-panel/95 backdrop-blur md:hidden" aria-label="Main" data-testid="tab-bar">
-        {tabs.map((item) => {
+        {tabs.filter((item) => !("desktopOnly" in item && item.desktopOnly)).map((item) => {
           const Icon = ICONS[item.icon];
           const on = active(item.href);
           return (
@@ -224,13 +243,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <Icon size={20} strokeWidth={on ? 2.2 : 1.7} />
               <span className="truncate">{item.label}</span>
               {item.href === "/messages" && unread > 0 ? <span className="absolute right-[18%] top-1.5 h-1.5 w-1.5 rounded-full bg-coral" aria-label={`${unread} unread`} /> : null}
+              {item.href === "/more" && teamUnread > 0 ? <span className="absolute right-[18%] top-1.5 h-1.5 w-1.5 rounded-full bg-coral" aria-label={`${teamUnread} unread in team chat`} /> : null}
             </Link>
           );
         })}
       </nav>
-      <button type="button" className="safe-bottom fixed right-4 z-30 flex h-[52px] w-[52px] items-center justify-center rounded-full bg-teal text-white shadow-[0_8px_24px_rgba(15,110,98,0.35)] transition-transform active:scale-95 md:hidden" style={{ bottom: "calc(4.6rem + env(safe-area-inset-bottom))" }} aria-label="Quick add" data-testid="quick-add-fab" onClick={() => setQuick(true)}>
-        <Plus size={26} strokeWidth={2.2} />
-      </button>
+      {path.startsWith("/team-chat") ? null : (
+        <button type="button" className="safe-bottom fixed right-4 z-30 flex h-[52px] w-[52px] items-center justify-center rounded-full bg-teal text-white shadow-[0_8px_24px_rgba(15,110,98,0.35)] transition-transform active:scale-95 md:hidden" style={{ bottom: "calc(4.6rem + env(safe-area-inset-bottom))" }} aria-label="Quick add" data-testid="quick-add-fab" onClick={() => setQuick(true)}>
+          <Plus size={26} strokeWidth={2.2} />
+        </button>
+      )}
       <QuickAdd open={quick} canAssign={canAssign} onClose={() => setQuick(false)} />
       <QuickSearch open={search} onClose={() => setSearch(false)} />
       <AskPanel open={askOpen} onClose={() => setAskOpen(false)} />

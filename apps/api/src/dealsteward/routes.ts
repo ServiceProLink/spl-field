@@ -8,6 +8,7 @@ import { isPlatformAdmin } from "../services/platform";
 import type { AppDeps, SessionUser } from "../services/types";
 import { getPerson, homeFeed, listInbox, listPeople, saveDraft } from "./commsHub";
 import { registerDealStewardPhaseRoutes } from "./phaseRoutes";
+import { registerDealStewardTeamChat } from "./teamChat";
 import { quickAdd } from "./quickAdd";
 import { assignVendor, createVendor, listVendors, updateVendor, vendorsForDeal } from "./vendors";
 import {
@@ -167,4 +168,5 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
   });
 
   registerDealStewardPhaseRoutes(app, deps);
+  registerDealStewardTeamChat(app, deps);
 }

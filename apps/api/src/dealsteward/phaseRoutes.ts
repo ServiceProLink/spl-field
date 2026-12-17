@@ -12,7 +12,7 @@ import {
   reorderScenes,
   updateTour,
 } from "./virtualTours";
-import { calendarFeed, calendarIcs, createDeadline, createEvent, deleteEvent, eventIcs, listEvents, previewEventReminder, sendEventReminder, updateDeadline, updateEvent } from "./calendar";
+import { bookableTeam, calendarFeed, calendarIcs, createDeadline, createEvent, teammateAvailability, deleteEvent, eventIcs, listEvents, previewEventReminder, sendEventReminder, updateDeadline, updateEvent } from "./calendar";
 import { agentDashboard, saveAgentGoal, saveUserZone, teamDashboard } from "./dashboard";
 import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
@@ -118,6 +118,8 @@ export function registerDealStewardPhaseRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/calendar/export.ics", (c) => c.text(calendarIcs(deps, actor(c), { from: c.req.query("from"), to: c.req.query("to"), dealId: c.req.query("dealId") }), 200, { "Content-Type": "text/calendar; charset=utf-8" }));
   app.get("/dealsteward/calendar/events", (c) => c.json(listEvents(deps, actor(c), { from: c.req.query("from"), to: c.req.query("to"), dealId: c.req.query("dealId"), eventType: c.req.query("eventType"), agentId: c.req.query("agentId") })));
   app.post("/dealsteward/calendar/events", async (c) => c.json(createEvent(deps, actor(c), await readJson(c)), 201));
+  app.get("/dealsteward/calendar/bookable", (c) => c.json(bookableTeam(deps, actor(c))));
+  app.get("/dealsteward/calendar/availability", (c) => c.json(teammateAvailability(deps, actor(c), { userId: c.req.query("userId"), from: c.req.query("from"), to: c.req.query("to") })));
   app.post("/dealsteward/calendar/deadlines", async (c) => c.json(createDeadline(deps, actor(c), await readJson(c)), 201));
   app.patch("/dealsteward/calendar/deadlines/:id", async (c) => c.json(updateDeadline(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.patch("/dealsteward/calendar/events/:id", async (c) => c.json(updateEvent(deps, actor(c), c.req.param("id"), await readJson(c))));

@@ -6,6 +6,7 @@ import { DealDrawer } from "@/components/DealDrawer";
 import { PageHeader } from "@/components/ui";
 import { API_URL, api, getToken } from "@/lib/api";
 import { CalendarSubscribe } from "@/components/CalendarSubscribe";
+import { BookTime } from "@/components/BookTime";
 import { calendarDropAction } from "@/lib/calendarChip";
 import { displayAddress, formatDay, formatWhen, titleCase } from "@/lib/format";
 
@@ -20,7 +21,16 @@ type Item = {
   status?: string;
   allDay?: boolean;
   vendor?: { company: string; contactName: string; phone: string | null; email: string | null; categoryLabel: string } | null;
+  agentName?: string | null;
+  bookedByName?: string | null;
 };
+
+/** "Maya Chen's calendar" or "Booked by Taylor Brooks" for brokerage-side bookings. */
+function whose(item: Item): string {
+  if (item.agentName) return `On ${item.agentName}'s calendar`;
+  if (item.bookedByName) return `Booked by ${item.bookedByName}`;
+  return "";
+}
 
 type DealOption = { id: string; propertyAddress: string };
 type AddDraft = { day: string; hour: number | null; kind: "showing" | "task" | "event" | "deadline"; title: string; time: string; dealId: string; deadlineType: string };
@@ -366,6 +376,7 @@ export default function CalendarPage() {
         </div>
       </div>
       <CalendarSubscribe />
+      <BookTime onBooked={() => void load().catch(() => undefined)} />
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
       {undo ? (
         <p className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-line bg-panel px-3 py-2 text-sm" data-testid="cal-undo">
@@ -397,7 +408,7 @@ export default function CalendarPage() {
             <li key={`${item.kind}-${item.id}`}>
               <button type="button" title={item.title} className="flex w-full items-center justify-between rounded-xl border border-line bg-panel px-3 py-2 text-left text-sm" onClick={() => openItem(item)}>
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${COLORS[item.eventType] ?? "bg-line"}`}>{titleCase(item.eventType)}</span>
-                <span className="flex-1 truncate px-3">{item.title}</span>
+                <span className="flex-1 truncate px-3">{item.title}{whose(item) ? <span className="ml-2 text-[11px] text-muted">{whose(item)}</span> : null}</span>
                 <span className="text-muted">{item.kind === "deadline" ? formatDay(item.startAt.slice(0, 10)) : formatWhen(item.startAt)}</span>
               </button>
             </li>

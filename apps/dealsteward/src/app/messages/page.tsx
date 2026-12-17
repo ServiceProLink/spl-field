@@ -35,6 +35,7 @@ export default function MessagesPage() {
   return (
     <div data-testid="messages-screen" className="mx-auto max-w-3xl">
       <PageHeader title="Messages" detail="One conversation per client. Drafts stay here until you approve them." />
+      <p className="-mt-3 mb-4 text-[13px] text-muted">Looking for your brokerage? <Link href="/team-chat" className="font-semibold text-teal underline" data-testid="team-chat-link">Open team chat</Link></p>
       {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
       {rows === null && !error ? <Panel className="p-4"><SkeletonRows /></Panel> : (
         <Panel>

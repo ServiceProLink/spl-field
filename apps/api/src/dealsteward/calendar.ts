@@ -4,7 +4,9 @@ import {
   DEAL_EVENT_TYPES,
   appointmentReminder,
   buildIcs,
+  canManageBrokerage,
   canSeeEveryDeal,
+  realtorRoleFor,
   dateKeyInZone,
   type DealEventStatus,
   type DealEventType,
@@ -19,6 +21,7 @@ import { brokerageZone } from "./clock";
 import { inspectionVendorsByDeal } from "./vendors";
 import { queueShowingFeedback } from "./feedback";
 import { explainSmsGate, queueSmsDraft, sendDealMessage } from "./service";
+import { postBookingNote } from "./teamChat";
 
 type EventRow = {
   id: string;
@@ -38,6 +41,7 @@ type EventRow = {
   reminder_minutes_before: number;
   reminder_sent_at: string | null;
   feedback_draft_id: string | null;
+  booked_by?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -64,14 +68,77 @@ function present(row: EventRow) {
     reminderEnabled: row.reminder_enabled === 1,
     reminderMinutesBefore: row.reminder_minutes_before,
     reminderSentAt: row.reminder_sent_at,
+    bookedBy: row.booked_by ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
+/** An agent or coordinator sees their own calendar, plus anything they booked onto someone else's. */
 function visibleSql(user: SessionUser): { sql: string; params: string[] } {
   if (canSeeEveryDeal(user.role)) return { sql: "", params: [] };
-  return { sql: " AND agent_id = ?", params: [user.id] };
+  return { sql: " AND (agent_id = ? OR booked_by = ?)", params: [user.id, user.id] };
+}
+
+type Member = { id: string; name: string; role: string };
+
+function memberOf(db: DB, companyId: string, userId: string): Member | undefined {
+  return one<Member>(db, `SELECT id, name, role FROM users WHERE id = ? AND company_id = ? AND active = 1`, userId, companyId);
+}
+
+/**
+ * Brokerage-side booking (GB-205). A managing broker or transaction coordinator can book time onto any
+ * active teammate's calendar. An agent can book time onto a broker's or coordinator's calendar (the reverse),
+ * but not onto another agent's. Everyone can book onto their own calendar.
+ */
+export function canBookOnto(user: SessionUser, target: Member): boolean {
+  if (target.id === user.id) return true;
+  if (canSeeEveryDeal(user.role) || canManageBrokerage(user.role)) return true;
+  return canManageBrokerage(target.role);
+}
+
+function overlapping(db: DB, companyId: string, agentId: string, startAt: string, endAt: string, exceptId?: string) {
+  return many<{ id: string; start_at: string; end_at: string }>(
+    db,
+    `SELECT id, start_at, end_at FROM deal_events WHERE company_id = ? AND agent_id = ? AND status != 'canceled' AND start_at < ? AND end_at > ?${exceptId ? " AND id != ?" : ""} ORDER BY start_at`,
+    companyId,
+    agentId,
+    endAt,
+    startAt,
+    ...(exceptId ? [exceptId] : []),
+  );
+}
+
+/** People the viewer may book time with, for the "Book time" picker. */
+export function bookableTeam(deps: AppDeps, user: SessionUser) {
+  const people = many<Member>(deps.db, `SELECT id, name, role FROM users WHERE company_id = ? AND active = 1 AND id != ? ORDER BY name`, user.companyId, user.id);
+  return {
+    people: people.filter((person) => canBookOnto(user, person)).map((person) => ({ id: person.id, name: person.name, roleKey: realtorRoleFor(person.role).key, roleLabel: realtorRoleFor(person.role).label })),
+  };
+}
+
+/**
+ * Busy times on a teammate's calendar so a broker, coordinator, or agent can pick an open slot.
+ * Titles are shown only to someone who could already see that event; everyone else sees "Busy".
+ */
+export function teammateAvailability(deps: AppDeps, user: SessionUser, query: { userId?: string; from?: string; to?: string }) {
+  const targetId = text(query.userId);
+  if (!query.from || !query.to) throw new ApiError(400, "BAD_REQUEST", "from and to are required.");
+  const target = targetId ? memberOf(deps.db, user.companyId, targetId) : undefined;
+  if (!target || !canBookOnto(user, target)) throw new ApiError(404, "NOT_FOUND", "That teammate is not on your booking list.");
+  const rows = many<EventRow>(
+    deps.db,
+    `SELECT * FROM deal_events WHERE company_id = ? AND agent_id = ? AND status != 'canceled' AND end_at >= ? AND start_at < ? ORDER BY start_at`,
+    user.companyId,
+    target.id,
+    query.from,
+    query.to,
+  );
+  const seesDetail = (row: EventRow) => canSeeEveryDeal(user.role) || row.agent_id === user.id || row.booked_by === user.id;
+  return {
+    person: { id: target.id, name: target.name, roleLabel: realtorRoleFor(target.role).label },
+    busy: rows.map((row) => ({ id: seesDetail(row) ? row.id : null, startAt: row.start_at, endAt: row.end_at, title: seesDetail(row) ? row.title : "Busy" })),
+  };
 }
 
 function eventOrThrow(db: DB, user: SessionUser, eventId: string): EventRow {
@@ -147,20 +214,37 @@ export function createEvent(deps: AppDeps, user: SessionUser, body: Record<strin
   const dealId = text(body.dealId) || null;
   if (dealId) assertDeal(deps.db, user, dealId);
   let agentId = text(body.agentId) || user.id;
-  if (!canSeeEveryDeal(user.role)) agentId = user.id;
-  else if (!one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, agentId, user.companyId)) throw new ApiError(400, "BAD_REQUEST", "That agent is not in this brokerage.");
+  let target: Member | undefined;
+  if (agentId !== user.id) {
+    if (canSeeEveryDeal(user.role)) {
+      if (!one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, agentId, user.companyId)) throw new ApiError(400, "BAD_REQUEST", "That agent is not in this brokerage.");
+      target = memberOf(deps.db, user.companyId, agentId);
+    } else {
+      target = memberOf(deps.db, user.companyId, agentId);
+      if (canManageBrokerage(user.role) && !target) throw new ApiError(400, "BAD_REQUEST", "That agent is not in this brokerage.");
+      // An agent naming another agent still books onto their own calendar, as before.
+      if (!target || !canBookOnto(user, target)) agentId = user.id;
+    }
+  }
+  const bookedBy = agentId !== user.id ? user.id : null;
   const timezone = text(body.timezone) || companyZone(deps.db, user.companyId);
   const startAt = toIso(text(body.startAt), timezone);
   const endAt = toIso(text(body.endAt), timezone);
   if (endAt <= startAt) throw new ApiError(400, "BAD_REQUEST", "The end must be after the start.");
+  if (bookedBy && body.allowOverlap !== true) {
+    const clashes = overlapping(deps.db, user.companyId, agentId, startAt, endAt);
+    if (clashes.length) {
+      throw new ApiError(409, "CALENDAR_CONFLICT", `${target?.name ?? "That teammate"} already has something at that time.`, { conflicts: clashes.map((row) => ({ startAt: row.start_at, endAt: row.end_at })) });
+    }
+  }
   const now = deps.now().toISOString();
   const eventId = id("devt");
   run(
     deps.db,
     `INSERT INTO deal_events (
       id, company_id, deal_id, agent_id, event_type, title, start_at, end_at, timezone, location, notes, party_ids_json, status,
-      reminder_enabled, reminder_minutes_before, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?)`,
+      reminder_enabled, reminder_minutes_before, booked_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?)`,
     eventId,
     user.companyId,
     dealId,
@@ -175,9 +259,14 @@ export function createEvent(deps: AppDeps, user: SessionUser, body: Record<strin
     JSON.stringify(partyIds(deps.db, user, dealId, body.partyIds)),
     body.reminderEnabled === false ? 0 : 1,
     typeof body.reminderMinutesBefore === "number" ? body.reminderMinutesBefore : 60,
+    bookedBy,
     now,
     now,
   );
+  if (bookedBy) {
+    const when = new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(startAt));
+    postBookingNote(deps, user, agentId, `Booked on your calendar: ${title}, ${when}.`, { dealId, eventId });
+  }
   return { event: present(eventOrThrow(deps.db, user, eventId)) };
 }
 
@@ -274,7 +363,17 @@ export function calendarFeed(deps: AppDeps, user: SessionUser, query: { from?: s
     const vendor = event.eventType === "inspection" && event.dealId ? inspectors.get(event.dealId) ?? null : null;
     return vendor ? { ...event, vendor } : event;
   });
-  return { items: [...withInspectors, ...deadlineItems].sort((a, b) => a.startAt.localeCompare(b.startAt)) };
+  // Names for events on someone else's calendar or booked by someone else (GB-205 brokerage booking).
+  const peopleIds = [...new Set(withInspectors.flatMap((event) => [event.agentId, event.bookedBy]).filter((value): value is string => Boolean(value) && value !== user.id))];
+  const peopleNames = peopleIds.length
+    ? new Map(many<{ id: string; name: string }>(deps.db, `SELECT id, name FROM users WHERE company_id = ? AND id IN (${peopleIds.map(() => "?").join(", ")})`, user.companyId, ...peopleIds).map((row) => [row.id, row.name]))
+    : new Map<string, string>();
+  const named = withInspectors.map((event) => ({
+    ...event,
+    agentName: event.agentId !== user.id ? peopleNames.get(event.agentId) ?? null : null,
+    bookedByName: event.bookedBy && event.bookedBy !== user.id ? peopleNames.get(event.bookedBy) ?? null : null,
+  }));
+  return { items: [...named, ...deadlineItems].sort((a, b) => a.startAt.localeCompare(b.startAt)) };
 }
 
 function deadlineOrThrow(db: DB, user: SessionUser, deadlineId: string) {
