@@ -69,6 +69,15 @@
       "ios": {
         "ascAppId": "6842756601"
       }
+    },
+    "internal": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      },
+      "ios": {
+        "ascAppId": "6842756601"
+      }
     }
   }
 }
