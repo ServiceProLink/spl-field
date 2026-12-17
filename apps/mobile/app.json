@@ -28,7 +28,7 @@
     },
     "android": {
       "package": "io.serviceprolink.crew",
-      "versionCode": 8,
+      "versionCode": 9,
       "permissions": [
         "android.permission.CAMERA"
       ],
