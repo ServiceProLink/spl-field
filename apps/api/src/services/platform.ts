@@ -60,8 +60,8 @@ export const TRIAL_DAYS = 30;
 export function trialCardRequired(): boolean {
   return process.env.SPL_TRIAL_CARD_REQUIRED === "1";
 }
-export const GRACE_DAYS = 3;
-export const PURGE_AFTER_DAYS = 30;
+export const GRACE_DAYS = 10;
+export const PURGE_AFTER_DAYS = 60;
 
 function planOrThrow(key: unknown, allowPartner = false) {
   const plan = PLANS.find((item) => item.key === normalizePlanKey(key ?? "standard"));

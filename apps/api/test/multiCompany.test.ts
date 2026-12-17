@@ -475,7 +475,7 @@ test("account deletion: delete my account, close company, public request page, p
   assert.ok(!gone.email.includes("leaving@"));
   assert.equal((await ctx.app.request("/auth/me", { headers: auth(crewToken) })).status, 401);
 
-  // Close the company: a customer link stops working, sign-in stops, data purges after 30 days.
+  // Close the company: a customer link stops working, sign-in stops, data is kept 60 days, then purged.
   const estimate = await json<{ estimate: { id: string; publicToken: string } }>(await ctx.app.request("/estimates", { method: "POST", headers: auth(owner.token), body: JSON.stringify({ firstName: "Last", lastName: "Customer", summary: "Garage" }) }));
   assert.equal((await ctx.app.request(`/public/estimates/${estimate.estimate.publicToken}`)).status, 200);
   const wrongName = await ctx.app.request("/company/close", { method: "POST", headers: auth(owner.token), body: JSON.stringify({ password: "correct horse battery", confirmName: "Wrong" }) });
@@ -490,6 +490,9 @@ test("account deletion: delete my account, close company, public request page, p
   const early = await runScheduledMessaging(deps);
   assert.deepEqual(early.purged, []);
   ctx.now.value = new Date(ctx.now.value.getTime() + 31 * 86_400_000);
+  const mid = await runScheduledMessaging(deps);
+  assert.deepEqual(mid.purged, [], "kept for 60 days so records can be exported");
+  ctx.now.value = new Date(ctx.now.value.getTime() + 30 * 86_400_000);
   const late = await runScheduledMessaging(deps);
   assert.deepEqual(late.purged, [owner.companyId]);
   for (const table of companyTables(ctx.db).filter((name) => name !== "platform_audit")) {

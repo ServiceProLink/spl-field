@@ -180,9 +180,9 @@ test("Stripe test mode: Checkout uses the graduated price with quantity = active
     assert.equal(one<{ status: string }>(ctx.db, `SELECT status FROM subscriptions WHERE company_id = ?`, owner.companyId)!.status, "past_due");
     ctx.now.value = new Date(ctx.now.value.getTime() + 2 * 86_400_000);
     const inGrace = await json<{ access: { mode: string } }>(await ctx.app.request("/auth/me", { headers: auth(owner.token) }));
-    assert.equal(inGrace.access.mode, "full", "still inside the 3-day grace period");
+    assert.equal(inGrace.access.mode, "full", "still inside the 10-day grace period");
     await ctx.app.request("/webhooks/spl-billing", signed(ctx, { id: "evt_2b", type: "invoice.payment_failed", livemode: false, data: { object: { customer: "cus_test_1", amount_due: 12000 } } }));
-    ctx.now.value = new Date(ctx.now.value.getTime() + 2 * 86_400_000);
+    ctx.now.value = new Date(ctx.now.value.getTime() + 9 * 86_400_000);
     const me = await json<{ access: { mode: string; code: string } }>(await ctx.app.request("/auth/me", { headers: auth(owner.token) }));
     assert.deepEqual([me.access.mode, me.access.code], ["read_only", "PAST_DUE"]);
     // Card fixed in the portal -> Stripe sends active again -> full access.
