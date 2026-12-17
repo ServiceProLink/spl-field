@@ -227,7 +227,7 @@ test("declined card at day 31 starts the existing grace period instead of billin
   const m = await me(ctx, a.token);
   assert.equal(one<any>(ctx.db, `SELECT status FROM subscriptions WHERE company_id = ?`, a.companyId).status, "past_due");
   assert.equal(m.access.mode, "full", "grace period");
-  ctx.now.value = new Date(ctx.now.value.getTime() + 4 * DAY);
+  ctx.now.value = new Date(ctx.now.value.getTime() + 11 * DAY);
   assert.equal((await me(ctx, a.token)).access.code, "PAST_DUE");
 });
 

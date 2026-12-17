@@ -159,6 +159,7 @@ export function isPublicPath(path: string): boolean {
     path === "/login" ||
     path === "/demo" ||
     path === "/privacy" ||
+    path.startsWith("/privacy/") ||
     path === "/terms" ||
     path === "/signup" ||
     path === "/delete-account" ||

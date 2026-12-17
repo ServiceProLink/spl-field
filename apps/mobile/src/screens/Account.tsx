@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DELETION_POINTS } from "@serviceprolink/shared";
 import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
@@ -47,7 +48,7 @@ export function AccountScreen({ onBack, onDeleted, onSignOut, unsynced = 0, back
       </Pressable>
       <Text style={styles.section}>Delete my account</Text>
       <Text style={styles.body}>
-        This deletes your sign-in, name, email and phone and signs you out. Jobs, photos and notes you added stay with the company you work for.
+        {DELETION_POINTS[0]} You are signed out.
       </Text>
       <Text style={styles.label}>Password</Text>
       <TextInput style={styles.input} secureTextEntry value={password} onChangeText={setPassword} autoCapitalize="none" />

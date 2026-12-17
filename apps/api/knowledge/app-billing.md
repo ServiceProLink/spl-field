@@ -36,7 +36,7 @@ Sources: the app's code and help guide, serviceprolink.io (home, pricing and SPL
 - Recently deleted: restore anything deleted by mistake. A customer or job with a recorded payment can't be deleted.
 - Import: from Housecall Pro or spreadsheet, with a preview and a roll back.
 - Feedback: "Send feedback" in Ask goes to the owner's Feedback inbox. Nothing is texted or emailed.
-- My account: change password, delete your own login. Owners can close the company (records are deleted after 30 days).
+- My account: change password, delete your own login. Owners can close the company (records, including invoices, payments and jobs, are kept for 60 days so they can be exported, then deleted).
 
 ## 4. Texting, GoHighLevel and carrier registration (A2P)
 - Customer texts and emails go out through the company's own GoHighLevel (GHL) account. The owner connects it in Settings > GoHighLevel connection (Location id and private integration token; stored encrypted). Texts come from the company's business number, never a personal cell.

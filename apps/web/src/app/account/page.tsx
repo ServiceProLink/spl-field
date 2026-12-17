@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { DELETION_POINTS } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -46,7 +47,7 @@ export default function AccountPage() {
 
       <section className="mt-5 rounded-lg border border-line bg-white p-4" data-testid="delete-account">
         <h2 className="text-sm font-semibold">Delete my account</h2>
-        <p className="mt-1 text-[12px] text-muted">Removes your sign-in, name, email and phone right away. Jobs, notes and time entries you worked on stay with {session?.company.name ?? "the company"} and show “Deleted user”. This can&apos;t be undone.</p>
+        <p className="mt-1 text-[12px] text-muted">{DELETION_POINTS[0]} This can&apos;t be undone.</p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           {DEMO_MODE ? null : <div><Label htmlFor="pw">Password</Label><Input id="pw" type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></div>}
           <div><Label htmlFor="confirm">Type DELETE</Label><Input id="confirm" value={confirm} onChange={(event) => setConfirm(event.target.value)} /></div>
@@ -58,7 +59,7 @@ export default function AccountPage() {
       {session?.user.role === "owner" ? (
         <section className="mt-5 rounded-lg border border-attention bg-white p-4" data-testid="close-company">
           <h2 className="text-sm font-semibold text-attention">Close {session.company.name}</h2>
-          <p className="mt-1 text-[12px] text-muted">For owners leaving ServiceProLink. Everyone is signed out, the GoHighLevel token is deleted, the plan is canceled and customer links stop working. Every record is permanently deleted after 30 days. Export anything you need first.</p>
+          <p className="mt-1 text-[12px] text-muted">For owners leaving ServiceProLink. Everyone is signed out, the GoHighLevel token is deleted, the plan is canceled and customer links stop working. {" "}{DELETION_POINTS[1]} {DELETION_POINTS[2]}</p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {DEMO_MODE ? null : <div><Label htmlFor="cpw">Password</Label><Input id="cpw" type="password" value={closePassword} onChange={(event) => setClosePassword(event.target.value)} /></div>}
             <div><Label htmlFor="cname">Type the company name</Label><Input id="cname" value={closeName} onChange={(event) => setCloseName(event.target.value)} placeholder={session.company.name} /></div>

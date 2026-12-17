@@ -119,7 +119,7 @@ export default function LeadsPage() {
                 <td className="px-3 py-2">{money(lead.value)}</td>
                 <td className="sticky right-0 bg-white px-2 py-1 text-right shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.15)]" data-testid={`lead-actions-${lead.id}`}>
                   {/* Two short rows so Edit and Delete stay on screen at 1280px (they were cut off past the table edge). */}
-                  <div className="grid grid-cols-2 justify-items-end gap-x-1 whitespace-nowrap">
+                  <div className="grid grid-cols-1 justify-items-end gap-x-1 whitespace-nowrap sm:grid-cols-2">
                     {canConvert ? <><button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to estimate" data-testid={`lead-convert-estimate-${lead.id}`} onClick={() => void convertLead(lead.id, "estimate")}>To estimate</button>
                     <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to job" data-testid={`lead-convert-job-${lead.id}`} onClick={() => void convertLead(lead.id, "job")}>To job</button></> : null}
                     {canConvert ? <>
