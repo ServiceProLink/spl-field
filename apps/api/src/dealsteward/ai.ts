@@ -10,7 +10,7 @@ import {
 } from "@serviceprolink/shared";
 import { chatRequestBody, getAiProvider } from "../services/ai/provider";
 import type { AppDeps, SessionUser } from "../services/types";
-import { completeForCompany, dealstewardDemoLive, demoAiLocked, textModelConfigured, type AiLabelMode } from "./modelGate";
+import { completeForCompany, dealstewardDemoLive, dealstewardTokenBudget, demoAiLocked, textModelConfigured, type AiLabelMode } from "./modelGate";
 
 type PhotoIn = { filename: string; contentType: string; dataBase64: string; index: number };
 
@@ -38,7 +38,7 @@ export async function extractFieldsWithModel(fields: FieldSpec[], corpus: string
       "Do not invent names, prices, dates, or contract terms. Do not add legal language.",
     ].join(" "),
     user: `Field names: ${JSON.stringify(names)}\n\nNotes:\n${corpus.slice(0, 12_000)}`,
-    maxTokens: 800,
+    maxTokens: dealstewardTokenBudget(800),
   });
   if (!raw) return {};
   const start = raw.indexOf("{");
@@ -102,7 +102,7 @@ export async function tagPhotosWithVision(photos: PhotoIn[], companyId?: string)
       body: JSON.stringify(chatRequestBody(model, [
         { role: "system", content: "You tag real-estate photos. JSON only. Do not invent property features." },
         { role: "user", content },
-      ], undefined, 900)),
+      ], undefined, dealstewardTokenBudget(900))),
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) return fallback;
@@ -149,7 +149,7 @@ export async function phraseListingCopyDetailed(input: { tone: string; rules: st
   const phrased = await provider.complete({
     system: `You reword MLS remarks for a Florida brokerage. Tone: ${input.tone || "clear and specific"}. Keep every fact in the draft. Do not add rooms, renovations, prices, or claims that are not in the draft. ${input.rules.slice(0, 2000)}`,
     user: input.draft,
-    maxTokens: 500,
+    maxTokens: dealstewardTokenBudget(500),
   });
   return { text: phrased?.trim() || input.draft, mode: phrased ? "model" : "failed" };
 }

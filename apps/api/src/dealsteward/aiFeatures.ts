@@ -17,7 +17,7 @@ import { assertDeal } from "./access";
 import { phraseListingCopyDetailed } from "./ai";
 import { brokerageZone, todayKey } from "./clock";
 import { humanDate } from "./humanDate";
-import { AUDIO_BYTE_LIMIT, aiAvailability, aiSourceLabel, audioFile, audioModelConfigured, audioModelName, completeForCompany, demoAiLocked, type AiLabelMode } from "./modelGate";
+import { AUDIO_BYTE_LIMIT, aiAvailability, aiSourceLabel, audioFile, audioModelConfigured, audioModelName, completeForCompany, demoAiLocked, type AiLabelMode, dealstewardTokenBudget } from "./modelGate";
 import { extractPdfText, renderApprovedPdf } from "./pdf";
 import { applyStagePlaybook } from "./playbooks";
 
@@ -244,7 +244,7 @@ async function readScannedImage(deps: AppDeps, user: SessionUser, bytes: Buffer,
       body: JSON.stringify(chatRequestBody(model, [
         { role: "system", content: "Transcribe the visible words on this scanned real-estate page. Plain text only. Do not add clauses that are not on the page." },
         { role: "user", content: [{ type: "text", text: "Transcribe this page." }, { type: "image_url", image_url: { url: `data:${contentType};base64,${bytes.toString("base64")}` } }] },
-      ], undefined, 1200)),
+      ], undefined, dealstewardTokenBudget(1200))),
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) return { text: "", mode: "failed" };

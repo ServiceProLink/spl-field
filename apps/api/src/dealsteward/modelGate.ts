@@ -43,6 +43,22 @@ export function audioModelName(): string {
   return process.env.AI_AUDIO_MODEL?.trim() || "whisper-1";
 }
 
+/**
+ * Completion budget for DealSteward model calls. When AI_REASONING_EFFORT is set (OpenAI reasoning
+ * models such as gpt-6-luna), max_completion_tokens covers the hidden reasoning tokens as well as the
+ * visible reply. A 220-token budget at "medium" effort is spent entirely on reasoning and the reply comes
+ * back empty (finish_reason "length"), which showed as "did not return usable text". Reasoning models get a
+ * floor of 2,000 tokens; they are billed only for what they use. Other providers keep the requested budget.
+ * DealSteward only: the shared provider and SPL Field's own calls are unchanged.
+ */
+export const REASONING_TOKEN_FLOOR = 2000;
+
+export function dealstewardTokenBudget(requested: number): number {
+  const effort = process.env.AI_REASONING_EFFORT?.trim().toLowerCase();
+  if (!effort || effort === "none") return requested;
+  return Math.max(requested, REASONING_TOKEN_FLOOR);
+}
+
 export const AUDIO_BYTE_LIMIT = 24 * 1024 * 1024;
 
 export function audioFile(contentType: string): { filename: string; mime: string } {
@@ -87,8 +103,9 @@ export async function completeForCompany(deps: AppDeps, user: SessionUser, input
   const gate = aiAvailability(deps, user);
   if (gate !== "ready") return { text: null, mode: gate };
   const provider = getAiProvider();
+  const budgeted = { ...input, maxTokens: input.maxTokens === undefined ? undefined : dealstewardTokenBudget(input.maxTokens) };
   if (provider.live) {
-    const text = await provider.complete(input);
+    const text = await provider.complete(budgeted);
     return { text, mode: text ? "model" : "failed" };
   }
   try {
@@ -101,7 +118,7 @@ export async function completeForCompany(deps: AppDeps, user: SessionUser, input
       body: JSON.stringify(chatRequestBody(model, [
         { role: "system", content: input.system },
         { role: "user", content: input.user },
-      ], undefined, input.maxTokens)),
+      ], undefined, budgeted.maxTokens)),
       signal: AbortSignal.timeout(20_000),
     });
     if (!response.ok) return { text: null, mode: "failed" };
