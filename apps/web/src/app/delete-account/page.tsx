@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { API_URL } from "@/lib/api";
+import { DELETION_INTRO, DELETION_POINTS } from "@serviceprolink/shared";
 
 /** Public account deletion page (the web link Apple and Google Play require). */
 export default function DeleteAccountPage() {
@@ -22,11 +23,9 @@ export default function DeleteAccountPage() {
     <article className="mx-auto max-w-xl px-6 py-12">
       <p className="display text-3xl text-accent">ServiceProLink</p>
       <h1 className="display mt-2 text-4xl">Delete an account</h1>
-      <p className="mt-3 text-sm">You can delete your account inside the app: <b>My account → Delete my account</b>. Company owners can close the whole company there too. If you can&apos;t sign in, send the request below.</p>
-      <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted">
-        <li>A person&apos;s account: sign-in, name, email and phone are deleted. Work records stay with the company that employs them.</li>
-        <li>A whole company: every job, customer, photo, estimate and invoice is deleted 30 days after closing.</li>
-        <li>Payment records a company must keep for taxes are kept only as long as the law requires.</li>
+      <p className="mt-3 text-sm" data-testid="deletion-intro">{DELETION_INTRO}</p>
+      <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted" data-testid="deletion-points">
+        {DELETION_POINTS.map((line) => <li key={line}>{line}</li>)}
       </ul>
       {done ? (
         <p className="mt-6 rounded-lg border border-[#2f6f4e] bg-[#e8f3ec] p-4 text-sm" data-testid="deletion-done">{done}</p>

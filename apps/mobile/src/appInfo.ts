@@ -4,8 +4,9 @@ import { Platform } from "react-native";
 /** App details shown in More → About and the footer. Nothing here is invented: version and build come from app.json at build time. */
 export const APP_NAME = "SPL Field";
 export const COMPANY_LEGAL_NAME = "Service Pro Link LLC";
-export const PRIVACY_URL = "https://serviceprolink.io/app-privacy";
-export const TERMS_URL = "https://serviceprolink.io/app-terms";
+/** Dec 16, 2026: the web app pages, built from the same shared legal text as the app (packages/shared/src/legal.ts). */
+export const PRIVACY_URL = "https://serviceprolink-web.fly.dev/privacy";
+export const TERMS_URL = "https://serviceprolink-web.fly.dev/terms";
 
 type Extra = { supportEmail?: string; supportPhone?: string };
 const extra = (Constants.expoConfig?.extra ?? {}) as Extra;
