@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Image, ImageBackground, Linking, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { API_URL, ApiError, DEMO_API_URL, WEB_URL, setDemoSession, setPublicDemoSession } from "../api";
 import { colors, fonts } from "../theme";
@@ -157,9 +157,9 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustCh
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled" testID="login-screen">
-      <Text style={styles.brand}>SPL Field</Text>
-      <Text style={styles.lead}>Jobs, estimates and crews for coating contractors.</Text>
+    <ScrollView contentContainerStyle={styles.loginScroll} keyboardShouldPersistTaps="handled" testID="login-screen">
+      <LoginHero />
+      <View style={styles.card} testID="login-card">
       <Text style={styles.label}>Email</Text>
       <TextInput testID="login-email" style={styles.input} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" textContentType="username" autoComplete="email" placeholder="you@company.com" placeholderTextColor={colors.muted} value={email} onChangeText={setEmail} />
       <Text style={styles.label}>Password</Text>
@@ -191,7 +191,30 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustCh
         <Pressable onPress={() => void Linking.openURL(`${WEB_URL}/terms`)}><Text style={styles.legalLink}>Terms</Text></Pressable>
       </View>
       {showLocalHint && !demoBuild ? <Text style={styles.hint}>Local test build: sign in with a seeded crew login. The first sign-in asks for a new password.</Text> : null}
+      </View>
     </ScrollView>
+  );
+}
+
+/**
+ * Login hero (Dec 16, 2026, Michael picked "Option A"): floor-coating photo with a navy fade, the ServiceProLink globe
+ * logo (soft dark glow baked into the image so the white swoosh reads on the light floor), "SPL Field" and
+ * "MANAGEMENT APP". Height follows the window so small phones keep the form visible and the Fold / tablets don't
+ * get a giant photo.
+ */
+function LoginHero() {
+  const { width, height } = useWindowDimensions();
+  const heroHeight = Math.round(Math.max(250, Math.min(height * 0.42, 380, width * 0.95)));
+  const logo = Math.round(Math.min(150, heroHeight * 0.44));
+  return (
+    <ImageBackground source={require("../../assets/login-hero.jpg")} style={[styles.hero, { height: heroHeight }]} resizeMode="cover" testID="login-hero" accessibilityIgnoresInvertColors>
+      <Image source={require("../../assets/login-hero-fade.png")} style={StyleSheet.absoluteFill} resizeMode="stretch" />
+      <View style={styles.heroInner}>
+        <Image source={require("../../assets/spl-logo-glow.png")} style={{ width: logo, height: logo, marginBottom: -Math.round(logo * 0.12) }} resizeMode="contain" accessibilityLabel="ServiceProLink logo" testID="login-logo" />
+        <Text style={styles.heroTitle} accessibilityRole="header">SPL Field</Text>
+        <Text style={styles.heroSub}>MANAGEMENT APP</Text>
+      </View>
+    </ImageBackground>
   );
 }
 
@@ -280,6 +303,12 @@ function SignupForm({ onBack, onSignedIn }: { onBack: () => void; onSignedIn: (t
 }
 
 const styles = StyleSheet.create({
+  loginScroll: { flexGrow: 1, backgroundColor: colors.paper },
+  hero: { width: "100%", justifyContent: "flex-end", backgroundColor: colors.navy, overflow: "hidden" },
+  heroInner: { alignItems: "center", paddingBottom: 34, paddingHorizontal: 16 },
+  heroTitle: { fontSize: 46, lineHeight: 52, fontFamily: fonts.display, color: colors.white, textShadowColor: "rgba(0,0,0,0.45)", textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 6 },
+  heroSub: { marginTop: 2, fontSize: 14, letterSpacing: 3.5, fontFamily: fonts.semibold, color: colors.white, opacity: 0.92 },
+  card: { marginTop: -18, backgroundColor: colors.paper, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 28, width: "100%", maxWidth: 520, alignSelf: "center", flexGrow: 1 },
   wrap: { flexGrow: 1, padding: 24, justifyContent: "center", width: "100%", maxWidth: 480, alignSelf: "center" },
   brand: { fontSize: 40, fontFamily: fonts.display, color: colors.ink },
   lead: { marginTop: 8, fontSize: 16, color: colors.muted, marginBottom: 24, fontFamily: fonts.body },
