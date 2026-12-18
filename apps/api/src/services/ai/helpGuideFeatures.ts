@@ -376,7 +376,7 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
       "Owners can close the whole company with \"Close company\": type the company name, your password and DELETE. Everyone is signed out and the plan is canceled.",
       "Can't sign in? Send a request on the public page at serviceprolink.io/delete-account.",
     ],
-    notes: ["Export anything you need first. A closed company's records are permanently deleted after 30 days, and customer links stop working.", "Deleting your own account removes your sign-in, name, email and phone. Work records stay with the company."],
+    notes: ["Export anything you need first. A closed company's records, including invoices, payments and jobs, are kept for 60 days so you can export tax and accounting records, then permanently deleted, and customer links stop working.", "Deleting your own account removes your sign-in, name, email and phone. Work records stay with the company."],
   },
   {
     id: "home-dashboard",

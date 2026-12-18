@@ -54,6 +54,8 @@ export type HcpJob = {
   notes: string[];
   lines: HcpLine[];
   total: number | null;
+  /** "Due amount" on a jobs export (balance still owed), when the column is present. */
+  dueAmount?: number | null;
   address: HcpAddress | null;
   deleted: boolean;
   originalEstimateId: string | null;
@@ -82,7 +84,17 @@ export type HcpEstimate = {
   address: HcpAddress | null;
 };
 
-export type HcpPayment = { amount: number; method: "card" | "ach" | "cash" | "check" | "other"; paidAt: string | null; note: string | null; status: "succeeded" | "refunded" };
+export type HcpPayment = {
+  amount: number;
+  method: "card" | "ach" | "cash" | "check" | "other";
+  paidAt: string | null;
+  note: string | null;
+  status: "succeeded" | "refunded";
+  /** Processor fee on this payment (Payments export "Fee Amount"). */
+  fee?: number | null;
+  /** Tip on this payment (Payments export "Tip Amount"). */
+  tip?: number | null;
+};
 
 export type HcpInvoice = {
   hcpId: string | null;
@@ -105,6 +117,10 @@ export type HcpInvoice = {
   sentAt: string | null;
   createdAt: string | null;
   status: string | null;
+  /** True when built from Housecall Pro's "Payments Export" (one row per payment/refund, no invoice total or job #). */
+  paymentsExport?: boolean;
+  /** Service address ZIP on the Payments export, used to help match the invoice to a job. */
+  serviceZip?: string | null;
 };
 
 export type HcpEmployee = { id: string; name: string; email: string | null; role: string | null };

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { TEMPLATE_SEEDS, isTradeKey, normalizePhone, tradePreset, zonedTimeToUtc, type Role } from "@serviceprolink/shared";
+import { PRIVACY_VERSION, TERMS_VERSION, TEMPLATE_SEEDS, isTradeKey, normalizePhone, tradePreset, zonedTimeToUtc, type Role } from "@serviceprolink/shared";
 import { insertChecklistTemplate } from "./tradeConfig";
 import { id, many, one, run, tx, type DB } from "../db";
 import { hashPassword, verifyPassword } from "../password";
@@ -60,8 +60,8 @@ export const TRIAL_DAYS = 30;
 export function trialCardRequired(): boolean {
   return process.env.SPL_TRIAL_CARD_REQUIRED === "1";
 }
-export const GRACE_DAYS = 3;
-export const PURGE_AFTER_DAYS = 30;
+export const GRACE_DAYS = 10;
+export const PURGE_AFTER_DAYS = 60;
 
 function planOrThrow(key: unknown, allowPartner = false) {
   const plan = PLANS.find((item) => item.key === normalizePlanKey(key ?? "standard"));
@@ -337,6 +337,8 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
     );
     ensureSubscription(deps.db, companyId, plan.key, "trialing", now, null); // 30-day clock starts when texting is turned on
     audit(deps.db, companyId, userId, options?.admin ? "admin_create_company" : "signup", { plan: plan.key, trade }, now);
+    // Clickwrap record (DSK NFL-WHD-8YM / NFL-82B-KRM): which App Terms and App Privacy versions were accepted, and when.
+    if (input.acceptTerms === true) audit(deps.db, companyId, userId, "terms_accepted", { termsVersion: TERMS_VERSION, privacyVersion: PRIVACY_VERSION, acceptedAt: now.toISOString(), via: options?.admin ? "admin" : "signup" }, now);
   });
   return { companyId, userId };
 }

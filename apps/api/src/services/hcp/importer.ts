@@ -13,6 +13,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { normalizePhone } from "@serviceprolink/shared";
+import { jobAssigneeIds } from "../assignees";
 import { id as newId, many, one, run, type DB } from "../../db";
 import type { HcpAddress, HcpCustomer, HcpCustomerRef, HcpDataset, HcpEmployeeRef, HcpEstimate, HcpInvoice, HcpJob, HcpLine } from "./types";
 
@@ -38,8 +39,9 @@ export function mapEstimateStatus(estimate: Pick<HcpEstimate, "status" | "outcom
   const text = (estimate.status ?? "").toLowerCase().replace(/_/g, " ").trim();
   const approvals = estimate.options.map((option) => (option.approval ?? "").toLowerCase());
   if (/won|approved|accepted/.test(outcome) || approvals.some((item) => /approved|accepted/.test(item)) || /approved|accepted|won/.test(text)) return { status: "customer_approved" };
+  // Expired/canceled estimates are "lost" (never approved), even though HCP's Outcome column says "lost" for them too.
+  if (/expired|cancel/.test(text) && !/won|approved|accepted/.test(outcome)) return { status: "lost" };
   if (/lost|declined|rejected/.test(outcome) || (approvals.length && approvals.every((item) => /declined|rejected/.test(item))) || /declined|rejected|lost/.test(text)) return { status: "declined" };
-  if (/expired|cancel/.test(text)) return { status: "lost" };
   if (/sent|awaiting|pending|complete|done|finish|open/.test(text)) return { status: "awaiting_approval" };
   if (/in progress|on my way/.test(text)) return { status: "scheduled" };
   if (/unscheduled|needs scheduling/.test(text)) return { status: "unscheduled" };
@@ -56,6 +58,26 @@ export type ImportOptions = {
   /** Manual tech mapping: HCP employee name (or email) -> app user id. */
   techMap?: Record<string, string>;
   includeCanceled?: boolean;
+};
+
+
+export type PaymentsExportSummary = {
+  paymentRows: number;
+  invoices: number;
+  matchedToJob: number;
+  matchedBy: Record<string, number>;
+  notMatchedToJob: number;
+  customersMatchedByName: number;
+  customersCreated: number;
+  gross: number;
+  refunds: number;
+  refundCount: number;
+  net: number;
+  fees: number;
+  tips: number;
+  openInvoices: number;
+  /** Payments-export invoices that could not be tied to one job (customer only). */
+  unmatched: { invoice: string; customer: string; paid: number; status: string; reason: string }[];
 };
 
 type Counter = { create: number; update: number; skipped: number };
@@ -76,6 +98,10 @@ export type ImportReport = {
     leadSources: number;
   };
   duplicates: { name: string; matched: string; by: string; existing: boolean }[];
+  /** Customers that share a phone/email but have clearly different names: kept as separate customers, listed for review. */
+  phoneConflicts: { name: string; sharesContactWith: string; by: string; existing: boolean }[];
+  /** Housecall Pro Payments export: how the invoices/payments were read and matched. */
+  paymentsExport: PaymentsExportSummary | null;
   techs: { matched: { hcp: string; user: string; by: string }[]; unmatched: { hcp: string; records: number }[] };
   statuses: { kind: "job" | "estimate"; hcp: string; app: string; count: number }[];
   unmapped: HcpDataset["unmapped"];
@@ -91,8 +117,8 @@ type CustomerRow = { id: string; first_name: string; last_name: string; phone: s
 
 class Run {
   report: ImportReport;
-  private byPhone = new Map<string, string>();
-  private byEmail = new Map<string, string>();
+  private byPhone = new Map<string, string[]>();
+  private byEmail = new Map<string, string[]>();
   private byName = new Map<string, string[]>();
   /** Customers already produced by an earlier row of this same import (created or matched). */
   private seenInFile = new Set<string>();
@@ -103,6 +129,9 @@ class Run {
   private statusCounts = new Map<string, number>();
   private jobByEstimate = new Map<string, string>();
   private leadSources = new Set<string>();
+  /** Jobs from this import's files, by HCP job number, for matching Payments-export invoices to jobs. */
+  private jobInfo = new Map<string, { customerId: string; customerName: string; amount: number | null; due: number | null; zip: string | null; status: string | null }>();
+  private paymentsJobsClaimed = new Map<string, string>();
   private officeId: string | null;
   private stamp: string;
   private system: string;
@@ -135,6 +164,8 @@ class Run {
         leadSources: 0,
       },
       duplicates: [],
+      phoneConflicts: [],
+      paymentsExport: null,
       techs: { matched: [], unmatched: [] },
       statuses: [],
       unmapped: opts.dataset.unmapped,
@@ -157,21 +188,27 @@ class Run {
   private index(row: CustomerRow) {
     for (const phone of [row.phone, row.alt_phone]) {
       const normalized = normalizePhone(phone);
-      if (normalized && !this.byPhone.has(normalized)) this.byPhone.set(normalized, row.id);
+      if (normalized) this.addIndex(this.byPhone, normalized, row.id);
     }
-    if (row.email && !this.byEmail.has(row.email.toLowerCase())) this.byEmail.set(row.email.toLowerCase(), row.id);
+    if (row.email) this.addIndex(this.byEmail, row.email.toLowerCase(), row.id);
     const name = `${row.first_name} ${row.last_name}`.trim().toLowerCase();
     if (name) this.byName.set(name, [...(this.byName.get(name) ?? []), row.id]);
     this.customerNames.set(row.id, `${row.first_name} ${row.last_name}`.trim());
+  }
+
+  private addIndex(map: Map<string, string[]>, key: string, id: string) {
+    const list = map.get(key) ?? [];
+    if (!list.includes(id)) list.push(id);
+    map.set(key, list);
   }
 
   /** Remember every phone/email a record carried, so later rows with the same contact dedupe to the same customer. */
   private alias(appId: string, phones: (string | null)[], email: string | null) {
     for (const phone of phones) {
       const normalized = normalizePhone(phone);
-      if (normalized && !this.byPhone.has(normalized)) this.byPhone.set(normalized, appId);
+      if (normalized) this.addIndex(this.byPhone, normalized, appId);
     }
-    if (email && !this.byEmail.has(email.toLowerCase())) this.byEmail.set(email.toLowerCase(), appId);
+    if (email) this.addIndex(this.byEmail, email.toLowerCase(), appId);
   }
 
   private link(entity: string, key: string): LinkRow | undefined {
@@ -278,14 +315,33 @@ class Run {
 
   /* ---------------------------------------------------------- customers */
 
-  private findExisting(phones: string[], email: string | null): { id: string; by: string } | null {
+  /**
+   * Phone/email match, but only to a customer whose name is plausibly the same. A contact hit on a clearly
+   * different name is recorded as a conflict (kept separate) instead of silently merging the two customers.
+   */
+  private findExisting(phones: string[], email: string | null, name: string, recordConflicts = true): { id: string; by: string } | null {
+    const conflicts: { id: string; by: string }[] = [];
+    const consider = (ids: string[] | undefined, by: string) => {
+      for (const id of ids ?? []) {
+        if (namesSimilar(name, this.customerNames.get(id) ?? "")) return { id, by };
+        if (!conflicts.some((item) => item.id === id)) conflicts.push({ id, by });
+      }
+      return null;
+    };
     for (const phone of phones) {
       const normalized = normalizePhone(phone);
-      const hit = normalized ? this.byPhone.get(normalized) : undefined;
-      if (hit) return { id: hit, by: "phone" };
+      const hit = consider(normalized ? this.byPhone.get(normalized) : undefined, "phone");
+      if (hit) return hit;
     }
-    const hit = email ? this.byEmail.get(email.toLowerCase()) : undefined;
-    return hit ? { id: hit, by: "email" } : null;
+    const hit = consider(email ? this.byEmail.get(email.toLowerCase()) : undefined, "email");
+    if (hit) return hit;
+    if (recordConflicts)
+      for (const conflict of conflicts) {
+        const other = this.customerNames.get(conflict.id) ?? conflict.id;
+        if (this.report.phoneConflicts.some((item) => item.name === name && item.sharesContactWith === other)) continue;
+        if (this.report.phoneConflicts.length < LIST_CAP * 5) this.report.phoneConflicts.push({ name, sharesContactWith: other, by: conflict.by, existing: !this.seenInFile.has(conflict.id) });
+      }
+    return null;
   }
 
   private writeCustomer(appId: string | null, c: HcpCustomer, mode: "create" | "overwrite" | "fill"): string {
@@ -361,7 +417,8 @@ class Run {
       this.report.counts.customers.update += 1;
       return;
     }
-    const match = this.findExisting([c.mobile, c.home, c.work].filter(Boolean) as string[], c.email);
+    const name0 = `${c.firstName} ${c.lastName}`.trim();
+    const match = this.findExisting([c.mobile, c.home, c.work].filter(Boolean) as string[], c.email, name0);
     const name = `${c.firstName} ${c.lastName}`.trim();
     if (match) {
       const inFile = this.seenInFile.has(match.id);
@@ -388,7 +445,7 @@ class Run {
       const linked = this.link("customer", `id:${ref.hcpId}`);
       if (linked && this.exists("customers", linked.app_id)) return linked.app_id;
     }
-    const match = this.findExisting(ref.phones, ref.email);
+    const match = this.findExisting(ref.phones, ref.email, `${ref.firstName} ${ref.lastName}`.trim());
     if (match) {
       this.alias(match.id, ref.phones, ref.email);
       return match.id;
@@ -454,6 +511,15 @@ class Run {
     this.status("job", job.status, mapped.status);
     const existingId = this.findJob(job.number, job.hcpId);
     const customerId = this.resolveCustomer(job.customer, job.address);
+    if (job.number)
+      this.jobInfo.set(job.number, {
+        customerId,
+        customerName: `${job.customer.firstName} ${job.customer.lastName}`.trim(),
+        amount: job.total,
+        due: job.dueAmount ?? null,
+        zip: job.address?.zip ?? null,
+        status: job.status,
+      });
     const assignee = this.firstTech(job.employees);
     const address = job.address ?? job.customer.address;
     const title = (job.name || firstLine(job.description) || job.jobType || `Imported job ${job.number ?? ""}`).slice(0, 140);
@@ -511,6 +577,7 @@ class Run {
       this.report.counts.jobs.create += 1;
     }
     for (const key of keys) this.setLink("job", key, "jobs", jobId, !existingId);
+    this.seedPushState(jobId);
     if (job.originalEstimateId) this.jobByEstimate.set(job.originalEstimateId, jobId);
 
     // Notes: one import summary (techs, tags, line items, attachments) + each HCP note.
@@ -639,9 +706,35 @@ class Run {
     this.setLink("estimate", key, "estimates", estimateId, !existingId);
   }
 
+  /**
+   * Team alerts: runPushWatch treats an open job it has never seen (no push_job_state row) as a new assignment and
+   * alerts its people. Record the job's current people and start, exactly as the watcher writes them, so imported
+   * jobs raise no "New job" alert. A later real reassignment or reschedule in the app still alerts as usual.
+   */
+  private seedPushState(jobId: string) {
+    const job = one<{ assignee_user_id: string | null; crew_id: string | null; scheduled_start: string | null }>(this.db, "SELECT assignee_user_id, crew_id, scheduled_start FROM jobs WHERE id = ?", jobId);
+    if (!job) return;
+    const ids = new Set<string>();
+    if (job.assignee_user_id) ids.add(job.assignee_user_id);
+    for (const personId of jobAssigneeIds(this.db, jobId)) ids.add(personId);
+    if (job.crew_id) for (const row of many<{ user_id: string }>(this.db, "SELECT m.user_id FROM crew_members m JOIN users u ON u.id = m.user_id WHERE m.crew_id = ? AND u.active = 1", job.crew_id)) ids.add(row.user_id);
+    run(
+      this.db,
+      "INSERT INTO push_job_state (job_id, company_id, recipients, start) VALUES (?, ?, ?, ?) ON CONFLICT(job_id) DO UPDATE SET recipients = excluded.recipients, start = excluded.start",
+      jobId,
+      this.opts.companyId,
+      JSON.stringify([...ids].sort()),
+      job.scheduled_start,
+    );
+  }
+
   /* ----------------------------------------------------------- invoices */
 
   importInvoice(invoice: HcpInvoice) {
+    if (invoice.paymentsExport) {
+      this.importPaymentsExportInvoice(invoice);
+      return;
+    }
     const key = invoice.number ? `num:${invoice.number}` : invoice.hcpId ? `id:${invoice.hcpId}` : null;
     if (!key) throw new Error("Invoice has no number or id.");
     const linked = this.link("invoice", key);
@@ -748,6 +841,168 @@ class Run {
     this.report.totals.open = round2(this.report.totals.open + Math.max(0, total - paid));
   }
 
+
+  /* -------------------------------------- Housecall Pro Payments export */
+
+  private paymentsSummary(): PaymentsExportSummary {
+    if (!this.report.paymentsExport)
+      this.report.paymentsExport = { paymentRows: 0, invoices: 0, matchedToJob: 0, matchedBy: {}, notMatchedToJob: 0, customersMatchedByName: 0, customersCreated: 0, gross: 0, refunds: 0, refundCount: 0, net: 0, fees: 0, tips: 0, openInvoices: 0, unmatched: [] };
+    return this.report.paymentsExport;
+  }
+
+  private static normName(value: string) {
+    return value.toLowerCase().replace(/,/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  /**
+   * The Payments export has the customer name, amounts and invoice status but no job #, and its invoice numbers are
+   * not job numbers. Pick the customer's job whose money fits: job total = paid, job total = paid + balance due,
+   * a 50% deposit (balance due = paid), or the customer's only job. Anything ambiguous stays linked to the customer only.
+   */
+  private matchPaymentsExportJob(invoice: HcpInvoice, customerName: string, net: number, gross: number): { number: string; by: string } | { reason: string } {
+    const target = Run.normName(customerName);
+    const candidates = [...this.jobInfo.entries()].filter(([, info]) => Run.normName(info.customerName) === target);
+    if (!candidates.length) return { reason: "no job in the jobs export for this customer name" };
+    const close = (a: number | null | undefined, b: number, tol = 0.01) => a !== null && a !== undefined && Math.abs(a - b) <= tol;
+    const open = (invoice.status ?? "") !== "paid";
+    const rules: [string, (info: { amount: number | null; due: number | null }) => boolean][] = [
+      ["job total = payments", (info) => (info.amount ?? 0) > 0 && (close(info.amount, gross) || close(info.amount, net))],
+      ["balance due = payments", (info) => (info.due ?? 0) > 0 && (close(info.due, net, 0.02) || close(info.due, gross, 0.02))],
+      ["job total = payments + balance due", (info) => (info.due ?? 0) > 0 && (info.amount ?? 0) > 0 && (close(info.amount, net + (info.due ?? 0), 0.02) || close(info.amount, gross + (info.due ?? 0), 0.02))],
+      ["50% deposit", (info) => (info.amount ?? 0) > 0 && gross > 0 && close((info.amount ?? 0) / 2, gross, 1)],
+    ];
+    if (open) {
+      // For an open invoice the balance due is the strongest signal, so try it before totals.
+      rules.unshift(rules.splice(1, 2)[0]);
+    }
+    let ambiguous: string | null = null;
+    for (const [by, test] of rules) {
+      const hits = candidates.filter(([, info]) => test(info));
+      if (hits.length === 1) return { number: hits[0][0], by };
+      if (hits.length > 1) {
+        const zip = invoice.serviceZip ? hits.filter(([, info]) => info.zip && info.zip.slice(0, 5) === invoice.serviceZip!.slice(0, 5)) : [];
+        if (zip.length === 1) return { number: zip[0][0], by: `${by} + ZIP` };
+        ambiguous = `${hits.length} jobs fit (${by})`;
+      }
+    }
+    if (candidates.length === 1) return { number: candidates[0][0], by: "customer's only job" };
+    return { reason: ambiguous ?? `customer has ${candidates.length} jobs and none fits the payments` };
+  }
+
+  private importPaymentsExportInvoice(invoice: HcpInvoice) {
+    const summary = this.paymentsSummary();
+    const key = invoice.number ? `paynum:${invoice.number}` : null;
+    if (!key) throw new Error("Invoice has no number or id.");
+    const linked = this.link("invoice", key);
+    const existingId = linked && this.exists("invoices", linked.app_id) ? linked.app_id : null;
+    const customerName = invoice.customer ? `${invoice.customer.firstName} ${invoice.customer.lastName}`.trim() : "";
+    const gross = round2(invoice.payments.filter((item) => item.amount > 0).reduce((sum, item) => sum + item.amount, 0));
+    const net = round2(invoice.payments.reduce((sum, item) => sum + item.amount, 0));
+    summary.paymentRows += invoice.payments.length;
+    summary.invoices += 1;
+    summary.gross = round2(summary.gross + gross);
+    for (const item of invoice.payments) {
+      if (item.amount < 0) {
+        summary.refunds = round2(summary.refunds + item.amount);
+        summary.refundCount += 1;
+      }
+      summary.fees = round2(summary.fees + (item.fee ?? 0));
+      summary.tips = round2(summary.tips + (item.tip ?? 0));
+    }
+    summary.net = round2(summary.gross + summary.refunds);
+    if ((invoice.status ?? "") !== "paid") summary.openInvoices += 1;
+
+    const match = this.matchPaymentsExportJob(invoice, customerName, net, gross);
+    let jobNumber: string | null = null;
+    let matchedBy = "";
+    if ("number" in match) {
+      const claimedBy = this.paymentsJobsClaimed.get(match.number);
+      if (claimedBy && claimedBy !== invoice.number) {
+        summary.unmatched.push({ invoice: invoice.number ?? "", customer: customerName, paid: net, status: invoice.status ?? "", reason: `job #${match.number} already matched to invoice #${claimedBy}` });
+      } else {
+        jobNumber = match.number;
+        matchedBy = match.by;
+        this.paymentsJobsClaimed.set(match.number, invoice.number ?? "");
+      }
+    } else {
+      summary.unmatched.push({ invoice: invoice.number ?? "", customer: customerName, paid: net, status: invoice.status ?? "", reason: match.reason });
+    }
+    const jobId = jobNumber ? this.findJob(jobNumber, null) : null;
+    const job = jobId ? one<{ customer_id: string; title: string; monetary_value: number | null }>(this.db, "SELECT customer_id, title, monetary_value FROM jobs WHERE id = ?", jobId) : undefined;
+
+    let customerId: string;
+    if (job?.customer_id) customerId = job.customer_id;
+    else {
+      const nameKey = customerName.toLowerCase();
+      const byName = this.byName.get(nameKey) ?? [];
+      const before = this.report.counts.customers.createdFromRecords;
+      customerId = this.resolveCustomer(invoice.customer, null);
+      if (this.report.counts.customers.createdFromRecords > before) summary.customersCreated += 1;
+      else summary.customersMatchedByName += 1;
+      void byName;
+    }
+
+    // Invoice total: the matched job's total when known; otherwise what was paid (paid invoices) and unknown balance for open ones.
+    const jobAmount = jobNumber ? this.jobInfo.get(jobNumber)?.amount ?? job?.monetary_value ?? null : null;
+    const jobDue = jobNumber ? this.jobInfo.get(jobNumber)?.due ?? null : null;
+    let total: number;
+    if (jobAmount !== null && jobAmount > 0) total = round2(jobAmount);
+    else total = Math.max(net, 0);
+    if (net - total > 0.01 && total >= 0) total = net;
+    const lines = [{ name: `Invoice total (imported from ${this.label} payments export)`, description: jobNumber ? `Matched to ${this.label} job #${jobNumber} (${matchedBy})` : `Payments export; job not matched`, qty: 1, unit: null, unitPrice: total, total }];
+    const number = this.uniqueNumber("invoices", `${this.prefix}-INV-${invoice.number ?? ""}`, existingId);
+    const title = job?.title ?? `Imported invoice ${invoice.number ?? ""}`;
+    let invoiceId: string;
+    if (existingId) {
+      invoiceId = existingId;
+      run(
+        this.db,
+        "UPDATE invoices SET number = ?, job_id = ?, customer_id = ?, title = ?, lines_json = ?, subtotal = ?, tax = ?, total = ?, updated_at = ? WHERE id = ? AND company_id = ?",
+        number, jobId, customerId, title, JSON.stringify(lines), total, invoice.tax, total, this.stamp, invoiceId, this.opts.companyId,
+      );
+      run(this.db, "DELETE FROM payments WHERE invoice_id = ? AND provider = 'hcp_import'", invoiceId);
+      this.report.counts.invoices.update += 1;
+    } else {
+      invoiceId = newId("inv");
+      run(
+        this.db,
+        "INSERT INTO invoices (id, company_id, number, job_id, estimate_id, customer_id, title, lines_json, subtotal, tax, total, due_date, public_token, sent_at, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?)",
+        invoiceId, this.opts.companyId, number, jobId, customerId, title, JSON.stringify(lines), total, invoice.tax, total, randomBytes(16).toString("hex"), invoice.createdAt ?? this.stamp, this.stamp,
+      );
+      this.report.counts.invoices.create += 1;
+    }
+    this.setLink("invoice", key, "invoices", invoiceId, !existingId);
+    if (jobId) {
+      summary.matchedToJob += 1;
+      summary.matchedBy[matchedBy] = (summary.matchedBy[matchedBy] ?? 0) + 1;
+    } else summary.notMatchedToJob += 1;
+
+    for (const payment of invoice.payments) {
+      if (!payment.amount) continue;
+      run(
+        this.db,
+        "INSERT INTO payments (id, company_id, invoice_id, estimate_id, job_id, purpose, method, provider, provider_ref, amount, application_fee, status, note, payer_name, recorded_by, created_at, processing_fee, tip_amount) VALUES (?, ?, ?, NULL, ?, ?, ?, 'hcp_import', NULL, ?, 0, 'succeeded', ?, ?, NULL, ?, ?, ?)",
+        newId("pay"),
+        this.opts.companyId,
+        invoiceId,
+        jobId,
+        payment.amount < 0 ? "refund" : "invoice",
+        payment.method,
+        payment.amount,
+        ["Imported from " + this.label + " payments export", payment.note].filter(Boolean).join(": "),
+        customerName || null,
+        payment.paidAt ?? invoice.createdAt ?? this.stamp,
+        payment.fee ?? 0,
+        payment.tip ?? 0,
+      );
+      this.report.counts.payments += 1;
+    }
+    this.report.totals.invoiced = round2(this.report.totals.invoiced + total);
+    this.report.totals.paid = round2(this.report.totals.paid + net);
+    const balance = (invoice.status ?? "") === "paid" ? 0 : jobDue !== null && jobDue > 0 ? jobDue : Math.max(0, total - net);
+    this.report.totals.open = round2(this.report.totals.open + balance);
+  }
+
   /* ----------------------------------------------------------- run all */
 
   all() {
@@ -771,6 +1026,88 @@ class Run {
     this.report.warnings = this.report.warnings.slice(0, LIST_CAP * 2);
     this.report.errors = this.report.errors.slice(0, LIST_CAP * 2);
   }
+}
+
+
+/* ------------------------------------------------- customer name comparison */
+
+const NICKNAMES: Record<string, string> = {
+  mike: "michael", mikey: "michael", rick: "richard", ricky: "richard", rich: "richard", dick: "richard", bill: "william", billy: "william", will: "william",
+  bob: "robert", bobby: "robert", rob: "robert", jim: "james", jimmy: "james", joe: "joseph", joey: "joseph", tom: "thomas", tommy: "thomas",
+  dave: "david", steve: "steven", stevie: "steven", chris: "christopher", tony: "anthony", dan: "daniel", danny: "daniel", matt: "matthew",
+  nick: "nicholas", jon: "jonathan", johnny: "john", jack: "john", jim2: "james", pat: "patrick", andy: "andrew", drew: "andrew", alex: "alexander",
+  sam: "samuel", ben: "benjamin", tim: "timothy", timmy: "timothy", ken: "kenneth", kenny: "kenneth", larry: "lawrence", jerry: "gerald",
+  greg: "gregory", jeff: "jeffrey", ed: "edward", eddie: "edward", ted: "theodore", fred: "frederick", charlie: "charles", chuck: "charles",
+  kate: "katherine", katie: "katherine", kathy: "katherine", cathy: "catherine", liz: "elizabeth", beth: "elizabeth", sue: "susan", susie: "susan",
+  jen: "jennifer", jenny: "jennifer", becky: "rebecca", peggy: "margaret", maggie: "margaret", deb: "deborah", debbie: "deborah", vicky: "victoria",
+  pam: "pamela", cindy: "cynthia", sandy: "sandra", tonya: "antoinette", abe: "abraham", gabe: "gabriel", nate: "nathan", zach: "zachary",
+  doug: "douglas", ron: "ronald", ronnie: "ronald", don: "donald", donnie: "donald", phil: "philip", ray: "raymond", russ: "russell", gene: "eugene",
+};
+
+function nameTokens(name: string): string[] {
+  return name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  const prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i += 1) {
+    let diag = prev[0];
+    prev[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const tmp = prev[j];
+      prev[j] = Math.min(prev[j] + 1, prev[j - 1] + 1, diag + (a[i - 1] === b[j - 1] ? 0 : 1));
+      diag = tmp;
+    }
+  }
+  return prev[b.length];
+}
+
+/** Is the shorter word the longer one with up to maxDropped letters left out ("hendrix" / "hendricks")? */
+function droppedLettersApart(a: string, b: string, maxDropped: number): boolean {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  if (short.length < 5 || long.length - short.length > maxDropped || short.length === long.length) return false;
+  let i = 0;
+  for (const ch of long) if (i < short.length && short[i] === ch) i += 1;
+  return i === short.length;
+}
+
+function tokenSimilar(a: string, b: string): boolean {
+  if (a === b) return true;
+  if ((NICKNAMES[a] ?? a) === (NICKNAMES[b] ?? b)) return true;
+  if (a.length === 1 || b.length === 1) return a[0] === b[0];
+  const allowed = Math.min(a.length, b.length) >= 5 ? 2 : 1;
+  if (editDistance(a, b) <= allowed || droppedLettersApart(a, b, 2)) return true;
+  // Same start, different ending spelling ("hendricks" / "hendrix").
+  let prefix = 0;
+  while (prefix < Math.min(a.length, b.length) && a[prefix] === b[prefix]) prefix += 1;
+  return prefix >= 5 && prefix >= Math.min(a.length, b.length) - 2;
+}
+
+/**
+ * Are two customer names plausibly the same person/company? Used so two clearly different names that share a
+ * phone number or email (spouses, a landlord and a tenant, an office line) are not merged into one customer.
+ * Same name, spelling variants, nicknames, a missing last name, or a name saved as a phone number count as similar.
+ */
+export function namesSimilar(a: string, b: string): boolean {
+  const ta = nameTokens(a);
+  const tb = nameTokens(b);
+  if (!ta.length || !tb.length) return true;
+  if (ta.join("") === tb.join("")) return true;
+  // A "name" that is really a phone number or digits tells us nothing.
+  if (ta.every((t) => /^\d+$/.test(t)) || tb.every((t) => /^\d+$/.test(t))) return true;
+  if (ta.join("").length >= 4 && tb.join("").length >= 4 && editDistance(ta.join(""), tb.join("")) <= 2) return true;
+  const [short, long] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  // Every part of the shorter name appears (exactly or closely) in the longer one: "Lydia" / "Lydia Broussard".
+  if (short.every((token) => long.some((other) => tokenSimilar(token, other)))) return true;
+  // First and last names both close: "Philip Gilman" / "Phillip Gillman".
+  if (ta.length >= 2 && tb.length >= 2 && tokenSimilar(ta[0], tb[0]) && tokenSimilar(ta[ta.length - 1], tb[tb.length - 1])) return true;
+  return false;
 }
 
 function round2(value: number): number {
@@ -841,6 +1178,7 @@ export function rollbackHcpBatch(db: DB, companyId: string, batchId: string, now
         db.exec("SAVEPOINT hcp_rb");
         try {
           if (step.table === "invoices") run(db, `DELETE FROM payments WHERE invoice_id = ? AND company_id = ? AND provider = 'hcp_import'`, appId, companyId);
+          if (step.table === "jobs") run(db, `DELETE FROM push_job_state WHERE job_id = ? AND company_id = ?`, appId, companyId);
           if (step.table === "estimates") {
             for (const option of many<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ?`, appId)) run(db, `DELETE FROM estimate_lines WHERE option_id = ?`, option.id);
             run(db, `DELETE FROM estimate_options WHERE estimate_id = ?`, appId);

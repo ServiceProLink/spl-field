@@ -82,20 +82,13 @@ export default function LoginPage() {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
+      <LoginHero className="h-[300px] sm:h-[340px] lg:hidden" />
       <section className="relative hidden overflow-hidden bg-ink text-paper lg:block">
-        <div className="absolute inset-0 opacity-80" style={{ background: "repeating-linear-gradient(115deg, #1c1915 0 18px, #2a241e 18px 20px, #c45c26 20px 22px, #1c1915 22px 46px)" }} />
-        <div className="relative flex h-full flex-col justify-between p-12">
-          <p className="display text-5xl text-white">ServiceProLink</p>
-          <div>
-            <p className="display text-6xl leading-none text-white">Floor work, from sold to done.</p>
-            <p className="mt-4 max-w-md text-lg text-paper/80">The field app for coating and home-service contractors. Crews run the job on their phones. Your GoHighLevel keeps the customer and the sale.</p>
-          </div>
-        </div>
+        <LoginHero className="absolute inset-0 h-full" large />
       </section>
-      <section className="flex items-center justify-center px-6 py-16">
+      <section className="relative -mt-5 flex items-center justify-center rounded-t-2xl bg-paper px-6 pb-16 pt-10 lg:mt-0 lg:rounded-none lg:py-16">
         {choices ? (
           <div className="w-full max-w-sm" data-testid="company-picker">
-            <p className="display text-4xl lg:hidden">ServiceProLink</p>
             <h1 className="display mt-2 text-4xl">Pick a company</h1>
             <p className="mt-2 text-sm text-muted">{email} works for more than one company. Which one do you want to open?</p>
             <div className="mt-6 space-y-2">
@@ -111,7 +104,6 @@ export default function LoginPage() {
           </div>
         ) : (
         <form onSubmit={submit} className="w-full max-w-sm">
-          <p className="display text-4xl lg:hidden">ServiceProLink</p>
           <h1 className="display mt-2 text-4xl">Sign in</h1>
           <p className="mt-2 text-sm text-muted">Office and crew use the same sign-in. The crew app is the phone; this is the board.</p>
           {DEMO_MODE ? (
@@ -174,6 +166,27 @@ export default function LoginPage() {
         </form>
         )}
       </section>
+    </div>
+  );
+}
+
+/**
+ * Login hero (Dec 16, 2026, Michael picked "Option A"): floor-coating photo with a navy fade, the ServiceProLink globe
+ * logo with a soft dark glow, "SPL Field" and "MANAGEMENT APP". Same look as the store app's sign-in screen.
+ */
+function LoginHero({ className = "", large = false }: { className?: string; large?: boolean }) {
+  return (
+    <div className={`relative overflow-hidden bg-ink ${className}`} data-testid={large ? "login-hero-desktop" : "login-hero"}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/login-hero.jpg" alt="" className="absolute inset-0 h-full w-full object-cover" />
+      <div className="absolute inset-0" style={{ background: "linear-gradient(180deg, rgba(14,28,51,0.15) 0%, rgba(14,28,51,0.35) 40%, rgba(14,28,51,0.92) 82%, #0e1c33 100%)" }} />
+      <div className={`relative flex h-full flex-col items-center justify-end text-center ${large ? "pb-24" : "pb-10"}`}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/spl-logo-glow.png" alt="ServiceProLink logo" className={large ? "-mb-6 h-56 w-56" : "-mb-4 h-36 w-36"} data-testid="login-logo" />
+        <p className={`display leading-none text-white drop-shadow ${large ? "text-7xl" : "text-5xl"}`}>SPL Field</p>
+        <p className={`mt-2 font-semibold uppercase text-white/90 ${large ? "text-lg tracking-[0.3em]" : "text-sm tracking-[0.25em]"}`}>Management app</p>
+        {large ? <p className="mt-6 max-w-md px-6 text-base text-white/80">Jobs, estimates, scheduling and crews for coating and home-service contractors.</p> : null}
+      </div>
     </div>
   );
 }
