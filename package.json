@@ -14,7 +14,7 @@
     "dev:web": "npm run dev -w @serviceprolink/web",
     "dev:dealsteward": "npm run dev -w @serviceprolink/dealsteward",
     "dev:mobile": "npm run web --prefix apps/mobile",
-    "test": "npm run test -w @serviceprolink/shared && npm run test -w @serviceprolink/api",
-    "typecheck": "npm run typecheck -w @serviceprolink/shared && npm run typecheck -w @serviceprolink/api && npm run typecheck -w @serviceprolink/dealsteward"
+    "test": "npm run test -w @serviceprolink/shared && npm run test -w @serviceprolink/api && npm run test -w @serviceprolink/web",
+    "typecheck": "npm run typecheck -w @serviceprolink/shared && npm run typecheck -w @serviceprolink/api && npm run typecheck -w @serviceprolink/web && npm run typecheck -w @serviceprolink/dealsteward"
   }
 }

@@ -1,7 +1,6 @@
-import { dateKeyInZone } from "@serviceprolink/shared";
+import { addDaysKey, canDispatch, coversDate, dateKeyInZone, isEstimateExpired, zonedTimeToUtc } from "@serviceprolink/shared";
 import { many, type DB } from "../db";
 import { aiFeaturesAvailable } from "./ai/rep";
-import { canDispatch, isEstimateExpired } from "@serviceprolink/shared";
 import { requireDispatch } from "./access";
 import { listJobs } from "./jobs";
 import { matchesCustomerSearch, normalizeSearch } from "./search";
@@ -19,6 +18,55 @@ import type { AppDeps, SessionUser } from "./types";
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const SENT = new Set(["awaiting_approval"]);
 const NOT_SENT = new Set(["unscheduled", "needs_scheduling", "scheduled", "on_my_way", "finished"]);
+const ACTIVE_JOB = new Set(["en_route", "in_progress", "needs_attention"]);
+const EMPLOYEE_STATUS_LIMIT = 6;
+
+export type EmployeeStatusJob = {
+  id: string;
+  number: string;
+  status: string;
+  scheduledStart: string | null;
+  scheduledEnd: string | null;
+  updatedAt: string;
+  crewName: string | null;
+  assigneeName: string | null;
+  customerName: string;
+};
+
+/**
+ * Who is on the board: today's work, then upcoming, then active jobs, then the most recently scheduled open jobs.
+ * Completed history (imported 2022 jobs sorted oldest-first) is left off.
+ */
+export function selectEmployeeStatus(jobs: EmployeeStatusJob[], today: string, timeZone: string, limit = EMPLOYEE_STATUS_LIMIT): EmployeeStatusJob[] {
+  const [y, m, d] = addDaysKey(today, 1).split("-").map(Number);
+  const upcomingFrom = zonedTimeToUtc({ year: y, month: m, day: d, hour: 0, minute: 0, second: 0 }, timeZone).toISOString();
+  const bucket = (job: EmployeeStatusJob): number | null => {
+    if (job.status === "canceled" || job.status === "cancelled") return null;
+    const todayWork = coversDate(job.scheduledStart, job.scheduledEnd, today, timeZone);
+    if (job.status === "complete" && !todayWork) return null;
+    if (todayWork) return 0;
+    if (job.scheduledStart && job.scheduledStart >= upcomingFrom) return 1;
+    if (ACTIVE_JOB.has(job.status)) return 2;
+    return 3;
+  };
+  return jobs
+    .map((job) => ({ job, rank: bucket(job) }))
+    .filter((item): item is { job: EmployeeStatusJob; rank: number } => item.rank !== null)
+    .sort((a, b) => {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      const aStart = a.job.scheduledStart ?? "";
+      const bStart = b.job.scheduledStart ?? "";
+      if (a.rank <= 1) return aStart.localeCompare(bStart);
+      if (aStart !== bStart) {
+        if (!aStart) return 1;
+        if (!bStart) return -1;
+        return bStart.localeCompare(aStart);
+      }
+      return (b.job.updatedAt ?? "").localeCompare(a.job.updatedAt ?? "");
+    })
+    .slice(0, limit)
+    .map((item) => item.job);
+}
 
 const ACTIVITY_LABEL: Record<string, string> = {
   created: "Estimate created",
@@ -49,6 +97,35 @@ export function homeSummary(deps: AppDeps, user: SessionUser) {
   );
   const unscheduled = jobs.filter((job) => !job.scheduled_start);
   const invoices = prices ? invoiceBalances(db, user.companyId).filter((inv) => inv.balance > 0.004) : [];
+  const [ty, tm, td] = today.split("-").map(Number);
+  const startToday = zonedTimeToUtc({ year: ty, month: tm, day: td, hour: 0, minute: 0, second: 0 }, tz).toISOString();
+  const employeeStatus = selectEmployeeStatus(
+    many<{ id: string; number: string; status: string; scheduled_start: string | null; scheduled_end: string | null; updated_at: string; first_name: string; last_name: string; crew_name: string | null; assignee_name: string | null }>(
+      db,
+      `SELECT j.id, j.number, j.status, j.scheduled_start, j.scheduled_end, j.updated_at, c.first_name, c.last_name, cr.name AS crew_name,
+              (SELECT name FROM users WHERE id = j.assignee_user_id) AS assignee_name
+       FROM jobs j
+       JOIN customers c ON c.id = j.customer_id
+       LEFT JOIN crews cr ON cr.id = j.crew_id
+       WHERE j.company_id = ? AND j.status NOT IN ('canceled', 'cancelled')
+         AND (j.status <> 'complete' OR j.scheduled_start >= ? OR COALESCE(j.scheduled_end, '') >= ?)`,
+      user.companyId,
+      startToday,
+      startToday,
+    ).map((row) => ({
+      id: row.id,
+      number: row.number,
+      status: row.status,
+      scheduledStart: row.scheduled_start,
+      scheduledEnd: row.scheduled_end,
+      updatedAt: row.updated_at,
+      crewName: row.crew_name,
+      assigneeName: row.assignee_name,
+      customerName: `${row.first_name} ${row.last_name}`.trim(),
+    })),
+    today,
+    tz,
+  );
 
   const cards = {
     estimates: { count: open.length, ...(prices ? { amount: round2(open.reduce((sum, e) => sum + (Number(e.total) || 0), 0)) } : {}), label: "Open estimates" },
@@ -85,7 +162,7 @@ export function homeSummary(deps: AppDeps, user: SessionUser) {
     .sort((a, b) => (a.at < b.at ? 1 : -1))
     .slice(0, 12);
 
-  return { today, cards, monthToDate, activity, canSeePrices: prices, canSeeRevenue: finance };
+  return { today, cards, monthToDate, boardCount: jobs.length, employeeStatus, activity, canSeePrices: prices, canSeeRevenue: finance };
 }
 
 export function jobEventLabel(type: string, toStatus: string | null): string {
