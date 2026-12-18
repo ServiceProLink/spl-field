@@ -675,6 +675,47 @@ export function migrateDealSteward(db: DB): void {
       );
   `);
   ensureColumn(db, "deal_calendar_feeds", "revoked_at", "TEXT");
+  // Brokerage-side booking (GB-205): who put an event on someone else's calendar. Null for an agent's own events.
+  ensureColumn(db, "deal_events", "booked_by", "TEXT");
+  // In-app team chat for the brokerage (GB-205). Internal to the brokerage: nothing here is texted or emailed.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS dealsteward_chat_channels (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      name TEXT,
+      direct_key TEXT,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_message_at TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS dealsteward_chat_channels_key ON dealsteward_chat_channels(company_id, direct_key) WHERE direct_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS dealsteward_chat_channels_company ON dealsteward_chat_channels(company_id, last_message_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_chat_members (
+      channel_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      last_read_at TEXT,
+      joined_at TEXT NOT NULL,
+      PRIMARY KEY (channel_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_chat_members_user ON dealsteward_chat_members(company_id, user_id);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_chat_messages (
+      id TEXT PRIMARY KEY,
+      channel_id TEXT NOT NULL,
+      company_id TEXT NOT NULL,
+      author_id TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'message',
+      body TEXT NOT NULL,
+      deal_id TEXT,
+      event_id TEXT,
+      created_at TEXT NOT NULL,
+      deleted_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_chat_messages_channel ON dealsteward_chat_messages(company_id, channel_id, created_at);
+  `);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

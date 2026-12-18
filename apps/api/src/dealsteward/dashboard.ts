@@ -396,16 +396,44 @@ async function summarize(deps: AppDeps, user: SessionUser, agentId: string, numb
   const facts = summaryFacts(numbers);
   const asUser: SessionUser = { ...user, id: agentId };
   const model = await completeForCompany(deps, asUser, {
-    system: "Rewrite the FACTS as 2 to 4 short sentences for a real-estate agent. Do not add names, dollars, or dates that are not in the FACTS. Do not say anything was sent.",
+    system: "Rewrite the FACTS as 2 to 4 short sentences for a real-estate agent. Write dollar amounts exactly as they appear in the FACTS. Do not add names, dollars, or dates that are not in the FACTS. Do not say anything was sent.",
     user: facts,
-    maxTokens: 220,
+    maxTokens: 400,
   });
   const text = model.text?.trim() ?? "";
-  const inventedDollar = (text.match(/\$[\d,]+/g) ?? []).some((price) => !facts.includes(price.replace(/[$,]/g, "")));
-  if (model.mode === "model" && text && text.length < 700 && !inventedDollar) {
+  if (model.mode === "model" && text && text.length < 900 && summaryDollarsGrounded(text, facts)) {
     return { text, sourceLabel: aiSourceLabel("model") };
   }
-  return { text: fallbackSummary(numbers), sourceLabel: aiSourceLabel(model.mode === "model" ? "failed" : model.mode) };
+  if (model.mode === "model") {
+    // Reason only, never the reply text or the numbers.
+    console.warn("DealSteward dashboard summary used rules:", !text ? "empty reply" : text.length >= 900 ? "reply too long" : "a dollar amount did not match the facts");
+    return { text: fallbackSummary(numbers), sourceLabel: SUMMARY_MISMATCH_LABEL };
+  }
+  return { text: fallbackSummary(numbers), sourceLabel: aiSourceLabel(model.mode) };
+}
+
+export const SUMMARY_MISMATCH_LABEL = "Rule-based — the model's numbers did not match the dashboard";
+
+const DOLLAR_PATTERN = /\$\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(million|thousand|[kKmM])\b)?/gi;
+
+function dollarValues(text: string): { value: number; abbreviated: boolean }[] {
+  return [...text.matchAll(DOLLAR_PATTERN)].map((match) => {
+    const base = Number(match[1].replace(/,/g, ""));
+    const suffix = match[2]?.toLowerCase();
+    const scale = suffix === "k" || suffix === "thousand" ? 1_000 : suffix === "m" || suffix === "million" ? 1_000_000 : 1;
+    return { value: base * scale, abbreviated: scale !== 1 };
+  });
+}
+
+/**
+ * Every dollar amount in the model's summary must be one of the FACTS amounts. The FACTS are written as
+ * "$41,820", so amounts are compared as numbers, not as text. (The old check looked for "41820" inside
+ * "$41,820", so any amount of $1,000 or more was treated as invented and the dashboard always fell back.)
+ * "$41.8K" or "$2.4M" style rounding is accepted when it is within 1% of a FACTS amount.
+ */
+export function summaryDollarsGrounded(text: string, facts: string): boolean {
+  const known = dollarValues(facts).map((item) => item.value);
+  return dollarValues(text).every((item) => known.some((value) => (item.abbreviated ? Math.abs(value - item.value) <= Math.max(1, value * 0.01) : Math.abs(value - item.value) < 0.5)));
 }
 
 function assertAgent(db: DB, user: SessionUser, requested: string | undefined): { agentId: string; readOnly: boolean } {
