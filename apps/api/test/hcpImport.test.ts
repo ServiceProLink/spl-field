@@ -89,7 +89,7 @@ test("dry run writes nothing; real import is idempotent; rollback removes exactl
   assert.equal(dry.counts.invoices.create, 3);
   assert.deepEqual(dry.techs.unmatched, [{ hcp: "Pat Outsider", records: 2 }]);
   assert.ok(dry.techs.matched.some((t) => t.hcp === "Drew Tech" && t.user === "Drew Tech"));
-  assert.deepEqual(dry.unmapped.jobs, ["Paid amount", "Due amount"]);
+  assert.deepEqual(dry.unmapped.jobs, ["Paid amount"]);
   assert.equal(dry.totals.invoiced, 3660.63);
   assert.equal(dry.totals.open, 1010.63);
   assert.ok(dry.attachments.note.includes("not copied"));

@@ -77,6 +77,17 @@ export function normalizeHeader(header: string): string {
 
 type Row = Map<string, string>;
 
+/**
+ * Housecall Pro wraps numbers as Excel text formulas so spreadsheets keep them as text: the cell arrives as ="3".
+ * Unwrap ="3" / ='3' (and the quote-escaped =""3"") so job, estimate and invoice numbers are plain "3".
+ */
+export function stripExcelText(value: string): string {
+  const text = value.trim();
+  const match = text.match(/^=\s*"([\s\S]*)"$/) ?? text.match(/^=\s*'([\s\S]*)'$/);
+  if (!match) return value;
+  return match[1].replace(/""/g, '"').trim();
+}
+
 function toRows(text: string): { headers: string[]; rows: Row[] } {
   const table = parseCsv(text);
   if (!table.length) return { headers: [], rows: [] };
@@ -86,7 +97,7 @@ function toRows(text: string): { headers: string[]; rows: Row[] } {
     const map: Row = new Map();
     headers.forEach((header, index) => {
       if (!header) return;
-      const value = (cells[index] ?? "").trim();
+      const value = stripExcelText((cells[index] ?? "").trim());
       if (!map.has(header) || (!map.get(header) && value)) map.set(header, value);
     });
     return map;
@@ -297,10 +308,18 @@ function percent(value: string): number | null {
 
 /* ----------------------------------------------------------- detection */
 
+export function isPaymentsExport(normalizedHeaders: Set<string>): boolean {
+  return normalizedHeaders.has("payment amount") && normalizedHeaders.has("invoice number") && ["invoice status", "payment succeeded date", "payment method", "payment initiated date"].some((name) => normalizedHeaders.has(name));
+}
+
 export function detectKind(headers: string[]): HcpKind | null {
   const set = new Set(headers.map(normalizeHeader));
   const has = (...names: string[]) => names.some((name) => set.has(name));
   if (has("line items", "payment history") && has("invoice number", "invoice")) return "invoices";
+  // Housecall Pro "Payments Export" (payments and refunds): Invoice #, Customer Name, Invoice Status, Payment Amount,
+  // Payment Succeeded Date, Payment Method, Fee Amount... It has a "Customer Name" column, so it must be caught
+  // before the customers check below or it would be read as a customer list.
+  if (isPaymentsExport(set)) return "invoices";
   if ([...set].some((name) => name.startsWith("estimate")) || has("outcome", "options count", "won value", "open value")) return "estimates";
   if (has("job number", "job status", "assigned employees", "job scheduled start date", "job amount", "job name")) return "jobs";
   if (has("first name", "last name", "email", "mobile number", "customer name") || [...set].some((name) => /^address \d+ /.test(name))) return "customers";
@@ -401,6 +420,7 @@ export function readHcpCsv(files: CsvFile[], timeZone: string, system: "hcp" | "
   for (const file of files) {
     const { headers, rows } = toRows(file.text);
     const kind = file.kind || detectKind(headers);
+    const paymentsExport = kind === "invoices" && isPaymentsExport(new Set(headers.map(normalizeHeader)));
     const label = file.name || "file";
     if (!kind) {
       data.errors.push({ entity: "file", ref: label, message: "Couldn't tell what this file holds. Expected a Customers, Jobs, Estimates or job/invoice export (or pick the type and map the columns)." });
@@ -414,7 +434,9 @@ export function readHcpCsv(files: CsvFile[], timeZone: string, system: "hcp" | "
         if (kind === "customers") data.customers.push(csvCustomer(row, used));
         else if (kind === "jobs") data.jobs.push(csvJob(row, used, timeZone));
         else if (kind === "estimates") mergeEstimate(data.estimates, csvEstimate(row, used, timeZone));
-        else {
+        else if (paymentsExport) {
+          /* handled below, grouped by invoice */
+        } else {
           const { invoice, job } = csvInvoice(row, used, timeZone, data.warnings, ref);
           if (file.invoiceRowsAreJobs === false) {
             // Generic invoice file: link to a job only through an explicit Job # column.
@@ -427,6 +449,10 @@ export function readHcpCsv(files: CsvFile[], timeZone: string, system: "hcp" | "
         data.errors.push({ entity: kind, ref, message: error instanceof Error ? error.message : String(error) });
       }
     });
+    if (paymentsExport) {
+      readPaymentsExport(rows, timeZone, data, label);
+      for (const header of headers) if (PAYMENTS_EXPORT_COLUMNS.includes(normalizeHeader(header))) used.add(normalizeHeader(header));
+    }
     const unmapped = rowNotesUnmapped(headers, used);
     data.unmapped[kind] = [...new Set([...(data.unmapped[kind] ?? []), ...unmapped])];
   }
@@ -483,6 +509,7 @@ function csvJob(row: Row, used: Set<string>, timeZone: string): HcpJob {
     notes: splitNotes(pick(row, "jobNotes", used)),
     lines: parsed.lines,
     total: parseMoney(pick(row, "total", used)),
+    dueAmount: parseMoney(pick(row, "due", used)),
     address,
     deleted: false,
     originalEstimateId: null,
@@ -600,6 +627,122 @@ function csvInvoice(row: Row, used: Set<string>, timeZone: string, warnings: str
   if (job.total === null) job.total = total;
   if (!job.lines.length) job.lines = parsedLines.lines;
   return { invoice, job };
+}
+
+
+/* ------------------------------------------- Housecall Pro Payments export */
+
+const PAYMENTS_EXPORT_COLUMNS = [
+  "invoice number",
+  "customer name",
+  "invoice status",
+  "payment amount",
+  "payment succeeded date",
+  "tax amount",
+  "tip amount",
+  "payment method",
+  "fee amount",
+  "fee type",
+  "invoice source",
+  "payment initiated date",
+  "surcharge",
+  "surcharge tax",
+  "service address zip",
+];
+
+function paymentsExportMethod(value: string): HcpPayment["method"] {
+  const text = value.toLowerCase();
+  // "Cash / Check / Other" doesn't say which one, so keep it as "other" instead of guessing cash.
+  if (/cash\s*\/\s*check/.test(text)) return "other";
+  if (/financ/.test(text)) return "other";
+  return paymentMethod(value);
+}
+
+/**
+ * Payments export: one row per payment or refund. Rows are grouped into one invoice per Invoice #.
+ * The file has no invoice total and no job #, so the total stays unknown here and the importer matches the
+ * invoice to a job (by customer, amounts and balance) to fill it in.
+ */
+function readPaymentsExport(rows: Row[], timeZone: string, data: HcpDataset, label: string) {
+  const byInvoice = new Map<string, HcpInvoice>();
+  rows.forEach((row, index) => {
+    const ref = `${label} row ${index + 2}`;
+    try {
+      const number = clean(row.get("invoice number") ?? "");
+      if (!number) throw new Error("Payment row has no invoice number.");
+      const amount = parseMoney(row.get("payment amount") ?? "");
+      const name = clean(row.get("customer name") ?? "");
+      const { firstName, lastName } = nameParts("", "", name);
+      const zip = clean(row.get("service address zip") ?? "");
+      const status = clean(row.get("invoice status") ?? "").toLowerCase();
+      const methodText = clean(row.get("payment method") ?? "");
+      const fee = parseMoney(row.get("fee amount") ?? "");
+      const tip = parseMoney(row.get("tip amount") ?? "");
+      const tax = parseMoney(row.get("tax amount") ?? "") ?? 0;
+      const surcharge = parseMoney(row.get("surcharge") ?? "") ?? 0;
+      const feeType = clean(row.get("fee type") ?? "");
+      const succeeded = parseDate(row.get("payment succeeded date") ?? "", timeZone);
+      const initiated = parseDate(row.get("payment initiated date") ?? "", timeZone);
+      let invoice = byInvoice.get(number);
+      if (!invoice) {
+        invoice = {
+          hcpId: null,
+          number,
+          jobHcpId: null,
+          jobNumber: null,
+          customer: { hcpId: null, firstName, lastName, company: null, phones: [], email: null, tags: [], leadSource: null, address: null },
+          lines: [],
+          unparsedLines: [],
+          subtotal: null,
+          discount: 0,
+          tax: 0,
+          taxRate: null,
+          total: null,
+          paidAmount: null,
+          dueAmount: null,
+          paymentStatus: status || null,
+          payments: [],
+          dueDate: null,
+          sentAt: null,
+          createdAt: null,
+          status: status || null,
+          paymentsExport: true,
+          serviceZip: zip || null,
+        };
+        byInvoice.set(number, invoice);
+      }
+      if (status && invoice.status && status !== invoice.status) data.warnings.push(`Invoice ${number}: payment rows disagree on the invoice status ("${invoice.status}" vs "${status}").`);
+      invoice.tax = Math.round((invoice.tax + tax) * 100) / 100;
+      const refund = amount !== null && amount < 0;
+      const noteBits = [
+        refund ? "Refund" : "",
+        methodText ? `Method there: ${methodText}` : "",
+        feeType ? `Fee type: ${feeType}` : "",
+        surcharge ? `Surcharge: $${surcharge.toFixed(2)}` : "",
+        initiated && succeeded && initiated !== succeeded ? `Initiated ${initiated.slice(0, 10)}` : "",
+      ].filter(Boolean);
+      if (amount === null) data.warnings.push(`${ref}: payment on invoice ${number} has no amount; skipped.`);
+      else
+        invoice.payments.push({
+          amount,
+          method: paymentsExportMethod(methodText),
+          paidAt: succeeded ?? initiated,
+          note: noteBits.join("; ") || null,
+          // Refunds are stored the way the app records them: a succeeded payment with a negative amount.
+          status: "succeeded",
+          fee: fee ?? null,
+          tip: tip ?? null,
+        });
+      const when = initiated ?? succeeded;
+      if (when && (!invoice.createdAt || when < invoice.createdAt)) invoice.createdAt = when;
+    } catch (error) {
+      data.errors.push({ entity: "invoices", ref, message: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  for (const invoice of byInvoice.values()) {
+    invoice.paidAmount = Math.round(invoice.payments.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
+    data.invoices.push(invoice);
+  }
 }
 
 function mergeJobs(jobs: HcpJob[]): HcpJob[] {
