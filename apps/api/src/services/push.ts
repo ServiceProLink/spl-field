@@ -165,7 +165,7 @@ export async function notifyUsers(deps: AppDeps, input: { companyId: string; use
 
 /* ---------------- the watcher ---------------- */
 
-type JobRow = { id: string; number: string; title: string | null; status: string; scheduled_start: string | null; assignee_user_id: string | null; crew_id: string | null; first_name: string | null; last_name: string | null };
+type JobRow = { id: string; number: string; title: string | null; status: string; scheduled_start: string | null; assignee_user_id: string | null; crew_id: string | null; source: string | null; imported: number; first_name: string | null; last_name: string | null };
 
 function recipients(db: DB, job: JobRow): string[] {
   const ids = new Set<string>();
@@ -191,7 +191,8 @@ export async function runPushWatch(deps: AppDeps, companyId: string): Promise<nu
 
   const jobs = many<JobRow>(
     db,
-    `SELECT j.id, j.number, j.title, j.status, j.scheduled_start, j.assignee_user_id, j.crew_id, c.first_name, c.last_name
+    `SELECT j.id, j.number, j.title, j.status, j.scheduled_start, j.assignee_user_id, j.crew_id, j.source, c.first_name, c.last_name,
+              EXISTS (SELECT 1 FROM import_links l WHERE l.company_id = j.company_id AND l.entity = 'job' AND l.app_id = j.id) AS imported
        FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.company_id = ? AND j.status NOT IN ('complete', 'canceled', 'cancelled')`,
     companyId,
   );
@@ -220,7 +221,9 @@ export async function runPushWatch(deps: AppDeps, companyId: string): Promise<nu
       job.scheduled_start,
     );
     // An hour before the start (once per start time).
-    if (job.scheduled_start && people.length) {
+    // Jobs brought over by the data importer never get the "starts soon" alert.
+    const importedJob = job.source === "hcp_import" || Boolean(job.imported);
+    if (job.scheduled_start && people.length && !importedJob) {
       const until = new Date(job.scheduled_start).getTime() - now.getTime();
       if (until > 0 && until <= HOUR) {
         made += await notifyUsers(deps, { companyId, userIds: people, kind: "job_soon", refId: `${job.id}@${job.scheduled_start}`, title: `Starts at ${formatTimeInZone(new Date(job.scheduled_start), tz)}: ${job.number}`, body: `${who}. Tap for the address and notes.` });
@@ -233,7 +236,8 @@ export async function runPushWatch(deps: AppDeps, companyId: string): Promise<nu
     const approved = many<{ id: string; number: string; assignee_user_id: string | null; first_name: string | null; last_name: string | null }>(
       db,
       `SELECT e.id, e.number, e.assignee_user_id, c.first_name, c.last_name FROM estimates e JOIN customers c ON c.id = e.customer_id
-        WHERE e.company_id = ? AND e.status = 'customer_approved' AND e.updated_at > ?`,
+        WHERE e.company_id = ? AND e.status = 'customer_approved' AND e.updated_at > ?
+          AND NOT EXISTS (SELECT 1 FROM import_links l WHERE l.company_id = e.company_id AND l.entity = 'estimate' AND l.app_id = e.id)`,
       companyId,
       since,
     );
@@ -250,7 +254,7 @@ export async function runPushWatch(deps: AppDeps, companyId: string): Promise<nu
     }
     const payments = many<{ id: string; amount: number; recorded_by: string | null; purpose: string; payer_name: string | null }>(
       db,
-      `SELECT id, amount, recorded_by, purpose, payer_name FROM payments WHERE company_id = ? AND status = 'succeeded' AND amount > 0 AND created_at > ?`,
+      `SELECT id, amount, recorded_by, purpose, payer_name FROM payments WHERE company_id = ? AND status = 'succeeded' AND amount > 0 AND created_at > ? AND COALESCE(provider, '') != 'hcp_import'`,
       companyId,
       since,
     );
