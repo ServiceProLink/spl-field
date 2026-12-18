@@ -386,7 +386,7 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
     audience: "office",
     keywords: ["home", "home screen", "dashboard", "month to date", "jobs on the board", "employee status", "revenue earned", "average job size", "banner", "top bar", "search", "create menu", "plus create"],
     steps: [
-      "\"Home\" shows \"Month to date\" numbers (\"Job revenue earned\", \"Jobs completed\", \"Average job size\"), \"Jobs on the board\" and \"Employee status\".",
+      "\"Home\" shows this month's \"Month to date\" (\"Job revenue earned\", \"Jobs completed\", \"Average job size\" for work finished this month), how many jobs are still on the board, and \"Employee status\" for today's and upcoming work.",
       "Click \"+ Create\" at the top of the left menu to add a Job, Estimate, Customer, Lead or Event.",
       "The search bar at the top finds your records, and its \"Ask\" button turns what you typed into a question.",
       "Bars at the top remind you of unfinished setup (\"Continue setup\").",

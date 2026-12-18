@@ -21,6 +21,16 @@ const LIST_CAP = 100;
 
 export type JobStatusMap = { status: "scheduled" | "en_route" | "in_progress" | "complete"; skip?: "canceled"; unknown?: boolean };
 
+/**
+ * Completion date stored for an imported job. Housecall Pro job exports often have no completed date and no
+ * scheduled end, so a finished job is dated from the appointment or when it was created — never left null for
+ * reporting to treat the import clock (`updated_at`) as the day the work was done.
+ */
+export function importedCompletedAt(job: Pick<HcpJob, "completedAt" | "scheduledEnd" | "scheduledStart" | "createdAt">, status: string): string | null {
+  if (status !== "complete") return null;
+  return job.completedAt ?? job.scheduledEnd ?? job.scheduledStart ?? job.createdAt ?? null;
+}
+
 /** HCP job statuses (API: needs scheduling/unscheduled, scheduled, in progress, complete rated/unrated, user/pro canceled; CSV: Unscheduled, Scheduled, In progress, Completed/Done, Canceled). */
 export function mapJobStatus(raw: string | null, completedAt?: string | null): JobStatusMap {
   const text = (raw ?? "").toLowerCase().replace(/_/g, " ").trim();
@@ -538,7 +548,7 @@ class Run {
       address?.zip || null,
       job.scheduledStart,
       job.scheduledEnd,
-      mapped.status === "complete" ? job.completedAt ?? job.scheduledEnd ?? null : null,
+      importedCompletedAt(job, mapped.status),
       assignee,
       job.leadSource,
       job.jobType,

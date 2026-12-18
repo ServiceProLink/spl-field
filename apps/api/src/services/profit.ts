@@ -124,10 +124,36 @@ type JobFin = {
   collected: number;
 };
 
+/**
+ * When a completed job counts as earned.
+ * Prefer the real finish time, then the appointment, then when the job was created.
+ * `updated_at` is only a last resort: a Housecall Pro import stamps it with the import clock, which would
+ * dump years of history into the month of the import. Imported rows never use that clock. If an import also
+ * had no created date, `created_at` is that same clock and is ignored too.
+ */
+export function completedJobEarnedAt(job: {
+  status: string;
+  source?: string | null;
+  completed_at: string | null;
+  scheduled_end: string | null;
+  scheduled_start: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}): string | null {
+  if (job.status !== "complete") return null;
+  const dated = job.completed_at ?? job.scheduled_end ?? job.scheduled_start ?? null;
+  if (dated) return dated;
+  const imported = job.source === "hcp_import";
+  const createdIsImportClock = imported && !!job.created_at && job.created_at === job.updated_at;
+  if (job.created_at && !createdIsImportClock) return job.created_at;
+  if (imported) return null;
+  return job.updated_at ?? null;
+}
+
 export function jobFinancials(db: DB, companyId: string): JobFin[] {
-  const jobs = many<{ id: string; number: string; title: string; status: string; monetary_value: number | null; completed_at: string | null; scheduled_end: string | null; updated_at: string; first_name: string; last_name: string }>(
+  const jobs = many<{ id: string; number: string; title: string; status: string; source: string | null; monetary_value: number | null; completed_at: string | null; scheduled_end: string | null; scheduled_start: string | null; created_at: string | null; updated_at: string; first_name: string; last_name: string }>(
     db,
-    `SELECT j.id, j.number, j.title, j.status, j.monetary_value, j.completed_at, j.scheduled_end, j.updated_at, c.first_name, c.last_name
+    `SELECT j.id, j.number, j.title, j.status, j.source, j.monetary_value, j.completed_at, j.scheduled_end, j.scheduled_start, j.created_at, j.updated_at, c.first_name, c.last_name
      FROM jobs j JOIN customers c ON c.id = j.customer_id WHERE j.company_id = ?`,
     companyId,
   );
@@ -171,7 +197,7 @@ export function jobFinancials(db: DB, companyId: string): JobFin[] {
       title: job.title,
       status: job.status,
       customerName: `${job.first_name} ${job.last_name}`.trim(),
-      earnedAt: job.status === "complete" ? job.completed_at ?? job.scheduled_end ?? job.updated_at : null,
+      earnedAt: completedJobEarnedAt(job),
       revenue,
       revenueSource: invoice ? "invoice" : "job value",
       materials,
