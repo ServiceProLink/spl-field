@@ -287,7 +287,9 @@ function candidates(db: DB, companyId: string, key: ReminderKey, fromIso: string
     const ids = many<{ id: string }>(
       db,
       `SELECT id FROM estimates WHERE company_id = ? AND scheduled_start IS NOT NULL AND scheduled_start >= ? AND scheduled_start < ?
-         AND status IN ('scheduled', 'needs_scheduling') AND COALESCE(booking_hold, '') != 'pending'`,
+         AND status IN ('scheduled', 'needs_scheduling') AND COALESCE(booking_hold, '') != 'pending'
+         -- Estimates brought over by the data importer (Housecall Pro etc.) never get automatic reminders.
+         AND NOT EXISTS (SELECT 1 FROM import_links l WHERE l.company_id = estimates.company_id AND l.entity = 'estimate' AND l.app_id = estimates.id)`,
       companyId,
       fromIso,
       toIso,

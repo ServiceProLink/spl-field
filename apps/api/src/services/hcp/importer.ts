@@ -13,6 +13,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { normalizePhone } from "@serviceprolink/shared";
+import { jobAssigneeIds } from "../assignees";
 import { id as newId, many, one, run, type DB } from "../../db";
 import type { HcpAddress, HcpCustomer, HcpCustomerRef, HcpDataset, HcpEmployeeRef, HcpEstimate, HcpInvoice, HcpJob, HcpLine } from "./types";
 
@@ -576,6 +577,7 @@ class Run {
       this.report.counts.jobs.create += 1;
     }
     for (const key of keys) this.setLink("job", key, "jobs", jobId, !existingId);
+    this.seedPushState(jobId);
     if (job.originalEstimateId) this.jobByEstimate.set(job.originalEstimateId, jobId);
 
     // Notes: one import summary (techs, tags, line items, attachments) + each HCP note.
@@ -702,6 +704,28 @@ class Run {
       });
     });
     this.setLink("estimate", key, "estimates", estimateId, !existingId);
+  }
+
+  /**
+   * Team alerts: runPushWatch treats an open job it has never seen (no push_job_state row) as a new assignment and
+   * alerts its people. Record the job's current people and start, exactly as the watcher writes them, so imported
+   * jobs raise no "New job" alert. A later real reassignment or reschedule in the app still alerts as usual.
+   */
+  private seedPushState(jobId: string) {
+    const job = one<{ assignee_user_id: string | null; crew_id: string | null; scheduled_start: string | null }>(this.db, "SELECT assignee_user_id, crew_id, scheduled_start FROM jobs WHERE id = ?", jobId);
+    if (!job) return;
+    const ids = new Set<string>();
+    if (job.assignee_user_id) ids.add(job.assignee_user_id);
+    for (const personId of jobAssigneeIds(this.db, jobId)) ids.add(personId);
+    if (job.crew_id) for (const row of many<{ user_id: string }>(this.db, "SELECT m.user_id FROM crew_members m JOIN users u ON u.id = m.user_id WHERE m.crew_id = ? AND u.active = 1", job.crew_id)) ids.add(row.user_id);
+    run(
+      this.db,
+      "INSERT INTO push_job_state (job_id, company_id, recipients, start) VALUES (?, ?, ?, ?) ON CONFLICT(job_id) DO UPDATE SET recipients = excluded.recipients, start = excluded.start",
+      jobId,
+      this.opts.companyId,
+      JSON.stringify([...ids].sort()),
+      job.scheduled_start,
+    );
   }
 
   /* ----------------------------------------------------------- invoices */
@@ -1154,6 +1178,7 @@ export function rollbackHcpBatch(db: DB, companyId: string, batchId: string, now
         db.exec("SAVEPOINT hcp_rb");
         try {
           if (step.table === "invoices") run(db, `DELETE FROM payments WHERE invoice_id = ? AND company_id = ? AND provider = 'hcp_import'`, appId, companyId);
+          if (step.table === "jobs") run(db, `DELETE FROM push_job_state WHERE job_id = ? AND company_id = ?`, appId, companyId);
           if (step.table === "estimates") {
             for (const option of many<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ?`, appId)) run(db, `DELETE FROM estimate_lines WHERE option_id = ?`, option.id);
             run(db, `DELETE FROM estimate_options WHERE estimate_id = ?`, appId);
