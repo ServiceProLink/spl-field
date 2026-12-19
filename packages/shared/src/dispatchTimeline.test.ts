@@ -4,9 +4,11 @@ import {
   belongsToRow,
   blockColor,
   blockDurationMs,
+  blockOverlapsTimelineDays,
   calendarToBlocks,
   colorForName,
   dayStartMs,
+  timelineDayBounds,
   dropTimes,
   hourIsClosed,
   hourLabel,
@@ -134,6 +136,34 @@ test("outside-hours shading, the now line, and rowIdAtY", () => {
   const { rows } = layoutTimeline([block()], people, ["2026-12-07"], TZ, 60);
   assert.equal(rowIdAtY(0, rows), TIMELINE_UNASSIGNED_ID);
   assert.equal(rowIdAtY(rows[0]!.height, rows), "u1");
+});
+
+test("layoutTimeline stays cheap with 1,000+ visits and only places the visible day", () => {
+  const peopleMany: TimelinePerson[] = Array.from({ length: 12 }, (_, i) => ({ id: `u${i}`, name: `Tech ${i}`, color: null }));
+  const blocks: TimelineBlock[] = [];
+  for (let i = 0; i < 1200; i += 1) {
+    const day = 1 + (i % 27);
+    const start = `2025-06-${String(day).padStart(2, "0")}T14:00:00.000Z`;
+    const end = `2025-06-${String(day).padStart(2, "0")}T17:00:00.000Z`;
+    blocks.push(block({ id: `h${i}`, start, end, assigneeUserId: `u${i % 12}` }));
+  }
+  for (let i = 0; i < 900; i += 1) {
+    blocks.push(block({ id: `u${i}`, start: null, end: null, assigneeUserId: `u${i % 12}` }));
+  }
+  blocks.push(block({ id: "visible", start: "2026-12-19T15:00:00.000Z", end: "2026-12-19T17:00:00.000Z", assigneeUserId: "u1" }));
+  blocks.push(block({ id: "next-day", start: "2026-12-20T15:00:00.000Z", end: "2026-12-20T17:00:00.000Z", assigneeUserId: "u1" }));
+  const bounds = timelineDayBounds(["2026-12-19"], TZ);
+  assert.equal(blockOverlapsTimelineDays(blocks[blocks.length - 2]!, bounds), true);
+  assert.equal(blockOverlapsTimelineDays(blocks[blocks.length - 1]!, bounds), false);
+  const started = Date.now();
+  const first = layoutTimeline(blocks, peopleMany, ["2026-12-19"], TZ, 120);
+  const second = layoutTimeline(blocks, peopleMany, ["2026-12-20"], TZ, 120);
+  const elapsed = Date.now() - started;
+  const firstIds = first.rows.flatMap((row) => row.segments.map((segment) => segment.block.id));
+  const secondIds = second.rows.flatMap((row) => row.segments.map((segment) => segment.block.id));
+  assert.deepEqual(firstIds, ["visible"]);
+  assert.deepEqual(secondIds, ["next-day"]);
+  assert.ok(elapsed < 500, `layout of 2,100 visits across two days took ${elapsed}ms`);
 });
 
 test("calendarToBlocks maps jobs, estimates, and events", () => {

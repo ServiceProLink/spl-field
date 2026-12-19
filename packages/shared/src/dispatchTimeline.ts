@@ -151,25 +151,42 @@ export function belongsToRow(block: TimelineBlock, rowId: string, people: Timeli
   return everyone.includes(rowId);
 }
 
+export function timelineDayBounds(days: string[], timeZone: string): { day: string; open: number; close: number }[] {
+  return days.map((day) => ({
+    day,
+    open: dayStartMs(day, TIMELINE_FIRST_HOUR, timeZone),
+    close: dayStartMs(day, TIMELINE_LAST_HOUR, timeZone),
+  }));
+}
+
+/** True when a visit overlaps any visible day's 6 AM–8 PM track. */
+export function blockOverlapsTimelineDays(block: Pick<TimelineBlock, "start" | "end">, bounds: { open: number; close: number }[]): boolean {
+  if (!block.start || bounds.length === 0) return false;
+  const start = Date.parse(block.start);
+  if (!Number.isFinite(start)) return false;
+  const parsedEnd = block.end ? Date.parse(block.end) : start + 3_600_000;
+  const end = Math.max(Number.isFinite(parsedEnd) ? parsedEnd : start + 3_600_000, start + 15 * 60_000);
+  return start < bounds[bounds.length - 1]!.close && end > bounds[0]!.open;
+}
+
 export function layoutTimeline(blocks: TimelineBlock[], people: TimelinePerson[], days: string[], timeZone: string, hourWidth: number): { rows: TimelineRow[]; trackWidth: number } {
   const rowsPeople = timelinePeople(people);
   const perDay = TIMELINE_HOURS.length * hourWidth;
-  const openBlocks = blocks.filter((block) => block.start && !CLOSED.has(block.status ?? ""));
+  const bounds = timelineDayBounds(days, timeZone);
+  const openBlocks = blocks.filter((block) => block.start && !CLOSED.has(block.status ?? "") && blockOverlapsTimelineDays(block, bounds));
   const rows: TimelineRow[] = rowsPeople.map((person) => {
     const mine = openBlocks.filter((block) => belongsToRow(block, person.id, people));
     const segments: TimelineSegment[] = [];
     for (const block of mine) {
       const start = Date.parse(block.start as string);
       const end = Math.max(block.end ? Date.parse(block.end) : start + 3_600_000, start + 15 * 60_000);
-      days.forEach((day, dayIndex) => {
-        const open = dayStartMs(day, TIMELINE_FIRST_HOUR, timeZone);
-        const close = dayStartMs(day, TIMELINE_LAST_HOUR, timeZone);
-        const from = Math.max(start, open);
-        const to = Math.min(end, close);
+      bounds.forEach((bound, dayIndex) => {
+        const from = Math.max(start, bound.open);
+        const to = Math.min(end, bound.close);
         if (to <= from) return;
-        const x = dayIndex * perDay + ((from - open) / 3_600_000) * hourWidth;
+        const x = dayIndex * perDay + ((from - bound.open) / 3_600_000) * hourWidth;
         const width = Math.max(8, ((to - from) / 3_600_000) * hourWidth);
-        segments.push({ block, dayIndex, from, to, startsBefore: start < open, endsAfter: end > close, lane: 0, x, width });
+        segments.push({ block, dayIndex, from, to, startsBefore: start < bound.open, endsAfter: end > bound.close, lane: 0, x, width });
       });
     }
     segments.sort((a, b) => a.from - b.from || b.to - a.to);

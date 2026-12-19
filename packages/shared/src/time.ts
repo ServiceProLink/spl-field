@@ -7,8 +7,19 @@ export type ZonedParts = {
   second: number;
 };
 
+/** Intl formatters are expensive to construct; reuse one per zone + option set. */
+const formatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function cachedFormatter(key: string, locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const cached = formatterCache.get(key);
+  if (cached) return cached;
+  const fmt = new Intl.DateTimeFormat(locale, options);
+  formatterCache.set(key, fmt);
+  return fmt;
+}
+
 export function zonedParts(date: Date, timeZone: string): ZonedParts {
-  const fmt = new Intl.DateTimeFormat("en-US", {
+  const fmt = cachedFormatter(`parts:${timeZone}`, "en-US", {
     timeZone,
     year: "numeric",
     month: "2-digit",
@@ -118,7 +129,7 @@ function plainSpaces(value: string): string {
 
 export function formatTimeInZone(date: Date, timeZone: string): string {
   return plainSpaces(
-    new Intl.DateTimeFormat("en-US", {
+    cachedFormatter(`time:${timeZone}`, "en-US", {
       timeZone,
       hour: "numeric",
       minute: "2-digit",
@@ -128,7 +139,7 @@ export function formatTimeInZone(date: Date, timeZone: string): string {
 
 export function formatDateInZone(date: Date, timeZone: string): string {
   return plainSpaces(
-    new Intl.DateTimeFormat("en-US", {
+    cachedFormatter(`date:${timeZone}`, "en-US", {
       timeZone,
       weekday: "long",
       month: "short",
@@ -139,12 +150,17 @@ export function formatDateInZone(date: Date, timeZone: string): string {
 
 export function formatDayKey(key: string): string {
   const [year, month, day] = key.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", {
+  return cachedFormatter("dayKey:UTC", "en-US", {
     weekday: "short",
     month: "short",
     day: "numeric",
     timeZone: "UTC",
   }).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
+/** Hour of day 0–23 in `timeZone`. */
+export function hourInZone(date: Date, timeZone: string): number {
+  return zonedParts(date, timeZone).hour;
 }
 
 export function coversDate(startIso: string | null, endIso: string | null, dateKey: string, timeZone: string): boolean {

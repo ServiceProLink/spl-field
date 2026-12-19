@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p ${PORT:-4311}",
     "lint": "eslint",
-    "test": "node --import tsx --test src/lib/homeDashboard.test.ts",
+    "test": "node --import tsx --test src/lib/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

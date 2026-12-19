@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addDaysKey, dateKeyInZone, formatTimeInZone, zonedTimeToUtc } from "@serviceprolink/shared";
+import { blockOnColumn, blocksOnDay, dayBlocksSorted, hourOfIso, indexScheduleBlocks, peopleOn, shiftScheduleDate, type ScheduleIndex } from "@/lib/scheduleBoard";
 import { Button } from "@/components/ui/button";
 import { ApiError, api } from "@/lib/api";
 import { colorForName, initials, money, prettyDate } from "@/lib/palette";
@@ -95,13 +96,7 @@ function at(dateKey: string, hour: number, minute = 0) {
 }
 
 function hourOf(iso: string | null) {
-  if (!iso) return null;
-  const text = formatTimeInZone(new Date(iso), companyTz());
-  const match = text.match(/(\d+):(\d+)\s*(AM|PM)/i);
-  if (!match) return null;
-  let hour = Number(match[1]) % 12;
-  if (match[3].toUpperCase() === "PM") hour += 12;
-  return hour;
+  return hourOfIso(iso, companyTz());
 }
 
 export function ScheduleBoard() {
@@ -189,8 +184,13 @@ export function ScheduleBoard() {
   }
 
   const hoursShown = hourRange(hours, settings?.businessHoursOnly ?? true);
-  const visiblePeople = people.filter((person) => !hidden.includes(person.id) && `${person.name}`.toLowerCase().includes(filter.trim().toLowerCase()));
-  const unscheduled = blocks.filter((block) => !block.start && block.kind !== "event");
+  const tz = companyTz();
+  const visiblePeople = useMemo(
+    () => people.filter((person) => !hidden.includes(person.id) && `${person.name}`.toLowerCase().includes(filter.trim().toLowerCase())),
+    [people, hidden, filter],
+  );
+  const index = useMemo(() => indexScheduleBlocks(blocks, tz), [blocks, tz]);
+  const unscheduled = index.unscheduled;
   const week = date ? Array.from({ length: 7 }, (_, index) => addDaysKey(date, index - new Date(`${date}T12:00:00`).getDay())) : [];
 
   function color(block: Block, person?: Person) {
@@ -201,10 +201,6 @@ export function ScheduleBoard() {
     return person?.color || colorForName(person?.name ?? block.name);
   }
 
-  function onDay(block: Block, day: string) {
-    if (!block.start) return false;
-    return dateKeyInZone(new Date(block.start), companyTz()) === day;
-  }
 
   async function move(block: Block, day: string, personId: string | null, hour: number, duration = 1) {
     await api("/calendar/move", {
@@ -236,9 +232,13 @@ export function ScheduleBoard() {
   const canPlan = officeRole && (myAccess?.canEditEstimates ?? true);
   const nowHour = hourOf(new Date().toISOString());
   const columns = view === "dispatch" ? visiblePeople : view === "week" || view === "month" ? [] : [{ id: "unassigned", name: "Unassigned", color: "#94a3b8" }, ...visiblePeople];
+  const dayBlocks = blocksOnDay(index, date);
+  const gridView = surface !== "map" && view === "schedule";
   const placed = new Map<string, { lane: number; lanes: number }>();
-  for (const person of columns) {
-    for (const [id, value] of laneMap(blocks, person, date)) placed.set(`${person.id}:${id}`, value);
+  if (gridView) {
+    for (const person of columns) {
+      for (const [id, value] of laneMap(dayBlocks, person)) placed.set(`${person.id}:${id}`, value);
+    }
   }
 
   return (
@@ -251,8 +251,8 @@ export function ScheduleBoard() {
           <Button variant="outline" size="sm" type="button" onClick={() => setOptimize(true)}>Optimize by drive time</Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setTray((value) => !value)}>Unscheduled {unscheduled.length}</Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setDate(dateKeyInZone(new Date(), companyTz()))}>Today</Button>
-          <IconButton label="Previous" onClick={() => setDate(addDaysKey(date, view === "timeline" ? -span : view === "month" ? -28 : view === "week" || view === "workweek" || view === "scheduleweek" ? -7 : view === "threeday" ? -3 : -1))}><Chevron dir="left" /></IconButton>
-          <IconButton label="Next" onClick={() => setDate(addDaysKey(date, view === "timeline" ? span : view === "month" ? 28 : view === "week" || view === "workweek" || view === "scheduleweek" ? 7 : view === "threeday" ? 3 : 1))}><Chevron dir="right" /></IconButton>
+          <IconButton label="Previous" onClick={() => setDate(shiftScheduleDate(date, view, span, -1))}><Chevron dir="left" /></IconButton>
+          <IconButton label="Next" onClick={() => setDate(shiftScheduleDate(date, view, span, 1))}><Chevron dir="right" /></IconButton>
           <button className="text-sm font-semibold" type="button" onClick={() => setPicker((value) => !value)}>{view === "timeline" ? timelineTitle(timelineDays(date, span)) : rangeTitle(view, date, week)}</button>
           {picker ? <input className="h-8 rounded-full border border-line px-2 text-xs" type="date" value={date} onChange={(event) => { setDate(event.target.value); setPicker(false); }} /> : null}
           {settings.showHolidays && HOLIDAYS[date] ? <span className="rounded-full bg-tint px-2 py-0.5 text-[10px]">{HOLIDAYS[date]}</span> : null}
@@ -325,7 +325,7 @@ export function ScheduleBoard() {
               </div>
             </div>
           ) : null}
-          {surface === "map" ? <MapView date={date} blocks={blocks} people={people} /> : view === "timeline" && !role ? <p className="text-xs text-muted">Loading the timeline…</p> : view === "timeline" && canPlan ? (
+          {surface === "map" ? <MapView date={date} index={index} people={people} /> : view === "timeline" && !role ? <p className="text-xs text-muted">Loading the timeline…</p> : view === "timeline" && canPlan ? (
             <DispatchTimeline
               people={visiblePeople}
               blocks={blocks}
@@ -345,7 +345,7 @@ export function ScheduleBoard() {
                 return `Moved ${block.name} to ${who}, ${when}. The customer was not texted.${clash}`;
               }}
             />
-          ) : view === "month" ? <MonthGrid date={date} blocks={blocks} /> : view === "week" ? <WeekGrid days={week} blocks={blocks} /> : view === "workweek" ? <WorkWeek date={date} blocks={blocks} people={people} /> : view === "list" ? <Agenda days={week} blocks={blocks} people={people} /> : view === "scheduleweek" ? <ScheduleWeek days={week} blocks={blocks} people={visiblePeople} /> : view === "threeday" ? <ThreeDay date={date} blocks={blocks} people={visiblePeople} /> : view === "dispatch" ? <DispatchRows people={visiblePeople} hours={hoursShown} date={date} blocks={blocks} nowHour={nowHour} /> : view === "day" ? <DayList date={date} blocks={blocks} /> : (
+          ) : view === "month" ? <MonthGrid date={date} index={index} /> : view === "week" ? <WeekGrid days={week} index={index} /> : view === "workweek" ? <WorkWeek date={date} index={index} people={people} /> : view === "list" ? <Agenda days={week} index={index} people={people} /> : view === "scheduleweek" ? <ScheduleWeek days={week} index={index} people={visiblePeople} /> : view === "threeday" ? <ThreeDay date={date} index={index} people={visiblePeople} /> : view === "dispatch" ? <DispatchRows people={visiblePeople} hours={hoursShown} date={date} blocks={dayBlocks} nowHour={nowHour} /> : view === "day" ? <DayList date={date} index={index} /> : (
             <div className="overflow-x-auto rounded-lg border border-line bg-white">
               <div className="grid min-w-[900px]" style={{ gridTemplateColumns: `64px repeat(${Math.max(columns.length, 1)}, minmax(120px, 1fr))` }}>
                 <div />
@@ -356,7 +356,7 @@ export function ScheduleBoard() {
                   </div>
                 ))}
                 {hoursShown.map((hour) => (
-                  <HourRow key={hour} hour={hour} columns={columns} date={date} blocks={blocks} nowHour={nowHour} settings={settings} color={color} placed={placed} onSlot={canPlan ? setSlot : () => undefined} onMove={move} canEdit={canPlan} />
+                  <HourRow key={hour} hour={hour} columns={columns} date={date} blocks={dayBlocks} lookup={blocks} nowHour={nowHour} settings={settings} color={color} placed={placed} onSlot={canPlan ? setSlot : () => undefined} onMove={move} canEdit={canPlan} />
                 ))}
               </div>
             </div>
@@ -377,7 +377,7 @@ export function ScheduleBoard() {
       {returnOpen && slot ? <ReturnVisit slot={slot} onClose={() => setReturnOpen(false)} onBooked={async () => { setReturnOpen(false); setSlot(null); await load(); }} /> : null}
       {gear ? <Gear settings={settings} onClose={() => setGear(false)} onSave={async (next) => { await api("/calendar/settings", { method: "PATCH", body: JSON.stringify(next) }); setGear(false); await load(); }} /> : null}
       {bulk ? <BulkPanel people={people} count={selected.length} onClose={() => setBulk(false)} onApply={async (personId, day, hour) => { for (const key of selected) { const [kind, id] = key.split(":"); const block = blocks.find((item) => item.kind === kind && item.id === id); if (block) await move(block, day, personId, hour); } setSelected([]); setBulk(false); }} /> : null}
-      {optimize ? <OptimizePreview date={date} blocks={blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === date)} onClose={() => setOptimize(false)} onApply={async (ordered) => { for (const [index, block] of ordered.entries()) await move(block, date, block.assigneeUserId, 8 + index); setOptimize(false); }} /> : null}
+      {optimize ? <OptimizePreview date={date} blocks={dayBlocks.filter((block) => block.start)} onClose={() => setOptimize(false)} onApply={async (ordered) => { for (const [index, block] of ordered.entries()) await move(block, date, block.assigneeUserId, 8 + index); setOptimize(false); }} /> : null}
     </div>
   );
 }
@@ -408,8 +408,8 @@ function rangeTitle(view: View, date: string, week: string[]) {
   return prettyDate(date);
 }
 
-function laneMap(blocks: Block[], person: Person, day: string) {
-  const mine = blocks.filter((block) => onColumn(block, person, day)).sort((a, b) => (hourOf(a.start) ?? 0) - (hourOf(b.start) ?? 0));
+function laneMap(blocks: Block[], person: Person) {
+  const mine = blocks.filter((block) => blockOnColumn(block, person.id)).sort((a, b) => (hourOf(a.start) ?? 0) - (hourOf(b.start) ?? 0));
   const result = new Map<string, { lane: number; lanes: number }>();
   let cluster: Block[] = [];
   let clusterEnd = -1;
@@ -552,12 +552,13 @@ function GearIcon() {
   );
 }
 
-function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed, onSlot, onMove, canEdit = true }: {
+function HourRow({ hour, columns, date, blocks, lookup, nowHour, settings, color, placed, onSlot, onMove, canEdit = true }: {
   canEdit?: boolean;
   hour: number;
   columns: Person[];
   date: string;
   blocks: Block[];
+  lookup: Block[];
   nowHour: number | null;
   settings: Settings;
   color: (block: Block, person?: Person) => string;
@@ -574,7 +575,7 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
         {nowHour === hour ? <span className="absolute left-0 right-0 top-1/2 h-px bg-red-500" /> : null}
       </div>
       {columns.map((person) => {
-        const here = blocks.filter((block) => onColumn(block, person, date) && hourOf(block.start) === hour);
+        const here = blocks.filter((block) => blockOnColumn(block, person.id) && hourOf(block.start) === hour);
         return (
           <div
             key={`${person.id}-${hour}`}
@@ -585,7 +586,7 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
               if (!canEdit) return;
               const raw = event.dataTransfer.getData("text/plain");
               const [kind, id] = raw.split(":");
-              const block = blocks.find((item) => item.kind === kind && item.id === id);
+              const block = lookup.find((item) => item.kind === kind && item.id === id);
               if (block) void onMove(block, date, person.id === "unassigned" ? null : person.id, hour, Math.max(1, (hourOf(block.end) ?? hour + 1) - (hourOf(block.start) ?? hour)));
             }}
           >
@@ -646,16 +647,6 @@ function HourRow({ hour, columns, date, blocks, nowHour, settings, color, placed
   );
 }
 
-function onColumn(block: Block, person: Person, day: string) {
-  if (!block.start || dateKeyInZone(new Date(block.start), companyTz()) !== day) return false;
-  if (person.id === "unassigned") return peopleOn(block).length === 0;
-  return peopleOn(block).includes(person.id);
-}
-
-/** Everyone on a block: a job with several people shows under each of them. */
-function peopleOn(block: { assigneeUserId: string | null; assigneeUserIds?: string[] }): string[] {
-  return block.assigneeUserIds?.length ? block.assigneeUserIds : block.assigneeUserId ? [block.assigneeUserId] : [];
-}
 
 function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person[]; hours: number[]; date: string; blocks: Block[]; nowHour: number | null }) {
   return (
@@ -674,7 +665,7 @@ function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person
               {hours.map((hour) => (
                 <td key={hour} className={`relative h-10 border-l border-t border-line ${hour < 7 || hour >= 17 ? "bg-paper" : ""}`}>
                   {nowHour === hour ? <span className="absolute inset-x-0 top-1/2 h-px bg-red-500" /> : null}
-                  {blocks.filter((block) => peopleOn(block).includes(person.id) && block.start && dateKeyInZone(new Date(block.start), companyTz()) === date && hourOf(block.start) === hour).map((block, index, list) => (
+                  {blocks.filter((block) => peopleOn(block).includes(person.id) && hourOf(block.start) === hour).map((block, index, list) => (
                     <Link key={block.id} href={block.href} title={block.name} className="absolute top-1 z-10 truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF", left: `calc(${(index * 100) / list.length}% + 2px)`, width: `calc(${100 / list.length}% - 4px)`, height: 28 }}>{block.name}</Link>
                   ))}
                 </td>
@@ -687,8 +678,8 @@ function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person
   );
 }
 
-function DayList({ date, blocks }: { date: string; blocks: Block[] }) {
-  const items = blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === date).sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
+function DayList({ date, index }: { date: string; index: ScheduleIndex<Block> }) {
+  const items = dayBlocksSorted(index, date);
   return (
     <div className="rounded-lg border border-line bg-white">
       {items.map((block) => (
@@ -702,23 +693,26 @@ function DayList({ date, blocks }: { date: string; blocks: Block[] }) {
   );
 }
 
-function WeekGrid({ days, blocks }: { days: string[]; blocks: Block[] }) {
+function WeekGrid({ days, index }: { days: string[]; index: ScheduleIndex<Block> }) {
   return (
     <div className="grid grid-cols-7 gap-2">
-      {days.map((day) => (
+      {days.map((day) => {
+        const items = blocksOnDay(index, day);
+        return (
         <div key={day} className="min-h-40 rounded-lg border border-line bg-white p-2">
           <p className="text-[10px] text-muted">{prettyDate(day).replace(/, \d{4}$/, "")}</p>
-          {blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
+          {items.map((block) => (
             <Link key={block.id} href={block.href} title={block.name} className="mt-1 block truncate rounded bg-tint px-1 py-0.5 text-[10px]">{block.name}</Link>
           ))}
-          {blocks.every((block) => !block.start || dateKeyInZone(new Date(block.start), companyTz()) !== day) ? <p className="mt-3 text-[10px] text-muted">Nothing scheduled</p> : null}
+          {items.length === 0 ? <p className="mt-3 text-[10px] text-muted">Nothing scheduled</p> : null}
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
 
-function MonthGrid({ date, blocks }: { date: string; blocks: Block[] }) {
+function MonthGrid({ date, index }: { date: string; index: ScheduleIndex<Block> }) {
   const [year, month] = date.split("-").map(Number);
   const first = new Date(Date.UTC(year, month - 1, 1));
   const startPad = first.getUTCDay();
@@ -731,7 +725,7 @@ function MonthGrid({ date, blocks }: { date: string; blocks: Block[] }) {
       {days.map((day) => (
         <div key={day} className={`min-h-20 rounded border border-line bg-white p-1 ${day.slice(5, 7) === date.slice(5, 7) ? "" : "opacity-50"}`}>
           <p className="text-[10px] text-muted">{Number(day.slice(8))}</p>
-          {blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).slice(0, 3).map((block) => (
+          {blocksOnDay(index, day).slice(0, 3).map((block) => (
             <Link key={block.id} href={block.href} className="block truncate text-[10px] text-accent">{block.name}</Link>
           ))}
         </div>
@@ -795,35 +789,36 @@ function Gear({ settings, onClose, onSave }: { settings: Settings; onClose: () =
   );
 }
 
-function dayBlocks(blocks: Block[], day: string) {
-  return blocks.filter((block) => block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
-}
-
-function WorkWeek({ date, blocks, people }: { date: string; blocks: Block[]; people: Person[] }) {
+function WorkWeek({ date, index, people }: { date: string; index: ScheduleIndex<Block>; people: Person[] }) {
   const mondayOffset = (new Date(`${date}T12:00:00`).getDay() + 6) % 7;
-  const days = Array.from({ length: 5 }, (_, index) => addDaysKey(date, index - mondayOffset));
+  const days = Array.from({ length: 5 }, (_, offset) => addDaysKey(date, offset - mondayOffset));
   return (
     <div className="grid grid-cols-5 gap-2">
-      {days.map((day) => (
+      {days.map((day) => {
+        const items = dayBlocksSorted(index, day);
+        return (
         <section key={day} className="min-h-48 rounded-lg border border-line bg-white p-2">
           <p className="text-[11px] font-semibold">{prettyDate(day).replace(/, \d{4}$/, "")}</p>
-          {dayBlocks(blocks, day).map((block) => (
+          {items.map((block) => (
             <Link key={block.id} href={block.href} className="mt-1 block truncate rounded px-1 py-1 text-[10px] text-white" style={{ background: people.find((person) => person.id === block.assigneeUserId)?.color || "#0057FF" }}>{formatTimeInZone(new Date(block.start!), companyTz())} {block.name}</Link>
           ))}
-          {dayBlocks(blocks, day).length === 0 ? <p className="mt-3 text-[10px] text-muted">Nothing scheduled</p> : null}
+          {items.length === 0 ? <p className="mt-3 text-[10px] text-muted">Nothing scheduled</p> : null}
         </section>
-      ))}
+        );
+      })}
     </div>
   );
 }
 
-function Agenda({ days, blocks, people }: { days: string[]; blocks: Block[]; people: Person[] }) {
+function Agenda({ days, index, people }: { days: string[]; index: ScheduleIndex<Block>; people: Person[] }) {
   return (
     <div className="space-y-3">
-      {days.map((day) => (
+      {days.map((day) => {
+        const items = dayBlocksSorted(index, day);
+        return (
         <section key={day} className="rounded-lg border border-line bg-white">
           <h2 className="border-b border-line px-3 py-2 text-[12px] font-semibold">{prettyDate(day)}</h2>
-          {dayBlocks(blocks, day).map((block) => (
+          {items.map((block) => (
             <Link key={block.id} href={block.href} className="grid grid-cols-6 gap-2 border-b border-line px-3 py-2 text-[12px] last:border-0">
               <span>{block.start ? formatTimeInZone(new Date(block.start), companyTz()) : ""}</span>
               <span className="truncate">{block.name}</span>
@@ -833,14 +828,15 @@ function Agenda({ days, blocks, people }: { days: string[]; blocks: Block[]; peo
               <span className="text-right">{money(block.amount)}</span>
             </Link>
           ))}
-          {dayBlocks(blocks, day).length === 0 ? <p className="px-3 py-3 text-[12px] text-muted">Nothing scheduled</p> : null}
+          {items.length === 0 ? <p className="px-3 py-3 text-[12px] text-muted">Nothing scheduled</p> : null}
         </section>
-      ))}
+        );
+      })}
     </div>
   );
 }
 
-function ScheduleWeek({ days, blocks, people }: { days: string[]; blocks: Block[]; people: Person[] }) {
+function ScheduleWeek({ days, index, people }: { days: string[]; index: ScheduleIndex<Block>; people: Person[] }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-line bg-white">
       <table className="min-w-full text-left text-[11px]">
@@ -851,7 +847,7 @@ function ScheduleWeek({ days, blocks, people }: { days: string[]; blocks: Block[
               <td className="p-2">{person.name}</td>
               {days.map((day) => (
                 <td key={day} className="p-1 align-top">
-                  {blocks.filter((block) => peopleOn(block).includes(person.id) && block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
+                  {blocksOnDay(index, day).filter((block) => peopleOn(block).includes(person.id)).map((block) => (
                     <Link key={block.id} href={block.href} className="mb-1 block truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF" }}>{block.name}</Link>
                   ))}
                 </td>
@@ -864,7 +860,7 @@ function ScheduleWeek({ days, blocks, people }: { days: string[]; blocks: Block[
   );
 }
 
-function ThreeDay({ date, blocks, people }: { date: string; blocks: Block[]; people: Person[] }) {
+function ThreeDay({ date, index, people }: { date: string; index: ScheduleIndex<Block>; people: Person[] }) {
   const days = [date, addDaysKey(date, 1), addDaysKey(date, 2)];
   return (
     <div className="space-y-3">
@@ -875,7 +871,7 @@ function ThreeDay({ date, blocks, people }: { date: string; blocks: Block[]; peo
             {people.map((person) => (
               <div key={person.id} className="min-h-16 rounded border border-line bg-white p-1">
                 <p className="truncate text-[10px] text-muted">{person.name}</p>
-                {blocks.filter((block) => peopleOn(block).includes(person.id) && block.start && dateKeyInZone(new Date(block.start), companyTz()) === day).map((block) => (
+                {blocksOnDay(index, day).filter((block) => peopleOn(block).includes(person.id)).map((block) => (
                   <Link key={block.id} href={block.href} className="mt-1 block truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF" }}>{block.name}</Link>
                 ))}
               </div>
@@ -887,20 +883,20 @@ function ThreeDay({ date, blocks, people }: { date: string; blocks: Block[]; peo
   );
 }
 
-function MapView({ date, blocks, people }: { date: string; blocks: Block[]; people: Person[] }) {
+function MapView({ date, index, people }: { date: string; index: ScheduleIndex<Block>; people: Person[] }) {
   const [pins, setPins] = useState<{ block: Block; lat: number; lng: number; order: number }[]>([]);
   const [tileNote, setTileNote] = useState("");
   const host = useRef<HTMLDivElement | null>(null);
-  const visits = dayBlocks(blocks, date).filter((block) => block.address);
+  const visits = useMemo(() => dayBlocksSorted(index, date).filter((block) => block.address), [index, date]);
   useEffect(() => {
     let cancel = false;
-    void Promise.all(visits.map(async (block, index) => {
+    void Promise.all(visits.map(async (block, order) => {
       const query = [block.address, block.city, block.state, block.postal].filter(Boolean).join(", ");
       const point = await api<{ lat: number; lng: number }>(`/geocode?q=${encodeURIComponent(query)}`);
-      return { block, lat: point.lat, lng: point.lng, order: index + 1 };
+      return { block, lat: point.lat, lng: point.lng, order: order + 1 };
     })).then((rows) => { if (!cancel) setPins(rows); }).catch(() => { if (!cancel) setPins([]); });
     return () => { cancel = true; };
-  }, [date, blocks]);
+  }, [date, visits]);
   useEffect(() => {
     const node = host.current;
     if (!node || pins.length === 0) return;
