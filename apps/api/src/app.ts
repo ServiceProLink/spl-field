@@ -410,11 +410,12 @@ export function createApp(deps: AppDeps) {
 
   app.post("/webhooks/ghl", async (c) => {
     const raw = await c.req.text();
-    const result = await ingestWebhook(deps, raw, c.req.header("x-webhook-secret"), c.req.header("x-ghl-delivery"));
+    const queryLocationId = c.req.query("locationId") || c.req.query("location_id") || null;
+    const result = await ingestWebhook(deps, raw, c.req.header("x-webhook-secret"), c.req.header("x-ghl-delivery"), { locationId: queryLocationId });
     const duplicate = Boolean(result.body && typeof result.body === "object" && "duplicate" in result.body && (result.body as { duplicate?: boolean }).duplicate === true);
     if (result.status === 200 && !duplicate) {
       try {
-        routeDealStewardInbound(deps, raw);
+        routeDealStewardInbound(deps, raw, { locationId: queryLocationId });
       } catch (error) {
         console.error("DealSteward inbound", error instanceof Error ? error.message : error);
       }
