@@ -17,15 +17,17 @@ import { PUBLIC_DEMO_COMPANY_ID, isPublicDemoCompany } from "../publicDemoIds";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { canDispatch, isStopKeyword, normalizePhone, renderTemplate, SMS_OPT_OUT_FOOTER } from "@serviceprolink/shared";
+import { canDispatch, displayPhone, isStopKeyword, normalizePhone, renderTemplate, SMS_OPT_OUT_FOOTER } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { assigneeMatchSql, jobAssigneeIds } from "./assignees";
 import { ghlDelivery } from "./compliance";
+import { createCustomer } from "./customerProfile";
 import { ApiError } from "./errors";
 import { ghlFor, resolveTextContact } from "./ghlConnect";
 import { IMAGE_TYPES } from "./jobs";
 import { hasPermission } from "./office";
 import { notifyUsers } from "./push";
+import { matchesCustomerSearch } from "./search";
 import { logSync } from "./stageSync";
 import type { AppDeps, SessionUser } from "./types";
 
@@ -129,12 +131,57 @@ export type ConversationSummary = {
   waitingOnUs: boolean;
 };
 
-/** HCP-style Inbox: one row per customer, newest first, with a per-person unread count. */
+export type InboxCustomerMatch = {
+  customerId: string;
+  customer: { firstName: string; lastName: string; phone: string | null };
+};
+
+export type InboxStartNumber = { phone: string; display: string };
+
+const phoneDigits = (value: string | null | undefined) => String(value ?? "").replace(/\D/g, "");
+
+/** Last 10 digits for US numbers, so +1 / punctuation never hide a match. */
+function phoneKey(value: string | null | undefined): string {
+  const digits = phoneDigits(value);
+  if (digits.length === 11 && digits.startsWith("1")) return digits.slice(1);
+  return digits;
+}
+
+function phonesMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = phoneKey(a);
+  const right = phoneKey(b);
+  return left.length >= 10 && left === right;
+}
+
+function conversationMatchesQuery(item: ConversationSummary, q: string): boolean {
+  if (matchesCustomerSearch({ firstName: item.customer.firstName, lastName: item.customer.lastName, phone: item.customer.phone }, q)) return true;
+  return item.lastMessage.body.toLowerCase().includes(q.toLowerCase());
+}
+
+function canStartUnknownNumber(db: DB, user: SessionUser): boolean {
+  return canDispatch(user.role) || hasPermission(db, user, "edit_customers");
+}
+
+/** Visible customers in this company (office: all; field techs: customers on their jobs). */
+function listVisibleCustomers(db: DB, user: SessionUser): { id: string; first_name: string; last_name: string; phone: string | null }[] {
+  const scope = customerScope(user);
+  return many(
+    db,
+    `SELECT c.id, c.first_name, c.last_name, c.phone FROM customers c WHERE c.company_id = ?${scope.sql} ORDER BY c.last_name, c.first_name`,
+    user.companyId,
+    ...scope.params,
+  );
+}
+
+/**
+ * HCP-style Inbox: one row per customer, newest first, with a per-person unread count.
+ * When `q` is set, also returns matching customers who have never been texted, and a start-new-number
+ * offer when the query is a full phone that isn't already on a customer in this company.
+ */
 export function listConversations(db: DB, user: SessionUser, input: { filter?: string; q?: string } = {}) {
   const filter: ConversationFilter = input.filter === "unread" ? "unread" : "all";
   const scope = customerScope(user);
-  const q = (input.q ?? "").trim().toLowerCase().slice(0, 80);
-  const digits = q.replace(/\D/g, "");
+  const q = (input.q ?? "").trim().slice(0, 80);
   const rows = many<{
     customer_id: string;
     first_name: string;
@@ -190,15 +237,62 @@ export function listConversations(db: DB, user: SessionUser, input: { filter?: s
   }));
   const unreadTotal = conversations.reduce((sum, item) => sum + item.unread, 0);
   const unreadThreads = conversations.filter((item) => item.unread > 0).length;
-  if (q) {
-    conversations = conversations.filter((item) => {
-      const name = `${item.customer.firstName} ${item.customer.lastName}`.toLowerCase();
-      const phone = (item.customer.phone ?? "").replace(/\D/g, "");
-      return name.includes(q) || (digits.length >= 3 && phone.includes(digits)) || item.lastMessage.body.toLowerCase().includes(q);
-    });
-  }
+  const threadedIds = new Set(conversations.map((item) => item.customerId));
+  if (q) conversations = conversations.filter((item) => conversationMatchesQuery(item, q));
   if (filter === "unread") conversations = conversations.filter((item) => item.unread > 0);
-  return { filter, conversations, unreadTotal, unreadThreads };
+
+  let customers: InboxCustomerMatch[] = [];
+  let startNumber: InboxStartNumber | null = null;
+  if (q && filter === "all") {
+    customers = listVisibleCustomers(db, user)
+      .filter((row) => !threadedIds.has(row.id))
+      .filter((row) => matchesCustomerSearch({ firstName: row.first_name, lastName: row.last_name, phone: row.phone }, q))
+      .slice(0, 50)
+      .map((row) => ({
+        customerId: row.id,
+        customer: { firstName: row.first_name, lastName: row.last_name, phone: row.phone },
+      }));
+
+    const normalized = normalizePhone(q);
+    if (normalized && canStartUnknownNumber(db, user)) {
+      const takenInCompany = Boolean(matchInboundCustomer(db, user.companyId, { phone: normalized }));
+      const takenInResults =
+        conversations.some((item) => phonesMatch(item.customer.phone, normalized)) ||
+        customers.some((item) => phonesMatch(item.customer.phone, normalized));
+      if (!takenInCompany && !takenInResults) startNumber = { phone: normalized, display: displayPhone(normalized) };
+    }
+  }
+
+  return { filter, conversations, unreadTotal, unreadThreads, customers, startNumber };
+}
+
+/**
+ * Open a thread for a phone number typed in Inbox search. Reuses the company's existing customer when the
+ * digits match; otherwise creates a customer in this company only. Never looks at another company's rows.
+ */
+export function startConversationByPhone(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
+  if (!hasPermission(deps.db, user, "chat_customers")) throw new ApiError(403, "FORBIDDEN", "Your role does not include texting customers.");
+  const phone = normalizePhone(typeof input.phone === "string" ? input.phone : "");
+  if (!phone) throw new ApiError(400, "BAD_PHONE", "Enter a 10-digit phone number.");
+  const existing = matchInboundCustomer(deps.db, user.companyId, { phone });
+  if (existing) {
+    const visible = assertCustomerVisible(deps.db, user, existing.id);
+    return {
+      customerId: visible.id,
+      created: false,
+      customer: { id: visible.id, firstName: visible.first_name, lastName: visible.last_name, phone: visible.phone },
+    };
+  }
+  if (!canStartUnknownNumber(deps.db, user)) {
+    throw new ApiError(403, "FORBIDDEN", "Ask the office to add this number as a customer before texting it.");
+  }
+  const created = createCustomer(deps, user, { firstName: displayPhone(phone), lastName: "", phone, phoneType: "mobile" });
+  const customer = assertCustomerVisible(deps.db, user, created.id);
+  return {
+    customerId: customer.id,
+    created: true,
+    customer: { id: customer.id, firstName: customer.first_name, lastName: customer.last_name, phone: customer.phone },
+  };
 }
 
 export function unreadConversationCount(db: DB, user: SessionUser): number {

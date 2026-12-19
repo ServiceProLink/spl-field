@@ -17,6 +17,12 @@ type Row = {
   lastMessage: { body: string; direction: string; createdAt: string; automated: boolean; hasMedia: boolean };
   unread: number;
 };
+type CustomerHit = {
+  customerId: string;
+  customer: { firstName: string; lastName: string; phone: string | null };
+};
+type StartNumber = { phone: string; display: string };
+type InboxPayload = { conversations: Row[]; customers?: CustomerHit[]; startNumber?: StartNumber | null; unreadTotal: number };
 type Message = { id: string; direction: string; body: string; media: { url: string }[]; createdAt: string; statusLabel: string; automated: boolean; label: string | null; senderName: string | null; jobNumber: string | null; simulated: boolean };
 type Thread = {
   customer: { id: string; firstName: string; lastName: string; phone: string | null; smsOptedOut: boolean };
@@ -44,6 +50,8 @@ function InboxInner() {
   const [filter, setFilter] = useState<"all" | "unread">("all");
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
+  const [customerHits, setCustomerHits] = useState<CustomerHit[]>([]);
+  const [startNumber, setStartNumber] = useState<StartNumber | null>(null);
   const [unreadTotal, setUnreadTotal] = useState(0);
   const [selected, setSelected] = useState<string | null>(params.get("customer"));
   const [thread, setThread] = useState<Thread | null>(null);
@@ -61,8 +69,10 @@ function InboxInner() {
 
   const loadList = useCallback(async () => {
     try {
-      const data = await api<{ conversations: Row[]; unreadTotal: number }>(`/conversations?filter=${filter}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ""}`);
+      const data = await api<InboxPayload>(`/conversations?filter=${filter}${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ""}`);
       setRows(data.conversations);
+      setCustomerHits(q.trim() ? data.customers ?? [] : []);
+      setStartNumber(q.trim() ? data.startNumber ?? null : null);
       setUnreadTotal(data.unreadTotal);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Inbox didn't load.");
@@ -125,6 +135,23 @@ function InboxInner() {
     } catch (err) { setError(err instanceof Error ? err.message : "Couldn't simulate a reply."); }
   }
 
+  function openCustomer(customerId: string) {
+    if (customerId !== selected) setThread(null);
+    setSelected(customerId);
+  }
+
+  async function startUnknownNumber() {
+    if (!startNumber) return;
+    setBusy(true); setError("");
+    try {
+      const started = await api<{ customerId: string }>("/conversations/start", { method: "POST", body: JSON.stringify({ phone: startNumber.phone }) });
+      openCustomer(started.customerId);
+      await loadList();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't start a text to that number.");
+    } finally { setBusy(false); }
+  }
+
   function addFiles(files: FileList | null) {
     if (!files) return;
     for (const file of Array.from(files).slice(0, 3 - photos.length)) {
@@ -140,7 +167,7 @@ function InboxInner() {
       <div className="mt-3 grid gap-3 md:grid-cols-[320px_1fr]">
         <div className="rounded-lg border border-line bg-white">
           <div className="border-b border-line p-2">
-            <input className="w-full rounded-md border border-line px-2 py-1.5 text-[13px]" placeholder="Search customers or messages" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search conversations" />
+            <input className="w-full rounded-md border border-line px-2 py-1.5 text-[13px]" placeholder="Search customers or messages" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search conversations" data-testid="inbox-search" />
             <div className="mt-2 flex gap-1 text-[12px]">
               {(["all", "unread"] as const).map((key) => (
                 <button key={key} type="button" onClick={() => setFilter(key)} className={`rounded-full px-3 py-1 font-semibold ${filter === key ? "bg-accent" : "bg-search"}`}>{key === "all" ? "All" : "Unread"}</button>
@@ -148,9 +175,10 @@ function InboxInner() {
             </div>
           </div>
           <ul className="max-h-[70vh] overflow-y-auto">
+            {q.trim() && rows.length > 0 ? <li className="bg-search/50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-muted">Texts</li> : null}
             {rows.map((row) => (
               <li key={row.customerId}>
-                <button type="button" onClick={() => { if (row.customerId !== selected) setThread(null); setSelected(row.customerId); }} className={`flex w-full gap-2 border-b border-line px-3 py-2 text-left hover:bg-tint ${selected === row.customerId ? "bg-tint" : ""}`} data-testid={`web-inbox-${row.customerId}`}>
+                <button type="button" onClick={() => openCustomer(row.customerId)} className={`flex w-full gap-2 border-b border-line px-3 py-2 text-left hover:bg-tint ${selected === row.customerId ? "bg-tint" : ""}`} data-testid={`web-inbox-${row.customerId}`}>
                   <div className="min-w-0 flex-1">
                     <div className="flex justify-between gap-2"><span className={`truncate text-[13px] ${row.unread ? "font-bold" : "font-semibold"}`}>{nameOf(row.customer)}</span><span className="shrink-0 text-[11px] text-muted">{when(row.lastMessage.createdAt)}</span></div>
                     <div className="flex justify-between gap-2"><span className="truncate text-[12px] text-muted">{row.lastMessage.direction === "inbound" ? "" : row.lastMessage.automated ? "Auto: " : "You: "}{row.lastMessage.body.replace(/\s+/g, " ") || (row.lastMessage.hasMedia ? "Photo" : "")}</span>{row.unread ? <span className="shrink-0 rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white">{row.unread}</span> : null}</div>
@@ -158,7 +186,28 @@ function InboxInner() {
                 </button>
               </li>
             ))}
-            {rows.length === 0 ? <li className="px-3 py-8 text-center text-[12px] text-muted">{filter === "unread" ? "You're all caught up." : "No texts yet."}</li> : null}
+            {q.trim() && customerHits.length > 0 ? <li className="bg-search/50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-muted">Customers</li> : null}
+            {customerHits.map((hit) => (
+              <li key={hit.customerId}>
+                <button type="button" onClick={() => openCustomer(hit.customerId)} className={`flex w-full gap-2 border-b border-line px-3 py-2 text-left hover:bg-tint ${selected === hit.customerId ? "bg-tint" : ""}`} data-testid={`web-inbox-customer-${hit.customerId}`}>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-semibold">{nameOf(hit.customer)}</div>
+                    <div className="truncate text-[12px] text-muted">{hit.customer.phone ? displayPhone(hit.customer.phone) : "No phone number on file"} · Start new text</div>
+                  </div>
+                </button>
+              </li>
+            ))}
+            {q.trim() && startNumber ? (
+              <li>
+                <button type="button" disabled={busy} onClick={() => void startUnknownNumber()} className="flex w-full gap-2 border-b border-line px-3 py-2 text-left hover:bg-tint" data-testid="web-inbox-start-number">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-semibold">{startNumber.display}</div>
+                    <div className="truncate text-[12px] text-muted">Start new text</div>
+                  </div>
+                </button>
+              </li>
+            ) : null}
+            {rows.length === 0 && customerHits.length === 0 && !startNumber ? <li className="px-3 py-8 text-center text-[12px] text-muted">{filter === "unread" ? "You're all caught up." : q.trim() ? "No customers or texts match." : "No texts yet."}</li> : null}
           </ul>
         </div>
         <div className="flex min-h-[60vh] flex-col rounded-lg border border-line bg-white">
@@ -166,12 +215,13 @@ function InboxInner() {
             <>
               <div className="border-b border-line px-4 py-2">
                 <div className="flex items-center justify-between gap-2">
-                  <div><Link href={`/customers/${thread.customer.id}`} className="text-[15px] font-bold text-accent">{nameOf(thread.customer)}</Link> <span className="text-[12px] text-muted">{thread.customer.phone ? displayPhone(thread.customer.phone) : "No phone"}{thread.customer.smsOptedOut ? " · opted out" : ""}</span></div>
+                  <div><Link href={`/customers/${thread.customer.id}`} className="text-[15px] font-bold text-accent">{nameOf(thread.customer)}</Link> <span className="text-[12px] text-muted">{thread.customer.phone ? displayPhone(thread.customer.phone) : "No phone number on file"}{thread.customer.smsOptedOut ? " · opted out" : ""}</span></div>
                   <div className="flex gap-1">{thread.jobs.slice(0, 3).map((job) => <Link key={job.id} href={`/jobs/${job.id}`} className="rounded-full border border-line px-2 py-0.5 text-[11px]">{job.number}</Link>)}</div>
                 </div>
                 <p className="text-[11px] text-muted">{thread.note}</p>
               </div>
               <div className="max-h-[55vh] flex-1 space-y-2 overflow-y-auto bg-search/40 p-4">
+                {thread.messages.length === 0 ? <p className="py-6 text-center text-[12px] text-muted">No texts yet. Send the first message below.</p> : null}
                 {thread.messages.map((m) => {
                   const mine = m.direction === "outbound";
                   return (

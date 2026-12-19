@@ -64,7 +64,7 @@ const BASE_ARTICLES: HelpArticle[] = [
     keywords: ["inbox", "text", "texts", "sms", "message", "messages", "reply", "chat", "conversation", "mms", "photo", "unread"],
     steps: [
       "Open \"Inbox\" (the Inbox tab on the phone). Each customer has one conversation with every text: yours, automatic ones (estimate sent, on my way, reminders, invoices and receipts) and the customer's replies.",
-      "Use \"All\" or \"Unread\", or search by name, phone or words in a message.",
+      "Use \"All\" or \"Unread\", or search by name, phone or words in a message. Search also finds customers who have never been texted, and a full phone number can start a new text.",
       "Open a conversation, type your text (or tap a quick reply), add a \"Photo\" if you like, and tap \"Send\".",
       "From a customer, job or estimate, tap \"Message\" to jump straight to that customer's conversation.",
     ],
