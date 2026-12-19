@@ -1,11 +1,13 @@
 import { featureOn } from "../features";
 import { queueReviewDrafts, reviewDelayMs, reviewDraftSettings } from "../approvalDrafts";
-import { canDispatch, canManageWorkspace, dateKeyInZone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
+import { canDispatch, canManageWorkspace, isWithinSendWindow, zonedParts } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../../db";
 import { loadUser } from "../access";
-import { withStopFooter } from "../compliance";
+import { ghlDelivery, withStopFooter } from "../compliance";
 import { ApiError } from "../errors";
-import { createEstimate, loadCompany, presentCompany } from "../office";
+import { ensureGhlContact } from "../ghlConnect";
+import { createEstimate, loadCompany, presentCompany, recordCustomerSend } from "../office";
+import { loadConnection } from "../stageSync";
 import type { AppDeps, SessionUser } from "../types";
 import { aiProviderStatus, getAiProvider } from "./provider";
 import { customerGuide } from "./companyKnowledge";
@@ -34,8 +36,9 @@ import { conflictMessage, conflictsFor, explainTime, loadRouting, locate, normal
  *
  * Safety: the AI rep is a Phase 2 feature. It runs only in DEMO_MODE, in tests, or when
  * FEATURE_PHASE2=1 (never set on live). Every outbound message is written to the outbox. While
- * GHL_ALLOW_OUTBOUND is unset (always, today) the outbox row is "blocked" and nothing is sent.
- * Even with outbound open, AI rep messages are stored as drafts: no live send path is wired yet.
+ * GHL_ALLOW_OUTBOUND is unset the outbox row is "blocked" and nothing is sent. When outbound and
+ * the company's direct-send switch are both on, approved (or auto-send) replies go out through
+ * GoHighLevel, looking up or creating the contact first. Opt-outs, quiet hours, and GHL_MODE still apply.
  */
 
 export const AI_CHANNELS = ["text", "email", "chat", "dm", "call"] as const;
@@ -66,7 +69,7 @@ export type AiSettings = {
   minSqft: number;
   estimatorUserId: string | null;
   reviewAfterComplete: boolean;
-  /** "auto": AI replies go straight to the outbox. "approve": AI replies wait as drafts until the office approves each one. */
+  /** "auto": AI replies send (or land in the outbox if outbound is off). "approve": AI replies wait as drafts until the office approves each one. */
   replyMode: "auto" | "approve";
   /** Route-based scheduling: estimator home bases, territories and max drive distance. */
   routing: RoutingSettings;
@@ -460,6 +463,15 @@ export function channelForLead(lead: { source?: string | null; phone?: string | 
 
 const starting = new Map<string, Promise<string | null>>();
 
+/** Starts the AI rep for a brand-new lead. Failures are logged; they never fail lead intake. */
+export async function startAiForNewLead(deps: AppDeps, companyId: string, leadId: string): Promise<void> {
+  try {
+    await startAiConversation(deps, companyId, leadId);
+  } catch (error) {
+    console.error("AI rep start failed", error instanceof Error ? error.message : error);
+  }
+}
+
 /** Called for every brand-new lead. Returns the conversation id, or null when the AI rep is off. */
 export function startAiConversation(deps: AppDeps, companyId: string, leadId: string, channelHint?: AiChannel | null): Promise<string | null> {
   const key = `${companyId}:${leadId}`;
@@ -526,20 +538,113 @@ function logMessage(
   );
 }
 
-/** Writes one outbound message to the outbox. Blocked while outbound is off; a draft otherwise. Never sent from here. */
-function writeOutbox(deps: AppDeps, conversation: Pick<ConversationRow, "company_id" | "lead_id" | "channel" | "estimate_id">, text: string, kind: string): { outboxId: string; status: string } {
-  const lead = conversation.lead_id ? one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ?`, conversation.lead_id) : undefined;
-  const channel = conversation.channel;
-  const to = channel === "email" ? lead?.email ?? null : channel === "text" || channel === "call" ? lead?.phone ?? null : `${channel}:${lead?.number ?? "lead"}`;
-  return writeOutboxTo(deps, conversation.company_id, conversation.estimate_id, channel, to, text, kind);
+function leadForConversation(deps: AppDeps, conversation: Pick<ConversationRow, "company_id" | "lead_id" | "customer_id">): LeadRow | undefined {
+  if (conversation.lead_id) return one<LeadRow>(deps.db, `SELECT * FROM leads WHERE id = ? AND company_id = ?`, conversation.lead_id, conversation.company_id);
+  return undefined;
 }
 
-function writeOutboxTo(deps: AppDeps, companyId: string, estimateId: string | null, channel: string, to: string | null, text: string, kind: string): { outboxId: string; status: string } {
-  const blocked = process.env.GHL_ALLOW_OUTBOUND !== "1" || process.env.DEMO_MODE === "1";
+function sendChannelFor(conversation: Pick<ConversationRow, "channel">, lead: LeadRow | undefined): "text" | "email" | null {
+  if (conversation.channel === "email") return lead?.email ? "email" : lead?.phone ? "text" : null;
+  if (conversation.channel === "text" || conversation.channel === "call") return lead?.phone ? "text" : lead?.email ? "email" : null;
+  if (lead?.phone) return "text";
+  if (lead?.email) return "email";
+  return null;
+}
+
+function autoSendHoldReason(deps: AppDeps, conversation: ConversationRow): string | null {
+  const settings = loadAiSettings(deps.db, conversation.company_id);
+  if (settings.hoursMode === "business_hours" && !isOpenNow(deps.db, conversation.company_id, deps.now())) {
+    return "Office is closed. Held until business hours.";
+  }
+  if (conversation.channel === "text" || conversation.channel === "call") {
+    try {
+      const connection = loadConnection(deps.db, conversation.company_id);
+      if (!isWithinSendWindow(deps.now(), connection.timezone, connection.quiet_start_hour, connection.quiet_end_hour)) {
+        return "Outside quiet hours. Held in the outbox.";
+      }
+    } catch {
+      // No GHL connection row: quiet hours cannot be checked; the send path will fail closed later.
+    }
+  }
+  return null;
+}
+
+/** Writes one outbound message to the outbox and, when live sending is on, posts it through GoHighLevel. */
+async function writeOutbox(
+  deps: AppDeps,
+  conversation: Pick<ConversationRow, "company_id" | "lead_id" | "customer_id" | "channel" | "estimate_id">,
+  text: string,
+  kind: string,
+  options: { live: boolean } = { live: true },
+): Promise<{ outboxId: string; status: string }> {
+  const lead = leadForConversation(deps, conversation);
+  const channel = conversation.channel;
+  const to = channel === "email" ? lead?.email ?? null : channel === "text" || channel === "call" ? lead?.phone ?? null : `${channel}:${lead?.number ?? "lead"}`;
+  return writeOutboxTo(deps, conversation.company_id, conversation.estimate_id, channel, to, text, kind, {
+    live: options.live,
+    customerId: conversation.customer_id ?? lead?.customer_id ?? null,
+    lead,
+  });
+}
+
+async function writeOutboxTo(
+  deps: AppDeps,
+  companyId: string,
+  estimateId: string | null,
+  channel: string,
+  to: string | null,
+  text: string,
+  kind: string,
+  extra: { live?: boolean; customerId?: string | null; lead?: LeadRow; holdReason?: string | null } = {},
+): Promise<{ outboxId: string; status: string }> {
+  const delivery = ghlDelivery(deps.db, companyId);
+  const sendChannel: "text" | "email" | null =
+    channel === "email" ? "email" : channel === "text" || channel === "call" ? "text" : extra.lead?.phone ? "text" : extra.lead?.email ? "email" : channel === "chat" || channel === "dm" ? (extra.lead?.phone ? "text" : extra.lead?.email ? "email" : null) : null;
+  const resolvedChannel = sendChannel ?? sendChannelFor({ channel: channel as AiChannel }, extra.lead);
+  if (extra.live !== false && delivery === "direct" && resolvedChannel && extra.customerId && !extra.holdReason) {
+    // Mock mode skips contact lookup inside recordCustomerSend; link first so inbound replies still match.
+    if (deps.ghl.mode === "mock") {
+      await ensureGhlContact(deps, { companyId, customerId: extra.customerId, channel: resolvedChannel, emailOverride: extra.lead?.email ?? to });
+    }
+    const company = loadCompany(deps.db, companyId);
+    const sent = await recordCustomerSend(deps, {
+      companyId,
+      estimateId,
+      customerId: extra.customerId,
+      channel: resolvedChannel,
+      to: resolvedChannel === "email" ? extra.lead?.email ?? to : extra.lead?.phone ?? to,
+      subject: resolvedChannel === "email" ? (kind === "Review request" ? `How did your floor turn out? ${company.name}` : `Your floor coating request with ${company.name}`) : null,
+      body: text,
+      html: null,
+      attachmentName: null,
+      actorId: null,
+    });
+    return { outboxId: sent.id, status: sent.status };
+  }
+
+  return writeOutboxDraft(deps, companyId, estimateId, channel, to, text, kind, extra.holdReason ?? null);
+}
+
+function writeOutboxDraft(
+  deps: AppDeps,
+  companyId: string,
+  estimateId: string | null,
+  channel: string,
+  to: string | null,
+  text: string,
+  kind: string,
+  holdReason: string | null,
+): { outboxId: string; status: string } {
+  const delivery = ghlDelivery(deps.db, companyId);
+  const blocked = delivery === "blocked";
   const status = blocked ? "blocked" : "draft";
-  const reason = blocked
-    ? `${kind} ${channel === "call" ? "call script" : channel} message. Outbound is off, so nothing was sent.`
-    : `${kind} message stored as a draft. A live send path is not wired yet.`;
+  const reason = holdReason
+    ? `${kind} message stored as a draft. ${holdReason}`
+    : blocked
+      ? `${kind} ${channel === "call" ? "call script" : channel} message. Outbound is off, so nothing was sent.`
+      : delivery === "draft"
+        ? `${kind} message stored as a draft. Direct GoHighLevel send is off for this company.`
+        : `${kind} message stored as a draft.`;
   const outboxId = id("out");
   const company = loadCompany(deps.db, companyId);
   run(
@@ -560,9 +665,19 @@ function writeOutboxTo(deps: AppDeps, companyId: string, estimateId: string | nu
   return { outboxId, status };
 }
 
-function deliver(deps: AppDeps, conversation: ConversationRow, body: string, author: "ai" | "staff", userId: string | null, options: { stopFooter: boolean }): void {
+async function deliver(deps: AppDeps, conversation: ConversationRow, body: string, author: "ai" | "staff", userId: string | null, options: { stopFooter: boolean; auto?: boolean }): Promise<void> {
   const text = conversation.channel === "text" && options.stopFooter ? withStopFooter(body) : body;
-  const { outboxId, status } = writeOutbox(deps, conversation, text, author === "staff" ? "Office" : "AI rep");
+  const holdReason = options.auto ? autoSendHoldReason(deps, conversation) : null;
+  const lead = leadForConversation(deps, conversation);
+  const to = conversation.channel === "email" ? lead?.email ?? null : conversation.channel === "text" || conversation.channel === "call" ? lead?.phone ?? null : `${conversation.channel}:${lead?.number ?? "lead"}`;
+  const { outboxId, status } = holdReason
+    ? await writeOutboxTo(deps, conversation.company_id, conversation.estimate_id, conversation.channel, to, text, author === "staff" ? "Office" : "AI rep", {
+        live: false,
+        customerId: conversation.customer_id ?? lead?.customer_id ?? null,
+        lead,
+        holdReason,
+      })
+    : await writeOutbox(deps, conversation, text, author === "staff" ? "Office" : "AI rep");
   logMessage(deps, { companyId: conversation.company_id, conversationId: conversation.id, direction: "out", author, body: text, delivery: status, outboxId, userId });
 }
 
@@ -589,7 +704,7 @@ async function say(deps: AppDeps, conversation: ConversationRow, settings: AiSet
     logMessage(deps, { companyId: conversation.company_id, conversationId: conversation.id, direction: "out", author: "ai", body, delivery: "pending_approval" });
     return;
   }
-  deliver(deps, conversation, text, "ai", null, { stopFooter: first });
+  await deliver(deps, conversation, text, "ai", null, { stopFooter: first, auto: true });
 }
 
 function discardPendingDrafts(deps: AppDeps, conversationId: string, userId: string | null): void {
@@ -863,7 +978,7 @@ export function releaseToAi(deps: AppDeps, user: SessionUser, conversationId: st
   return getConversation(deps, user, conversationId);
 }
 
-export function staffReply(deps: AppDeps, user: SessionUser, conversationId: string, body: string) {
+export async function staffReply(deps: AppDeps, user: SessionUser, conversationId: string, body: string) {
   requireAvailable();
   requireOffice(user);
   const row = load(deps.db, user.companyId, conversationId);
@@ -871,7 +986,7 @@ export function staffReply(deps: AppDeps, user: SessionUser, conversationId: str
   if (!text) throw new ApiError(400, "EMPTY", "Type a message.");
   if (row.status === "closed") throw new ApiError(409, "OPTED_OUT", "This lead opted out. Do not message them.");
   if (row.status !== "taken_over") takeOver(deps, user, conversationId);
-  deliver(deps, { ...row, status: "taken_over" }, text, "staff", user.id, { stopFooter: false });
+  await deliver(deps, { ...row, status: "taken_over" }, text, "staff", user.id, { stopFooter: false });
   return getConversation(deps, user, conversationId);
 }
 
@@ -942,7 +1057,7 @@ export function queueReviewRequests(deps: AppDeps, companyId: string): number {
       .replace(/\{Company Name\}/g, company.name)
       .replace(/\{Customer First Name\}/g, job.first_name || "there");
     const estimate = one<{ id: string }>(deps.db, `SELECT id FROM estimates WHERE job_id = ? LIMIT 1`, job.id);
-    const { outboxId, status } = writeOutboxTo(deps, companyId, estimate?.id ?? null, channel, channel === "text" ? job.phone : job.email, body, "Review request");
+    const { outboxId, status } = writeOutboxDraft(deps, companyId, estimate?.id ?? null, channel, channel === "text" ? job.phone : job.email, body, "Review request", null);
     queued += 1;
     // AI-booked jobs: show it in the conversation too, so the hand-off pipeline reaches "Review request".
     const conversation = estimate ? one<ConversationRow>(deps.db, `SELECT * FROM ai_conversations WHERE estimate_id = ? AND company_id = ?`, estimate.id, companyId) : undefined;
@@ -959,7 +1074,7 @@ export const queueAiReviewRequests = queueReviewRequests;
 
 /* ---------------- office: approve AI replies ---------------- */
 
-export function reviewDraft(deps: AppDeps, user: SessionUser, conversationId: string, messageId: string, input: Record<string, unknown>) {
+export async function reviewDraft(deps: AppDeps, user: SessionUser, conversationId: string, messageId: string, input: Record<string, unknown>) {
   requireAvailable();
   requireOffice(user);
   const row = load(deps.db, user.companyId, conversationId);
@@ -976,9 +1091,9 @@ export function reviewDraft(deps: AppDeps, user: SessionUser, conversationId: st
   const edited = typeof input.body === "string" && input.body.trim() ? input.body.trim().slice(0, 1000) : null;
   let body = edited ?? message.body;
   // The first text to a lead always carries the opt-out line, even after an edit.
-  const firstOut = !one(deps.db, `SELECT id FROM ai_messages WHERE conversation_id = ? AND direction = 'out' AND delivery IN ('blocked', 'draft', 'sent')`, row.id);
+  const firstOut = !one(deps.db, `SELECT id FROM ai_messages WHERE conversation_id = ? AND direction = 'out' AND delivery IN ('blocked', 'draft', 'sent', 'failed')`, row.id);
   if (row.channel === "text" && firstOut) body = withStopFooter(body);
-  const { outboxId, status } = writeOutbox(deps, row, body, "AI rep (approved by office)");
+  const { outboxId, status } = await writeOutbox(deps, row, body, "AI rep (approved by office)");
   run(
     deps.db,
     `UPDATE ai_messages SET body = ?, original_body = CASE WHEN ? <> body THEN body ELSE NULL END, delivery = ?, outbox_id = ?, approved_by = ?, approved_at = ? WHERE id = ?`,
@@ -1001,7 +1116,7 @@ function releaseHold(deps: AppDeps, companyId: string, estimateId: string, why: 
   run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'hold_released', ?, ?)`, id("eact"), companyId, estimateId, why, stamp);
 }
 
-export function resolveHold(deps: AppDeps, user: SessionUser, estimateId: string, action: string, input: Record<string, unknown>) {
+export async function resolveHold(deps: AppDeps, user: SessionUser, estimateId: string, action: string, input: Record<string, unknown>) {
   requireAvailable();
   requireOffice(user);
   const estimate = one<{ id: string; number: string; booking_hold: string | null; scheduled_start: string | null; scheduled_end: string | null; assignee_user_id: string | null }>(
@@ -1020,15 +1135,15 @@ export function resolveHold(deps: AppDeps, user: SessionUser, estimateId: string
   const stamp = deps.now().toISOString();
   const activity = (type: string, detail: string) =>
     run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("eact"), user.companyId, estimate.id, user.id, type, detail, stamp);
-  const tell = (text: string) => {
-    if (conversation && conversation.status !== "closed") deliver(deps, conversation, text, "staff", user.id, { stopFooter: false });
+  const tell = async (text: string) => {
+    if (conversation && conversation.status !== "closed") await deliver(deps, conversation, text, "staff", user.id, { stopFooter: false });
   };
 
   if (action === "decline") {
     releaseHold(deps, user.companyId, estimate.id, `${user.name} declined the held time.${input.reason ? ` ${String(input.reason).slice(0, 200)}` : ""}`);
     if (conversation) {
       run(deps.db, `UPDATE ai_conversations SET status = CASE WHEN status = 'closed' THEN status ELSE 'handed_off' END, handoff_reason = ?, updated_at = ? WHERE id = ?`, "Office declined the held time. Call the lead to find another time.", stamp, conversation.id);
-      tell(voice(settings.tone, `Sorry${lead ? `, ${lead.first_name}` : ""}, that time ended up not working on our side. Someone from the office will reach out to find a better time.`, "We apologize, that time is no longer available. Our office will contact you to arrange another time.", "That time no longer works. The office will reach out with another time."));
+      await tell(voice(settings.tone, `Sorry${lead ? `, ${lead.first_name}` : ""}, that time ended up not working on our side. Someone from the office will reach out to find a better time.`, "We apologize, that time is no longer available. Our office will contact you to arrange another time.", "That time no longer works. The office will reach out with another time."));
     }
     return { ok: true, status: "declined" };
   }
@@ -1069,7 +1184,7 @@ export function resolveHold(deps: AppDeps, user: SessionUser, estimateId: string
   if (lead) run(deps.db, `UPDATE leads SET status = 'Won', notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, `\n${user.name} confirmed ${estimate.number} for ${label}.`, stamp, stamp, lead.id);
   if (conversation) {
     run(deps.db, `UPDATE ai_conversations SET status = CASE WHEN status IN ('closed', 'taken_over') THEN status ELSE 'booked' END, step = 'booked', updated_at = ? WHERE id = ?`, stamp, conversation.id);
-    tell(
+    await tell(
       voice(
         settings.tone,
         `You're all set${lead ? `, ${lead.first_name}` : ""}! Your free estimate is confirmed for ${label} with ${estimator}. We'll send a reminder the day before.`,
@@ -1221,7 +1336,7 @@ export function aiRepOverview(deps: AppDeps, user: SessionUser) {
     available,
     simulator: simulatorAvailable(),
     provider: aiProviderStatus(),
-    outbound: process.env.GHL_ALLOW_OUTBOUND === "1" && process.env.DEMO_MODE !== "1" ? "draft" : "blocked",
+    outbound: ghlDelivery(deps.db, user.companyId) === "direct" ? "live" : ghlDelivery(deps.db, user.companyId),
     settings,
     team: team.map((person) => ({ id: person.id, name: person.name, role: person.role })),
     nextSlots: available ? availableSlots(deps.db, user.companyId, settings, deps.now()) : [],

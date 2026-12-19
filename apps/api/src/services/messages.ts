@@ -14,7 +14,7 @@ import { ApiError } from "./errors";
 import { logSync } from "./stageSync";
 import type { AppDeps, CustomerRow, GhlConnectionRow, JobRow, SessionUser } from "./types";
 import { loadConnection } from "./stageSync";
-import { ghlFor } from "./ghlConnect";
+import { ghlFor, resolveTextContact } from "./ghlConnect";
 
 export type SendResult = {
   id: string;
@@ -76,7 +76,7 @@ export async function sendJobMessage(
     dedupeKey?: string;
   },
 ): Promise<SendResult> {
-  const customer = one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE id = ?`, input.job.customer_id);
+  const customer = one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE id = ? AND company_id = ?`, input.job.customer_id, input.job.company_id);
   if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
   const connection = loadConnection(deps.db, input.job.company_id);
   const now = deps.now();
@@ -157,9 +157,9 @@ export async function sendJobMessage(
     return { id: messageId, status: "blocked", quietHoursWarning: false, scheduledFor: null, body, error: "Customer opted out – call instead." };
   }
 
-  if (!customer.phone || !customer.ghl_contact_id) {
-    const messageId = insert("skipped", { error: "No GoHighLevel contact phone on this job" });
-    return { id: messageId, status: "skipped", quietHoursWarning: false, scheduledFor: null, body, error: "This job has no GoHighLevel contact to text." };
+  if (!customer.phone) {
+    const messageId = insert("skipped", { error: "No phone on this job" });
+    return { id: messageId, status: "skipped", quietHoursWarning: false, scheduledFor: null, body, error: "This job has no phone number to text." };
   }
 
   if (deps.ghl.mode === "live" && input.job.source === "sample") {
@@ -169,6 +169,7 @@ export async function sendJobMessage(
 
   // Live GoHighLevel posts only when the env flag and the company direct-send setting are both on.
   // Otherwise this stays a local draft or a blocked record. Mock mode remains the test double.
+  // Contact lookup happens after this gate so a blocked send never creates a GoHighLevel contact.
   if (deps.ghl.mode === "live" && ghlDelivery(deps.db, input.job.company_id) !== "direct") {
     const messageId = insert("skipped", { error: "Outbound disabled" });
     logSync(deps.db, {
@@ -190,6 +191,16 @@ export async function sendJobMessage(
     };
   }
 
+  let contactId = customer.ghl_contact_id;
+  if (!contactId) {
+    const linked = await resolveTextContact(deps, { companyId: input.job.company_id, customerId: customer.id });
+    if (!linked.ok) {
+      const messageId = insert("skipped", { error: linked.reason });
+      return { id: messageId, status: "skipped", quietHoursWarning: false, scheduledFor: null, body, error: linked.reason };
+    }
+    contactId = linked.contactId;
+  }
+
   const allowed = isWithinSendWindow(now, connection.timezone, connection.quiet_start_hour, connection.quiet_end_hour);
   if (input.automated && !allowed) {
     const scheduledFor = nextSendWindow(now, connection.timezone, connection.quiet_start_hour, connection.quiet_end_hour).toISOString();
@@ -209,7 +220,7 @@ export async function sendJobMessage(
   try {
     const sent = await ghlFor(deps, input.job.company_id).sendSms({
       locationId: connection.location_id,
-      contactId: customer.ghl_contact_id,
+      contactId: contactId!,
       message: body,
       fromNumber: connection.sms_from_number,
     });
@@ -249,9 +260,9 @@ export async function releaseQueuedMessages(deps: AppDeps, companyId?: string): 
   const now = deps.now();
   const queued = deps.db
     .prepare(
-      `SELECT m.id, m.company_id, m.job_id, m.body, m.attempts, c.ghl_contact_id, c.sms_opted_out, g.location_id, g.sms_from_number, g.timezone, g.quiet_start_hour, g.quiet_end_hour, j.source
+      `SELECT m.id, m.company_id, m.job_id, m.customer_id, m.body, m.attempts, c.ghl_contact_id, c.sms_opted_out, g.location_id, g.sms_from_number, g.timezone, g.quiet_start_hour, g.quiet_end_hour, j.source
        FROM messages m
-       JOIN customers c ON c.id = m.customer_id
+       JOIN customers c ON c.id = m.customer_id AND c.company_id = m.company_id
        JOIN jobs j ON j.id = m.job_id
        JOIN ghl_connections g ON g.company_id = m.company_id
        WHERE m.status = 'queued' AND m.scheduled_for IS NOT NULL AND m.scheduled_for <= ? AND (? IS NULL OR m.company_id = ?)`,
@@ -260,6 +271,7 @@ export async function releaseQueuedMessages(deps: AppDeps, companyId?: string): 
     id: string;
     company_id: string;
     job_id: string;
+    customer_id: string;
     body: string;
     attempts: number;
     ghl_contact_id: string | null;
@@ -277,14 +289,23 @@ export async function releaseQueuedMessages(deps: AppDeps, companyId?: string): 
   for (const message of queued) {
     if (!isWithinSendWindow(now, message.timezone, message.quiet_start_hour, message.quiet_end_hour)) continue;
     if (deps.ghl.mode === "live" && ghlDelivery(deps.db, message.company_id) !== "direct") continue;
-    if (message.sms_opted_out || !message.ghl_contact_id || (deps.ghl.mode === "live" && message.source === "sample")) {
+    if (message.sms_opted_out || (deps.ghl.mode === "live" && message.source === "sample")) {
       run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ?`, "Not sendable", message.id);
       continue;
+    }
+    let contactId = message.ghl_contact_id;
+    if (!contactId) {
+      const linked = await resolveTextContact(deps, { companyId: message.company_id, customerId: message.customer_id });
+      if (!linked.ok) {
+        run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ?`, linked.reason, message.id);
+        continue;
+      }
+      contactId = linked.contactId;
     }
     try {
       const sent = await ghlFor(deps, message.company_id).sendSms({
         locationId: message.location_id,
-        contactId: message.ghl_contact_id,
+        contactId,
         message: message.body,
         fromNumber: message.sms_from_number,
       });

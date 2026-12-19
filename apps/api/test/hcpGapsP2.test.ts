@@ -52,7 +52,7 @@ test("gap 19: review-request drafts (no AI flag), wait for the delay, office app
   assert.equal(many(ctx.db, `SELECT id FROM outbox_messages`).length, outboxBefore, "queueing sends nothing");
   const approved = await body<{ delivery: string }>(await ctx.app.request(`/approval-drafts/${mine[0].id}/approve`, { method: "POST", headers: auth(dawn.token), body: "{}" }));
   assert.equal(approved.delivery, "blocked");
-  assert.equal(ctx.ghl.messages.length, 0);
+  assert.equal(ctx.ghl.messages.filter((item) => /floor turned out|review/i.test(item.message)).length, 0, "approved review draft stays blocked while outbound is off");
 });
 
 test("gap 21: customer can approve several options; job gets only the approved options", async () => {

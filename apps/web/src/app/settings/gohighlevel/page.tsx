@@ -102,6 +102,7 @@ export default function GhlConnectionPage() {
               <p className="mt-2">Job and message events: <span className="font-mono">{conn.webhookUrl}</span></p>
               <p className="text-[11px] text-muted">Routed to this company by its location id. Header X-Webhook-Secret: {conn.webhookSecretHint ?? "not set"}</p>
               <p className="mt-2">New leads: <span className="font-mono">{conn.leadWebhookUrl}</span></p>
+              <p className="mt-1 text-[11px] text-muted">GoHighLevel workflows cannot sign the body. Paste this URL and send the lead-connector secret as header X-Lead-Secret (or X-Webhook-Secret, Authorization: Bearer, or ?token=). HMAC x-lead-signature still works. Copy the connector secret from Settings → Integrations.</p>
               <div className="mt-2 flex items-center gap-2">
                 <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void run(async () => {
                   const data = await api<{ secret: string }>("/settings/ghl-connection/webhook-secret", { method: "POST" });

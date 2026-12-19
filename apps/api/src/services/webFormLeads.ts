@@ -5,6 +5,7 @@ import { ApiError } from "./errors";
 import { loadCompany, recordCustomerSend, type OutboxStatus } from "./office";
 import { sendConversationMessage } from "./conversations";
 import { nextLeadNumber, recordIntake, rememberSource } from "./leads";
+import { startAiForNewLead } from "./ai/rep";
 import { notifyUsers } from "./push";
 import { sendLeadSmsAlert } from "./leadSmsAlerts";
 import { classifyService, cleanServiceType } from "./serviceTypes";
@@ -437,6 +438,7 @@ export async function ingestWebForm(deps: AppDeps, companyId: string, fields: We
   recordIntake(db, companyId, "web_form", JSON.stringify(sanitizeWebFormFields(fields)).slice(0, 20_000), null, leadId);
   if (!deduped) {
     void pushNewLeadAlert(deps, companyId, leadId).catch((error: unknown) => console.error("new lead push failed", error instanceof Error ? error.message : error));
+    await startAiForNewLead(deps, companyId, leadId);
   }
   const autoReply = !deduped && !existing ? await maybeAutoReply(deps, companyId, leadId) : null;
   return { ok: true, customer_id: customerId, lead_id: leadId, lead_number: leadNumber, completeness: state.completeness, missing_fields: state.missingFields, deduped, existing_customer: Boolean(existing), auto_reply: autoReply };

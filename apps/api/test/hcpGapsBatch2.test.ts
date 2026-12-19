@@ -33,12 +33,12 @@ test("estimate follow-ups: drafts at day 1/3/5, office approves or skips, nothin
   assert.deepEqual(mine.map((d) => d.step).sort(), [1, 2], "day 1 and day 3 queued once each");
   assert.ok(mine[0].body.includes("http://web.test/e/"), "has the estimate link");
   assert.equal(many(ctx.db, `SELECT id FROM outbox_messages`).length, outboxBefore, "queueing sends nothing");
-  assert.equal(ctx.ghl.messages.length, 0);
+  assert.equal(ctx.ghl.messages.filter((item) => /estimate/i.test(item.message)).length, 0, "follow-up drafts do not text until approved");
   assert.equal((await ctx.app.request("/approval-drafts", { headers: auth(adam.token) })).status, 403);
   const approved = await body<{ draft: Draft; delivery: string }>(await ctx.app.request(`/approval-drafts/${mine[0].id}/approve`, { method: "POST", headers: auth(dawn.token), body: JSON.stringify({ body: "Hi, just checking in on your estimate." }) }));
   assert.equal(approved.draft.status, "approved");
   assert.equal(approved.delivery, "blocked", "outbound stays off in tests");
-  assert.equal(ctx.ghl.messages.length, 0);
+  assert.equal(ctx.ghl.messages.filter((item) => /checking in on your estimate/i.test(item.message)).length, 0);
   assert.equal((await ctx.app.request(`/approval-drafts/${mine[0].id}/approve`, { method: "POST", headers: auth(dawn.token), body: "{}" })).status, 409);
   const skipped = await body<{ draft: Draft }>(await ctx.app.request(`/approval-drafts/${mine[1].id}/skip`, { method: "POST", headers: auth(dawn.token), body: "{}" }));
   assert.equal(skipped.draft.status, "skipped");

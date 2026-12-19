@@ -175,6 +175,30 @@ export async function ensureGhlContact(
 }
 
 /**
+ * Contact id to text this customer. Already linked: returns the saved id. Otherwise finds or creates the contact in
+ * THIS company's GoHighLevel location (ensureGhlContact) and saves ghl_contact_id. Mock mode still looks up/creates
+ * so tests and local installs record the same link a live send would.
+ */
+export async function resolveTextContact(
+  deps: AppDeps,
+  input: { companyId: string; customerId: string },
+): Promise<EnsureContactResult> {
+  const customer = one<{ ghl_contact_id: string | null }>(
+    deps.db,
+    `SELECT ghl_contact_id FROM customers WHERE id = ? AND company_id = ?`,
+    input.customerId,
+    input.companyId,
+  );
+  if (!customer) return { ok: false, reason: "No customer is linked to this message, so it wasn't sent." };
+  if (customer.ghl_contact_id) return { ok: true, contactId: customer.ghl_contact_id, linked: false };
+  const linked = await ensureGhlContact(deps, { companyId: input.companyId, customerId: input.customerId, channel: "text" });
+  if (linked.ok) return linked;
+  // The mock client (tests / local) has no real contacts; record the call against the customer id if lookup failed.
+  if (deps.ghl.mode === "mock") return { ok: true, contactId: input.customerId, linked: false };
+  return linked;
+}
+
+/**
  * The GoHighLevel client for one company, with that company's rate-limit state.
  * A 429 from GoHighLevel pauses only that company (60 s, doubling to 15 min); other
  * companies keep working.

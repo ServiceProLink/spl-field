@@ -1,7 +1,8 @@
 /**
  * Inbox replies in every made-up demo, with the live GoHighLevel client installed (the production shape).
  * Demo threads get a composer, canned AI suggestions, and a saved message that is marked not sent.
- * A real company keeps the GoHighLevel-contact guard and, once that guard passes, still uses the live send path.
+ * A real company with outbound off still needs a GoHighLevel contact on file. Once outbound is on, an unlinked
+ * customer can be texted: the send looks up or creates the contact.
  */
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -108,7 +109,7 @@ test("public demo on a live install: composer, AI suggestions, and a simulated r
   assert.equal(stopped.aiSuggest, false);
 });
 
-test("live install: a real company without a GoHighLevel contact stays blocked, and a linked one still uses the live send path", async () => {
+test("live install: a real company without a GoHighLevel contact stays blocked while outbound is off, then uses the live send path", async () => {
   delete process.env.DEMO_MODE;
   const { client, calls } = liveGhl();
   const { app, db } = createContext({ ghl: client });
@@ -133,14 +134,24 @@ test("live install: a real company without a GoHighLevel contact stays blocked, 
 
   process.env.GHL_ALLOW_OUTBOUND = "1";
   run(db, "UPDATE companies SET ghl_direct_send = 1 WHERE id = 'co_fortress'");
-  run(db, "UPDATE customers SET ghl_contact_id = 'contact_real' WHERE id = ?", customer.id);
+  const open = await threadOf(app, dawn.token, customer.id);
+  assert.equal(open.canSend, true, open.blocked ?? "");
   const attempted = await app.request(`/customers/${customer.id}/conversation/messages`, {
     method: "POST",
     headers: auth(dawn.token),
     body: JSON.stringify({ body: "Real path, test double only." }),
   });
-  // The live client is not this company's stored token, so the real path refuses instead of simulating.
-  assert.equal(attempted.status, 502, await attempted.clone().text());
+  // Outbound is on, so the send tries to look up the contact. This install has no stored company token, so it refuses instead of simulating.
+  assert.equal(attempted.status, 409, await attempted.clone().text());
+  const failed = one<{ simulated: number; status: string }>(db, "SELECT simulated, status FROM messages WHERE customer_id = ? AND body LIKE 'Real path%'", customer.id);
+  assert.equal(failed, undefined, "a refused lookup is not recorded as a simulated send");
+  run(db, "UPDATE customers SET ghl_contact_id = 'contact_real' WHERE id = ?", customer.id);
+  const linkedAttempt = await app.request(`/customers/${customer.id}/conversation/messages`, {
+    method: "POST",
+    headers: auth(dawn.token),
+    body: JSON.stringify({ body: "Real path, test double only." }),
+  });
+  assert.equal(linkedAttempt.status, 502, await linkedAttempt.clone().text());
   const row = one<{ simulated: number; ghl_message_id: string | null; status: string }>(
     db,
     "SELECT simulated, ghl_message_id, status FROM messages WHERE customer_id = ? AND body LIKE 'Real path%'",

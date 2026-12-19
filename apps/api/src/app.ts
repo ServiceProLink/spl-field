@@ -197,9 +197,11 @@ import {
   getVisibleLead,
   runDueAutomations,
   setAutomation,
+  rotateConnectorSecret,
   setConnector,
   updateLeadArchive,
   updateLeadStage,
+  verifyGhlLeadAuth,
   verifySignature,
 } from "./services/leads";
 import { bulkPriceBook, createPriceBookItem, exportPriceBookCsv, listPriceBook, reorderPriceBook, updatePriceBookItem } from "./services/priceBook";
@@ -536,9 +538,15 @@ export function createApp(deps: AppDeps) {
     const companyId = c.req.param("companyId");
     try {
       const connector = connectorOrThrow(deps.db, companyId, "gohighlevel");
-      if (!verifySignature(connector.secret, raw, c.req.header("x-lead-signature"))) {
+      if (!verifyGhlLeadAuth(connector.secret, raw, {
+        signature: c.req.header("x-lead-signature"),
+        leadSecret: c.req.header("x-lead-secret"),
+        webhookSecret: c.req.header("x-webhook-secret"),
+        authorization: c.req.header("authorization"),
+        token: c.req.query("token"),
+      })) {
         recordIntake(deps.db, companyId, "gohighlevel", raw, "Bad signature", null);
-        return c.json({ error: { code: "BAD_SIGNATURE", message: "GoHighLevel lead signature did not match." } }, 401);
+        return c.json({ error: { code: "BAD_SIGNATURE", message: "GoHighLevel lead signature or token did not match." } }, 401);
       }
       const body = JSON.parse(raw) as Record<string, unknown>;
       const contact = (body.contact && typeof body.contact === "object" ? body.contact : body) as Record<string, unknown>;
@@ -1963,10 +1971,11 @@ export function createApp(deps: AppDeps) {
 
   authed.get("/integrations", (c) => {
     requireDispatch(c.get("user"));
-    return c.json({ connectors: listConnectors(deps.db, c.get("user").companyId), events: listIntake(deps.db, c.get("user").companyId) });
+    return c.json({ connectors: listConnectors(deps.db, c.get("user").companyId, deps.publicApiUrl), events: listIntake(deps.db, c.get("user").companyId) });
   });
 
   authed.patch("/integrations/:kind", async (c) => c.json({ connectors: setConnector(deps.db, c.get("user"), c.req.param("kind"), await readJson(c)) }));
+  authed.post("/integrations/:kind/secret", (c) => c.json(rotateConnectorSecret(deps.db, c.get("user"), c.req.param("kind"))));
 
   authed.post("/integrations/:kind/test", async (c) => {
     // Creates a sample lead, so office only (was open to any signed-in user).
@@ -2364,16 +2373,16 @@ export function createApp(deps: AppDeps) {
 
   authed.post("/ai/conversations/:id/release", (c) => c.json({ conversation: releaseToAi(deps, c.get("user"), c.req.param("id")) }));
 
-  authed.post("/ai/conversations/:id/reply", async (c) => c.json({ conversation: staffReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
+  authed.post("/ai/conversations/:id/reply", async (c) => c.json({ conversation: await staffReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
 
-  authed.post("/ai/conversations/:id/drafts/:messageId", async (c) => c.json({ conversation: reviewDraft(deps, c.get("user"), c.req.param("id"), c.req.param("messageId"), await readJson(c)) }));
+  authed.post("/ai/conversations/:id/drafts/:messageId", async (c) => c.json({ conversation: await reviewDraft(deps, c.get("user"), c.req.param("id"), c.req.param("messageId"), await readJson(c)) }));
   authed.get("/ai/routing/suggest", (c) => {
     const settings = loadAiSettings(deps.db, c.get("user").companyId);
     return c.json(routeSuggestions(deps, c.get("user"), { estimateId: c.req.query("estimateId") ?? undefined, q: c.req.query("q") ?? undefined }, settings.booking, settings.estimatorUserId));
   });
   authed.get("/ai/routing/day", (c) => c.json(routeDay(deps, c.get("user"), { userId: c.req.query("userId") ?? undefined, date: c.req.query("date") ?? undefined, estimateId: c.req.query("estimateId") ?? undefined })));
   authed.post("/ai/routing/book/:estimateId", async (c) => c.json(routeBook(deps, c.get("user"), c.req.param("estimateId"), await readJson(c), loadAiSettings(deps.db, c.get("user").companyId).booking.slotMinutes)));
-  authed.post("/ai/holds/:estimateId/:action", async (c) => c.json(resolveHold(deps, c.get("user"), c.req.param("estimateId"), c.req.param("action"), await readJson(c))));
+  authed.post("/ai/holds/:estimateId/:action", async (c) => c.json(await resolveHold(deps, c.get("user"), c.req.param("estimateId"), c.req.param("action"), await readJson(c))));
   authed.post("/ai/conversations/:id/simulate", async (c) => c.json({ conversation: await simulateLeadReply(deps, c.get("user"), c.req.param("id"), String((await readJson(c)).body ?? "")) }));
 
   authed.get("/ask", (c) => c.json({ available: askMode() !== "off", mode: askMode(), suggestions: askSuggestions(deps.db, c.get("user")), provider: aiProviderStatus(), ai: { ...assistStatus(deps.db, c.get("user"), deps.now()), canDraft: canDraftEstimate(deps, c.get("user")) } }));

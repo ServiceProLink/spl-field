@@ -152,6 +152,7 @@ const LEGIT_200_WITH_VICTIM_PARAM = new Set<string>([
   "PUT /message-templates/:key",
   "PATCH /integrations/:kind",
   "POST /integrations/:kind/test",
+  "POST /integrations/:kind/secret",
   "POST /accounting/:provider/connect",
   "POST /accounting/:provider/disconnect",
   "POST /accounting/:provider/sync",

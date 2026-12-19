@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { SettingsNav } from "@/components/settings-nav";
 import { OutboundWebhooksCard } from "@/components/outbound-webhooks";
 
-type Connector = { kind: string; enabled: boolean; secretMasked: string; webhookPath: string; lastReceivedAt: string | null; lastError: string | null };
+type Connector = { kind: string; enabled: boolean; secretMasked: string; webhookPath: string; webhookUrl?: string; authHint?: string; tokenHeader?: string; lastReceivedAt: string | null; lastError: string | null };
 type WebForm = { url: string; urlWithToken: string; token: string; autoReplyEnabled: boolean; fields: string[] };
 type InboundEmailRow = { id: string; fromEmail: string | null; fromName: string | null; subject: string | null; action: "lead_created" | "lead_updated" | "customer_note" | "ignored"; reason: string | null; leadId: string | null; customerId: string | null; filled: string[]; createdAt: string };
 type InboundEmail = { url: string; urlWithToken: string; token: string; tokenHeader: string; enabled: boolean; autoReplyEnabled: boolean; fields: string[]; setup: { name: string; steps: string }[]; recent: InboundEmailRow[] };
@@ -13,7 +13,7 @@ type LeadAlerts = { enabled: boolean; phone: string; phoneE164: string; textingC
 type EventRow = { id: string; connector: string; error: string | null; createdAt: string };
 
 const COPY: Record<string, string> = {
-  gohighlevel: "GoHighLevel ContactCreate, form, or opportunity webhook. Nothing is configured in GoHighLevel from this screen.",
+  gohighlevel: "GoHighLevel ContactCreate, form, or opportunity webhook. Workflows can post with the connector secret in a header; HMAC signatures still work.",
   webhook: "Generic JSON for Zapier, Make, Facebook Lead Ads, website forms, or Thumbtack. Fields: firstName, lastName, phone, email, address1, city, source, notes, externalId.",
   email: "Forward Angi or Google Local Services notification mail to this parser. The raw message is stored for audit.",
 };
@@ -29,6 +29,7 @@ export default function IntegrationsPage() {
   const [alerts, setAlerts] = useState<LeadAlerts | null>(null);
   const [alertPhone, setAlertPhone] = useState("");
   const [alertBusy, setAlertBusy] = useState(false);
+  const [freshSecret, setFreshSecret] = useState<{ kind: string; secret: string } | null>(null);
   function load() {
     api<{ connectors: Connector[]; events: EventRow[] }>("/integrations").then((data) => { setConnectors(data.connectors); setEvents(data.events); }).catch(() => undefined);
     api<{ webForm: WebForm }>("/settings/web-form").then((data) => setWebForm(data.webForm)).catch(() => undefined);
@@ -195,10 +196,19 @@ export default function IntegrationsPage() {
               </div>
               <p className="mt-1 text-[12px] text-muted">{COPY[item.kind]}</p>
               <p className="mt-2 text-[12px]">Status {item.enabled ? "On" : "Off"} · Secret {item.secretMasked}</p>
-              <p className="text-[12px]">URL {item.webhookPath}</p>
+              <p className="text-[12px]">URL <span className="font-mono">{item.webhookUrl || item.webhookPath}</span>
+                {item.webhookUrl ? <button type="button" className="ml-2 text-accent" onClick={() => void copy(item.webhookUrl!, "Webhook URL")}>Copy</button> : null}
+              </p>
+              {item.kind === "gohighlevel" ? (
+                <div className="mt-2 rounded-md bg-paper p-2 text-[11px] text-muted" data-testid="ghl-lead-webhook-setup">
+                  <p>{item.authHint}</p>
+                  <p className="mt-1">Ready to paste: POST <span className="font-mono text-ink">{item.webhookUrl || item.webhookPath}</span> with header <span className="font-mono text-ink">{item.tokenHeader ?? "X-Lead-Secret"}: YOUR_SECRET</span></p>
+                  {freshSecret?.kind === "gohighlevel" ? <p className="mt-1 font-mono text-ink">Copy now, shown once: {freshSecret.secret}</p> : null}
+                </div>
+              ) : null}
               <p className="text-[12px]">Last received {item.lastReceivedAt || "never"}{item.lastError ? ` · Error ${item.lastError}` : ""}</p>
               <div className="mt-2 flex gap-2">
-                <button className="rounded-full border border-line px-3 py-1 text-[11px]" type="button" onClick={() => void api(`/integrations/${item.kind}`, { method: "PATCH", body: JSON.stringify({ regenerate: true }) }).then(load)}>Regenerate secret</button>
+                <button className="rounded-full border border-line px-3 py-1 text-[11px]" type="button" onClick={() => void api<{ secret: string }>(`/integrations/${item.kind}/secret`, { method: "POST" }).then((data) => { setFreshSecret({ kind: item.kind, secret: data.secret }); setMessage("New secret made. Copy it now; it is shown once."); load(); })}>Regenerate secret</button>
                 <button className="rounded-full bg-accent px-3 py-1 text-[11px] text-white" type="button" onClick={() => void api(`/integrations/${item.kind}/test`, { method: "POST" }).then(() => { setMessage("Sample lead created in New Lead."); load(); })}>Send test lead</button>
               </div>
               {item.kind === "webhook" ? <pre className="mt-2 overflow-auto rounded bg-paper p-2 text-[10px]">{`<form method="post" action="${item.webhookPath}">\n  <input name="firstName" />\n  <input name="phone" />\n</form>`}</pre> : null}
