@@ -126,7 +126,7 @@ import { registerDealStewardRoutes } from "./dealsteward/routes";
 import { routeDealStewardInbound } from "./dealsteward/inbound";
 import { ingestWebhook } from "./services/webhooks";
 import { suggestTextReplies } from "./services/ai/textSuggest";
-import { getConversation as getCustomerThread, listConversations, markConversationRead, readMessageMedia, sendConversationMessage, simulateCustomerReply } from "./services/conversations";
+import { getConversation as getCustomerThread, listConversations, markConversationRead, readMessageMedia, sendConversationMessage, simulateCustomerReply, startConversationByPhone } from "./services/conversations";
 import { listTermsVersions } from "./services/compliance";
 import { locateAddress } from "./services/locate";
 import { cachedHousePhoto } from "./services/housePhoto";
@@ -1207,6 +1207,12 @@ export function createApp(deps: AppDeps) {
   authed.get("/conversations", (c) => {
     assertUserPermission(c.get("user"), deps.db, "chat_customers");
     return c.json(listConversations(deps.db, c.get("user"), { filter: c.req.query("filter"), q: c.req.query("q") }));
+  });
+  // Inbox search: start a first text to a number that isn't a customer yet. Company-scoped; reuses a matching customer.
+  authed.post("/conversations/start", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    const started = startConversationByPhone(deps, c.get("user"), await readJson(c));
+    return c.json(started, started.created ? 201 : 200);
   });
   authed.get("/customers/:id/conversation", (c) => {
     assertUserPermission(c.get("user"), deps.db, "chat_customers");

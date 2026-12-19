@@ -20,7 +20,9 @@ export type ConversationRow = {
   waitingOnUs: boolean;
 };
 
-type Payload = { filter: "all" | "unread"; conversations: ConversationRow[]; unreadTotal: number; unreadThreads: number };
+type CustomerHit = { customerId: string; customer: { firstName: string; lastName: string; phone: string | null } };
+type StartNumber = { phone: string; display: string };
+type Payload = { filter: "all" | "unread"; conversations: ConversationRow[]; customers?: CustomerHit[]; startNumber?: StartNumber | null; unreadTotal: number; unreadThreads: number };
 
 export function personName(customer: { firstName: string; lastName: string; phone?: string | null }): string {
   return `${customer.firstName ?? ""} ${customer.lastName ?? ""}`.trim() || (customer.phone ? displayPhone(customer.phone) : "Customer");
@@ -55,6 +57,7 @@ export function InboxScreen({ onOpen, onUnread, onNew }: { onOpen: (customerId: 
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [starting, setStarting] = useState(false);
   const live = useRef(true);
 
   const load = useCallback(async () => {
@@ -82,6 +85,23 @@ export function InboxScreen({ onOpen, onUnread, onNew }: { onOpen: (customerId: 
   }, [load, q]);
 
   const chip = (on: boolean) => [ui.chip, { borderColor: on ? colors.accent : colors.line, backgroundColor: on ? colors.accent : colors.panel }];
+  const searching = Boolean(q.trim());
+  const customerHits = searching ? data?.customers ?? [] : [];
+  const startNumber = searching ? data?.startNumber ?? null : null;
+  const noHits = Boolean(data && data.conversations.length === 0 && customerHits.length === 0 && !startNumber);
+
+  async function startUnknownNumber() {
+    if (!startNumber || starting) return;
+    setStarting(true);
+    try {
+      const started = await api<{ customerId: string }>("/conversations/start", { method: "POST", body: JSON.stringify({ phone: startNumber.phone }) });
+      onOpen(started.customerId);
+    } catch (err) {
+      if (live.current) setError(err instanceof Error ? err.message : "Couldn't start a text to that number.");
+    } finally {
+      if (live.current) setStarting(false);
+    }
+  }
 
   return (
     <ScrollView
@@ -118,10 +138,11 @@ export function InboxScreen({ onOpen, onUnread, onNew }: { onOpen: (customerId: 
       </View>
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {!data && !error ? <ActivityIndicator style={{ marginTop: 24 }} color={colors.accent} /> : null}
-      {data && data.conversations.length === 0 ? (
-        <Text style={ui.empty}>{q ? "No conversations match." : filter === "unread" ? "You're all caught up." : "No texts yet. Open a customer and tap Message to start one."}</Text>
+      {noHits ? (
+        <Text style={ui.empty}>{q ? "No customers or texts match." : filter === "unread" ? "You're all caught up." : "No texts yet. Open a customer and tap Message to start one."}</Text>
       ) : null}
       <View style={{ marginTop: 6 }}>
+        {searching && (data?.conversations.length ?? 0) > 0 ? <Text style={[ui.meta, { marginTop: 8, fontFamily: fonts.bold }]}>Texts</Text> : null}
         {data?.conversations.map((row) => {
           const unread = row.unread > 0;
           return (
@@ -151,6 +172,36 @@ export function InboxScreen({ onOpen, onUnread, onNew }: { onOpen: (customerId: 
             </Pressable>
           );
         })}
+        {customerHits.length > 0 ? <Text style={[ui.meta, { marginTop: 12, fontFamily: fonts.bold }]}>Customers</Text> : null}
+        {customerHits.map((hit) => (
+          <Pressable
+            key={hit.customerId}
+            onPress={() => onOpen(hit.customerId)}
+            testID={`inbox-customer-${hit.customerId}`}
+            style={({ pressed }) => [{ flexDirection: "row", gap: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, alignItems: "center", opacity: pressed ? 0.7 : 1 }]}
+          >
+            <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: colors.navySoft, alignItems: "center", justifyContent: "center" }}>
+              <Text style={{ color: colors.white, fontFamily: fonts.bold }}>{initials(hit.customer)}</Text>
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={{ fontFamily: fonts.semibold, fontSize: 16, color: colors.ink }} numberOfLines={1}>{personName(hit.customer)}</Text>
+              <Text style={{ color: colors.muted, fontFamily: fonts.body, fontSize: 14, marginTop: 2 }} numberOfLines={1}>
+                {hit.customer.phone ? displayPhone(hit.customer.phone) : "No phone on file"} · Start new text
+              </Text>
+            </View>
+          </Pressable>
+        ))}
+        {startNumber ? (
+          <Pressable
+            onPress={() => void startUnknownNumber()}
+            disabled={starting}
+            testID="inbox-start-number"
+            style={({ pressed }) => [{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.line, opacity: pressed || starting ? 0.7 : 1 }]}
+          >
+            <Text style={{ fontFamily: fonts.semibold, fontSize: 16, color: colors.ink }}>{startNumber.display}</Text>
+            <Text style={{ color: colors.muted, fontFamily: fonts.body, fontSize: 14, marginTop: 2 }}>Start new text</Text>
+          </Pressable>
+        ) : null}
       </View>
     </ScrollView>
   );
