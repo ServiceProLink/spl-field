@@ -55,7 +55,10 @@ Webhook custom fields the app **reads** when a job is created (names inside `cus
 
 URL: `POST {PUBLIC_API_URL}/webhooks/ghl`  
 Header: `X-Webhook-Secret: <GHL_WEBHOOK_SECRET>`  
-Optional header: `X-GHL-Delivery` so a retry of the same delivery is ignored.
+Optional header: `X-GHL-Delivery` so a retry of the same delivery is ignored.  
+Optional query: `?locationId=` when the workflow payload does not already carry a location id.
+
+Standard Workflow Webhook actions send GoHighLevel's native contact payload (`contact_id`, `phone`, `location.id`, `message.body`) and put Custom Data under `customData`. `/webhooks/ghl` reads that shape and the flat JSON examples below.
 
 Trigger the workflow on:
 

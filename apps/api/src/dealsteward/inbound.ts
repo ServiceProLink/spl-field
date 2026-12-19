@@ -1,5 +1,6 @@
 import { isStopKeyword, normalizePhone } from "@serviceprolink/shared";
 import { id, many, one, run } from "../db";
+import { normalizeGhlWebhookPayload } from "../services/ghlWebhookPayload";
 import type { AppDeps } from "../services/types";
 
 type PartyHit = { id: string; deal_id: string; company_id: string };
@@ -9,7 +10,7 @@ type PartyHit = { id: string; deal_id: string; company_id: string };
  * Called only after the existing webhook handler has already accepted the delivery.
  * Writes deal tables only. Never creates jobs, customers, or contractor messages.
  */
-export function routeDealStewardInbound(deps: AppDeps, raw: string): void {
+export function routeDealStewardInbound(deps: AppDeps, raw: string, extras?: { locationId?: string | null }): void {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -17,7 +18,7 @@ export function routeDealStewardInbound(deps: AppDeps, raw: string): void {
     return;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-  const body = parsed as Record<string, unknown>;
+  const body = normalizeGhlWebhookPayload(parsed as Record<string, unknown>, extras?.locationId);
   const type = String(body.type ?? body.event ?? "").toLowerCase();
   if (!type.includes("inbound") && !type.includes("message")) return;
   const message = body.message && typeof body.message === "object" && !Array.isArray(body.message) ? (body.message as Record<string, unknown>) : {};
@@ -27,7 +28,7 @@ export function routeDealStewardInbound(deps: AppDeps, raw: string): void {
   if (!locationId) return;
   const connection = one<{ company_id: string }>(deps.db, `SELECT company_id FROM ghl_connections WHERE location_id = ? AND location_id != ''`, locationId);
   if (!connection) return;
-  const contactId = text(body.contactId) || text(message.contactId) || "";
+  const contactId = text(body.contactId) || text(body.contact_id) || text(message.contactId) || "";
   const phone = normalizePhone(text(message.phone) || text(message.from) || text(body.phone) || text(body.from));
   const textBody = text(message.body) || text(message.text) || text(body.body) || text(body.message) || text(body.text);
   const providerId = text(message.id) || text(message.messageId) || text(body.messageId) || null;

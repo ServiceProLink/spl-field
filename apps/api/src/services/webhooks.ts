@@ -11,6 +11,7 @@ import { ghlFor } from "./ghlConnect";
 import { routeInboundToAiRep } from "./ai/rep";
 import { matchInboundCustomer, recordInboundText, recordProviderOutbound } from "./conversations";
 import { emitWebhookEvent } from "./outboundWebhooks";
+import { logGhlWebhookRejected, normalizeGhlWebhookPayload } from "./ghlWebhookPayload";
 
 type Json = Record<string, unknown>;
 
@@ -53,7 +54,7 @@ function contactFrom(body: Json): Partial<GhlContact> & { id?: string } {
   const contact = asRecord(body.contact) ?? asRecord(body.contactDetails);
   const custom = asRecord(body.customFields) ?? asRecord(body.customField);
   return {
-    id: pick(body, ["contactId"]) ?? pick(asRecord(body.opportunity), ["contactId"]) ?? pick(contact, ["id", "contactId"]) ?? undefined,
+    id: pick(body, ["contactId", "contact_id"]) ?? pick(asRecord(body.opportunity), ["contactId", "contact_id"]) ?? pick(contact, ["id", "contactId", "contact_id"]) ?? undefined,
     firstName: pick(contact, ["firstName", "first_name"]) ?? pick(body, ["firstName", "first_name"]) ?? "",
     lastName: pick(contact, ["lastName", "last_name"]) ?? pick(body, ["lastName", "last_name"]) ?? "",
     phone: normalizePhone(pick(contact, ["phone", "phoneNumber"]) ?? pick(body, ["phone"])),
@@ -111,24 +112,46 @@ function upsertCustomer(db: DB, companyId: string, contact: ReturnType<typeof co
   return one<CustomerRow>(db, `SELECT * FROM customers WHERE id = ?`, customerId) as CustomerRow;
 }
 
-export async function ingestWebhook(deps: AppDeps, rawBody: string, secretHeader: string | undefined, deliveryHeader: string | undefined): Promise<{ status: number; body: unknown }> {
+export async function ingestWebhook(
+  deps: AppDeps,
+  rawBody: string,
+  secretHeader: string | undefined,
+  deliveryHeader: string | undefined,
+  extras?: { locationId?: string | null },
+): Promise<{ status: number; body: unknown }> {
+  const queryLocationId = extras?.locationId?.trim() || null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawBody) as unknown;
   } catch {
+    logGhlWebhookRejected({ status: 400, code: "BAD_JSON", queryLocationPresent: Boolean(queryLocationId) });
     return { status: 400, body: { error: { code: "BAD_JSON", message: "Webhook body must be JSON." } } };
   }
-  const body = asRecord(parsed);
-  if (!body) return { status: 400, body: { error: { code: "BAD_JSON", message: "Webhook body must be a JSON object." } } };
+  const raw = asRecord(parsed);
+  if (!raw) {
+    logGhlWebhookRejected({ status: 400, code: "BAD_JSON", queryLocationPresent: Boolean(queryLocationId) });
+    return { status: 400, body: { error: { code: "BAD_JSON", message: "Webhook body must be a JSON object." } } };
+  }
+  const body = normalizeGhlWebhookPayload(raw, queryLocationId);
 
   const locationId = pick(body, ["locationId", "location_id"]);
-  if (!locationId) return { status: 400, body: { error: { code: "LOCATION_REQUIRED", message: "locationId is required." } } };
+  if (!locationId) {
+    logGhlWebhookRejected({ status: 400, code: "LOCATION_REQUIRED", queryLocationPresent: Boolean(queryLocationId), body: raw });
+    return { status: 400, body: { error: { code: "LOCATION_REQUIRED", message: "locationId is required." } } };
+  }
   // Routed by location id: each GoHighLevel location belongs to exactly one company (unique index).
   const connection = one<GhlConnectionRow>(deps.db, `SELECT * FROM ghl_connections WHERE location_id = ? AND location_id != ''`, locationId);
-  if (!connection) return { status: 404, body: { error: { code: "UNKNOWN_LOCATION", message: "No tenant is configured for that location." } } };
+  if (!connection) {
+    logGhlWebhookRejected({ status: 404, code: "UNKNOWN_LOCATION", locationId, queryLocationPresent: Boolean(queryLocationId), body: raw });
+    return { status: 404, body: { error: { code: "UNKNOWN_LOCATION", message: "No tenant is configured for that location." } } };
+  }
   const tenant = one<{ status: string }>(deps.db, `SELECT status FROM companies WHERE id = ?`, connection.company_id);
-  if (!tenant || tenant.status === "closed") return { status: 410, body: { error: { code: "COMPANY_CLOSED", message: "That company is closed." } } };
+  if (!tenant || tenant.status === "closed") {
+    logGhlWebhookRejected({ status: 410, code: "COMPANY_CLOSED", locationId, queryLocationPresent: Boolean(queryLocationId), body: raw });
+    return { status: 410, body: { error: { code: "COMPANY_CLOSED", message: "That company is closed." } } };
+  }
   if (!secretsMatch(secretHeader, connection.webhook_secret)) {
+    logGhlWebhookRejected({ status: 401, code: "BAD_SECRET", locationId, queryLocationPresent: Boolean(queryLocationId), body: raw });
     return { status: 401, body: { error: { code: "BAD_SECRET", message: "Webhook secret did not match." } } };
   }
 
@@ -167,7 +190,11 @@ export async function ingestWebhook(deps: AppDeps, rawBody: string, secretHeader
       detail: { message: error instanceof Error ? error.message : "Webhook failed" },
       now: deps.now(),
     });
-    if (error instanceof ApiError) return { status: error.status, body: { error: { code: error.code, message: error.message } } };
+    if (error instanceof ApiError) {
+      logGhlWebhookRejected({ status: error.status, code: error.code, locationId, body: raw });
+      return { status: error.status, body: { error: { code: error.code, message: error.message } } };
+    }
+    logGhlWebhookRejected({ status: 500, code: "WEBHOOK_FAILED", locationId, body: raw });
     return { status: 500, body: { error: { code: "WEBHOOK_FAILED", message: "Webhook could not be processed." } } };
   }
 }
@@ -317,7 +344,7 @@ async function opportunity(deps: AppDeps, connection: GhlConnectionRow, body: Js
 
 async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json): Promise<Record<string, unknown>> {
   const message = asRecord(body.message);
-  const contactId = pick(body, ["contactId"]) ?? pick(message, ["contactId"]) ?? contactFrom(body).id;
+  const contactId = pick(body, ["contactId", "contact_id"]) ?? pick(message, ["contactId", "contact_id"]) ?? contactFrom(body).id;
   const textBody = pick(message, ["body", "text", "message"]) ?? pick(body, ["body", "message", "text"]) ?? "";
   const now = deps.now();
   const direction = (pick(message, ["direction"]) ?? pick(body, ["direction", "messageDirection"]) ?? "").toLowerCase();
