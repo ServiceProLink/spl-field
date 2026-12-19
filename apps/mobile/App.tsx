@@ -816,7 +816,9 @@ export default function App() {
               backLabel={safeRoute.back.name === "inbox" ? "Inbox" : safeRoute.back.name === "job" ? "Job" : safeRoute.back.name === "estimate" ? "Estimate" : safeRoute.back.name === "customer" ? "Customer" : "Back"}
               onBack={() => setRoute(safeRoute.back)}
               onOpenJob={(jobId) => setRoute({ name: "job", jobId, from: "inbox" })}
+              onOpenCustomer={(customerId) => setRoute({ name: "customer", customerId })}
               onChanged={() => void refreshInboxUnread()}
+              onDeleted={() => { void refreshInboxUnread(); setRoute(safeRoute.back.name === "inbox" ? { name: "inbox" } : safeRoute.back); }}
             />
           ) : null}
         </View>

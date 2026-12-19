@@ -15,23 +15,25 @@
  */
 import { PUBLIC_DEMO_COMPANY_ID, isPublicDemoCompany } from "../publicDemoIds";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { canDispatch, displayPhone, isStopKeyword, normalizePhone, renderTemplate, SMS_OPT_OUT_FOOTER } from "@serviceprolink/shared";
-import { id, many, one, run, type DB } from "../db";
+import { id, many, one, run, tx, type DB } from "../db";
 import { assigneeMatchSql, jobAssigneeIds } from "./assignees";
 import { ghlDelivery } from "./compliance";
 import { createCustomer } from "./customerProfile";
 import { ApiError } from "./errors";
 import { ghlFor, resolveTextContact } from "./ghlConnect";
 import { IMAGE_TYPES } from "./jobs";
-import { hasPermission } from "./office";
+import { estimateLink, hasPermission } from "./office";
+import { payLink } from "./payments";
+import { reviewUrlFor } from "./marketing";
 import { notifyUsers } from "./push";
 import { matchesCustomerSearch } from "./search";
 import { logSync } from "./stageSync";
 import type { AppDeps, SessionUser } from "./types";
 
-export type ConversationFilter = "all" | "unread";
+export type ConversationFilter = "all" | "unread" | "archived";
 
 export type MediaItem = { url: string; contentType: string | null };
 
@@ -91,7 +93,7 @@ export function assertCustomerVisible(db: DB, user: SessionUser, customerId: str
  * Every text with a company's customers: SPL text messages plus estimate / invoice / receipt texts from the Outbox,
  * each matched to a customer (estimate, invoice, job, then phone number). Takes the company id twice.
  */
-const ITEMS_CTE = `WITH items AS (
+const ITEMS_CTE = `WITH raw_items AS (
   SELECT m.id, m.company_id, m.customer_id, m.job_id, m.estimate_id, m.direction, m.body, m.status, m.automated, m.template_key,
          m.sender_user_id, m.media_json, m.error, m.created_at, m.simulated, 'text' AS source
   FROM messages m WHERE m.company_id = ?
@@ -106,6 +108,11 @@ const ITEMS_CTE = `WITH items AS (
          o.job_id, o.estimate_id, 'outbound', o.body, o.status, 1, NULL, NULL, NULL, o.reason, o.created_at, 0,
          CASE WHEN o.invoice_id IS NOT NULL THEN 'invoice' WHEN o.estimate_id IS NOT NULL THEN 'estimate' ELSE 'outbox' END
   FROM outbox_messages o WHERE o.company_id = ? AND o.channel = 'text'
+),
+items AS (
+  SELECT r.* FROM raw_items r
+  LEFT JOIN conversation_clears cc ON cc.company_id = r.company_id AND cc.customer_id = r.customer_id
+  WHERE cc.cleared_at IS NULL OR r.created_at > cc.cleared_at
 )`;
 
 const isInbound = (direction: string) => direction === "inbound" || direction === "in";
@@ -129,6 +136,7 @@ export type ConversationSummary = {
   lastMessage: { body: string; direction: string; createdAt: string; status: string; automated: boolean; hasMedia: boolean };
   unread: number;
   waitingOnUs: boolean;
+  archived: boolean;
 };
 
 export type InboxCustomerMatch = {
@@ -179,7 +187,7 @@ function listVisibleCustomers(db: DB, user: SessionUser): { id: string; first_na
  * offer when the query is a full phone that isn't already on a customer in this company.
  */
 export function listConversations(db: DB, user: SessionUser, input: { filter?: string; q?: string } = {}) {
-  const filter: ConversationFilter = input.filter === "unread" ? "unread" : "all";
+  const filter: ConversationFilter = input.filter === "unread" ? "unread" : input.filter === "archived" ? "archived" : "all";
   const scope = customerScope(user);
   const q = (input.q ?? "").trim().slice(0, 80);
   const rows = many<{
@@ -194,6 +202,8 @@ export function listConversations(db: DB, user: SessionUser, input: { filter?: s
     automated: number;
     media_json: string | null;
     unread: number;
+    archived: number;
+    force_unread: number;
   }>(
     db,
     `${ITEMS_CTE},
@@ -208,10 +218,14 @@ export function listConversations(db: DB, user: SessionUser, input: { filter?: s
             (SELECT i.media_json FROM items i WHERE i.customer_id = c.id ORDER BY i.created_at DESC, i.id DESC LIMIT 1) AS media_json,
             l.t AS created_at,
             (SELECT COUNT(*) FROM items u WHERE u.customer_id = c.id AND u.direction IN ('inbound', 'in')
-               AND (r.last_read_at IS NULL OR u.created_at > r.last_read_at)) AS unread
+               AND (r.last_read_at IS NULL OR u.created_at > r.last_read_at)) AS unread,
+            CASE WHEN a.customer_id IS NULL THEN 0 ELSE 1 END AS archived,
+            CASE WHEN f.customer_id IS NULL THEN 0 ELSE 1 END AS force_unread
      FROM latest l
      JOIN customers c ON c.id = l.customer_id AND c.company_id = ?
      LEFT JOIN customer_reads r ON r.user_id = ? AND r.customer_id = c.id
+     LEFT JOIN conversation_archives a ON a.company_id = c.company_id AND a.customer_id = c.id
+     LEFT JOIN conversation_force_unread f ON f.user_id = ? AND f.customer_id = c.id
      WHERE 1 = 1${scope.sql}
      ORDER BY l.t DESC
      LIMIT 300`,
@@ -219,27 +233,39 @@ export function listConversations(db: DB, user: SessionUser, input: { filter?: s
     user.companyId,
     user.companyId,
     user.id,
+    user.id,
     ...scope.params,
   );
-  let conversations: ConversationSummary[] = rows.map((row) => ({
-    customerId: row.customer_id,
-    customer: { firstName: row.first_name, lastName: row.last_name, phone: row.phone },
-    lastMessage: {
-      body: row.body ?? "",
-      direction: isInbound(row.direction) ? "inbound" : "outbound",
-      createdAt: row.created_at,
-      status: row.status,
-      automated: Boolean(row.automated),
-      hasMedia: parseMedia(row.media_json).length > 0,
-    },
-    unread: Number(row.unread) || 0,
-    waitingOnUs: isInbound(row.direction),
-  }));
-  const unreadTotal = conversations.reduce((sum, item) => sum + item.unread, 0);
-  const unreadThreads = conversations.filter((item) => item.unread > 0).length;
+  let conversations: ConversationSummary[] = rows.map((row) => {
+    const inboundUnread = Number(row.unread) || 0;
+    return {
+      customerId: row.customer_id,
+      customer: { firstName: row.first_name, lastName: row.last_name, phone: row.phone },
+      lastMessage: {
+        body: row.body ?? "",
+        direction: isInbound(row.direction) ? "inbound" : "outbound",
+        createdAt: row.created_at,
+        status: row.status,
+        automated: Boolean(row.automated),
+        hasMedia: parseMedia(row.media_json).length > 0,
+      },
+      unread: inboundUnread || (row.force_unread ? 1 : 0),
+      waitingOnUs: isInbound(row.direction),
+      archived: Boolean(row.archived),
+    };
+  });
+  mergeScheduledThreads(db, user, conversations);
+  mergeNoteThreads(db, user, conversations);
+  const active = conversations.filter((item) => !item.archived);
+  const unreadTotal = active.reduce((sum, item) => sum + item.unread, 0);
+  const unreadThreads = active.filter((item) => item.unread > 0).length;
   const threadedIds = new Set(conversations.map((item) => item.customerId));
   if (q) conversations = conversations.filter((item) => conversationMatchesQuery(item, q));
-  if (filter === "unread") conversations = conversations.filter((item) => item.unread > 0);
+  if (filter === "archived") conversations = conversations.filter((item) => item.archived);
+  else {
+    conversations = conversations.filter((item) => !item.archived);
+    if (filter === "unread") conversations = conversations.filter((item) => item.unread > 0);
+  }
 
   let customers: InboxCustomerMatch[] = [];
   let startNumber: InboxStartNumber | null = null;
@@ -299,6 +325,78 @@ export function unreadConversationCount(db: DB, user: SessionUser): number {
   return listConversations(db, user).unreadTotal;
 }
 
+function providerIdWasDeleted(db: DB, companyId: string, providerMessageId: string): boolean {
+  return Boolean(one<{ ghl_message_id: string }>(db, `SELECT ghl_message_id FROM conversation_deleted_provider_ids WHERE company_id = ? AND ghl_message_id = ?`, companyId, providerMessageId));
+}
+
+/**
+ * Remove one customer's text thread from SPL Field only: SMS rows, photos, and unread marks.
+ * The customer, estimates, jobs, and GoHighLevel stay as they are. Outbox send history is kept, but texts
+ * from before the delete stay off the Inbox so a later SMS can open a fresh thread.
+ */
+export function deleteConversation(deps: AppDeps, user: SessionUser, customerId: string) {
+  if (!hasPermission(deps.db, user, "chat_customers")) throw new ApiError(403, "FORBIDDEN", "Your role does not include texting customers.");
+  const customer = assertCustomerVisible(deps.db, user, customerId);
+  const media = many<{ storage_path: string }>(
+    deps.db,
+    `SELECT storage_path FROM message_media WHERE company_id = ? AND customer_id = ?`,
+    user.companyId,
+    customer.id,
+  );
+  const providerIds = many<{ ghl_message_id: string }>(
+    deps.db,
+    `SELECT ghl_message_id FROM messages WHERE company_id = ? AND customer_id = ? AND ghl_message_id IS NOT NULL AND ghl_message_id != ''`,
+    user.companyId,
+    customer.id,
+  );
+  const now = deps.now().toISOString();
+  tx(deps.db, () => {
+    for (const row of providerIds) {
+      run(
+        deps.db,
+        `INSERT OR IGNORE INTO conversation_deleted_provider_ids (company_id, ghl_message_id, deleted_at) VALUES (?, ?, ?)`,
+        user.companyId,
+        row.ghl_message_id,
+        now,
+      );
+    }
+    run(deps.db, `DELETE FROM messages WHERE company_id = ? AND customer_id = ?`, user.companyId, customer.id);
+    run(deps.db, `DELETE FROM message_media WHERE company_id = ? AND customer_id = ?`, user.companyId, customer.id);
+    run(
+      deps.db,
+      `DELETE FROM customer_reads WHERE customer_id = ? AND user_id IN (SELECT id FROM users WHERE company_id = ?)`,
+      customer.id,
+      user.companyId,
+    );
+    run(
+      deps.db,
+      `DELETE FROM inbox_reads WHERE job_id IN (SELECT id FROM jobs WHERE company_id = ? AND customer_id = ?)`,
+      user.companyId,
+      customer.id,
+    );
+    run(
+      deps.db,
+      `INSERT INTO conversation_clears (company_id, customer_id, cleared_at) VALUES (?, ?, ?)
+       ON CONFLICT(company_id, customer_id) DO UPDATE SET cleared_at = excluded.cleared_at`,
+      user.companyId,
+      customer.id,
+      now,
+    );
+    run(deps.db, `DELETE FROM conversation_archives WHERE company_id = ? AND customer_id = ?`, user.companyId, customer.id);
+    run(deps.db, `DELETE FROM conversation_force_unread WHERE customer_id = ? AND user_id IN (SELECT id FROM users WHERE company_id = ?)`, customer.id, user.companyId);
+    run(deps.db, `DELETE FROM conversation_notes WHERE company_id = ? AND customer_id = ?`, user.companyId, customer.id);
+    run(deps.db, `DELETE FROM scheduled_conversation_messages WHERE company_id = ? AND customer_id = ? AND status IN ('pending', 'sending')`, user.companyId, customer.id);
+  });
+  for (const item of media) {
+    try {
+      if (item.storage_path && existsSync(item.storage_path)) rmSync(item.storage_path, { force: true });
+    } catch {
+      /* leftover photo files are unused once the thread is gone */
+    }
+  }
+  return { ok: true as const, customerId: customer.id, unreadTotal: unreadConversationCount(deps.db, user) };
+}
+
 /** Opening a thread marks it read for this person (never earlier than the newest message, so clock skew can't leave a phantom unread). */
 export function markConversationRead(deps: AppDeps, user: SessionUser, customerId: string): void {
   assertCustomerVisible(deps.db, user, customerId);
@@ -312,6 +410,225 @@ export function markConversationRead(deps: AppDeps, user: SessionUser, customerI
     customerId,
     stamp,
   );
+  run(deps.db, `DELETE FROM conversation_force_unread WHERE user_id = ? AND customer_id = ?`, user.id, customerId);
+}
+
+export function unarchiveConversation(db: DB, companyId: string, customerId: string): void {
+  run(db, `DELETE FROM conversation_archives WHERE company_id = ? AND customer_id = ?`, companyId, customerId);
+}
+
+export function markConversationUnread(deps: AppDeps, user: SessionUser, customerId: string) {
+  if (!hasPermission(deps.db, user, "chat_customers")) throw new ApiError(403, "FORBIDDEN", "Your role does not include texting customers.");
+  const customer = assertCustomerVisible(deps.db, user, customerId);
+  run(deps.db, `DELETE FROM customer_reads WHERE user_id = ? AND customer_id = ?`, user.id, customer.id);
+  run(
+    deps.db,
+    `INSERT INTO conversation_force_unread (user_id, customer_id, marked_at) VALUES (?, ?, ?)
+     ON CONFLICT(user_id, customer_id) DO UPDATE SET marked_at = excluded.marked_at`,
+    user.id,
+    customer.id,
+    deps.now().toISOString(),
+  );
+  return { ok: true as const, customerId: customer.id, unreadTotal: unreadConversationCount(deps.db, user) };
+}
+
+export function archiveConversation(deps: AppDeps, user: SessionUser, customerId: string, archived: boolean) {
+  if (!hasPermission(deps.db, user, "chat_customers")) throw new ApiError(403, "FORBIDDEN", "Your role does not include texting customers.");
+  const customer = assertCustomerVisible(deps.db, user, customerId);
+  if (archived) {
+    run(
+      deps.db,
+      `INSERT INTO conversation_archives (company_id, customer_id, archived_at, archived_by) VALUES (?, ?, ?, ?)
+       ON CONFLICT(company_id, customer_id) DO UPDATE SET archived_at = excluded.archived_at, archived_by = excluded.archived_by`,
+      user.companyId,
+      customer.id,
+      deps.now().toISOString(),
+      user.id,
+    );
+  } else {
+    unarchiveConversation(deps.db, user.companyId, customer.id);
+  }
+  return { ok: true as const, customerId: customer.id, archived, unreadTotal: unreadConversationCount(deps.db, user) };
+}
+
+export function addConversationNote(deps: AppDeps, user: SessionUser, customerId: string, input: Record<string, unknown>) {
+  if (!hasPermission(deps.db, user, "chat_customers")) throw new ApiError(403, "FORBIDDEN", "Your role does not include texting customers.");
+  const customer = assertCustomerVisible(deps.db, user, customerId);
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  if (!body) throw new ApiError(400, "EMPTY_NOTE", "Write a note for the team.");
+  if (body.length > 1500) throw new ApiError(400, "TOO_LONG", "Keep notes under 1,500 characters.");
+  const noteId = id("cnote");
+  const now = deps.now().toISOString();
+  run(
+    deps.db,
+    `INSERT INTO conversation_notes (id, company_id, customer_id, author_user_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+    noteId,
+    user.companyId,
+    customer.id,
+    user.id,
+    body,
+    now,
+  );
+  return { id: noteId, body, createdAt: now, authorName: user.name };
+}
+
+export function scheduleConversationMessage(deps: AppDeps, user: SessionUser, customerId: string, input: Record<string, unknown>) {
+  if (!hasPermission(deps.db, user, "chat_customers")) throw new ApiError(403, "FORBIDDEN", "Your role does not include texting customers.");
+  const customer = assertCustomerVisible(deps.db, user, customerId);
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  if (!body) throw new ApiError(400, "EMPTY_MESSAGE", "Write a message to schedule.");
+  if (body.length > 1500) throw new ApiError(400, "TOO_LONG", "Keep texts under 1,500 characters.");
+  const when = typeof input.scheduledFor === "string" ? new Date(input.scheduledFor) : null;
+  if (!when || Number.isNaN(when.getTime())) throw new ApiError(400, "BAD_TIME", "Pick a date and time to send this text.");
+  if (when.getTime() <= deps.now().getTime()) throw new ApiError(400, "BAD_TIME", "Schedule the text for a future time.");
+  const blocked = sendBlockReason(deps, customer);
+  if (blocked) throw new ApiError(409, "CANT_TEXT", blocked);
+  let jobId: string | null = null;
+  if (typeof input.jobId === "string" && input.jobId) {
+    const job = one<{ id: string }>(deps.db, `SELECT id FROM jobs WHERE id = ? AND company_id = ? AND customer_id = ?`, input.jobId, user.companyId, customer.id);
+    if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
+    jobId = job.id;
+  }
+  let estimateId: string | null = null;
+  if (typeof input.estimateId === "string" && input.estimateId) {
+    const est = one<{ id: string }>(deps.db, `SELECT id FROM estimates WHERE id = ? AND company_id = ? AND customer_id = ?`, input.estimateId, user.companyId, customer.id);
+    if (est) estimateId = est.id;
+  }
+  const scheduleId = id("ssch");
+  const now = deps.now().toISOString();
+  run(
+    deps.db,
+    `INSERT INTO scheduled_conversation_messages (id, company_id, customer_id, sender_user_id, body, job_id, estimate_id, scheduled_for, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    scheduleId,
+    user.companyId,
+    customer.id,
+    user.id,
+    body,
+    jobId,
+    estimateId,
+    when.toISOString(),
+    now,
+  );
+  unarchiveConversation(deps.db, user.companyId, customer.id);
+  return { id: scheduleId, body, scheduledFor: when.toISOString(), status: "pending" };
+}
+
+export function cancelScheduledConversationMessage(deps: AppDeps, user: SessionUser, customerId: string, scheduleId: string) {
+  if (!hasPermission(deps.db, user, "chat_customers")) throw new ApiError(403, "FORBIDDEN", "Your role does not include texting customers.");
+  const customer = assertCustomerVisible(deps.db, user, customerId);
+  const row = one<{ id: string; status: string }>(
+    deps.db,
+    `SELECT id, status FROM scheduled_conversation_messages WHERE id = ? AND company_id = ? AND customer_id = ?`,
+    scheduleId,
+    user.companyId,
+    customer.id,
+  );
+  if (!row) throw new ApiError(404, "NOT_FOUND", "Scheduled text not found.");
+  if (row.status !== "pending") throw new ApiError(409, "NOT_PENDING", "That text is no longer waiting to send.");
+  const claimed = deps.db.prepare(`UPDATE scheduled_conversation_messages SET status = 'cancelled' WHERE id = ? AND company_id = ? AND status = 'pending'`).run(scheduleId, user.companyId);
+  if (!claimed.changes) throw new ApiError(409, "NOT_PENDING", "That text is no longer waiting to send.");
+  return { ok: true as const, id: scheduleId, status: "cancelled" };
+}
+
+function mergeNoteThreads(db: DB, user: SessionUser, conversations: ConversationSummary[]): void {
+  const notes = many<{ customer_id: string; body: string; created_at: string; first_name: string; last_name: string; phone: string | null; archived: number }>(
+    db,
+    `SELECT n.customer_id, n.body, n.created_at, c.first_name, c.last_name, c.phone,
+            CASE WHEN a.customer_id IS NULL THEN 0 ELSE 1 END AS archived
+     FROM conversation_notes n
+     JOIN customers c ON c.id = n.customer_id AND c.company_id = n.company_id
+     LEFT JOIN conversation_archives a ON a.company_id = n.company_id AND a.customer_id = n.customer_id
+     WHERE n.company_id = ?
+     ORDER BY n.created_at DESC`,
+    user.companyId,
+  );
+  const byCustomer = new Map(conversations.map((item) => [item.customerId, item]));
+  for (const row of notes) {
+    const existing = byCustomer.get(row.customer_id);
+    if (existing) {
+      if (row.created_at > existing.lastMessage.createdAt) {
+        existing.lastMessage = { body: row.body, direction: "outbound", createdAt: row.created_at, status: "note", automated: false, hasMedia: false };
+      }
+      continue;
+    }
+    try {
+      assertCustomerVisible(db, user, row.customer_id);
+    } catch {
+      continue;
+    }
+    const item: ConversationSummary = {
+      customerId: row.customer_id,
+      customer: { firstName: row.first_name, lastName: row.last_name, phone: row.phone },
+      lastMessage: { body: row.body, direction: "outbound", createdAt: row.created_at, status: "note", automated: false, hasMedia: false },
+      unread: 0,
+      waitingOnUs: false,
+      archived: Boolean(row.archived),
+    };
+    conversations.push(item);
+    byCustomer.set(row.customer_id, item);
+  }
+  conversations.sort((a, b) => b.lastMessage.createdAt.localeCompare(a.lastMessage.createdAt));
+}
+
+function mergeScheduledThreads(db: DB, user: SessionUser, conversations: ConversationSummary[]): void {
+  const pending = many<{ customer_id: string; body: string; created_at: string; first_name: string; last_name: string; phone: string | null; archived: number }>(
+    db,
+    `SELECT s.customer_id, s.body, s.created_at, c.first_name, c.last_name, c.phone,
+            CASE WHEN a.customer_id IS NULL THEN 0 ELSE 1 END AS archived
+     FROM scheduled_conversation_messages s
+     JOIN customers c ON c.id = s.customer_id AND c.company_id = s.company_id
+     LEFT JOIN conversation_archives a ON a.company_id = s.company_id AND a.customer_id = s.customer_id
+     WHERE s.company_id = ? AND s.status = 'pending'
+     ORDER BY s.created_at DESC`,
+    user.companyId,
+  );
+  const seen = new Set(conversations.map((item) => item.customerId));
+  for (const row of pending) {
+    if (seen.has(row.customer_id)) continue;
+    try {
+      assertCustomerVisible(db, user, row.customer_id);
+    } catch {
+      continue;
+    }
+    seen.add(row.customer_id);
+    conversations.push({
+      customerId: row.customer_id,
+      customer: { firstName: row.first_name, lastName: row.last_name, phone: row.phone },
+      lastMessage: { body: row.body, direction: "outbound", createdAt: row.created_at, status: "queued", automated: false, hasMedia: false },
+      unread: 0,
+      waitingOnUs: false,
+      archived: Boolean(row.archived),
+    });
+  }
+  conversations.sort((a, b) => b.lastMessage.createdAt.localeCompare(a.lastMessage.createdAt));
+}
+
+function conversationLinks(deps: AppDeps, user: SessionUser, customerId: string) {
+  const estimate = one<{ public_token: string; number: string }>(
+    deps.db,
+    `SELECT public_token, number FROM estimates WHERE company_id = ? AND customer_id = ? AND public_token IS NOT NULL AND public_token != '' ORDER BY created_at DESC LIMIT 1`,
+    user.companyId,
+    customerId,
+  );
+  const invoice = one<{ public_token: string; number: string }>(
+    deps.db,
+    `SELECT public_token, number FROM invoices WHERE company_id = ? AND customer_id = ? AND public_token IS NOT NULL AND public_token != '' ORDER BY created_at DESC LIMIT 1`,
+    user.companyId,
+    customerId,
+  );
+  const company = one<{ name: string; slug: string; review_url: string | null; timezone: string }>(
+    deps.db,
+    `SELECT name, slug, review_url, timezone FROM companies WHERE id = ?`,
+    user.companyId,
+  );
+  const review = company ? reviewUrlFor({ name: company.name, slug: company.slug, reviewUrl: company.review_url }) : "";
+  return {
+    timezone: company?.timezone || "America/Chicago",
+    estimate: estimate ? { number: estimate.number, url: estimateLink(deps, estimate.public_token) } : null,
+    invoice: invoice ? { number: invoice.number, url: payLink(deps, invoice.public_token) } : null,
+    review: review || null,
+  };
 }
 
 /** The newest texts in one customer's thread, oldest first, for the "AI suggest" helper. Company-scoped like the thread itself. */
@@ -415,8 +732,70 @@ export function getConversation(deps: AppDeps, user: SessionUser, customerId: st
       error: row.status === "sent" ? null : row.error,
       simulated: Boolean(row.simulated),
       unread: inbound && (!lastRead || row.created_at > lastRead),
+      kind: "sms" as const,
     };
   });
+  const notes = many<{ id: string; body: string; created_at: string; author_name: string | null }>(
+    deps.db,
+    `SELECT n.id, n.body, n.created_at, u.name AS author_name
+     FROM conversation_notes n LEFT JOIN users u ON u.id = n.author_user_id
+     WHERE n.company_id = ? AND n.customer_id = ?
+     ORDER BY n.created_at, n.id`,
+    user.companyId,
+    customerId,
+  );
+  const scheduled = many<{ id: string; body: string; scheduled_for: string; created_at: string; status: string; error: string | null; sender_name: string | null }>(
+    deps.db,
+    `SELECT s.id, s.body, s.scheduled_for, s.created_at, s.status, s.error, u.name AS sender_name
+     FROM scheduled_conversation_messages s LEFT JOIN users u ON u.id = s.sender_user_id
+     WHERE s.company_id = ? AND s.customer_id = ? AND s.status IN ('pending', 'failed')
+     ORDER BY s.scheduled_for, s.id`,
+    user.companyId,
+    customerId,
+  );
+  const timeline = [
+    ...messages,
+    ...notes.map((note) => ({
+      id: note.id,
+      direction: "note",
+      body: note.body,
+      media: [] as MediaItem[],
+      createdAt: note.created_at,
+      status: "note",
+      statusLabel: "Internal note",
+      automated: false,
+      label: "Internal note · not sent to the customer",
+      senderName: note.author_name,
+      jobId: null,
+      jobNumber: null,
+      estimateId: null,
+      error: null,
+      simulated: false,
+      unread: false,
+      kind: "note" as const,
+    })),
+    ...scheduled.map((item) => ({
+      id: item.id,
+      direction: "outbound",
+      body: item.body,
+      media: [] as MediaItem[],
+      createdAt: item.scheduled_for,
+      status: item.status === "pending" ? "queued" : "failed",
+      statusLabel: item.status === "pending" ? "Scheduled" : "Failed",
+      automated: false,
+      label: item.status === "pending" ? "Scheduled text" : "Scheduled text failed",
+      senderName: item.sender_name,
+      jobId: null,
+      jobNumber: null,
+      estimateId: null,
+      error: item.error,
+      simulated: false,
+      unread: false,
+      kind: "scheduled" as const,
+      scheduledFor: item.scheduled_for,
+      scheduleId: item.id,
+    })),
+  ].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const jobs = many<{ id: string; number: string; title: string; status: string }>(
     deps.db,
     `SELECT j.id, j.number, j.title, j.status FROM jobs j WHERE j.customer_id = ? AND j.company_id = ?
@@ -430,6 +809,8 @@ export function getConversation(deps: AppDeps, user: SessionUser, customerId: st
   const templates = quickReplies(deps.db, user, customer, company?.name ?? "our team");
   if (opts.markRead !== false) markConversationRead(deps, user, customerId);
   const blocked = sendBlockReason(deps, customer);
+  const links = conversationLinks(deps, user, customer.id);
+  const archived = Boolean(one(deps.db, `SELECT customer_id FROM conversation_archives WHERE company_id = ? AND customer_id = ?`, user.companyId, customer.id));
   return {
     customer: {
       id: customer.id,
@@ -439,7 +820,7 @@ export function getConversation(deps: AppDeps, user: SessionUser, customerId: st
       smsOptedOut: Boolean(customer.sms_opted_out),
       phoneType: customer.phone_type ?? "mobile",
     },
-    messages,
+    messages: timeline,
     jobs: jobs.map((job) => ({ id: job.id, number: job.number, title: job.title, status: job.status })),
     templates,
     canSend: !blocked,
@@ -448,6 +829,14 @@ export function getConversation(deps: AppDeps, user: SessionUser, customerId: st
     canSimulateReply: demoSimulationAllowed(),
     // The app shows the AI suggest button only when the server has it (older servers don't).
     aiSuggest: !blocked,
+    archived,
+    timezone: links.timezone,
+    links: { estimate: links.estimate, invoice: links.invoice, review: links.review },
+    badges: {
+      optedOut: Boolean(customer.sms_opted_out),
+      blocked: blocked,
+      landline: (customer.phone_type ?? "mobile") !== "mobile",
+    },
     note: publicDemo
       ? "Public demo: replies stay in this thread and are marked as not sent. Nothing goes to a real phone."
       : demo && demoSimulationAllowed()
@@ -663,6 +1052,7 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
     status === "sent" ? now.toISOString() : null,
   );
   logSync(deps.db, { companyId: user.companyId, jobId, direction: "out", action: "sms", status: status === "sent" ? "ok" : "failed", detail: { thread: true, demo, photos: media.length }, now });
+  unarchiveConversation(deps.db, user.companyId, customer.id);
   markConversationRead(deps, user, customer.id);
   if (status === "failed") throw new ApiError(502, "TEXT_FAILED", error ?? "Text failed");
   return { id: messageId, status, demo, body, media };
@@ -733,6 +1123,9 @@ export async function recordInboundText(
 ): Promise<{ messageId: string; jobId: string | null; duplicate: boolean; notified: number }> {
   if (customer.company_id !== companyId) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
   if (input.providerMessageId) {
+    if (providerIdWasDeleted(deps.db, companyId, input.providerMessageId)) {
+      return { messageId: "", jobId: null, duplicate: true, notified: 0 };
+    }
     const seen = one<{ id: string; job_id: string | null }>(deps.db, `SELECT id, job_id FROM messages WHERE company_id = ? AND ghl_message_id = ?`, companyId, input.providerMessageId);
     if (seen) return { messageId: seen.id, jobId: seen.job_id, duplicate: true, notified: 0 };
   }
@@ -755,6 +1148,7 @@ export async function recordInboundText(
     now,
   );
   if (isStopKeyword(input.body)) run(deps.db, `UPDATE customers SET sms_opted_out = 1, updated_at = ? WHERE id = ?`, now, customer.id);
+  unarchiveConversation(deps.db, companyId, customer.id);
   const name = `${customer.first_name} ${customer.last_name}`.trim() || "A customer";
   const preview = input.body.replace(/\s+/g, " ").trim();
   const notified = await notifyUsers(deps, {
@@ -772,6 +1166,7 @@ export async function recordInboundText(
 /** A text the office sent from GoHighLevel itself (not through SPL): shown in the thread as outbound, never as a customer reply. */
 export function recordProviderOutbound(deps: AppDeps, companyId: string, customer: CustomerBits, input: { body: string; media?: MediaItem[]; providerMessageId?: string | null }): { messageId: string; duplicate: boolean } {
   if (input.providerMessageId) {
+    if (providerIdWasDeleted(deps.db, companyId, input.providerMessageId)) return { messageId: "", duplicate: true };
     const seen = one<{ id: string }>(deps.db, `SELECT id FROM messages WHERE company_id = ? AND ghl_message_id = ?`, companyId, input.providerMessageId);
     if (seen) return { messageId: seen.id, duplicate: true };
   }
@@ -796,6 +1191,7 @@ export function recordProviderOutbound(deps: AppDeps, companyId: string, custome
     now,
     now,
   );
+  unarchiveConversation(deps.db, companyId, customer.id);
   return { messageId, duplicate: false };
 }
 

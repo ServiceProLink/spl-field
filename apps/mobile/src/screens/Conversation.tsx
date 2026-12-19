@@ -9,7 +9,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Image, Keyboard, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text, TextInput } from "../i18n";
-import { displayPhone } from "@serviceprolink/shared";
+import { displayPhone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
 import { api, ApiError } from "../api";
 import { confirmAction } from "../office/ui";
 import { colors, fonts } from "../theme";
@@ -18,7 +18,7 @@ import { personName } from "./Inbox";
 type Media = { url: string; contentType: string | null };
 type ThreadMessage = {
   id: string;
-  direction: "inbound" | "outbound";
+  direction: "inbound" | "outbound" | "note";
   body: string;
   media: Media[];
   createdAt: string;
@@ -31,6 +31,8 @@ type ThreadMessage = {
   jobNumber: string | null;
   error: string | null;
   simulated: boolean;
+  kind?: string;
+  scheduleId?: string;
 };
 type Thread = {
   customer: { id: string; firstName: string; lastName: string; phone: string | null; smsOptedOut: boolean; phoneType: string };
@@ -43,6 +45,10 @@ type Thread = {
   canSimulateReply: boolean;
   /** Present when the server has the AI suggest feature. */
   aiSuggest?: boolean;
+  archived?: boolean;
+  timezone?: string;
+  links?: { estimate: { number: string; url: string } | null; invoice: { number: string; url: string } | null; review: string | null };
+  badges?: { optedOut: boolean; blocked: string | null; landline: boolean };
   note: string;
 };
 type Suggestion = { id: string; label: string; text: string };
@@ -58,6 +64,12 @@ function dayLabel(iso: string): string {
 }
 const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 
+function tomorrowEightIso(timeZone: string): string {
+  const parts = zonedParts(new Date(), timeZone);
+  const next = new Date(Date.UTC(parts.year, parts.month - 1, parts.day + 1));
+  return zonedTimeToUtc({ year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate(), hour: 8, minute: 0, second: 0 }, timeZone).toISOString();
+}
+
 export function ConversationScreen({
   customerId,
   jobId,
@@ -65,7 +77,9 @@ export function ConversationScreen({
   backLabel,
   onBack,
   onOpenJob,
+  onOpenCustomer,
   onChanged,
+  onDeleted,
 }: {
   customerId: string;
   jobId?: string;
@@ -73,8 +87,11 @@ export function ConversationScreen({
   backLabel: string;
   onBack: () => void;
   onOpenJob?: (jobId: string) => void;
+  onOpenCustomer?: (customerId: string) => void;
   /** Called after the thread is read or a text is sent, so the tab badge refreshes. */
   onChanged?: () => void;
+  /** Called after the thread is deleted from SPL Field, so Inbox can refresh. */
+  onDeleted?: () => void;
 }) {
   const [thread, setThread] = useState<Thread | null>(null);
   const [error, setError] = useState("");
@@ -88,6 +105,7 @@ export function ConversationScreen({
   const [suggesting, setSuggesting] = useState(false);
   const [suggestError, setSuggestError] = useState("");
   const [showQuick, setShowQuick] = useState(false);
+  const [composeMode, setComposeMode] = useState<"sms" | "note">("sms");
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scroller = useRef<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -154,24 +172,76 @@ export function ConversationScreen({
     setError("");
     setNotice("");
     try {
-      await api(`/customers/${customerId}/conversation/messages`, {
-        method: "POST",
-        body: JSON.stringify({
-          body: trimmed,
-          templateKey,
-          jobId: jobId ?? undefined,
-          estimateId: estimateId ?? undefined,
-          media: photos.map((photo) => ({ contentType: photo.contentType, dataBase64: photo.base64 })),
-        }),
-      });
-      setBody("");
-      setPhotos([]);
-      if (thread?.demo) setNotice("Demo: saved to the thread. Nothing was sent to a real phone.");
+      if (composeMode === "note") {
+        await api(`/customers/${customerId}/conversation/notes`, { method: "POST", body: JSON.stringify({ body: trimmed }) });
+        setBody("");
+        setNotice("Internal note saved. The customer was not texted.");
+      } else {
+        await api(`/customers/${customerId}/conversation/messages`, {
+          method: "POST",
+          body: JSON.stringify({
+            body: trimmed,
+            templateKey,
+            jobId: jobId ?? undefined,
+            estimateId: estimateId ?? undefined,
+            media: photos.map((photo) => ({ contentType: photo.contentType, dataBase64: photo.base64 })),
+          }),
+        });
+        setBody("");
+        setPhotos([]);
+        if (thread?.demo) setNotice("Demo: saved to the thread. Nothing was sent to a real phone.");
+      }
       await load(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Text didn't send.");
+      setError(err instanceof Error ? err.message : composeMode === "note" ? "Note didn't save." : "Text didn't send.");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function scheduleTomorrow() {
+    if (!body.trim() || !thread) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/customers/${customerId}/conversation/schedule`, { method: "POST", body: JSON.stringify({ body: body.trim(), scheduledFor: tomorrowEightIso(thread.timezone || "America/Chicago"), jobId: jobId ?? undefined, estimateId: estimateId ?? undefined }) });
+      setBody("");
+      setNotice("Text scheduled for tomorrow at 8:00 AM.");
+      await load(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't schedule that text.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelScheduled(scheduleId: string) {
+    try {
+      await api(`/customers/${customerId}/conversation/scheduled/${scheduleId}/cancel`, { method: "POST", body: JSON.stringify({}) });
+      await load(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't cancel that text.");
+    }
+  }
+
+  async function markUnread() {
+    try {
+      await api(`/customers/${customerId}/conversation/unread`, { method: "POST", body: JSON.stringify({}) });
+      onChanged?.();
+      setNotice("Marked unread.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't mark that thread unread.");
+    }
+  }
+
+  async function toggleArchive() {
+    if (!thread) return;
+    try {
+      await api(`/customers/${customerId}/conversation/${thread.archived ? "unarchive" : "archive"}`, { method: "POST", body: JSON.stringify({}) });
+      onChanged?.();
+      onBack();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't update archive.");
     }
   }
 
@@ -237,6 +307,28 @@ export function ConversationScreen({
     }
   }
 
+  async function deleteThread() {
+    const name = thread ? personName(thread.customer) : "this customer";
+    const ok = await confirmAction(
+      "Delete this text thread?",
+      `This removes the conversation with ${name} from the SPL Field Inbox only. The customer record, estimates, and jobs stay. Nothing is deleted in GoHighLevel.`,
+      "Delete thread",
+    );
+    if (!ok) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/customers/${customerId}/conversation`, { method: "DELETE" });
+      onChanged?.();
+      if (onDeleted) onDeleted();
+      else onBack();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't delete that thread.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!thread) {
     return (
       <View style={{ flex: 1, padding: 16 }}>
@@ -253,15 +345,25 @@ export function ConversationScreen({
       <View style={styles.header}>
         <Pressable onPress={onBack} hitSlop={10}><Text style={styles.back}>‹ {backLabel}</Text></Pressable>
         <View style={styles.headerRow}>
-          <View style={{ flex: 1, minWidth: 0 }}>
+          <Pressable style={{ flex: 1, minWidth: 0 }} onPress={onOpenCustomer ? () => onOpenCustomer(thread.customer.id) : undefined} testID="conversation-customer-link">
             <Text style={styles.name} numberOfLines={1}>{name}</Text>
-            <Text style={styles.meta} numberOfLines={1}>{thread.customer.phone ? displayPhone(thread.customer.phone) : "No phone on file"}{thread.customer.smsOptedOut ? " · opted out" : ""}</Text>
-          </View>
+            <Text style={styles.meta} numberOfLines={1}>{thread.customer.phone && personName(thread.customer) !== displayPhone(thread.customer.phone) ? displayPhone(thread.customer.phone) : thread.customer.phone ? "" : "No phone on file"}</Text>
+          </Pressable>
           {thread.customer.phone ? (
             <Pressable accessibilityLabel={`Call ${name}`} onPress={() => void Linking.openURL(`tel:${thread.customer.phone}`)} style={styles.iconButton} hitSlop={6}>
               <Ionicons name="call-outline" size={22} color={colors.accentText} />
             </Pressable>
           ) : null}
+          <Pressable accessibilityLabel="Delete thread" onPress={() => void deleteThread()} disabled={busy} style={styles.iconButton} hitSlop={6} testID="conversation-delete-thread">
+            <Ionicons name="trash-outline" size={20} color={colors.attention} />
+          </Pressable>
+        </View>
+        <View style={{ marginTop: 6, flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+          {thread.customer.smsOptedOut || thread.badges?.optedOut ? <Text style={styles.badgeStop} testID="conversation-badge-optout">Opted out · STOP</Text> : null}
+          {thread.customer.phoneType !== "mobile" || thread.badges?.landline ? <Text style={styles.badgeWarn} testID="conversation-badge-landline">SMS blocked · landline</Text> : null}
+          {thread.blocked && !thread.customer.smsOptedOut ? <Text style={styles.badgeWarn} testID="conversation-badge-blocked">{thread.blocked}</Text> : null}
+          <Pressable onPress={() => void markUnread()} testID="conversation-mark-unread"><Text style={styles.headerAction}>Mark unread</Text></Pressable>
+          <Pressable onPress={() => void toggleArchive()} testID="conversation-archive"><Text style={styles.headerAction}>{thread.archived ? "Unarchive" : "Archive"}</Text></Pressable>
         </View>
         {thread.jobs.length ? (
           <View style={{ marginTop: 6, flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
@@ -281,25 +383,33 @@ export function ConversationScreen({
           const day = dayLabel(message.createdAt);
           const showDay = day !== lastDay;
           lastDay = day;
+          const note = message.kind === "note" || message.direction === "note";
+          const scheduled = message.kind === "scheduled";
           const mine = message.direction === "outbound";
           const text = message.body.trim();
+          const failed = message.status === "failed" || message.status === "blocked";
           return (
             <View key={message.id}>
               {showDay ? <Text style={styles.day}>{day}</Text> : null}
-              <View style={[styles.bubbleRow, mine ? styles.rowMine : styles.rowTheirs]}>
-                <View style={[styles.bubble, mine ? (message.automated ? styles.bubbleAuto : styles.bubbleMine) : styles.bubbleTheirs]} testID={`msg-${message.id}`}>
-                  {message.label ? <Text style={[styles.label, mine && !message.automated && styles.labelOnMine]}>{message.label}</Text> : null}
+              <View style={[styles.bubbleRow, note ? { alignSelf: "stretch", maxWidth: "100%" } : mine ? styles.rowMine : styles.rowTheirs]}>
+                <View style={[styles.bubble, note ? styles.bubbleNote : scheduled ? styles.bubbleScheduled : mine ? (message.automated ? styles.bubbleAuto : styles.bubbleMine) : styles.bubbleTheirs]} testID={`msg-${message.id}`}>
+                  {message.label ? <Text style={[styles.label, mine && !message.automated && !note && !scheduled && styles.labelOnMine]}>{message.label}</Text> : null}
                   {message.media.map((item) => (
                     <Pressable key={item.url} onPress={() => void Linking.openURL(item.url)}>
                       <Image source={{ uri: item.url }} style={styles.photo} resizeMode="cover" accessibilityLabel="Photo" />
                     </Pressable>
                   ))}
-                  {text ? <Text style={[styles.body, mine && !message.automated && styles.bodyMine]} selectable>{text}</Text> : null}
+                  {text ? <Text style={[styles.body, mine && !message.automated && !note && !scheduled && styles.bodyMine]} selectable>{text}</Text> : null}
+                  {scheduled && message.scheduleId && message.status === "queued" ? (
+                    <Pressable onPress={() => void cancelScheduled(message.scheduleId!)} testID={`conversation-cancel-schedule-${message.scheduleId}`}>
+                      <Text style={styles.cancelSchedule}>Cancel</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
-                <Text style={[styles.stamp, mine ? { textAlign: "right" } : null]}>
-                  {[timeLabel(message.createdAt), mine ? message.senderName ?? null : null, mine ? message.statusLabel : null, message.jobNumber, message.simulated ? "demo" : null].filter(Boolean).join(" · ")}
-                  {message.error && message.status !== "sent" && !thread.demo ? ` · ${message.error}` : ""}
+                <Text style={[styles.stamp, mine && !note ? { textAlign: "right" } : null]}>
+                  {[timeLabel(message.createdAt), mine || note ? message.senderName ?? null : null, mine || scheduled ? message.statusLabel : null, message.jobNumber, message.simulated ? "demo" : null].filter(Boolean).join(" · ")}
                 </Text>
+                {failed ? <Text style={styles.failedBadge} testID={`conversation-failed-${message.id}`}>Failed{message.error ? ` · ${message.error}` : message.statusLabel ? ` · ${message.statusLabel}` : ""}</Text> : null}
               </View>
             </View>
           );
@@ -316,9 +426,15 @@ export function ConversationScreen({
             <Text style={styles.simulateText}>Simulate customer reply (demo)</Text>
           </Pressable>
         ) : null}
-        {thread.canSend ? (
-          <>
-            {thread.aiSuggest ? (
+        <>
+            <View style={styles.modeRow}>
+              <Pressable onPress={() => setComposeMode("sms")} style={[styles.modeChip, composeMode === "sms" && styles.modeChipOn]} testID="conversation-mode-sms"><Text style={styles.modeChipText}>SMS</Text></Pressable>
+              <Pressable onPress={() => setComposeMode("note")} style={[styles.modeChip, composeMode === "note" && styles.modeChipNote]} testID="conversation-mode-note"><Text style={styles.modeChipText}>Internal note</Text></Pressable>
+              {composeMode === "sms" && thread.links?.estimate ? <Pressable onPress={() => setBody((current) => `${current.trim()} ${thread.links!.estimate!.url}`.trim())} testID="conversation-insert-estimate"><Text style={styles.headerAction}>Estimate link</Text></Pressable> : null}
+              {composeMode === "sms" && thread.links?.invoice ? <Pressable onPress={() => setBody((current) => `${current.trim()} ${thread.links!.invoice!.url}`.trim())} testID="conversation-insert-invoice"><Text style={styles.headerAction}>Invoice link</Text></Pressable> : null}
+              {composeMode === "sms" && thread.links?.review ? <Pressable onPress={() => setBody((current) => `${current.trim()} ${thread.links!.review!}`.trim())} testID="conversation-insert-review"><Text style={styles.headerAction}>Review link</Text></Pressable> : null}
+            </View>
+            {composeMode === "sms" && thread.aiSuggest ? (
               <View style={styles.aiRow}>
                 <Pressable onPress={() => void suggest()} disabled={suggesting} style={[styles.aiButton, suggesting && { opacity: 0.6 }]} accessibilityLabel="AI suggest" testID="conversation-ai-suggest">
                   {suggesting ? <ActivityIndicator size="small" color={colors.onAccent} /> : <Ionicons name="sparkles" size={16} color={colors.onAccent} />}
@@ -383,31 +499,37 @@ export function ConversationScreen({
               </View>
             ) : null}
             <View style={styles.inputRow}>
-              <Pressable onPress={() => void addPhoto()} style={styles.iconButton} accessibilityLabel="Add photo" testID="conversation-photo" hitSlop={6}>
-                <Ionicons name="camera-outline" size={24} color={colors.accentText} />
-              </Pressable>
+              {composeMode === "sms" ? (
+                <Pressable onPress={() => void addPhoto()} style={styles.iconButton} accessibilityLabel="Add photo" testID="conversation-photo" hitSlop={6}>
+                  <Ionicons name="camera-outline" size={24} color={colors.accentText} />
+                </Pressable>
+              ) : null}
               <TextInput
-                style={styles.input}
+                style={[styles.input, composeMode === "note" && { backgroundColor: "#fff6d8", borderColor: "#e6c56a" }]}
                 value={body}
                 onChangeText={setBody}
-                placeholder={`Text ${thread.customer.firstName || "customer"}`}
+                placeholder={composeMode === "note" ? "Internal note. The customer will not see this." : `Text ${thread.customer.firstName || "customer"}`}
                 placeholderTextColor={colors.muted}
                 multiline
                 maxLength={1500}
                 testID="conversation-input"
               />
+              {composeMode === "sms" ? (
+                <Pressable onPress={() => void scheduleTomorrow()} disabled={busy || !body.trim()} style={styles.iconButton} accessibilityLabel="Schedule for tomorrow 8 AM" testID="conversation-schedule" hitSlop={6}>
+                  <Ionicons name="time-outline" size={22} color={colors.accentText} />
+                </Pressable>
+              ) : null}
               <Pressable
                 onPress={() => void send(body)}
-                disabled={busy || (!body.trim() && photos.length === 0)}
-                style={[styles.sendButton, (busy || (!body.trim() && photos.length === 0)) && { opacity: 0.4 }]}
-                accessibilityLabel="Send"
+                disabled={busy || (!body.trim() && (composeMode === "note" || photos.length === 0))}
+                style={[styles.sendButton, composeMode === "note" && { backgroundColor: "#e0b43a" }, (busy || (!body.trim() && (composeMode === "note" || photos.length === 0))) && { opacity: 0.4 }]}
+                accessibilityLabel={composeMode === "note" ? "Save note" : "Send"}
                 testID="conversation-send"
               >
-                {busy ? <ActivityIndicator color={colors.onAccent} /> : <Ionicons name="send" size={20} color={colors.onAccent} />}
+                {busy ? <ActivityIndicator color={colors.onAccent} /> : <Ionicons name={composeMode === "note" ? "document-text" : "send"} size={20} color={colors.onAccent} />}
               </Pressable>
             </View>
-          </>
-        ) : null}
+        </>
       </View>
       {keyboardPad ? <View style={{ height: keyboardPad }} /> : null}
     </View>
@@ -424,6 +546,18 @@ const styles = StyleSheet.create({
   jobPill: { borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, maxWidth: 220 },
   jobPillOn: { borderColor: colors.accent, backgroundColor: colors.tint },
   jobPillText: { fontFamily: fonts.semibold, fontSize: 12, color: colors.ink },
+  headerAction: { color: colors.accentText, fontFamily: fonts.semibold, fontSize: 12 },
+  badgeStop: { backgroundColor: "#fde8e8", color: "#9b1c1c", fontFamily: fonts.bold, fontSize: 11, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, overflow: "hidden" },
+  badgeWarn: { backgroundColor: "#fff4d6", color: "#8a5a00", fontFamily: fonts.bold, fontSize: 11, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3, overflow: "hidden" },
+  bubbleNote: { backgroundColor: "#fff6d8", borderWidth: 1, borderColor: "#e6c56a", borderBottomLeftRadius: 4 },
+  bubbleScheduled: { backgroundColor: colors.panel, borderWidth: 1, borderStyle: "dashed", borderColor: colors.accent, borderBottomRightRadius: 4 },
+  cancelSchedule: { marginTop: 6, color: colors.attention, fontFamily: fonts.bold, fontSize: 12 },
+  failedBadge: { marginTop: 2, color: "#9b1c1c", fontFamily: fonts.bold, fontSize: 11 },
+  modeRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, paddingVertical: 6 },
+  modeChip: { borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, backgroundColor: colors.paper },
+  modeChipOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+  modeChipNote: { backgroundColor: "#f3d56b", borderColor: "#e0b43a" },
+  modeChipText: { fontFamily: fonts.semibold, fontSize: 12, color: colors.ink },
   thread: { padding: 12, paddingBottom: 16, gap: 2 },
   note: { color: colors.muted, fontFamily: fonts.body, fontSize: 12, textAlign: "center", marginBottom: 8 },
   empty: { color: colors.muted, fontFamily: fonts.body, textAlign: "center", marginTop: 24 },

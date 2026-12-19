@@ -126,7 +126,7 @@ import { registerDealStewardRoutes } from "./dealsteward/routes";
 import { routeDealStewardInbound } from "./dealsteward/inbound";
 import { ingestWebhook } from "./services/webhooks";
 import { suggestTextReplies } from "./services/ai/textSuggest";
-import { getConversation as getCustomerThread, listConversations, markConversationRead, readMessageMedia, sendConversationMessage, simulateCustomerReply, startConversationByPhone } from "./services/conversations";
+import { addConversationNote, archiveConversation, cancelScheduledConversationMessage, deleteConversation, getConversation as getCustomerThread, listConversations, markConversationRead, markConversationUnread, readMessageMedia, scheduleConversationMessage, sendConversationMessage, simulateCustomerReply, startConversationByPhone } from "./services/conversations";
 import { listTermsVersions } from "./services/compliance";
 import { locateAddress } from "./services/locate";
 import { cachedHousePhoto } from "./services/housePhoto";
@@ -1219,10 +1219,39 @@ export function createApp(deps: AppDeps) {
     assertUserPermission(c.get("user"), deps.db, "chat_customers");
     return c.json(getCustomerThread(deps, c.get("user"), c.req.param("id"), { markRead: c.req.query("peek") !== "1" }));
   });
+  // Delete the text thread only. Customer, estimates, jobs, and GoHighLevel stay. Company-scoped like the rest of Inbox.
+  authed.delete("/customers/:id/conversation", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json(deleteConversation(deps, c.get("user"), c.req.param("id")));
+  });
   authed.post("/customers/:id/conversation/read", (c) => {
     assertUserPermission(c.get("user"), deps.db, "chat_customers");
     markConversationRead(deps, c.get("user"), c.req.param("id"));
     return c.json({ ok: true });
+  });
+  authed.post("/customers/:id/conversation/unread", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json(markConversationUnread(deps, c.get("user"), c.req.param("id")));
+  });
+  authed.post("/customers/:id/conversation/archive", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json(archiveConversation(deps, c.get("user"), c.req.param("id"), true));
+  });
+  authed.post("/customers/:id/conversation/unarchive", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json(archiveConversation(deps, c.get("user"), c.req.param("id"), false));
+  });
+  authed.post("/customers/:id/conversation/notes", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json({ note: addConversationNote(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201);
+  });
+  authed.post("/customers/:id/conversation/schedule", async (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json({ scheduled: scheduleConversationMessage(deps, c.get("user"), c.req.param("id"), await readJson(c)) }, 201);
+  });
+  authed.post("/customers/:id/conversation/scheduled/:scheduleId/cancel", (c) => {
+    assertUserPermission(c.get("user"), deps.db, "chat_customers");
+    return c.json(cancelScheduledConversationMessage(deps, c.get("user"), c.req.param("id"), c.req.param("scheduleId")));
   });
   authed.post("/customers/:id/conversation/messages", async (c) => {
     const message = await sendConversationMessage(deps, c.get("user"), c.req.param("id"), await readJson(c));

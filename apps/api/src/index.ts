@@ -22,6 +22,7 @@ import { adoptEnvGhlConnection } from "./services/ghlConnect";
 import { ensureSubscription, syncPlatformAdmins } from "./services/platform";
 import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
+import { startConversationScheduler } from "./services/conversationScheduler";
 import { runAllAppointmentReminders } from "./services/appointmentReminders";
 import { runPushWatch } from "./services/push";
 import { backupDue, backupKey, lastBackupAt, runOffsiteBackup, s3BlobStore, s3ConfigFromEnv } from "./services/offsiteBackup";
@@ -141,6 +142,7 @@ if (isDemoMode() && freshDatabase) {
 }
 
 const app = createApp(deps);
+const conversationScheduler = startConversationScheduler(deps);
 const timer = isDemoMode() ? null : setInterval(() => {
   runScheduledMessaging(deps).catch((error) => {
     console.error("Scheduled messaging failed", error instanceof Error ? error.message : error);

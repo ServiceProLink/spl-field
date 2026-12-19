@@ -497,6 +497,58 @@ function migrateConversations(db: DB): void {
     created_by TEXT,
     created_at TEXT NOT NULL
   )`);
+  // Inbox "delete thread": hide leftover Outbox texts and ignore retried provider ids so a later SMS starts a fresh thread.
+  db.exec(`CREATE TABLE IF NOT EXISTS conversation_clears (
+    company_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    cleared_at TEXT NOT NULL,
+    PRIMARY KEY (company_id, customer_id)
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS conversation_deleted_provider_ids (
+    company_id TEXT NOT NULL,
+    ghl_message_id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    PRIMARY KEY (company_id, ghl_message_id)
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS conversation_archives (
+    company_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    archived_at TEXT NOT NULL,
+    archived_by TEXT,
+    PRIMARY KEY (company_id, customer_id)
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS conversation_force_unread (
+    user_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    marked_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, customer_id)
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS conversation_notes (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    author_user_id TEXT,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS conversation_notes_thread ON conversation_notes(company_id, customer_id, created_at)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS scheduled_conversation_messages (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    sender_user_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    job_id TEXT,
+    estimate_id TEXT,
+    scheduled_for TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT,
+    claimed_at TEXT,
+    sent_message_id TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS scheduled_conversation_due ON scheduled_conversation_messages(status, scheduled_for)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS scheduled_conversation_thread ON scheduled_conversation_messages(company_id, customer_id, status)`);
 }
 
 /** HCP-gap batch (Dec 2026): approval drafts for estimate follow-ups and invoice reminders, payment terms, push tokens. */
