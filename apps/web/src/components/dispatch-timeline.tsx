@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { addDaysKey, dateKeyInZone, formatTimeInZone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
+import { addDaysKey, dateKeyInZone, formatTimeInZone, timelineDayBounds, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
+import { blocksOverlappingRange } from "@/lib/scheduleBoard";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { colorForName, initials } from "@/lib/palette";
@@ -74,6 +75,16 @@ function toHour(text: string) {
   return (h || 0) + (m || 0) / 60;
 }
 
+const shortDateFormatters = new Map<string, Intl.DateTimeFormat>();
+function shortDate(value: Date, tz: string) {
+  let fmt = shortDateFormatters.get(tz);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: tz });
+    shortDateFormatters.set(tz, fmt);
+  }
+  return fmt.format(value);
+}
+
 type Segment = { block: TimelineBlock; dayIndex: number; from: number; to: number; startsBefore: boolean; endsAfter: boolean; lane: number };
 
 export function DispatchTimeline({
@@ -108,6 +119,12 @@ export function DispatchTimeline({
   const perDay = HOURS.length * hourWidth;
   const trackWidth = perDay * days.length;
   const today = dateKeyInZone(new Date(now), tz);
+  const dayKey = days.join(",");
+  const bounds = useMemo(() => timelineDayBounds(days, tz), [dayKey, tz]);
+  const visibleBlocks = useMemo(() => {
+    if (!bounds.length) return [];
+    return blocksOverlappingRange(blocks, bounds[0]!.open, bounds[bounds.length - 1]!.close);
+  }, [blocks, bounds]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -126,31 +143,29 @@ export function DispatchTimeline({
     if (index >= 0 && parts.hour >= 7 && parts.hour < 17) hour = Math.max(FIRST_HOUR, parts.hour - 1);
     else {
       const firstDay = index >= 0 ? today : days[0];
-      const starts = blocks
+      const starts = visibleBlocks
         .filter((block) => block.start && dateKeyInZone(new Date(block.start), tz) === firstDay)
         .map((block) => zonedParts(new Date(block.start as string), tz).hour);
       if (starts.length) hour = Math.max(FIRST_HOUR, Math.min(...starts));
       dayIndex = Math.max(days.indexOf(firstDay), 0);
     }
     box.scrollLeft = Math.max(0, (dayIndex * HOURS.length + (hour - FIRST_HOUR)) * hourWidth - 8);
-  }, [days.join(","), hourWidth, blocks.length > 0]);
+  }, [dayKey, hourWidth, visibleBlocks]);
 
   const segmentsByRow = useMemo(() => {
     const result = new Map<string, { segments: Segment[]; lanes: number }>();
     for (const row of rows) {
-      const mine = blocks.filter((block) => block.start && (row.id === "unassigned" ? !peopleOn(block).some((id) => people.some((person) => person.id === id)) : peopleOn(block).includes(row.id)));
+      const mine = visibleBlocks.filter((block) => block.start && (row.id === "unassigned" ? !peopleOn(block).some((id) => people.some((person) => person.id === id)) : peopleOn(block).includes(row.id)));
       const segments: Segment[] = [];
       for (const block of mine) {
         const start = new Date(block.start as string).getTime();
         const rawEnd = block.end ? new Date(block.end).getTime() : start + 3_600_000;
         const end = Math.max(rawEnd, start + 15 * 60_000);
-        days.forEach((day, dayIndex) => {
-          const open = dayStart(day, FIRST_HOUR, tz);
-          const close = dayStart(day, LAST_HOUR, tz);
-          const from = Math.max(start, open);
-          const to = Math.min(end, close);
+        bounds.forEach((bound, dayIndex) => {
+          const from = Math.max(start, bound.open);
+          const to = Math.min(end, bound.close);
           if (to <= from) return;
-          segments.push({ block, dayIndex, from, to, startsBefore: start < open, endsAfter: end > close, lane: 0 });
+          segments.push({ block, dayIndex, from, to, startsBefore: start < bound.open, endsAfter: end > bound.close, lane: 0 });
         });
       }
       segments.sort((a, b) => a.from - b.from || b.to - a.to);
@@ -163,10 +178,10 @@ export function DispatchTimeline({
       result.set(row.id, { segments, lanes: Math.max(1, laneEnds.length) });
     }
     return result;
-  }, [blocks, rows, people, days.join(","), tz]);
+  }, [visibleBlocks, rows, people, bounds, tz]);
 
   function xFor(ms: number, dayIndex: number) {
-    const open = dayStart(days[dayIndex], FIRST_HOUR, tz);
+    const open = bounds[dayIndex]?.open ?? dayStart(days[dayIndex]!, FIRST_HOUR, tz);
     return dayIndex * perDay + ((ms - open) / 3_600_000) * hourWidth;
   }
 
@@ -296,9 +311,8 @@ export function DispatchTimeline({
                     const startDate = new Date(segment.block.start as string);
                     const endDate = segment.block.end ? new Date(segment.block.end) : null;
                     const multiDay = endDate !== null && dateKeyInZone(startDate, tz) !== dateKeyInZone(endDate, tz);
-                    const short = (value: Date) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: tz }).format(value);
-                    const startText = `${multiDay ? `${short(startDate)} ` : ""}${formatTimeInZone(startDate, tz)}`;
-                    const endText = endDate ? `${multiDay ? `${short(endDate)} ` : ""}${formatTimeInZone(endDate, tz)}` : "";
+                    const startText = `${multiDay ? `${shortDate(startDate, tz)} ` : ""}${formatTimeInZone(startDate, tz)}`;
+                    const endText = endDate ? `${multiDay ? `${shortDate(endDate, tz)} ` : ""}${formatTimeInZone(endDate, tz)}` : "";
                     const assignee = people.find((person) => person.id === row.id) ?? people.find((person) => person.id === segment.block.assigneeUserId);
                     const label = `${segment.block.kind === "estimate" ? "Estimate" : segment.block.kind === "job" ? "Job" : "Event"} · ${segment.block.name}${segment.block.number ? ` · ${segment.block.number}` : ""}${segment.block.kind === "job" && segment.block.description ? ` · ${segment.block.description}` : ""} · ${startText}${endText ? ` – ${endText}` : ""}${segment.block.city ? ` · ${segment.block.city}` : ""}${segment.block.hold ? " · Pending confirmation" : ""}`;
                     return (

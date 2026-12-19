@@ -6,7 +6,10 @@ import { badgeText, pipelineMatches, invoiceIsPastDue, JOB_LIST_TABS, jobMatches
 import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL } from "./types.js";
 import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, renderTemplate } from "./templates.js";
 import {
+  addDaysKey,
   dateKeyInZone,
+  formatTimeInZone,
+  hourInZone,
   isWithinSendWindow,
   nextSendWindow,
   reminderDecision,
@@ -235,4 +238,24 @@ test("pipeline search matches name, phone digits, address, number; every word mu
   assert.ok(pipelineMatches("porch milton", parts));
   assert.ok(!pipelineMatches("dawn burton", parts));
   assert.ok(pipelineMatches("", parts));
+});
+
+test("date keys stay correct across midnight, DST, and Dec 19 to Dec 20, even after thousands of lookups", () => {
+  assert.equal(addDaysKey("2026-12-19", 1), "2026-12-20");
+  assert.equal(addDaysKey("2026-12-31", 1), "2027-01-01");
+  assert.equal(addDaysKey("2026-03-08", 1), "2026-03-09");
+  const late = new Date("2026-12-20T05:30:00.000Z"); // 11:30 PM CT on Dec 19
+  assert.equal(dateKeyInZone(late, CHICAGO), "2026-12-19");
+  assert.equal(hourInZone(late, CHICAGO), 23);
+  const dstSpring = zonedTimeToUtc({ year: 2026, month: 3, day: 8, hour: 8, minute: 0, second: 0 }, CHICAGO);
+  assert.equal(dateKeyInZone(dstSpring, CHICAGO), "2026-03-08");
+  assert.equal(formatTimeInZone(dstSpring, CHICAGO), "8:00 AM");
+  const started = Date.now();
+  for (let i = 0; i < 8000; i += 1) {
+    const stamp = new Date(Date.UTC(2026, 0, 1 + (i % 28), 14, i % 60, 0));
+    dateKeyInZone(stamp, CHICAGO);
+    hourInZone(stamp, CHICAGO);
+    formatTimeInZone(stamp, CHICAGO);
+  }
+  assert.ok(Date.now() - started < 1500, "cached zone formatters should keep thousands of lookups cheap");
 });
