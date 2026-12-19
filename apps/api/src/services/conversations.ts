@@ -22,7 +22,7 @@ import { id, many, one, run, type DB } from "../db";
 import { assigneeMatchSql, jobAssigneeIds } from "./assignees";
 import { ghlDelivery } from "./compliance";
 import { ApiError } from "./errors";
-import { ghlFor } from "./ghlConnect";
+import { ghlFor, resolveTextContact } from "./ghlConnect";
 import { IMAGE_TYPES } from "./jobs";
 import { hasPermission } from "./office";
 import { notifyUsers } from "./push";
@@ -410,11 +410,11 @@ function sendBlockReason(deps: AppDeps, customer: CustomerBits): string | null {
   if (!customer.phone) return "No phone number on file for this customer.";
   if ((customer.phone_type ?? "mobile") !== "mobile") return "Texts only go to mobile numbers.";
   // Demo inboxes skip the contact link and the A2P switch. Opt-out, missing phone, and landlines still block.
-  // Real companies keep both gates, including a live account whose customer has no GoHighLevel contact.
   if (isSimulatedInbox(deps, customer.company_id)) return null;
+  // Live outbound on: a missing GoHighLevel contact is looked up or created when the text is sent.
+  if (ghlDelivery(deps.db, customer.company_id) === "direct") return null;
   if (!customer.ghl_contact_id) return "This customer isn't linked to a GoHighLevel contact yet, so texts can't go out.";
-  if (ghlDelivery(deps.db, customer.company_id) !== "direct") return "Texting is turned off for this company until A2P texting is approved and switched on.";
-  return null;
+  return "Texting is turned off for this company until A2P texting is approved and switched on.";
 }
 
 /* ---------------- photos (MMS) ---------------- */
@@ -477,7 +477,8 @@ export function readMessageMedia(db: DB, token: string): { bytes: Uint8Array<Arr
 
 /**
  * Send a text from the thread. Same rules as every SPL text: opted-out and non-mobile numbers are blocked; live sends need
- * a GoHighLevel contact and the company's direct-send switch. On the demo nothing is delivered: it's recorded as sent (demo).
+ * the company's direct-send switch. A customer with no GoHighLevel contact yet is looked up or created on send, then the
+ * id is saved so later texts and inbound replies match. On the demo nothing is delivered: it's recorded as sent (demo).
  * The opt-out line is added to the first text a customer gets from the thread, not to every reply.
  */
 export async function sendConversationMessage(deps: AppDeps, user: SessionUser, customerId: string, input: Record<string, unknown>) {
@@ -526,10 +527,12 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
     }
   } else {
     const connection = one<{ location_id: string; sms_from_number: string }>(deps.db, `SELECT location_id, sms_from_number FROM ghl_connections WHERE company_id = ?`, user.companyId);
+    const linked = await resolveTextContact(deps, { companyId: user.companyId, customerId: customer.id });
+    if (!linked.ok) throw new ApiError(409, "CANT_TEXT", linked.reason);
     try {
       const sent = await ghlFor(deps, user.companyId).sendSms({
         locationId: connection?.location_id ?? "",
-        contactId: customer.ghl_contact_id ?? "",
+        contactId: linked.contactId,
         message: body,
         fromNumber: connection?.sms_from_number ?? "",
         attachments: media.map((item) => item.url),

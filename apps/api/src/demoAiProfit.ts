@@ -203,13 +203,13 @@ export async function seedDemoAi(deps: AppDeps): Promise<void> {
     for (const reply of script.replies) await receiveLeadMessage(deps, IDS.company, conversationId, reply);
     if (script.key === "human" && dawn) {
       takeOver(deps, dawn, conversationId);
-      staffReply(deps, dawn, conversationId, "Hi Taylor, this is the office. I can call you at 2:30 today to talk through the garage and patio. Does that work?");
+      await staffReply(deps, dawn, conversationId, "Hi Taylor, this is the office. I can call you at 2:30 today to talk through the garage and patio. Does that work?");
     }
     if (script.key === "reviewed" && owner) {
       const estimate = one<{ estimate_id: string | null }>(deps.db, `SELECT estimate_id FROM ai_conversations WHERE id = ?`, conversationId);
       if (estimate?.estimate_id) {
         // The office confirmed the AI's hold, then the job ran.
-        resolveHold(deps, dawn ?? owner, estimate.estimate_id, "confirm", {});
+        await resolveHold(deps, dawn ?? owner, estimate.estimate_id, "confirm", {});
         const { jobId } = copyEstimateToJob(deps, owner, estimate.estimate_id) as { jobId: string };
         const stamp = deps.now().toISOString();
         run(deps.db, `INSERT INTO job_costs (id, company_id, job_id, kind, description, qty, unit_cost, amount, created_by, created_at) VALUES ('jc_demo_ai_m', ?, ?, 'materials', 'Metallic system, 650 sq ft (sample)', 1, 1480, 1480, ?, ?) ON CONFLICT(id) DO NOTHING`, IDS.company, jobId, IDS.rick, deps.now().toISOString());

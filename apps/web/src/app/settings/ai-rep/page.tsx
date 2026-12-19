@@ -79,7 +79,7 @@ export default function AiRepSettingsPage() {
 
             <section className="rounded-lg border border-line bg-white p-4 text-[12px]">
               <h2 className="text-sm font-medium">AI replies</h2>
-              <p className="text-[11px] text-muted">Each business picks how the AI answers leads. Either way, messages only go out through the outbox, and nothing is sent while outbound is off.</p>
+              <p className="text-[11px] text-muted">Each business picks how the AI answers leads. While outbound is off, messages stay in the outbox. When GoHighLevel texting is on, approve mode waits for the office and auto-send goes out on its own.</p>
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 {([
                   ["auto", "Auto-send", "The AI replies on its own within seconds. The office can take over any conversation."],
@@ -217,7 +217,7 @@ export default function AiRepSettingsPage() {
                   </label>
                 ))}
               </div>
-              <p className="mt-2 text-[11px] text-muted">Texts carry the STOP footer. A STOP reply ends the conversation and opts the customer out. Live sending is not wired yet: every message is held in the outbox.</p>
+              <p className="mt-2 text-[11px] text-muted">Texts carry the STOP footer. A STOP reply ends the conversation and opts the customer out. When outbound texting is on, approved replies and auto-send replies go out through GoHighLevel. Otherwise they stay in the outbox.</p>
             </section>
 
             <div className="flex items-center gap-3">

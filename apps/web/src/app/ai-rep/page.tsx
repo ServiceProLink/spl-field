@@ -55,7 +55,7 @@ const TONE: Record<string, string> = {
   taken_over: "bg-[#ede7f6] text-[#4527a0]",
   closed: "bg-search text-muted",
 };
-const DELIVERY: Record<string, string> = { pending_approval: "Draft · needs approval", discarded: "Discarded", blocked: "Blocked (outbound off)", draft: "Draft" };
+const DELIVERY: Record<string, string> = { pending_approval: "Draft · needs approval", discarded: "Discarded", blocked: "Blocked (outbound off)", draft: "Draft", sent: "Sent", failed: "Failed" };
 const time = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: companyTz() }).format(new Date(iso));
 
 export default function AiRepPage() {
@@ -188,7 +188,7 @@ export default function AiRepPage() {
 
       {overview ? (
         <p className="mt-2 rounded border border-dashed border-[#e0b000] bg-[#fffbea] px-3 py-2 text-[12px] text-[#5c4300]">
-          <b>{overview.settings.enabled ? `${overview.settings.agentName} is on.` : "The AI rep is off for this company."}</b> Replies: <b>{overview.settings.replyMode === "approve" ? "office approves each reply" : "auto-send"}</b> (change in Rules and hours). Every AI message goes to the outbox as <b>{overview.outbound}</b>: nothing reaches GoHighLevel or a real person.
+          <b>{overview.settings.enabled ? `${overview.settings.agentName} is on.` : "The AI rep is off for this company."}</b> Replies: <b>{overview.settings.replyMode === "approve" ? "office approves each reply" : "auto-send"}</b> (change in Rules and hours). {overview.outbound === "live" ? (overview.settings.replyMode === "approve" ? "Approved replies go out through GoHighLevel." : "Auto-send replies go out through GoHighLevel during business and quiet hours.") : <>Every AI message goes to the outbox as <b>{overview.outbound}</b>: nothing reaches GoHighLevel or a real person until outbound texting is on.</>}
           {overview.simulator ? " Leads here are fake and their replies are simulated." : ""} Engine: {overview.provider.live ? "AI model" : "built-in demo engine (no AI key, no cost)"}.
         </p>
       ) : null}

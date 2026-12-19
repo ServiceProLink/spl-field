@@ -3,6 +3,7 @@ import { canDispatch, hasRealName, normalizePhone, type LeadCompleteness, type L
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { nextLeadNumber, rememberSource } from "./leads";
+import { startAiForNewLead } from "./ai/rep";
 import { notifyUsers } from "./push";
 import { sendLeadSmsAlert } from "./leadSmsAlerts";
 import { classifyService } from "./serviceTypes";
@@ -646,6 +647,7 @@ async function ingestMarketplaceLead(deps: AppDeps, companyId: string, email: In
   const state = leadState(leadId);
   const inboundId = logInbound(deps, companyId, email, "lead_created", "marketplace_" + mk.source.toLowerCase(), { customerId, leadId });
   await pushNewLeadAlert(deps, companyId, leadId).catch((error: unknown) => console.error("new lead push failed", error instanceof Error ? error.message : error));
+  await startAiForNewLead(deps, companyId, leadId);
   // No auto-reply: the sender is the marketplace, and Thumbtack leads have no customer email.
   return result({ action: "lead_created", reason: "marketplace_" + mk.source.toLowerCase(), inbound_id: inboundId, customer_id: customerId, lead_id: leadId, lead_number: leadNumber, completeness: state.completeness, missing_fields: state.missingFields });
 }
@@ -800,6 +802,7 @@ export async function ingestInboundEmail(deps: AppDeps, companyId: string, field
   const state = completenessOf(one<LeadRow>(db, "SELECT " + LEAD_COLS + " FROM leads WHERE id = ?", leadId)!);
   const inboundId = logInbound(deps, companyId, email, "lead_created", null, { customerId, leadId });
   await pushNewLeadAlert(deps, companyId, leadId).catch((error: unknown) => console.error("new lead push failed", error instanceof Error ? error.message : error));
+  await startAiForNewLead(deps, companyId, leadId);
   const autoReply = await maybeAutoReply(deps, companyId, leadId, "inbound_email_auto_reply_enabled");
   return result({ action: "lead_created", inbound_id: inboundId, customer_id: customerId, lead_id: leadId, lead_number: leadNumber, completeness: state.completeness, missing_fields: state.missingFields, auto_reply: autoReply });
 }

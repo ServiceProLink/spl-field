@@ -226,6 +226,30 @@ export function verifySignature(secret: string, body: string, signature: string 
   return timingSafeEqual(a, b);
 }
 
+/** Constant-time compare of a shared connector secret (headers or ?token=). Different lengths never match. */
+export function verifySharedSecret(secret: string, provided: string | null | undefined): boolean {
+  if (!provided) return false;
+  const a = Buffer.from(secret);
+  const b = Buffer.from(String(provided));
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+/**
+ * GoHighLevel lead webhook auth. HMAC `x-lead-signature` still works. Standard GHL workflow posts cannot
+ * sign the body, so the same connector secret is also accepted as X-Lead-Secret, X-Webhook-Secret,
+ * Authorization: Bearer, or ?token=.
+ */
+export function verifyGhlLeadAuth(
+  secret: string,
+  raw: string,
+  input: { signature?: string; leadSecret?: string; webhookSecret?: string; authorization?: string; token?: string },
+): boolean {
+  if (verifySignature(secret, raw, input.signature)) return true;
+  const bearer = input.authorization?.match(/^Bearer\s+(\S+)/i)?.[1];
+  return [input.leadSecret, input.webhookSecret, bearer, input.token].some((value) => verifySharedSecret(secret, value));
+}
+
 export function connectorOrThrow(db: DB, companyId: string, kind: string) {
   ensureLeadSetup(db, companyId);
   const row = one<{ enabled: number; secret: string }>(db, `SELECT enabled, secret FROM lead_connectors WHERE company_id = ? AND kind = ?`, companyId, kind);
@@ -544,21 +568,33 @@ export async function runDueAutomations(deps: AppDeps, companyId: string): Promi
   return queued;
 }
 
-export function listConnectors(db: DB, companyId: string) {
+export function listConnectors(db: DB, companyId: string, publicApiUrl?: string) {
   ensureLeadSetup(db, companyId);
+  const base = (publicApiUrl ?? "").replace(/\/$/, "");
   return many<{ kind: string; enabled: number; secret: string; assignment: string; last_received_at: string | null; last_error: string | null }>(
     db,
     `SELECT kind, enabled, secret, assignment, last_received_at, last_error FROM lead_connectors WHERE company_id = ? ORDER BY kind`,
     companyId,
-  ).map((row) => ({
-    kind: row.kind,
-    enabled: Boolean(row.enabled),
-    secretMasked: `${row.secret.slice(0, 4)}…${row.secret.slice(-4)}`,
-    assignment: row.assignment,
-    lastReceivedAt: row.last_received_at,
-    lastError: row.last_error,
-    webhookPath: row.kind === "gohighlevel" ? `/webhooks/ghl-leads/${companyId}` : row.kind === "webhook" ? `/webhooks/leads/${companyId}` : `/intake/email/${companyId}`,
-  }));
+  ).map((row) => {
+    const webhookPath = row.kind === "gohighlevel" ? `/webhooks/ghl-leads/${companyId}` : row.kind === "webhook" ? `/webhooks/leads/${companyId}` : `/intake/email/${companyId}`;
+    return {
+      kind: row.kind,
+      enabled: Boolean(row.enabled),
+      secretMasked: `${row.secret.slice(0, 4)}…${row.secret.slice(-4)}`,
+      assignment: row.assignment,
+      lastReceivedAt: row.last_received_at,
+      lastError: row.last_error,
+      webhookPath,
+      webhookUrl: base ? `${base}${webhookPath}` : webhookPath,
+      ...(row.kind === "gohighlevel"
+        ? {
+            authHint:
+              "GoHighLevel workflows cannot sign the body. Paste this URL and send the connector secret as header X-Lead-Secret, X-Webhook-Secret, Authorization: Bearer <secret>, or ?token=<secret>. HMAC x-lead-signature still works.",
+            tokenHeader: "X-Lead-Secret",
+          }
+        : {}),
+    };
+  });
 }
 
 export function setConnector(db: DB, user: SessionUser, kind: string, input: Record<string, unknown>) {
@@ -570,6 +606,16 @@ export function setConnector(db: DB, user: SessionUser, kind: string, input: Rec
   }
   if (input.regenerate) run(db, `UPDATE lead_connectors SET secret = ? WHERE company_id = ? AND kind = ?`, id("sec").replace(/_/g, ""), user.companyId, kind);
   return listConnectors(db, user.companyId);
+}
+
+/** New connector secret, returned once so the office can paste it into a GoHighLevel workflow. */
+export function rotateConnectorSecret(db: DB, user: SessionUser, kind: string): { secret: string; connectors: ReturnType<typeof listConnectors> } {
+  if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit connectors.");
+  ensureLeadSetup(db, user.companyId);
+  if (!CONNECTORS.includes(kind as (typeof CONNECTORS)[number])) throw new ApiError(404, "NOT_FOUND", "Connector not found.");
+  const secret = id("sec").replace(/_/g, "");
+  run(db, `UPDATE lead_connectors SET secret = ? WHERE company_id = ? AND kind = ?`, secret, user.companyId, kind);
+  return { secret, connectors: listConnectors(db, user.companyId) };
 }
 
 export function parseLeadEmail(raw: string): LeadInput & { leadIdExternal?: string } {
