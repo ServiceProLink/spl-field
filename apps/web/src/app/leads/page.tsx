@@ -92,7 +92,7 @@ export default function LeadsPage() {
       {drafting ? <MissingInfoDraftDialog lead={{ id: drafting.id, number: drafting.number, name: `${drafting.firstName} ${drafting.lastName}`.trim(), email: drafting.email, phone: drafting.phone }} onClose={() => setDrafting(null)} onSent={(message) => { setNote(message); load(); }} /> : null}
       <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-white">
         <table className="min-w-full text-left text-[12px]">
-          <thead className="text-[10px] uppercase text-muted"><tr><th className="px-3 py-2">Lead #</th><th className="px-3 py-2">Customer</th><th className="px-3 py-2">Phone</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Info</th><th className="px-3 py-2">AI rep</th><th className="px-3 py-2">Source</th><th className="px-3 py-2">Created</th><th className="px-3 py-2">Value</th><th className="sticky right-0 bg-white px-3 py-2 shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.15)]"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead className="text-[10px] uppercase text-muted"><tr><th className="px-3 py-2">Lead #</th><th className="px-3 py-2">Customer</th><th className="px-3 py-2">Phone</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Info</th><th className="px-3 py-2">AI rep</th><th className="px-3 py-2">Source</th><th className="whitespace-nowrap px-3 py-2">Created</th><th className="whitespace-nowrap px-3 py-2">Value</th><th className="whitespace-nowrap px-3 py-2 text-right">Actions</th></tr></thead>
           <tbody>
             {shown.map((lead) => (
               <tr key={lead.id} className="border-t border-line">
@@ -115,11 +115,11 @@ export default function LeadsPage() {
                   ) : <span className="text-muted">–</span>}
                 </td>
                 <td className="px-3 py-1"><SourceSelect value={lead.source} onChange={(value) => void setSource(lead, value)} label={`Lead source for ${lead.number}`} className="h-7 rounded border border-line bg-white px-1 text-[12px]" /></td>
-                <td className="px-3 py-2">{prettyDate(lead.createdAt)}</td>
-                <td className="px-3 py-2">{money(lead.value)}</td>
-                <td className="sticky right-0 bg-white px-2 py-1 text-right shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.15)]" data-testid={`lead-actions-${lead.id}`}>
-                  {/* Two short rows so Edit and Delete stay on screen at 1280px (they were cut off past the table edge). */}
-                  <div className="grid grid-cols-1 justify-items-end gap-x-1 whitespace-nowrap sm:grid-cols-2">
+                <td className="whitespace-nowrap px-3 py-2">{prettyDate(lead.createdAt)}</td>
+                <td className="whitespace-nowrap px-3 py-2">{money(lead.value)}</td>
+                <td className="whitespace-nowrap px-3 py-2 text-right" data-testid={`lead-actions-${lead.id}`}>
+                  {/* max-content tracks so To estimate / To job / Edit / Delete keep their own width instead of shrinking into each other. */}
+                  <div className="ml-auto grid w-max grid-cols-[max-content] justify-items-end gap-y-1 sm:grid-cols-[max-content_max-content] sm:gap-x-3">
                     {canConvert ? <><button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to estimate" data-testid={`lead-convert-estimate-${lead.id}`} onClick={() => void convertLead(lead.id, "estimate")}>To estimate</button>
                     <button type="button" className="rounded-full px-2 py-0.5 text-accent hover:bg-tint" title="Convert to job" data-testid={`lead-convert-job-${lead.id}`} onClick={() => void convertLead(lead.id, "job")}>To job</button></> : null}
                     {canConvert ? <>
