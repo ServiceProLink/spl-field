@@ -204,6 +204,7 @@ import {
   verifyGhlLeadAuth,
   verifySignature,
 } from "./services/leads";
+import { parseGhlLeadPayload } from "./services/ghlWebhookPayload";
 import { bulkPriceBook, createPriceBookItem, exportPriceBookCsv, listPriceBook, reorderPriceBook, updatePriceBookItem } from "./services/priceBook";
 import { importPriceBook, SAMPLE_PRICE_BOOK_CSV } from "./services/priceBookImport";
 import { googlePlaceAddress, suggestAddresses, type AddressSuggestion } from "./services/addressSuggest";
@@ -550,17 +551,20 @@ export function createApp(deps: AppDeps) {
         return c.json({ error: { code: "BAD_SIGNATURE", message: "GoHighLevel lead signature or token did not match." } }, 401);
       }
       const body = JSON.parse(raw) as Record<string, unknown>;
-      const contact = (body.contact && typeof body.contact === "object" ? body.contact : body) as Record<string, unknown>;
+      const parsed = parseGhlLeadPayload(body);
       const result = ingestLead(deps, companyId, {
-        firstName: String(contact.firstName ?? contact.first_name ?? "Lead"),
-        lastName: String(contact.lastName ?? contact.last_name ?? ""),
-        phone: contact.phone ? String(contact.phone) : null,
-        email: contact.email ? String(contact.email) : null,
-        address1: contact.address1 ? String(contact.address1) : null,
-        city: contact.city ? String(contact.city) : null,
-        source: "GoHighLevel",
-        notes: body.notes ? String(body.notes) : null,
-        externalId: contact.id ? String(contact.id) : body.id ? String(body.id) : null,
+        firstName: parsed.firstName,
+        lastName: parsed.lastName,
+        phone: parsed.phone,
+        email: parsed.email,
+        address1: parsed.address1,
+        city: parsed.city,
+        state: parsed.state,
+        postalCode: parsed.postalCode,
+        source: parsed.source,
+        notes: parsed.notes,
+        externalId: parsed.contactId,
+        ghlContactId: parsed.contactId,
       }, "gohighlevel");
       recordIntake(deps.db, companyId, "gohighlevel", raw, null, result.leadId);
       return c.json({ ...result, wroteToGoHighLevel: false }, 201);

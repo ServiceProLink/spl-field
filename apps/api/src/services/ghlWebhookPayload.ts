@@ -1,8 +1,9 @@
 /**
- * GoHighLevel posts two webhook shapes to /webhooks/ghl:
+ * GoHighLevel posts two webhook shapes to /webhooks/ghl and /webhooks/ghl-leads:
  * - Marketplace / custom JSON: locationId, contactId, type, and message sit at the top level.
  * - Standard Workflow Webhook action: contact fields at the top level (contact_id, phone, first_name),
  *   location.id, optional message/calendar/opportunity fields, and user Custom Data nested in customData.
+ *   Workflow lead posts can also include a nested `contact` object that only has attribution metadata.
  *
  * Handlers keep reading the flat keys. This copies nested workflow values onto those keys when the
  * flat key is empty, so both shapes stay valid.
@@ -264,6 +265,174 @@ export function normalizeGhlWebhookPayload(raw: Json, queryLocationId?: string |
   }
 
   return body;
+}
+
+export type GhlLeadPayload = {
+  firstName: string;
+  lastName: string;
+  phone: string | null;
+  email: string | null;
+  address1: string | null;
+  city: string | null;
+  state: string | null;
+  postalCode: string | null;
+  contactId: string | null;
+  notes: string | null;
+  source: string;
+};
+
+const CHATGPT_ADS_SOURCE = "ChatGPT Ads";
+const GHL_LEAD_SOURCE = "GoHighLevel";
+
+function splitFullName(full: string | null): { firstName: string | null; lastName: string | null } {
+  if (!full) return { firstName: null, lastName: null };
+  const parts = full.split(/\s+/).filter(Boolean);
+  if (!parts.length) return { firstName: null, lastName: null };
+  if (parts.length === 1) return { firstName: parts[0], lastName: null };
+  return { firstName: parts[0], lastName: parts.slice(1).join(" ") };
+}
+
+/** Matches workflow names like "GPT ADS Caller" and source/tag/UTM values like "chatgpt ads". */
+const CHATGPT_ADS_PATTERN = /\b(chat\s*gpt|gpt[\s_-]*ads?|ads?[\s_-]*(?:chat\s*)?gpt)\b/i;
+
+function looksLikeChatGptAds(value: string): boolean {
+  return CHATGPT_ADS_PATTERN.test(value) || /chatgpt/i.test(value);
+}
+
+function workflowNameOf(raw: Json): string | null {
+  const workflow = asRecord(raw.workflow);
+  return firstText(
+    pick(workflow, ["name", "workflowName", "workflow_name"]),
+    typeof raw.workflow === "string" ? text(raw.workflow) : null,
+    pick(raw, ["workflowName", "workflow_name"]),
+  );
+}
+
+function collectMarketingText(value: unknown, into: string[], depth = 0): void {
+  if (depth > 5 || value == null) return;
+  if (typeof value === "string" || typeof value === "number") {
+    const cleaned = String(value).trim();
+    if (cleaned) into.push(cleaned);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectMarketingText(item, into, depth + 1);
+    return;
+  }
+  const record = asRecord(value);
+  if (!record) return;
+  for (const nested of Object.values(record)) collectMarketingText(nested, into, depth + 1);
+}
+
+const MARKETING_KEYS = [
+  "workflow",
+  "source",
+  "leadSource",
+  "lead_source",
+  "leadsource",
+  "tags",
+  "tag",
+  "campaign",
+  "campaignName",
+  "campaign_name",
+  "campaignId",
+  "campaign_id",
+  "utm_source",
+  "utmSource",
+  "utm_medium",
+  "utmMedium",
+  "utm_campaign",
+  "utmCampaign",
+  "utm_content",
+  "utmContent",
+  "utm_term",
+  "utmTerm",
+  "attribution",
+  "attributionSource",
+  "attribution_source",
+  "lastAttributionSource",
+  "last_attribution_source",
+  "sessionSource",
+  "session_source",
+  "medium",
+  "tracking",
+  "trackingNumber",
+  "tracking_number",
+  "trackingName",
+  "tracking_name",
+  "adSource",
+  "ad_source",
+  "customData",
+  "custom_data",
+];
+
+/** True when workflow.name or source/tags/attribution/UTM/campaign fields point at ChatGPT / GPT ads. */
+export function isChatGptAdsLead(raw: Json): boolean {
+  const workflowName = workflowNameOf(raw);
+  if (workflowName && looksLikeChatGptAds(workflowName)) return true;
+  const texts: string[] = [];
+  const contact = asRecord(raw.contact) ?? asRecord(raw.contactDetails);
+  for (const key of MARKETING_KEYS) {
+    collectMarketingText(raw[key], texts);
+    if (contact) collectMarketingText(contact[key], texts);
+  }
+  return texts.some(looksLikeChatGptAds);
+}
+
+export function ghlLeadSource(raw: Json): string {
+  return isChatGptAdsLead(raw) ? CHATGPT_ADS_SOURCE : GHL_LEAD_SOURCE;
+}
+
+/**
+ * Merge GoHighLevel lead contact fields from the top-level workflow payload, nested contact,
+ * and customData. Blank values in one shape fall back to the other so attribution-only
+ * `contact` objects do not drop name, phone, email, or address.
+ */
+export function parseGhlLeadPayload(raw: Json): GhlLeadPayload {
+  const contact = asRecord(raw.contact) ?? asRecord(raw.contactDetails);
+  const custom = customDataOf(raw);
+  const first = firstText(
+    pick(raw, ["firstName", "first_name"]),
+    pick(contact, ["firstName", "first_name"]),
+    pick(custom, ["firstName", "first_name"]),
+  );
+  const last = firstText(
+    pick(raw, ["lastName", "last_name"]),
+    pick(contact, ["lastName", "last_name"]),
+    pick(custom, ["lastName", "last_name"]),
+  );
+  const full = firstText(
+    pick(raw, ["fullName", "full_name", "contactName", "name"]),
+    pick(contact, ["name", "fullName", "full_name"]),
+    pick(custom, ["contactName", "fullName", "full_name", "name"]),
+  );
+  const split = splitFullName(full);
+  return {
+    firstName: first ?? split.firstName ?? "Lead",
+    lastName: last ?? split.lastName ?? "",
+    phone: firstText(pick(raw, ["phone", "phoneNumber", "phone_number"]), pick(contact, ["phone", "phoneNumber", "phone_number"]), pick(custom, ["phone", "phoneNumber"])),
+    email: firstText(pick(raw, ["email"]), pick(contact, ["email"]), pick(custom, ["email"])),
+    address1: firstText(
+      pick(raw, ["address1", "address", "address_1", "full_address", "fullAddress"]),
+      pick(contact, ["address1", "address", "address_1", "full_address", "fullAddress"]),
+      pick(custom, ["address1", "address", "full_address"]),
+    ),
+    city: firstText(pick(raw, ["city"]), pick(contact, ["city"]), pick(custom, ["city"])),
+    state: firstText(pick(raw, ["state"]), pick(contact, ["state"]), pick(custom, ["state"])),
+    postalCode: firstText(
+      pick(raw, ["postalCode", "postal_code", "zip", "zipCode", "zip_code"]),
+      pick(contact, ["postalCode", "postal_code", "zip", "zipCode", "zip_code"]),
+      pick(custom, ["postalCode", "postal_code", "zip"]),
+    ),
+    contactId: firstText(
+      pick(raw, ["contactId", "contact_id"]),
+      pick(custom, ["contactId", "contact_id"]),
+      pick(contact, ["id", "contactId", "contact_id"]),
+      pick(raw, ["id"]),
+    ),
+    notes: firstText(pick(raw, ["notes", "note"]), pick(contact, ["notes", "note"]), pick(custom, ["notes", "note"])),
+    source: ghlLeadSource(raw),
+  };
 }
 
 const SAFE_KEY = /^[A-Za-z0-9_.-]{1,40}$/;

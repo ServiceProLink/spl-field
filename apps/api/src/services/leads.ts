@@ -27,7 +27,7 @@ const DEFAULT_AUTOMATIONS = [
 const CONNECTORS = ["gohighlevel", "webhook", "email"] as const;
 
 /** Starting list for every company. Companies edit it under Settings > Lead sources. */
-export const DEFAULT_SOURCES = ["Office", "Website", "Google Local Services", "Angi", "Facebook", "Referral", "Repeat customer", "Phone call", "GoHighLevel", "Webhook"];
+export const DEFAULT_SOURCES = ["Office", "Website", "Google Local Services", "Angi", "Facebook", "Referral", "Repeat customer", "Phone call", "GoHighLevel", "ChatGPT Ads", "Webhook"];
 
 /** Any source name that arrives on a lead (webhook, GHL, AI rep) joins the picker list so reports and pickers agree. */
 export function rememberSource(db: DB, companyId: string, name: string | null | undefined): void {
@@ -88,6 +88,7 @@ type LeadInput = {
   source?: string | null;
   notes?: string | null;
   externalId?: string | null;
+  ghlContactId?: string | null;
   value?: number | null;
 };
 
@@ -100,7 +101,11 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
   }
   const phone = input.phone?.trim() || null;
   const email = input.email?.trim().toLowerCase() || null;
-  const existingCustomer = phone || email
+  const ghlContactId = input.ghlContactId?.trim() || null;
+  const existingByGhl = ghlContactId
+    ? one<{ id: string }>(deps.db, `SELECT id FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, companyId, ghlContactId)
+    : undefined;
+  const existingCustomer = existingByGhl ?? (phone || email
     ? one<{ id: string }>(
         deps.db,
         `SELECT id FROM customers WHERE company_id = ? AND ((? IS NOT NULL AND phone = ?) OR (? IS NOT NULL AND lower(email) = ?)) LIMIT 1`,
@@ -110,11 +115,11 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
         email,
         email,
       )
-    : undefined;
+    : undefined);
   const existingLead = phone || email
-    ? one<{ id: string }>(
+    ? one<{ id: string; customer_id: string | null }>(
         deps.db,
-        `SELECT id FROM leads WHERE company_id = ? AND archived = 0 AND ((? IS NOT NULL AND phone = ?) OR (? IS NOT NULL AND lower(email) = ?)) LIMIT 1`,
+        `SELECT id, customer_id FROM leads WHERE company_id = ? AND archived = 0 AND ((? IS NOT NULL AND phone = ?) OR (? IS NOT NULL AND lower(email) = ?)) LIMIT 1`,
         companyId,
         phone,
         phone,
@@ -124,6 +129,7 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
     : undefined;
   if (existingLead) {
     run(deps.db, `UPDATE leads SET notes = COALESCE(?, notes), source = COALESCE(?, source), last_activity_at = ?, updated_at = ? WHERE id = ?`, input.notes ?? null, input.source ?? null, now, now, existingLead.id);
+    if (ghlContactId && existingLead.customer_id) linkGhlContactId(deps.db, companyId, existingLead.customer_id, ghlContactId, now);
     return { leadId: existingLead.id, deduped: true };
   }
   const customerId = existingCustomer?.id ?? id("cus");
@@ -131,9 +137,10 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
     run(
       deps.db,
       `INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, phone_type, updated_at)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'mobile', ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'mobile', ?)`,
       customerId,
       companyId,
+      ghlContactId,
       input.firstName || "Lead",
       input.lastName ?? "",
       phone,
@@ -144,6 +151,8 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
       input.postalCode ?? null,
       now,
     );
+  } else if (ghlContactId) {
+    linkGhlContactId(deps.db, companyId, customerId, ghlContactId, now);
   }
   const connectorRow = one<{ assignment: string; default_assignee: string | null }>(deps.db, `SELECT assignment, default_assignee FROM lead_connectors WHERE company_id = ? AND kind = ?`, companyId, connector);
   let assignee = connectorRow?.default_assignee ?? null;
@@ -204,6 +213,20 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
   });
   emitWebhookEvent(deps.db, companyId, "lead.created", { kind: "lead", id: leadId });
   return { leadId, deduped: false };
+}
+
+/** Save a GoHighLevel contact id on the customer when the row is still unlinked and no other customer owns that id. */
+function linkGhlContactId(db: DB, companyId: string, customerId: string, ghlContactId: string, now: string): void {
+  const owner = one<{ id: string }>(db, `SELECT id FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, companyId, ghlContactId);
+  if (owner && owner.id !== customerId) return;
+  run(
+    db,
+    `UPDATE customers SET ghl_contact_id = ?, updated_at = ? WHERE id = ? AND company_id = ? AND (ghl_contact_id IS NULL OR ghl_contact_id = '')`,
+    ghlContactId,
+    now,
+    customerId,
+    companyId,
+  );
 }
 
 export function nextLeadNumber(db: DB, companyId: string): string {
