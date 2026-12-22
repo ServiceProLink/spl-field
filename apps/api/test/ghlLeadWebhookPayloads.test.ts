@@ -31,6 +31,7 @@ type CustomerRow = {
   last_name: string;
   phone: string | null;
   email: string | null;
+  address1: string | null;
   city: string | null;
   state: string | null;
   postal_code: string | null;
@@ -64,7 +65,7 @@ function leadByExternalId(ctx: ReturnType<typeof createContext>, externalId: str
 function customerById(ctx: ReturnType<typeof createContext>, customerId: string) {
   return one<CustomerRow>(
     ctx.db,
-    `SELECT first_name, last_name, phone, email, city, state, postal_code, ghl_contact_id FROM customers WHERE id = ?`,
+    `SELECT first_name, last_name, phone, email, address1, city, state, postal_code, ghl_contact_id FROM customers WHERE id = ?`,
     customerId,
   );
 }
@@ -142,6 +143,62 @@ test("parseGhlLeadPayload merges mixed top-level and nested contact fields", () 
   assert.equal(parsed.state, "FL");
   assert.equal(parsed.postalCode, "32501");
   assert.equal(parsed.contactId, "contact_mixed_morgan");
+});
+
+test("parseGhlLeadPayload does not copy city/state/zip-only full_address into address1", () => {
+  const parsed = parseGhlLeadPayload({
+    contact_id: "ghl_contact_lookup_only",
+    first_name: "Jordan",
+    last_name: "Hale",
+    phone: "+18505551040",
+    city: "TALLAHASSEE",
+    state: "FL",
+    postal_code: "32301",
+    full_address: "TALLAHASSEE FL 32301",
+    workflow: { name: "GPT ADS Caller" },
+  });
+  assert.equal(parsed.address1, null);
+  assert.equal(parsed.city, "TALLAHASSEE");
+  assert.equal(parsed.state, "FL");
+  assert.equal(parsed.postalCode, "32301");
+  assert.equal(parsed.source, "ChatGPT Ads");
+});
+
+test("parseGhlLeadPayload uses a real street from full_address when address1 is missing", () => {
+  const parsed = parseGhlLeadPayload({
+    first_name: "Jordan",
+    city: "Tallahassee",
+    state: "FL",
+    postal_code: "32301",
+    full_address: "123 Main St, Tallahassee, FL 32301",
+  });
+  assert.equal(parsed.address1, "123 Main St, Tallahassee, FL 32301");
+  assert.equal(parsed.city, "Tallahassee");
+  assert.equal(parsed.state, "FL");
+  assert.equal(parsed.postalCode, "32301");
+});
+
+test("parseGhlLeadPayload keeps a provided address1 or street and ignores a locality-only full_address", () => {
+  const withAddress1 = parseGhlLeadPayload({
+    first_name: "Sam",
+    address1: "18 Palmetto Drive",
+    city: "Gulf Breeze",
+    state: "FL",
+    postal_code: "32563",
+    full_address: "Gulf Breeze FL 32563",
+  });
+  assert.equal(withAddress1.address1, "18 Palmetto Drive");
+
+  const withStreet = parseGhlLeadPayload({
+    first_name: "Sam",
+    street: "9 Bayfront",
+    city: "Pensacola",
+    state: "FL",
+    zip: "32501",
+    full_address: "Pensacola, FL 32501",
+  });
+  assert.equal(withStreet.address1, "9 Bayfront");
+  assert.equal(withStreet.postalCode, "32501");
 });
 
 test("ChatGPT / GPT ads markers on workflow.name, source, tags, attribution, and campaign are detected", () => {
@@ -303,4 +360,39 @@ test("live GPT ADS Caller payload labels the pipeline source ChatGPT Ads from wo
   assert.equal(pipeline.leads.find((item) => item.id === lead?.id)?.source, "ChatGPT Ads");
   const sources = (await (await ctx.app.request("/lead-sources", { headers: auth(dawn.token) })).json()) as { sources: { name: string }[] };
   assert.equal(sources.sources.some((item) => item.name === "ChatGPT Ads"), true);
+});
+
+test("GPT ADS Caller lookup with city/state/zip-only full_address stores city fields and leaves street empty", async () => {
+  const ctx = createContext();
+  const secret = await enableGhlLeads(ctx);
+  const response = await postLead(ctx, secret, {
+    contact_id: "ghl_contact_gpt_lookup",
+    first_name: "Jordan",
+    last_name: "Hale",
+    full_name: "Jordan Hale",
+    phone: "+18505551040",
+    city: "TALLAHASSEE",
+    state: "FL",
+    postal_code: "32301",
+    country: "US",
+    full_address: "TALLAHASSEE FL 32301",
+    tags: "name via lookup",
+    customData: {},
+    workflow: { id: "f706508f-cfe1-44da-9dce-352cd3d96c27", name: "GPT ADS Caller" },
+    contact: {
+      attributionSource: { sessionSource: "Other", medium: "other" },
+    },
+  });
+  assert.equal(response.status, 201, await response.clone().text());
+  const lead = leadByExternalId(ctx, "ghl_contact_gpt_lookup");
+  assert.equal(lead?.address1, null);
+  assert.equal(lead?.city, "TALLAHASSEE");
+  assert.equal(lead?.state, "FL");
+  assert.equal(lead?.postal_code, "32301");
+  assert.equal(lead?.source, "ChatGPT Ads");
+  const customer = customerById(ctx, lead!.customer_id);
+  assert.equal(customer?.address1, null);
+  assert.equal(customer?.city, "TALLAHASSEE");
+  assert.equal(customer?.state, "FL");
+  assert.equal(customer?.postal_code, "32301");
 });
