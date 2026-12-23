@@ -69,6 +69,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (PUBLIC(path)) return;
+    const root = document.documentElement;
+    root.classList.add("ds-app-frame");
+    return () => root.classList.remove("ds-app-frame");
+  }, [path]);
+
+  useEffect(() => {
+    if (PUBLIC(path)) return;
     if (!getToken()) {
       router.replace("/login");
       return;
@@ -139,8 +146,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
 
   return (
-    <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "68px 1fr" : "220px 1fr" }}>
-      <aside className="sticky top-0 hidden h-screen flex-col bg-teal-deep text-white md:flex" data-testid="side-nav">
+    <div className="flex h-dvh flex-col overflow-hidden bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "68px 1fr" : "220px 1fr" }}>
+      <aside className="hidden h-dvh flex-col bg-teal-deep text-white md:flex" data-testid="side-nav">
         <div className="flex items-center justify-between px-3 pt-4">
           <Link href="/" className={`flex items-center gap-2 text-[15px] font-semibold tracking-[-0.02em] ${collapsed ? "sr-only" : ""}`}>
             <LogoMark size={22} />
@@ -193,9 +200,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <button className="mt-1 block text-[12px] font-medium text-white/80" type="button" data-testid="feedback-open" onClick={() => setFeedbackOpen(true)}>Feedback</button>
         </div>
       </aside>
-      <div className="min-w-0">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {viewer?.demo ? (
-          <div className="border-b border-line bg-white px-3 py-2 md:px-5" data-testid="demo-banner">
+          <div className="shrink-0 border-b border-line bg-white px-3 py-2 md:px-5" data-testid="demo-banner">
             <div className="relative inline-block">
               <button type="button" className="rounded-full border border-line bg-paper px-3 py-1 text-[12px] font-medium text-ink" data-testid="demo-menu" aria-expanded={demoOpen} onClick={() => setDemoOpen((open) => !open)}>
                 {(() => {
@@ -223,7 +230,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
         ) : null}
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-line bg-panel/90 px-4 py-2.5 backdrop-blur md:hidden" style={{ paddingTop: "max(0.625rem, env(safe-area-inset-top))" }}>
+        <header className="sticky top-0 z-20 hidden shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-5 py-2.5 md:flex" data-testid="desktop-header">
+          <p className="truncate text-[13px] font-medium text-muted">{office || "Your brokerage"}</p>
+          <div className="flex items-center gap-1">
+            <button type="button" className="rounded-lg px-2 py-1 text-[12px] font-semibold text-teal" data-testid="ask-open-desktop" onClick={() => setAskOpen(true)}>Ask</button>
+            <button type="button" className="rounded-lg px-2 py-1 text-[12px] font-semibold text-muted" data-testid="feedback-open-desktop" onClick={() => setFeedbackOpen(true)}>Feedback</button>
+            <button type="button" className="rounded-lg p-1.5 text-muted" aria-label="Search" onClick={() => setSearch(true)}><Search size={18} /></button>
+          </div>
+        </header>
+        <header className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-4 py-2.5 md:hidden" style={{ paddingTop: "max(0.625rem, env(safe-area-inset-top))" }}>
           <Link href={oversight ? "/oversight" : "/"} className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.02em]">
             <LogoMark size={22} />
             DealSteward
@@ -234,7 +249,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <button type="button" className="rounded-lg p-1.5 text-muted" aria-label="Search" onClick={() => setSearch(true)}><Search size={18} /></button>
           </div>
         </header>
-        <main className="page-in px-4 py-5 pb-28 md:px-8 md:py-6 md:pb-10" key={path}>{children}</main>
+        <main className="page-in flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-28 pt-0 md:px-8 md:pb-10" key={path}>{children}</main>
       </div>
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-panel/95 backdrop-blur md:hidden" aria-label="Main" data-testid="tab-bar">
         {tabs.filter((item) => !("desktopOnly" in item && item.desktopOnly)).map((item) => {

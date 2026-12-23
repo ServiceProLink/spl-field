@@ -169,6 +169,15 @@ export default function PipelinePage() {
     scrollRaf.current = requestAnimationFrame(tick);
   }
 
+  function autoScrollColumnAt(clientX: number, clientY: number) {
+    const column = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-stage]");
+    const scroller = column?.querySelector<HTMLElement>("[data-column-scroll]");
+    if (!scroller) return;
+    const rect = scroller.getBoundingClientRect();
+    if (clientY < rect.top + 36) scroller.scrollTop -= 18;
+    else if (clientY > rect.bottom - 36) scroller.scrollTop += 18;
+  }
+
   function lockBoardScroll() {
     const board = boardRef.current;
     if (!board) return;
@@ -424,6 +433,7 @@ export default function PipelinePage() {
         mark(hovered);
       }
       autoScrollAt(lastX);
+      autoScrollColumnAt(lastX, lastY);
     };
     const finish = (next: Event) => {
       if (done) return;
@@ -470,7 +480,7 @@ export default function PipelinePage() {
 
 
   return (
-    <div>
+    <div className={mode === "board" ? "flex min-h-0 flex-1 flex-col" : undefined}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-medium">Pipeline</h1>
         <div className="flex items-center gap-2 text-[11px]">
@@ -520,8 +530,8 @@ export default function PipelinePage() {
         </p>
       ) : null}
       {mode === "board" ? (
-        <div className="mt-3">
-          <div className="flex items-center gap-2">
+        <div className="mt-3 flex min-h-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-center gap-2">
             <button type="button" aria-label="Previous stage" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-white text-base disabled:opacity-40" disabled={active === 0} onClick={() => scrollToStage(active - 1)}>‹</button>
             <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto pb-1 [scrollbar-width:none]" role="tablist" aria-label="Pipeline stages" data-testid="stage-tabs">
               {stages.map((stage, index) => {
@@ -538,29 +548,31 @@ export default function PipelinePage() {
             </div>
             <button type="button" aria-label="Next stage" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-white text-base disabled:opacity-40" disabled={active >= stages.length - 1} onClick={() => scrollToStage(active + 1)}>›</button>
           </div>
-          {office ? <p className="mt-1 hidden text-[11px] text-muted sm:block" data-testid="move-hint">Drag a card to another column, or click <span className="font-semibold text-accent">Move</span> on a card and pick the column.</p> : null}
-          <p className="mt-1 text-[10px] text-muted sm:hidden">Swipe sideways to see every stage, or drag a card onto a stage tab. Stage {active + 1} of {stages.length}.</p>
+          {office ? <p className="mt-1 hidden shrink-0 text-[11px] text-muted sm:block" data-testid="move-hint">Drag a card to another column, or click <span className="font-semibold text-accent">Move</span> on a card and pick the column.</p> : null}
+          <p className="mt-1 shrink-0 text-[10px] text-muted sm:hidden">Swipe sideways to see every stage, or drag a card onto a stage tab. Stage {active + 1} of {stages.length}.</p>
           <div ref={boardRef} onScroll={onBoardScroll} data-testid="pipeline-board"
             onDragOver={(event) => { event.preventDefault(); autoScrollAt(event.clientX); }}
             onDragLeave={(event) => { const related = event.relatedTarget as Node | null; if (related && event.currentTarget.contains(related)) return; stopAutoScroll(); }}
             onDrop={() => endDrag()}
-            className="mt-2 flex items-stretch gap-3 overflow-x-auto pb-4 [-webkit-overflow-scrolling:touch] snap-x snap-mandatory scroll-smooth">
+            className="spl-pipeline-board mt-2 flex min-h-0 flex-1 items-stretch gap-3 overflow-x-auto overflow-y-hidden pb-4 [-webkit-overflow-scrolling:touch] snap-x snap-mandatory scroll-smooth">
           {stages.map((stage) => {
             const column = cards.filter((card) => card.stage === stage);
             const total = column.reduce((sum, card) => sum + card.value, 0);
             return (
-              <section key={stage} data-stage={stage} aria-label={stage} className={`min-h-[160px] w-[84vw] max-w-[320px] shrink-0 snap-start rounded-lg p-2 sm:w-64 ${stage === WON_STAGE ? "bg-[#e8f5e9]" : "bg-[#eef1f8]"}`}
-                onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; autoScrollAt(event.clientX); }}
+              <section key={stage} data-stage={stage} aria-label={stage} className={`spl-pipeline-column flex max-h-full min-h-0 w-[84vw] max-w-[320px] shrink-0 snap-start flex-col rounded-lg p-2 sm:w-64 ${stage === WON_STAGE ? "bg-[#e8f5e9]" : "bg-[#eef1f8]"}`}
+                onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; autoScrollAt(event.clientX); autoScrollColumnAt(event.clientX, event.clientY); }}
                 onDrop={(event) => { event.preventDefault(); endDrag(); void drop(cardPayload(event), stage); }}>
-                <p className="text-[12px] font-semibold">{stage}</p>
-                <p className="text-[10px] text-muted">{column.length} · {money(total)}</p>
-                {!archived && tab !== "jobs" && CLOSED_STAGES.has(stage) ? (
-                  <p className="mt-0.5 text-[10px] text-muted" data-testid="archive-note">
-                    Showing last {ARCHIVE_DAYS} days · {archivedCounts[stage] ?? 0} archived
-                    {archivedCounts[stage] ? <> · <button type="button" className="font-semibold text-accent" onClick={() => setArchived(true)}>View archived ({archivedCounts[stage]})</button></> : null}
-                  </p>
-                ) : null}
-                <div className="mt-2 space-y-2">
+                <div className={`spl-pipeline-column-head sticky top-0 z-[4] shrink-0 pb-1 ${stage === WON_STAGE ? "bg-[#e8f5e9]" : "bg-[#eef1f8]"}`} data-won={stage === WON_STAGE ? "1" : undefined}>
+                  <p className="text-[12px] font-semibold">{stage}</p>
+                  <p className="text-[10px] text-muted">{column.length} · {money(total)}</p>
+                  {!archived && tab !== "jobs" && CLOSED_STAGES.has(stage) ? (
+                    <p className="mt-0.5 text-[10px] text-muted" data-testid="archive-note">
+                      Showing last {ARCHIVE_DAYS} days · {archivedCounts[stage] ?? 0} archived
+                      {archivedCounts[stage] ? <> · <button type="button" className="font-semibold text-accent" onClick={() => setArchived(true)}>View archived ({archivedCounts[stage]})</button></> : null}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="spl-pipeline-column-cards mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto" data-column-scroll="">
                   {column.map((card) => {
                     const estimateCard = tab === "estimates" ? (card as { jobId?: string | null }) : null;
                     return (
@@ -631,10 +643,10 @@ export default function PipelinePage() {
             );
           })}
           </div>
-          <div className="flex justify-center gap-1.5 sm:hidden" aria-hidden="true">
+          <div className="flex shrink-0 justify-center gap-1.5 sm:hidden" aria-hidden="true">
             {stages.map((stage, index) => <span key={stage} className={`h-1.5 rounded-full transition-all ${index === active ? "w-4 bg-accent" : "w-1.5 bg-line"}`} />)}
           </div>
-          <p className="mt-2 text-right text-[10px] text-muted" data-testid="build-tag">build {BUILD_TAG}</p>
+          <p className="mt-2 shrink-0 text-right text-[10px] text-muted" data-testid="build-tag">build {BUILD_TAG}</p>
         </div>
       ) : (
         <div className="spl-table-wrap mt-4 overflow-x-auto rounded-lg border border-line bg-white">

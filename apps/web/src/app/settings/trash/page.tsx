@@ -75,7 +75,7 @@ export default function TrashPage() {
         <p className="mt-1 text-xs text-muted">Anything deleted in the app lands here first. Restore puts it back exactly as it was, including its notes, photos, line items and links. {role === "owner" ? "Only an owner can delete permanently." : ""}</p>
         {message ? <p className="mt-3 rounded border border-line bg-white px-3 py-2 text-[12px]" role="status">{message}</p> : null}
         {error ? <p className="mt-3 rounded border border-attention/40 bg-[#fdecec] px-3 py-2 text-[12px] text-attention" role="alert">{error}</p> : null}
-        <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-white">
+        <div className="spl-table-wrap mt-3 overflow-x-auto rounded-lg border border-line bg-white">
           <table className="w-full min-w-[560px] text-[12px]">
             <thead className="bg-paper text-left text-[11px] text-muted">
               <tr><th className="p-2">What</th><th className="p-2">Type</th><th className="p-2">Deleted</th><th className="p-2 text-right">Actions</th></tr>

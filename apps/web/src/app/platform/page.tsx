@@ -156,7 +156,7 @@ export default function PlatformPage() {
         )}
       </section>
       <PlatformIntake />
-      <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">
+      <div className="spl-table-wrap mt-4 overflow-x-auto rounded-lg border border-line bg-white">
         <table className="w-full min-w-[1280px] text-[12px]" data-testid="platform-companies">
           <thead className="bg-paper text-left text-[10px] uppercase text-muted">
             <tr><th className="p-2">Company</th><th className="p-2">Plan</th><th className="p-2">Status</th><th className="p-2">Users</th><th className="p-2">Monthly</th><th className="p-2">Free access</th><th className="p-2">AI usage (SPL covers)</th><th className="p-2">Jobs</th><th className="p-2">Estimates</th><th className="p-2">GHL</th><th className="p-2">Created</th><th className="p-2">Actions</th></tr>

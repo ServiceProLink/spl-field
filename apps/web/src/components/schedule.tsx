@@ -650,7 +650,7 @@ function HourRow({ hour, columns, date, blocks, lookup, nowHour, settings, color
 
 function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person[]; hours: number[]; date: string; blocks: Block[]; nowHour: number | null }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-line bg-white">
+    <div className="spl-table-wrap overflow-x-auto rounded-lg border border-line bg-white">
       <table className="min-w-[900px] border-collapse text-[11px]">
         <thead>
           <tr>
@@ -838,7 +838,7 @@ function Agenda({ days, index, people }: { days: string[]; index: ScheduleIndex<
 
 function ScheduleWeek({ days, index, people }: { days: string[]; index: ScheduleIndex<Block>; people: Person[] }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-line bg-white">
+    <div className="spl-table-wrap overflow-x-auto rounded-lg border border-line bg-white">
       <table className="min-w-full text-left text-[11px]">
         <thead><tr><th className="p-2">Employee</th>{days.map((day) => <th key={day} className="p-2 font-normal">{prettyDate(day).replace(/, \d{4}$/, "")}</th>)}</tr></thead>
         <tbody>

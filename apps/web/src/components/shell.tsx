@@ -56,6 +56,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => setMenuOpen(false), [path]);
 
   useEffect(() => {
+    if (isPublicPath(path)) return;
+    const root = document.documentElement;
+    root.classList.add("spl-app-frame");
+    return () => root.classList.remove("spl-app-frame");
+  }, [path]);
+
+  useEffect(() => {
     const chrome = chromeRef.current;
     if (!chrome) return;
     const apply = () => {
@@ -149,8 +156,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const pageAccess = session ? webPageAccess(path, accessInput) : { allowed: true, need: null, reason: null };
 
   return (
-    <div className="min-h-screen bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "64px 1fr" : "168px 1fr" }}>
-      <aside className="sticky top-0 hidden h-screen flex-col border-r border-navy bg-navy text-white md:flex">
+    <div className="flex h-dvh flex-col overflow-hidden bg-paper text-ink md:grid" style={{ gridTemplateColumns: collapsed ? "64px 1fr" : "168px 1fr" }}>
+      <aside className="hidden h-dvh flex-col border-r border-navy bg-navy text-white md:flex">
         <div className="flex items-center justify-between px-3 pt-3">
           <span className={`font-display text-base font-extrabold tracking-tight text-white ${collapsed ? "sr-only" : ""}`}>ServicePro<span className="text-[#ff7a1a]">Link</span></span>
           <button className="rounded px-1 text-white/70 hover:bg-white/10 hover:text-white" type="button" onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand menu" : "Collapse menu"}>
@@ -195,12 +202,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       </aside>
-      <div className="min-w-0">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {DEMO_MODE ? (
-          <div className="bg-navy-soft px-4 py-1 text-center text-[11px] font-semibold text-white">Demo – sample data. Every record is made up; nothing here texts, emails, or touches GoHighLevel.</div>
+          <div className="shrink-0 bg-navy-soft px-4 py-1 text-center text-[11px] font-semibold text-white">Demo – sample data. Every record is made up; nothing here texts, emails, or touches GoHighLevel.</div>
         ) : null}
         {session?.publicDemo ? (
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-navy-soft px-4 py-1.5 text-[12px] text-white" data-testid="public-demo-bar">
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 bg-navy-soft px-4 py-1.5 text-[12px] text-white" data-testid="public-demo-bar">
             <span className="font-semibold">Public Demo – resets nightly · SMS &amp; email disabled</span>
             <a className="rounded bg-accent px-2.5 py-0.5 font-semibold text-white hover:opacity-90" href={session.publicDemo.signupUrl || PUBLIC_DEMO_SIGNUP_URL} target="_blank" rel="noopener noreferrer" data-testid="public-demo-get">
               Get this for your company
@@ -210,7 +217,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         ) : null}
-        <div ref={chromeRef} className="spl-sticky-chrome">
+        <div ref={chromeRef} className="spl-sticky-chrome shrink-0">
         <header className="flex items-center gap-3 border-b border-line bg-white px-4 py-2">
           <form
             className="relative flex min-w-0 flex-1 items-center gap-2"
@@ -309,7 +316,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </nav>
         </div>
         {session?.trial?.active && session.access?.mode !== "read_only" ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]" data-testid="trial-banner">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]" data-testid="trial-banner">
             <span>
               {session.trial.started ? (
                 <><b>Free trial: {session.trial.daysLeft} day{session.trial.daysLeft === 1 ? "" : "s"} left.</b>{" "}</>
@@ -330,19 +337,19 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </div>
         ) : null}
         {session?.access && session.access.mode === "read_only" ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-attention bg-[#fdecee] px-4 py-2 text-[12px] text-attention" data-testid="read-only-banner">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-attention bg-[#fdecee] px-4 py-2 text-[12px] text-attention" data-testid="read-only-banner">
             <span><b>Read-only.</b> {session.access.reason}</span>
             {session.user.role === "owner" ? <Link href="/settings/billing" className="rounded-full bg-attention px-3 py-1 text-[11px] font-semibold text-white">{session.access.code === "CARD_REQUIRED" ? "Add a card" : "Fix billing"}</Link> : null}
           </div>
         ) : null}
         {session?.onboarding && !session.onboarding.done && session.onboarding.selfServe && path !== "/onboarding" ? (
-          <div className="flex items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]">
             <span>Finish setting up {session.company.name}: {session.onboarding.steps.filter((step) => !step.optional && (step.done || step.skipped)).length} of {session.onboarding.steps.filter((step) => !step.optional).length} steps done.</span>
             <Link href="/onboarding" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">Continue setup</Link>
           </div>
         ) : null}
         {session?.payments?.show && path !== "/onboarding" && path !== "/settings/payments" && (path === "/" || path.startsWith("/settings")) ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e0b000] bg-[#fffbea] px-4 py-2 text-[12px] text-[#5c4300]" data-testid="payments-reminder">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e0b000] bg-[#fffbea] px-4 py-2 text-[12px] text-[#5c4300]" data-testid="payments-reminder">
             <span>
               <b>Set up payments.</b>{" "}
               {session.payments.pendingVerification ? "Stripe is still verifying your account. Card and bank payments turn on by themselves once it's ready." : "Let customers pay deposits and invoices online. Estimates work without it, just with no online pay button."}
@@ -350,7 +357,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <Link href="/settings/payments" className="rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-white">{session.payments.pendingVerification ? "Check status" : "Set up payments"}</Link>
           </div>
         ) : null}
-        <main className="px-3 py-4 md:px-5">{!session ? null : pageAccess.allowed ? children : <NoPageAccess reason={pageAccess.reason} />}</main>
+        <main className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-4 md:px-5">{!session ? null : pageAccess.allowed ? children : <NoPageAccess reason={pageAccess.reason} />}</main>
       </div>
     </div>
   );

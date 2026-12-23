@@ -114,7 +114,7 @@ export default function ProfitPage() {
             </section>
           </div>
 
-          <section className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">
+          <section className="spl-table-wrap mt-4 overflow-x-auto rounded-lg border border-line bg-white">
             <p className="px-3 pt-3 text-[10px] font-semibold uppercase text-muted">Profit per job · completed {report.period.label.toLowerCase()}</p>
             <table className="mt-1 min-w-full text-left text-[12px]">
               <thead className="text-[10px] uppercase text-muted"><tr>{["Job", "Customer", "Revenue", "Materials", "Labor", "Other", "Profit", "Margin"].map((heading) => <th key={heading} className="px-3 py-2">{heading}</th>)}</tr></thead>

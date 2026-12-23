@@ -30,8 +30,10 @@ export default function CompliancePage() {
 
   return (
     <div>
+      <div className="ds-page-header">
       <h1 className="text-3xl">Broker compliance queue</h1>
       <p className="text-sm text-muted">Review documents and deals waiting on the managing broker.</p>
+      </div>
       {error ? <p className="mt-3 text-sm text-coral">{error}</p> : (
         <>
       <input className="mt-3 w-full rounded-lg border border-line px-3 py-2" value={notes} onChange={(event) => setNotes(event.target.value)} />

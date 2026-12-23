@@ -90,7 +90,7 @@ export default function ListingsPage() {
 
   return (
     <div data-testid="listings-screen">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="sticky top-0 z-[15] mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-line bg-paper pb-2 pt-5 md:pt-6">
         <PageHeader title="Listings" detail="Coming soon through closed. This tab is the listing workflow, separate from Deals." />
         <button type="button" className="rounded-lg bg-teal px-3 py-2 text-[13px] font-semibold text-white" data-testid="listings-add" onClick={() => setAdding((value) => !value)}>
           {adding ? "Cancel" : "Add listing"}

@@ -173,7 +173,7 @@ export default function AiRepSettingsPage() {
               <label className="mt-2 flex items-center gap-2">Max drive from home base
                 <input aria-label="Max drive miles" className="h-8 w-20 rounded border border-line px-2" type="number" min={1} max={300} value={draft.routing.maxDriveMiles} onChange={(event) => set("routing", { ...draft.routing, maxDriveMiles: Number(event.target.value) })} /> mi (default for every estimator)
               </label>
-              <div className="mt-3 overflow-x-auto">
+              <div className="spl-table-wrap mt-3 overflow-x-auto">
               <table className="w-full min-w-[560px] text-left">
                 <thead className="text-[10px] uppercase text-muted">
                   <tr><th className="py-1 pr-2">Estimator</th><th className="pr-2">Home base (town + ZIP)</th><th className="pr-2">Territory (towns or ZIPs, comma separated)</th><th className="pr-2">Max mi</th><th /></tr>

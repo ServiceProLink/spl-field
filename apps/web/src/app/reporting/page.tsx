@@ -289,7 +289,7 @@ function Meter({ value, label }: { value: number; label: string }) {
 
 function Section({ title, hint, action, children }: { title: string; hint?: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="mt-3 overflow-x-auto rounded-lg border border-line bg-white p-3">
+    <section className="spl-table-wrap mt-3 overflow-x-auto rounded-lg border border-line bg-white p-3">
       <div className="mb-2 flex items-baseline justify-between gap-2">
         <div><h2 className="text-sm font-medium">{title}</h2>{hint ? <p className="text-[11px] text-muted">{hint}</p> : null}</div>
         {action}

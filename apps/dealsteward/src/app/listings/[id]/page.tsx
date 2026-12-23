@@ -85,7 +85,7 @@ export default function ListingDetailPage() {
   return (
     <div data-testid="listing-detail">
       <p className="mb-2 text-[12px]"><Link href="/listings" className="font-medium text-teal">Listings</Link></p>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="sticky top-0 z-[15] mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-line bg-paper pb-2 pt-5 md:pt-6">
         <PageHeader title={displayAddress(listing.propertyAddress)} detail={`Seller ${listing.sellerName} · Listing agent ${listing.agentName} · ${listing.daysOnMarket} days on market`} />
         <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${listingStatusClass(listing.status)}`}>{listingStatusLabel(listing.status)}</span>
       </div>

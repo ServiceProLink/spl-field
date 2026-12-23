@@ -69,11 +69,11 @@ export default function PipelinePage() {
   }
 
   return (
-    <div data-testid="deals-screen" className="min-w-0">
+    <div data-testid="deals-screen" className="flex min-h-0 min-w-0 flex-1 flex-col">
       <PageHeader title="Deals" detail="Drag a card to another stage, or use Move on the card. Scroll sideways for the rest of the board." />
-      {error ? <p className="mb-3 text-sm text-coral">{error}</p> : null}
+      {error ? <p className="mb-3 shrink-0 text-sm text-coral">{error}</p> : null}
       {deals && [...new Set(deals.map((deal) => deal.leadSource).filter(Boolean))].length > 0 ? (
-        <label className="mb-3 block text-sm">Source
+        <label className="mb-3 block shrink-0 text-sm">Source
           <select className="ml-2 rounded-lg border border-line bg-panel px-2 py-1" data-testid="pipeline-source" value={source} onChange={(event) => setSource(event.target.value)}>
             <option value="all">All sources</option>
             {[...new Set(deals.map((deal) => deal.leadSource).filter((item): item is string => Boolean(item)))].map((item) => <option key={item} value={item}>{item}</option>)}
@@ -81,15 +81,15 @@ export default function PipelinePage() {
         </label>
       ) : null}
       {deals === null && !error ? <SkeletonRows count={3} /> : (
-        <div className="relative min-w-0">
-        <div className="flex gap-3 overflow-x-auto pb-3 pr-4" data-testid="deal-board" ref={boardRef} onScroll={measure}>
+        <div className="relative min-h-0 min-w-0 flex-1">
+        <div className="ds-pipeline-board flex h-full gap-3 overflow-x-auto overflow-y-hidden pb-3 pr-4" data-testid="deal-board" ref={boardRef} onScroll={measure}>
           {DEAL_STAGES.map((stage) => {
             const column = (deals ?? []).filter((deal) => deal.stage === stage.id && (source === "all" || deal.leadSource === source));
             const volume = column.reduce((sum, deal) => sum + (deal.purchasePrice || 0), 0);
             return (
               <section
                 key={stage.id}
-                className="w-[250px] shrink-0"
+                className="ds-pipeline-column flex max-h-full min-h-0 w-[250px] shrink-0 flex-col"
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => {
                   event.preventDefault();
@@ -97,14 +97,14 @@ export default function PipelinePage() {
                   if (id) void move(id, stage.id);
                 }}
               >
-                <header className="mb-2 px-1">
+                <header className="ds-pipeline-column-head sticky top-0 z-[4] mb-2 shrink-0 bg-paper pb-2">
                   <div className="flex items-center justify-between">
                     <h2 className="text-[13px] font-semibold">{stage.label}</h2>
                     <span className="text-[12px] text-faint">{column.length}</span>
                   </div>
                   <p className="text-[11px] text-muted">{volume ? `$${volume.toLocaleString()}` : "No price yet"}</p>
                 </header>
-                <div className="min-h-24 space-y-2 rounded-xl border border-dashed border-line p-1.5">
+                <div className="ds-pipeline-column-cards min-h-0 flex-1 space-y-2 overflow-y-auto rounded-xl border border-dashed border-line p-1.5">
                   {column.map((deal) => {
                     const close = deal.closingDate ? duePhrase(deal.closingDate) : null;
                     return (
