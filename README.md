@@ -107,6 +107,8 @@ Local development seeds the password `pilot-demo` and requires a new password at
 | `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QBO_REDIRECT_URI`, `QBO_ENVIRONMENT` | Intuit developer app. Redirect URI is `{PUBLIC_API_URL}/integrations/accounting/quickbooks/callback`. `QBO_ENVIRONMENT=sandbox` uses the sandbox host. Unset means QuickBooks runs as a mock. |
 | `WAVE_CLIENT_ID`, `WAVE_CLIENT_SECRET`, `WAVE_REDIRECT_URI` | Wave OAuth app. Redirect URI is `{PUBLIC_API_URL}/integrations/accounting/wave/callback`. Unset means Wave runs as a mock. |
 | `ACCOUNTING_TOKEN_KEY` | Key used to encrypt QuickBooks and Wave tokens at rest (AES-256-GCM). Defaults to one derived from `AUTH_SECRET`. |
+| `ESRI_API_KEY` / `ARCGIS_TOKEN` | ArcGIS token for Esri World Imagery. The API proxies every tile; the token never goes to the browser or phone. Production hides keyless Esri when this is empty. Demo, tests, and local development still allow keyless tiles. |
+| `SATELLITE_MEASURE` | `1` shows Measure from satellite when imagery is allowed. Demo (`DEMO_MODE=1`) always shows it. |
 
 ## What the pilot does
 

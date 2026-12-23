@@ -2,6 +2,7 @@ import { id, many, one, run } from "../db";
 import { ApiError } from "./errors";
 import { createEstimate } from "./office";
 import { createManualJob } from "./jobs";
+import { attachLeadMeasurementsToEstimate } from "./measure";
 import type { AppDeps, SessionUser } from "./types";
 
 type LeadRow = {
@@ -71,6 +72,7 @@ export async function convertLead(deps: AppDeps, user: SessionUser, leadId: stri
   if (target === "estimate") {
     const estimate = createEstimate(deps, user, { ...base, summary: lead.notes ?? null }) as { id: string; number: string };
     const photos = copyLeadPhotosToEstimate(deps, user, lead, estimate.id);
+    attachLeadMeasurementsToEstimate(deps.db, user.companyId, lead.id, estimate.id);
     run(deps.db, `UPDATE leads SET status = 'Won', archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ?`, now, now, lead.id);
     return { target, estimateId: estimate.id, estimateNumber: estimate.number, photosCopied: photos };
   }

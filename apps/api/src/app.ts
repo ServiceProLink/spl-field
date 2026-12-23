@@ -271,7 +271,9 @@ import { effectivePermissions, hasPermission, assertPermission as assertUserPerm
 import { estimateLink as estimateCustomerLink } from "./services/office";
 import { publicWebUrl } from "./services/payments";
 import type { SignatureStroke } from "@serviceprolink/shared";
-import { applyMeasurements, clearPin, getPin, jobMeasurements, listMeasurements, savePin, saveMeasurements } from "./services/measure";
+import { applyMeasurements, clearPin, getPin, jobMeasurements, listLeadMeasurements, listMeasurements, saveLeadMeasurements, saveMeasurements, savePin } from "./services/measure";
+import { applyMaterialCalc, companyMeasureSettings, estimateMaterialCalc, saveCompanyMeasureSettings } from "./services/measureCalc";
+import { esriImageryAllowed, fetchEsriTile, parseTileCoord } from "./services/esriTiles";
 
 /**
  * Opt-in paging for big lists: `?limit=N&offset=M` (limit 1..1000). Without `limit` the full list comes back
@@ -2225,6 +2227,26 @@ export function createApp(deps: AppDeps) {
   authed.post("/photo-issue-records", async (c) => c.json(createPhotoIssue(deps, c.get("user"), await readJson(c)), 201));
   authed.get("/photo-issue-records/:id", (c) => c.json(getPhotoIssue(deps, c.get("user"), c.req.param("id"))));
   authed.post("/photo-issue-records/:id/resolve", async (c) => c.json(resolvePhotoIssueRecord(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  // Esri tiles for satellite measuring. Leaflet and the phone load images without an Authorization header,
+  // so the session can ride on ?access_token= the same way receipt and photo links do. The ArcGIS token never leaves the API.
+  app.get("/maps/esri/:layer/:z/:y/:x", async (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    if (!esriImageryAllowed() || !satelliteMeasureOn()) return c.json({ error: { code: "ESRI_OFF", message: "Satellite imagery isn't available on this server." } }, 404);
+    const layer = c.req.param("layer") === "labels" ? "labels" : c.req.param("layer") === "tile" || c.req.param("layer") === "imagery" ? "imagery" : null;
+    if (!layer) return c.json({ error: { code: "NOT_FOUND", message: "Unknown imagery layer." } }, 404);
+    const z = parseTileCoord(c.req.param("z"), 21);
+    const y = parseTileCoord(c.req.param("y"), 2 ** 21);
+    const x = parseTileCoord(c.req.param("x"), 2 ** 21);
+    if (z === null || y === null || x === null) return c.json({ error: { code: "BAD_TILE", message: "Bad tile coordinates." } }, 400);
+    const tile = await fetchEsriTile(layer, z, y, x);
+    if (!tile) return c.json({ error: { code: "TILE_MISS", message: "That imagery tile didn't load." } }, 502);
+    return c.body(new Uint8Array(tile.bytes), 200, { "Content-Type": tile.contentType, "Cache-Control": "private, max-age=86400" });
+  });
+
   app.get("/photo-issue-images/:id/content", (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
@@ -2311,7 +2333,15 @@ export function createApp(deps: AppDeps) {
   authed.get("/estimates/:id/measurements", (c) => c.json(listMeasurements(deps.db, c.get("user"), c.req.param("id"))));
   authed.put("/estimates/:id/measurements", async (c) => c.json(saveMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/estimates/:id/measurements/apply", async (c) => c.json(applyMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.get("/estimates/:id/measurements/calc", (c) => c.json(estimateMaterialCalc(deps.db, c.get("user"), c.req.param("id"), { includePrimer: c.req.query("includePrimer") === "1", wasteFactorPct: c.req.query("wasteFactorPct"), sqFt: c.req.query("sqFt") })));
+  authed.post("/estimates/:id/measurements/calc", async (c) => c.json(estimateMaterialCalc(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/estimates/:id/measurements/apply-materials", async (c) => c.json(applyMaterialCalc(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.get("/jobs/:id/measurements", (c) => c.json(jobMeasurements(deps.db, c.get("user"), c.req.param("id"))));
+  authed.get("/leads/:id/measurements", (c) => c.json(listLeadMeasurements(deps.db, c.get("user"), c.req.param("id"))));
+  authed.put("/leads/:id/measurements", async (c) => c.json(saveLeadMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.get("/settings/measure", (c) => c.json({ settings: companyMeasureSettings(deps.db, c.get("user").companyId) }));
+  authed.patch("/settings/measure", async (c) => c.json({ settings: saveCompanyMeasureSettings(deps.db, c.get("user"), await readJson(c)) }));
+  authed.get("/maps/esri/config", (c) => c.json({ allowed: esriImageryAllowed() && satelliteMeasureOn(), attribution: "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community" }));
   authed.post("/estimates/:id/copy", (c) => c.json(copyEstimateToJob(deps, c.get("user"), c.req.param("id"))));
 
   authed.get("/price-book", (c) => {

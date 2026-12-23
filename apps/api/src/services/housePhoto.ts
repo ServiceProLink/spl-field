@@ -19,6 +19,7 @@
  * we don't keep calling an API that isn't turned on.
  */
 import { one, run, type DB } from "../db";
+import { esriExportUrl, esriImageryAllowed } from "./esriTiles";
 import { placeKey } from "./housePoint";
 
 export type HousePhotoSource = "streetview" | "satellite";
@@ -126,10 +127,9 @@ export function satelliteBox(lat: number, lng: number, dLat = 0.0003): string {
 }
 
 async function satellite(lat: number, lng: number, fetchImpl: typeof fetch): Promise<HousePhoto | null> {
+  if (!esriImageryAllowed()) return null;
   for (const dLat of [0.0003, 0.0006]) {
-    const url =
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export" +
-      `?bbox=${satelliteBox(lat, lng, dLat)}&bboxSR=4326&imageSR=3857&size=640,400&format=jpg&f=image`;
+    const url = esriExportUrl(satelliteBox(lat, lng, dLat));
     try {
       const response = await fetchImpl(url, {
         headers: { "user-agent": "ServiceProLink/1.0 (house photo)" },

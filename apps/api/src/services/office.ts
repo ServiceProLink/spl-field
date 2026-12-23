@@ -180,6 +180,7 @@ type CompanyRow = {
   estimate_discount_percent?: number | null;
   estimate_discount_cap?: number | null;
   auto_send_receipts?: number | null;
+  measure_settings_json?: string | null;
 };
 
 export { DEFAULT_DISCOUNT_LABEL };
@@ -237,6 +238,13 @@ export function presentCompany(db: DB, row: CompanyRow) {
     defaultTaxRate: row.default_tax_rate ?? null,
     serviceArea: row.service_area_json ? (JSON.parse(row.service_area_json) as string[]) : [],
     reviewUrl: row.review_url ?? null,
+    measureSettings: (() => {
+      try {
+        return row.measure_settings_json ? JSON.parse(row.measure_settings_json) : null;
+      } catch {
+        return null;
+      }
+    })(),
   };
 }
 

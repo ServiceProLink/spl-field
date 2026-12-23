@@ -10,6 +10,7 @@ import { api } from "@/lib/api";
 import { SettingsNav } from "@/components/settings-nav";
 import { Toast } from "@/components/toast";
 import { TradeSettingsCard } from "@/components/trade-settings";
+import { MeasureSettingsCard } from "@/components/measure-settings";
 
 type DiscountType = {
   id?: string;
@@ -234,6 +235,7 @@ export default function CompanySettingsPage() {
         </fieldset>
       </form>
       <TradeSettingsCard canEdit={canEdit} />
+      <MeasureSettingsCard canEdit={canEdit} />
       </div>
     </div>
   );

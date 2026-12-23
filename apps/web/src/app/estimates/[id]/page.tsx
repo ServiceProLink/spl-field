@@ -16,6 +16,7 @@ import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-plann
 import { DeleteButton } from "@/components/confirm-delete";
 import { MarkWonButton, MoveBackDialog } from "@/components/mark-won";
 import { SatelliteMeasure } from "@/components/satellite-measure";
+import { MeasureHistory } from "@/components/measure-history";
 import { ColorTypeahead } from "@/components/color-typeahead";
 import { JobTypePicker } from "@/components/job-type-picker";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
@@ -405,6 +406,9 @@ export default function EstimateDetailPage() {
           {office && estimate.canUndoWon ? <button type="button" className="ml-auto rounded-full border border-[#2e7d32] bg-white px-2 py-0.5 text-[11px]" onClick={() => setMovingBack(true)}>Move back (undo won)</button> : null}
         </div>
       ) : null}
+      <div className="mt-3">
+        <MeasureHistory path={`/estimates/${estimate.id}/measurements`} />
+      </div>
       {measuring ? (
         <SatelliteMeasure
           estimateId={estimate.id}

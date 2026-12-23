@@ -16,6 +16,7 @@ import { DeleteButton } from "@/components/confirm-delete";
 import { AddressFields } from "@/components/address-fields";
 import { AddressMap } from "@/components/address-map";
 import { HousePhoto } from "@/components/house-photo";
+import { MeasureHistory } from "@/components/measure-history";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
@@ -253,6 +254,7 @@ export default function JobPage() {
           </section>
           <AddressMap address={job} label="Job site" />
           {job.address1 ? <HousePhoto className="mt-2" address={[job.address1, job.city, job.state, job.postalCode].filter(Boolean).join(", ")} /> : null}
+          <MeasureHistory path={`/jobs/${job.id}/measurements`} title="Job measurements" />
           <section className="space-y-2 rounded-lg border border-line bg-white p-3 text-xs">
             <label className="grid gap-1"><span className="font-semibold">Lead source</span>
               <SourceSelect value={job.leadSource} disabled={!canEditJobs} onChange={(value) => void patchJob({ leadSource: value || null }, "Lead source saved.")} />

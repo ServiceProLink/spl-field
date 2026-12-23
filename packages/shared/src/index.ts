@@ -8,6 +8,7 @@ export * from "./phone";
 export * from "./bookingChannel";
 export * from "./ghlFields";
 export * from "./measure";
+export * from "./materialCalc";
 export * from "./armorcoatFlakeColors";
 export * from "./mobileAccess";
 export * from "./dispatch";
