@@ -21,11 +21,12 @@ import { JobTypePicker } from "@/components/job-type-picker";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
+import { EstimatePackagesPanel } from "@/components/estimate-packages";
 
-type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null; notes?: string | null };
+type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null; notes?: string | null; optional?: boolean; optionalDefault?: boolean };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
 type Payment = { id: string; purposeLabel: string; methodLabel: string; amount: number; status: string; createdAt: string; note?: string | null; recordedBy?: string | null; payerName?: string | null };
-type Option = { id: string; name: string; description: string | null; lines: Line[]; subtotal: number };
+type Option = { id: string; name: string; description: string | null; lines: Line[]; subtotal: number; recommended?: boolean; highlights?: string[] };
 type Estimate = {
   id: string;
   number: string;
@@ -33,6 +34,10 @@ type Estimate = {
   expirationDate: string | null;
   customerCanApprove: string;
   layout: string;
+  packageMode?: string;
+  offerFlakePicker?: boolean;
+  selectedFlakeColor?: string | null;
+  financing?: { enabled: boolean; apr: number; termMonths: number; disclosure: string } | null;
   summary: string | null;
   jobTypes?: string[];
   jobTypeOther?: string | null;
@@ -247,7 +252,8 @@ export default function EstimateDetailPage() {
   const picked = [...book.services, ...book.materials].find((item) => item.id === pickId) ?? null;
   const depositInfo = estimate.payments?.deposit;
   const customer = estimate.customer;
-  const liveSubtotal = Math.round(lines.reduce((sum, line) => sum + lineTotal(line), 0) * 100) / 100;
+  const liveSubtotal = Math.round(lines.reduce((sum, line) => (line.optional && !line.optionalDefault ? sum : sum + lineTotal(line)), 0) * 100) / 100;
+  const optionalCount = lines.filter((line) => line.optional).length;
   // Same rule as the customer estimate: a percent of this option's subtotal up to the cap, or the older flat amount.
   const percentOff = estimate.discountPercent ?? null;
   const rawDiscount = percentOff
@@ -554,6 +560,15 @@ export default function EstimateDetailPage() {
               ))}
             </div> : null}
             <p className="mt-3 text-[12px]">{estimate.summary}</p>
+            <EstimatePackagesPanel
+              estimateId={estimate.id}
+              packageMode={estimate.packageMode}
+              offerFlakePicker={estimate.offerFlakePicker}
+              options={estimate.options}
+              canEdit={canEditJobs && !approved}
+              onSaved={load}
+            />
+            {estimate.selectedFlakeColor ? <p className="mt-2 text-[12px]" data-testid="locked-flake">Customer flake color: <strong>{estimate.selectedFlakeColor}</strong></p> : null}
             <div className="mt-3" data-testid="job-type-section">
               <JobTypePicker
                 types={jobTypes}
@@ -624,7 +639,19 @@ export default function EstimateDetailPage() {
                   const unit = unitForLine(line, book);
                   return (
                   <tr key={`${line.name}-${index}`} className="border-t border-line">
-                    <td className="py-1">{line.name}</td>
+                    <td className="py-1">
+                      <div>{line.name}</div>
+                      <label className="mt-1 flex items-center gap-1 text-[11px] text-muted">
+                        <input
+                          type="checkbox"
+                          aria-label={`Optional add-on ${line.name}`}
+                          data-testid={`line-optional-${index}`}
+                          checked={Boolean(line.optional)}
+                          onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, optional: event.target.checked, optionalDefault: event.target.checked ? item.optionalDefault : false } : item))}
+                        />
+                        Optional add-on
+                      </label>
+                    </td>
                     <td><input aria-label={`Description for ${line.name}`} className="h-8 w-40 rounded border border-line px-2" value={line.description ?? ""} onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} /></td>
                     <td><ColorTypeahead ariaLabel={`Color for ${line.name}`} className="min-w-[10rem]" value={line.color ?? ""} options={book.services.concat(book.materials).find((item) => item.id === line.itemId)?.options ?? []} onChange={(color) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color } : item))} /></td>
                     <td><input aria-label={`Notes for ${line.name}`} className="h-8 w-36 rounded border border-line px-2" placeholder="Notes" value={line.notes ?? ""} onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, notes: event.target.value } : item))} /></td>
@@ -675,7 +702,7 @@ export default function EstimateDetailPage() {
               )}
             </div>
             <div className="mt-4 space-y-1 text-right text-[12px]">
-              <p>Subtotal {money(liveSubtotal)}</p>
+              <p>Subtotal {money(liveSubtotal)}{optionalCount ? <span className="text-muted"> · {optionalCount} optional add-on{optionalCount === 1 ? "" : "s"} priced separately</span> : null}</p>
               <p data-testid="estimate-discount-line">{liveDiscount > 0 ? <>{estimate.discountName || "Discount"}{percentOff ? ` (${percentOff}%${estimate.discountCap ? `, max ${money(estimate.discountCap)}` : ""})` : ""} -{money(liveDiscount)}</> : "No discount"}</p>
               {canEditJobs && !approved ? (
                 <div className="mt-2 rounded border border-line bg-paper p-2 text-left" data-testid="estimate-discount-editor">

@@ -7,6 +7,7 @@
  * after discount and tax. The percent, cap and label are stored on the estimate when the office applies them, so a
  * later change in Settings never changes the numbers on an estimate a customer already has.
  */
+import { parseIdList } from "@serviceprolink/shared";
 import { many, one, type DB } from "../db";
 
 export type PricingRule = {
@@ -79,11 +80,29 @@ export function ruleFromRow(row: RuleRow): PricingRule {
   };
 }
 
-/** The option the money is about: the approved option, else the first one. */
+/** The option the money is about: the approved option, else the recommended package, else the first one. */
 export function chosenOptionId(db: DB, estimateId: string): string | null {
   const approved = one<{ option_id: string | null }>(db, `SELECT option_id FROM estimate_approvals WHERE estimate_id = ? AND option_id IS NOT NULL ORDER BY signed_at DESC LIMIT 1`, estimateId);
   if (approved?.option_id && one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, approved.option_id, estimateId)) return approved.option_id;
+  const recommended = one<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ? AND recommended = 1 ORDER BY position LIMIT 1`, estimateId);
+  if (recommended?.id) return recommended.id;
   return one<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ? ORDER BY position LIMIT 1`, estimateId)?.id ?? null;
+}
+
+/** Add-on line ids locked at approval, else the estimator's default-on optional lines. */
+export function selectedAddonIds(db: DB, estimateId: string, optionId?: string | null): string[] {
+  const locked = one<{ selected_addon_ids: string | null }>(db, `SELECT selected_addon_ids FROM estimates WHERE id = ?`, estimateId);
+  const approved = one<{ id: string }>(db, `SELECT id FROM estimate_approvals WHERE estimate_id = ? LIMIT 1`, estimateId);
+  if (approved) return parseIdList(locked?.selected_addon_ids);
+  const optionFilter = optionId ? `AND option_id = ?` : `AND option_id IN (SELECT id FROM estimate_options WHERE estimate_id = ?)`;
+  const params = optionId ? [optionId] : [estimateId];
+  return many<{ id: string }>(db, `SELECT id FROM estimate_lines WHERE optional = 1 AND optional_default = 1 ${optionFilter}`, ...params).map((line) => line.id);
+}
+
+export function lineCountsTowardTotal(line: { id: string; optional?: number | boolean | null }, selected: Iterable<string>): boolean {
+  if (!line.optional) return true;
+  const ids = selected instanceof Set ? selected : new Set(selected);
+  return ids.has(line.id);
 }
 
 /** Gap 21: every option the customer approved (several when the estimate allows it). Empty before approval. */
@@ -94,19 +113,24 @@ export function approvedOptionIds(db: DB, estimateId: string): string[] {
   return ids.filter((value) => one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, value, estimateId));
 }
 
-export function optionSubtotal(db: DB, optionId: string): number {
-  const lines = many<{ qty: number; unit_price: number }>(db, `SELECT qty, unit_price FROM estimate_lines WHERE option_id = ?`, optionId);
-  return round2(lines.reduce((sum, line) => sum + round2((Number(line.qty) || 0) * (Number(line.unit_price) || 0)), 0));
+export function optionSubtotal(db: DB, optionId: string, addonIds?: string[] | null): number {
+  const option = one<{ estimate_id: string }>(db, `SELECT estimate_id FROM estimate_options WHERE id = ?`, optionId);
+  const selected = new Set(addonIds ?? (option ? selectedAddonIds(db, option.estimate_id, optionId) : []));
+  const lines = many<{ id: string; qty: number; unit_price: number; optional?: number | null }>(db, `SELECT id, qty, unit_price, optional FROM estimate_lines WHERE option_id = ?`, optionId);
+  return round2(lines.reduce((sum, line) => (lineCountsTowardTotal(line, selected) ? sum + round2((Number(line.qty) || 0) * (Number(line.unit_price) || 0)) : sum), 0));
 }
 
 /** Deposit due for the estimate (chosen option). Flat-deposit estimates return their stored amount unchanged. */
 export function effectiveDepositAmount(db: DB, estimateId: string, storedAmount: number): number {
   const row = one<RuleRow>(db, `SELECT * FROM estimates WHERE id = ?`, estimateId);
   if (!row || pct(row.deposit_percent) === null) return round2(storedAmount);
+  const stored = one<{ approved_deposit: number | null }>(db, `SELECT approved_deposit FROM estimates WHERE id = ?`, estimateId);
+  if (stored?.approved_deposit != null && Number.isFinite(Number(stored.approved_deposit))) return round2(Number(stored.approved_deposit));
   const approved = approvedOptionIds(db, estimateId);
-  if (approved.length > 1) return priceOption(ruleFromRow(row), round2(approved.reduce((sum, value) => sum + optionSubtotal(db, value), 0))).deposit;
+  const addons = selectedAddonIds(db, estimateId);
+  if (approved.length > 1) return priceOption(ruleFromRow(row), round2(approved.reduce((sum, value) => sum + optionSubtotal(db, value, addons), 0))).deposit;
   const optionId = chosenOptionId(db, estimateId);
-  return priceOption(ruleFromRow(row), optionId ? optionSubtotal(db, optionId) : 0).deposit;
+  return priceOption(ruleFromRow(row), optionId ? optionSubtotal(db, optionId, addons) : 0).deposit;
 }
 
 // ---------------------------------------------------------------- customer processing fees

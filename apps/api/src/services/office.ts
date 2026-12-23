@@ -4,7 +4,7 @@ import { matchesCustomerSearch } from "./search";
 import { carryEstimatePhotosToJob } from "./photos";
 import { autoCreateJobIfEnabled } from "./autoJob";
 import { moveVisit, VISIT_SEP, visitsByJob } from "./visits";
-import { canDispatch, cleanJobTypes, dateKeyInZone, isValidTimeZone, jobTypeLabel, type Role } from "@serviceprolink/shared";
+import { canDispatch, cleanJobTypes, dateKeyInZone, isValidTimeZone, jobTypeLabel, parseIdList, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
 import { decodePngDataUrl } from "./png";
 import { id, many, one, run, tx, type DB } from "../db";
@@ -30,7 +30,8 @@ import {
   renderEstimatePdfDocument,
 } from "./estimateDocument";
 import { appendAddonToJob, customerPhotosForEstimate } from "./p2extras";
-import { approvedOptionIds, chosenOptionId, effectiveDepositAmount, priceOption, ruleFromRow } from "./estimatePricing";
+import { approvedOptionIds, chosenOptionId, effectiveDepositAmount, lineCountsTowardTotal, priceOption, ruleFromRow, selectedAddonIds } from "./estimatePricing";
+import { companyFinancing, enableTierPackages, estimateFlakeSwatches, financingMonthly, lockApprovalChoices, presentOptionHighlights, resolveApprovalChoices, updateOptionPresentation } from "./estimateChoices";
 import { ensureGhlContact, ghlFor } from "./ghlConnect";
 import {
   DEFAULT_DISCOUNT_LABEL,
@@ -699,14 +700,16 @@ export function presentEstimate(db: DB, row: EstimateRow) {
   const assignee = row.assignee_user_id
     ? one<{ id: string; name: string; color: string | null }>(db, `SELECT id, name, color FROM users WHERE id = ?`, row.assignee_user_id)
     : null;
-  const options = many<{ id: string; position: number; name: string; description: string | null }>(
+  const addonIds = selectedAddonIds(db, row.id);
+  const selectedAddons = new Set(addonIds);
+  const options = many<{ id: string; position: number; name: string; description: string | null; recommended?: number | null; highlights_json?: string | null }>(
     db,
-    `SELECT id, position, name, description FROM estimate_options WHERE estimate_id = ? ORDER BY position`,
+    `SELECT id, position, name, description, recommended, highlights_json FROM estimate_options WHERE estimate_id = ? ORDER BY position`,
     row.id,
   ).map((option) => {
-    const lines = many<{ id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number; unit: string | null; item_id: string | null; description: string | null; color: string | null; notes: string | null }>(
+    const lines = many<{ id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number; unit: string | null; item_id: string | null; description: string | null; color: string | null; notes: string | null; optional?: number | null; optional_default?: number | null }>(
       db,
-      `SELECT id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes FROM estimate_lines WHERE option_id = ? ORDER BY position`,
+      `SELECT id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes, optional, optional_default FROM estimate_lines WHERE option_id = ? ORDER BY position`,
       option.id,
     ).map((line) => ({
       id: line.id,
@@ -722,9 +725,13 @@ export function presentEstimate(db: DB, row: EstimateRow) {
       unitPrice: Number(line.unit_price) || 0,
       unitCost: Number(line.unit_cost) || 0,
       total: lineTotal(line.qty, line.unit_price),
+      optional: Boolean(line.optional),
+      optionalDefault: Boolean(line.optional_default),
     }));
-    const subtotal = Math.round(lines.reduce((sum, line) => sum + line.total, 0) * 100) / 100;
-    return { id: option.id, position: option.position, name: option.name, description: option.description, lines, subtotal, totals: priceOption(rule, subtotal) };
+    const subtotal = Math.round(lines.reduce((sum, line) => (lineCountsTowardTotal(line, selectedAddons) ? sum + line.total : sum), 0) * 100) / 100;
+    const totals = priceOption(rule, subtotal);
+    const financing = companyFinancing(db, row.company_id);
+    return { id: option.id, position: option.position, name: option.name, description: option.description, recommended: Boolean(option.recommended), highlights: presentOptionHighlights(option.highlights_json), lines, subtotal, totals: { ...totals, monthly: financingMonthly(financing, totals.total) } };
   });
   // Money is about the approved option (or the first one before approval).
   const chosenId = chosenOptionId(db, row.id);
@@ -750,6 +757,12 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     expirationDate: row.expiration_date,
     customerCanApprove: row.customer_can_approve,
     layout: row.layout,
+    packageMode: (row as EstimateRow & { package_mode?: string | null }).package_mode === "tiers" ? "tiers" : "single",
+    offerFlakePicker: Boolean((row as EstimateRow & { offer_flake_picker?: number | null }).offer_flake_picker),
+    flakeSwatches: estimateFlakeSwatches(db, row.company_id, (row as EstimateRow & { flake_swatches_json?: string | null }).flake_swatches_json),
+    selectedFlakeColor: (row as EstimateRow & { selected_flake_color?: string | null }).selected_flake_color ?? null,
+    selectedAddonIds: addonIds,
+    financing: companyFinancing(db, row.company_id),
     summary: row.summary,
     /** Job / area types chosen on the estimate ("garage", "patio", ...), plus the typed text for Misc / Other. */
     jobTypes: parseJobTypes(row.job_types),
@@ -824,9 +837,9 @@ function versionBrief(db: DB, companyId: string, versionId: string | null) {
 }
 
 function approvalBrief(db: DB, estimateId: string) {
-  const row = one<{ signer_name: string; ip_address: string | null; user_agent: string | null; signed_at: string; timezone: string; terms_version_id: string | null; consent_given: number | null; consent_text: string | null; option_id: string | null }>(
+  const row = one<{ signer_name: string; ip_address: string | null; user_agent: string | null; signed_at: string; timezone: string; terms_version_id: string | null; consent_given: number | null; consent_text: string | null; option_id: string | null; selected_addon_ids?: string | null; flake_color?: string | null; approved_total?: number | null; approved_deposit?: number | null }>(
     db,
-    `SELECT signer_name, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id FROM estimate_approvals WHERE estimate_id = ? ORDER BY signed_at DESC LIMIT 1`,
+    `SELECT signer_name, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id, selected_addon_ids, flake_color, approved_total, approved_deposit FROM estimate_approvals WHERE estimate_id = ? ORDER BY signed_at DESC LIMIT 1`,
     estimateId,
   );
   if (!row) return null;
@@ -840,6 +853,10 @@ function approvalBrief(db: DB, estimateId: string) {
     consentGiven: Boolean(row.consent_given),
     consentText: row.consent_text,
     optionId: row.option_id,
+    selectedAddonIds: parseIdList(row.selected_addon_ids),
+    flakeColor: row.flake_color ?? null,
+    approvedTotal: row.approved_total ?? null,
+    approvedDeposit: row.approved_deposit ?? null,
   };
 }
 
@@ -1020,12 +1037,14 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
   validateEstimateInput(input);
   const seesCost = canSeeCosts(db, user);
   // Editors who can't see costs never set them, and existing line costs survive their edits.
+  const previousLines = many<{ id: string; name: string; item_id: string | null; unit_cost: number; optional: number | null; optional_default: number | null }>(db, `SELECT id, name, item_id, unit_cost, optional, optional_default FROM estimate_lines WHERE option_id = ?`, String(input.optionId ?? ""));
   const previousCost = new Map(
-    many<{ id: string; name: string; item_id: string | null; unit_cost: number }>(db, `SELECT id, name, item_id, unit_cost FROM estimate_lines WHERE option_id = ?`, String(input.optionId ?? "")).flatMap((line) => [
+    previousLines.flatMap((line) => [
       [line.id, Number(line.unit_cost) || 0],
       [`name:${line.name}`, Number(line.unit_cost) || 0],
     ]),
   );
+  const previousById = new Map(previousLines.map((line) => [line.id, line]));
   if (input.assigneeUserId && !one(db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, String(input.assigneeUserId), user.companyId)) {
     throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
   }
@@ -1116,10 +1135,14 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
       // Lines picked from the price book keep the internal cost even when the editor can't see costs.
       const kept = previousCost.get(String(item.id ?? "")) ?? previousCost.get(`name:${String(item.name ?? "")}`);
       const unitCost = seesCost && item.unitCost !== undefined && item.unitCost !== null ? Number(item.unitCost) || 0 : kept ?? picked?.unitCost ?? 0;
+      const prior = typeof item.id === "string" ? previousById.get(item.id) : undefined;
+      const lineId = prior ? prior.id : id("line");
+      const optional = item.optional === undefined ? Boolean(prior?.optional) : Boolean(item.optional);
+      const optionalDefault = item.optionalDefault === undefined ? Boolean(prior?.optional_default) : Boolean(item.optionalDefault);
       run(
         db,
-        `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        id("line"),
+        `INSERT INTO estimate_lines (id, option_id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes, optional, optional_default) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        lineId,
         String(input.optionId),
         index + 1,
         item.kind === "material" ? "material" : "service",
@@ -1132,6 +1155,8 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
         typeof item.description === "string" && item.description.trim() ? item.description.trim().slice(0, 400) : null,
         typeof item.color === "string" && item.color.trim() ? item.color.trim().slice(0, 100) : null,
         typeof item.notes === "string" && item.notes.trim() ? item.notes.trim().slice(0, 400) : null,
+        optional ? 1 : 0,
+        optional && optionalDefault ? 1 : 0,
       );
     });
   }
@@ -1166,6 +1191,17 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
       `Option #${(count?.n ?? 0) + 1}`,
     );
   }
+  if (input.enableTiers === true) {
+    if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "APPROVED", "The customer already approved this estimate, so its packages are locked.");
+    enableTierPackages(db, row.id);
+  }
+  if (input.packageMode === "single" || input.packageMode === "tiers") {
+    run(db, `UPDATE estimates SET package_mode = ? WHERE id = ?`, input.packageMode, row.id);
+  }
+  if (input.offerFlakePicker !== undefined) {
+    run(db, `UPDATE estimates SET offer_flake_picker = ? WHERE id = ?`, input.offerFlakePicker ? 1 : 0, row.id);
+  }
+  updateOptionPresentation(db, row.id, input);
   return getEstimate(db, user, row.id);
 }
 
@@ -1360,13 +1396,14 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
     // Gap 21: once the customer approved specific options, only those go into the job (before approval: all lines, as before).
     const approvedIds = approvedOptionIds(deps.db, row.id);
     const approvedOnly = approvedIds.length ? new Set(approvedIds) : null;
-    const copiedLines = many<{ option_id: string; kind: string; name: string; description: string | null; color: string | null; notes: string | null; unit: string | null; qty: number; unit_price: number; item_id: string | null }>(
+    const copiedAddons = new Set(selectedAddonIds(deps.db, row.id));
+    const copiedLines = many<{ id: string; option_id: string; kind: string; name: string; description: string | null; color: string | null; notes: string | null; unit: string | null; qty: number; unit_price: number; item_id: string | null; optional?: number | null }>(
       deps.db,
-      `SELECT l.option_id, l.kind, l.name, l.description, l.color, l.notes, l.unit, l.qty, l.unit_price, l.item_id
+      `SELECT l.id, l.option_id, l.kind, l.name, l.description, l.color, l.notes, l.unit, l.qty, l.unit_price, l.item_id, l.optional
        FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id
        WHERE o.estimate_id = ? ORDER BY o.position, l.position`,
       row.id,
-    ).filter((line) => !approvedOnly || approvedOnly.has(line.option_id));
+    ).filter((line) => (!approvedOnly || approvedOnly.has(line.option_id)) && lineCountsTowardTotal(line, copiedAddons));
     copiedLines.forEach((line, index) => {
       run(
         deps.db,
@@ -1419,6 +1456,12 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
     expirationDate: estimate.expirationDate,
     customerCanApprove: estimate.customerCanApprove,
     layout: estimate.layout,
+    packageMode: estimate.packageMode,
+    offerFlakePicker: estimate.offerFlakePicker,
+    flakeSwatches: estimate.flakeSwatches,
+    selectedFlakeColor: estimate.selectedFlakeColor,
+    selectedAddonIds: estimate.selectedAddonIds,
+    financing: estimate.financing,
     summary: estimate.summary,
     jobTypeLabel: estimate.jobTypeLabel,
     createdAt: estimate.createdAt,
@@ -1447,6 +1490,8 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
       position: option.position,
       name: option.name,
       description: option.description,
+      recommended: option.recommended,
+      highlights: option.highlights,
       subtotal: option.subtotal,
       // Customer-safe per-option money (no cost): subtotal, discount, tax, total, deposit.
       totals: option.totals,
@@ -1461,6 +1506,8 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
         qty: Number(line.qty) || 0,
         unitPrice: line.unitPrice,
         total: line.total,
+        optional: line.optional,
+        optionalDefault: line.optionalDefault,
       })),
     })),
     termsSlug: estimate.termsSlug,
@@ -1557,6 +1604,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
   const picked = requested.filter((value) => one(deps.db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, value, row.id));
   if (!picked.length || picked.length !== requested.length) throw new ApiError(400, "OPTION_REQUIRED", "Choose an option.");
   const optionId = picked[0]!;
+  const choices = resolveApprovalChoices(deps.db, row, picked, input);
   // A typed name is optional (kept if the client sends one). Clicking Approve is the consent.
   const signer = String(input.signerName ?? "").trim().slice(0, 120);
   if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "ALREADY_APPROVED", "This estimate has already been approved.");
@@ -1568,12 +1616,13 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
   const ip = meta?.ip || "0.0.0.0";
   const userAgent = meta?.userAgent || "";
   const consentText = `By clicking Approve, you agree to the ${companyRow.name} Terms and Conditions.`;
+  const locked = lockApprovalChoices(deps.db, row.id, picked, choices, row);
   // The card moves to "Customer approved" (reports count it as won). A card already on "Won Job" stays there.
   run(deps.db, `UPDATE estimates SET status = 'customer_approved', pipeline_stage = CASE WHEN job_id IS NOT NULL OR pipeline_stage = 'Won Job' THEN 'Won Job' ELSE 'Customer approved' END, approved_terms_version_id = ?, terms_version_id = COALESCE(terms_version_id, ?), updated_at = ? WHERE id = ?`, terms.id, terms.id, now, row.id);
   run(
     deps.db,
-    `INSERT INTO estimate_approvals (id, company_id, estimate_id, signer_name, signature_data, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id, option_ids)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+    `INSERT INTO estimate_approvals (id, company_id, estimate_id, signer_name, signature_data, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id, option_ids, selected_addon_ids, flake_color, approved_total, approved_deposit)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
     id("sign"),
     row.company_id,
     row.id,
@@ -1587,6 +1636,10 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     consentText,
     optionId,
     picked.join(","),
+    JSON.stringify(choices.addonIds),
+    choices.flakeColor,
+    locked.total,
+    locked.deposit,
   );
   run(
     deps.db,
@@ -1594,7 +1647,7 @@ export function approvePublicEstimate(deps: AppDeps, token: string, input: Recor
     id("eact"),
     row.company_id,
     row.id,
-    `${signer || "Approved online"} approved option${picked.length > 1 ? "s" : ""} ${picked.join(", ")} at ${now} ${companyRow.timezone}. IP ${ip}. Agreed to Terms and Conditions version ${terms.version}. No message was sent.`,
+    `${signer || "Approved online"} approved option${picked.length > 1 ? "s" : ""} ${picked.join(", ")}${choices.addonIds.length ? ` with add-ons ${choices.addonIds.join(", ")}` : ""}${choices.flakeColor ? `, flake ${choices.flakeColor}` : ""} for ${locked.total.toFixed(2)} at ${now} ${companyRow.timezone}. IP ${ip}. Agreed to Terms and Conditions version ${terms.version}. No message was sent.`,
     now,
   );
   // Gap 12: an add-on estimate adds its approved lines to the existing job instead of creating a new one.

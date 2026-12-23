@@ -398,6 +398,8 @@ CREATE TABLE IF NOT EXISTS estimates (
   expiration_date TEXT,
   customer_can_approve TEXT NOT NULL DEFAULT 'one',
   layout TEXT NOT NULL DEFAULT 'simple',
+  package_mode TEXT NOT NULL DEFAULT 'single',
+  offer_flake_picker INTEGER NOT NULL DEFAULT 0,
   summary TEXT,
   lead_source TEXT,
   private_notes TEXT,
@@ -417,7 +419,9 @@ CREATE TABLE IF NOT EXISTS estimate_options (
   estimate_id TEXT NOT NULL REFERENCES estimates(id),
   position INTEGER NOT NULL,
   name TEXT NOT NULL,
-  description TEXT
+  description TEXT,
+  recommended INTEGER NOT NULL DEFAULT 0,
+  highlights_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS estimate_lines (
@@ -433,7 +437,9 @@ CREATE TABLE IF NOT EXISTS estimate_lines (
   item_id TEXT,
   description TEXT,
   color TEXT,
-  notes TEXT
+  notes TEXT,
+  optional INTEGER NOT NULL DEFAULT 0,
+  optional_default INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS job_lines (

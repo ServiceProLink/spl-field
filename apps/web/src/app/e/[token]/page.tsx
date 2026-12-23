@@ -5,15 +5,27 @@ import { useEffect, useRef, useState } from "react";
 import { API_URL } from "@/lib/api";
 import { money } from "@/lib/palette";
 import { PayBox, PaymentBadge, type PublicPaymentOptions } from "@/components/demo-pay-form";
+import { monthlyPayment } from "@serviceprolink/shared";
 
-type OptionTotals = { subtotal: number; discount: number; tax: number; total: number; deposit: number; depositPercent: number | null };
-type PublicOption = { id: string; name: string; description: string | null; subtotal: number; totals?: OptionTotals };
+type OptionTotals = { subtotal: number; discount: number; tax: number; total: number; deposit: number; depositPercent: number | null; monthly?: number | null };
+type PublicLine = { id: string; name: string; description: string | null; qty: number; unitPrice: number; total: number; optional?: boolean; optionalDefault?: boolean };
+type PublicOption = { id: string; name: string; description: string | null; subtotal: number; totals?: OptionTotals; recommended?: boolean; highlights?: string[]; lines?: PublicLine[] };
+type Financing = { enabled: boolean; apr: number; termMonths: number; applyUrl: string | null; disclosure: string };
 type PublicEstimate = {
   number: string;
   customerCanApprove?: string;
   status: string;
   taxRate?: number;
   discountAmount?: number;
+  discountPercent?: number | null;
+  discountCap?: number | null;
+  depositPercent?: number | null;
+  packageMode?: string;
+  offerFlakePicker?: boolean;
+  flakeSwatches?: { id: string; name: string; hex: string }[];
+  selectedFlakeColor?: string | null;
+  selectedAddonIds?: string[];
+  financing?: Financing | null;
   options: PublicOption[];
   approval?: { signerName: string } | null;
   decline?: { signerName: string | null; reason: string | null } | null;
@@ -23,8 +35,30 @@ type PublicEstimate = {
 };
 type Company = { name: string; phone: string | null; slug?: string };
 
+function round2(value: number) {
+  return Math.round((Number(value) || 0) * 100) / 100;
+}
+
+function priceFromSubtotal(estimate: PublicEstimate, subtotal: number): OptionTotals {
+  const discountPercent = estimate.discountPercent ?? null;
+  let discount = discountPercent && discountPercent > 0 ? round2(subtotal * (discountPercent / 100)) : round2(Math.max(Number(estimate.discountAmount) || 0, 0));
+  if (discountPercent && estimate.discountCap && estimate.discountCap > 0) discount = Math.min(discount, round2(estimate.discountCap));
+  discount = round2(Math.min(Math.max(discount, 0), Math.max(subtotal, 0)));
+  const tax = round2((subtotal - discount) * ((Number(estimate.taxRate) || 0) / 100));
+  const total = round2(subtotal - discount + tax);
+  const depositPercent = estimate.depositPercent ?? null;
+  const deposit = depositPercent !== null ? round2(Math.max(total, 0) * (depositPercent / 100)) : 0;
+  return { subtotal: round2(subtotal), discount, tax, total, deposit, depositPercent };
+}
+
+function optionSubtotal(option: PublicOption, addonIds: string[]): number {
+  const selected = new Set(addonIds);
+  return round2((option.lines ?? []).reduce((sum, line) => (!line.optional || selected.has(line.id) ? sum + round2((Number(line.qty) || 0) * (Number(line.unitPrice) || 0)) : sum), 0));
+}
+
 /** The server sends each option's total (discount and tax applied, same as the estimate document). */
-function optionTotal(estimate: PublicEstimate, option: PublicOption): number {
+function optionTotal(estimate: PublicEstimate, option: PublicOption, addonIds?: string[]): number {
+  if (addonIds && option.lines?.length) return priceFromSubtotal(estimate, optionSubtotal(option, addonIds)).total;
   if (option.totals) return option.totals.total;
   const discount = Math.min(Math.max(Number(estimate.discountAmount) || 0, 0), option.subtotal);
   const taxed = (option.subtotal - discount) * (1 + (Number(estimate.taxRate) || 0) / 100);
@@ -40,6 +74,8 @@ export default function PublicEstimatePage() {
   const [estimate, setEstimate] = useState<PublicEstimate | null>(null);
   const [optionId, setOptionId] = useState("");
   const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [addonIds, setAddonIds] = useState<string[]>([]);
+  const [flakeColor, setFlakeColor] = useState("");
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
@@ -61,7 +97,9 @@ export default function PublicEstimatePage() {
         setEstimate(found);
         setCompany(data.company ?? null);
         setPayOptions(data.payments ?? null);
-        setOptionId((current) => current || found.options[0]?.id || "");
+        setOptionId((current) => current || found.options.find((option) => option.recommended)?.id || found.options[0]?.id || "");
+        setAddonIds(found.selectedAddonIds ?? found.options.flatMap((option) => (option.lines ?? []).filter((line) => line.optional && line.optionalDefault).map((line) => line.id)));
+        setFlakeColor(found.selectedFlakeColor ?? "");
         setLinkState("ok");
       })
       .catch(() => setLinkState("offline"));
@@ -107,11 +145,15 @@ export default function PublicEstimatePage() {
   const multiple = estimate?.customerCanApprove === "multiple" && options.length > 1;
   const pickedOptions = options.filter((option) => pickedIds.includes(option.id));
   const chosen = options.find((option) => option.id === optionId) ?? options[0];
-  const chosenTotal = estimate && multiple ? pickedOptions.reduce((sum, option) => sum + optionTotal(estimate, option), 0) : estimate && chosen ? optionTotal(estimate, chosen) : 0;
+  const liveChosen = estimate && chosen ? priceFromSubtotal(estimate, optionSubtotal(chosen, addonIds)) : null;
+  const chosenTotal = estimate && multiple ? pickedOptions.reduce((sum, option) => sum + optionTotal(estimate, option, addonIds), 0) : estimate && chosen ? optionTotal(estimate, chosen, addonIds) : 0;
   // Percent deposits follow the chosen option (e.g. 50% of the option total after the discount).
-  const depositPercent = chosen?.totals?.depositPercent ?? null;
-  const chosenDeposit = multiple && depositPercent !== null ? pickedOptions.reduce((sum, option) => sum + (option.totals?.deposit ?? 0), 0) : depositPercent !== null && chosen?.totals ? chosen.totals.deposit : estimate?.deposit?.amount ?? 0;
+  const depositPercent = liveChosen?.depositPercent ?? chosen?.totals?.depositPercent ?? estimate?.depositPercent ?? null;
+  const chosenDeposit = multiple && depositPercent !== null ? pickedOptions.reduce((sum, option) => sum + priceFromSubtotal(estimate!, optionSubtotal(option, addonIds)).deposit, 0) : depositPercent !== null && liveChosen ? liveChosen.deposit : estimate?.deposit?.amount ?? 0;
   const depositNote = depositPercent !== null ? ` (${depositPercent}%)` : "";
+  const monthly = estimate?.financing?.enabled ? monthlyPayment(chosenTotal, estimate.financing.apr, estimate.financing.termMonths) : 0;
+  const chosenAddons = (chosen?.lines ?? []).filter((line) => line.optional);
+  const tiered = (estimate?.packageMode === "tiers" || options.length > 1) && !multiple;
 
   return (
     <div className={`mx-auto max-w-[860px] px-0 pt-0 sm:px-4 sm:pt-4 ${open ? "pb-28 sm:pb-8" : "pb-8"}`}>
@@ -152,6 +194,7 @@ export default function PublicEstimatePage() {
             <div className="rounded-xl border border-[#b7dfb9] bg-[#e8f5e9] p-5 text-[#1b5e20]">
               <p className="text-base font-semibold">This estimate has been approved.</p>
               <p className="mt-1 text-sm">Thank you! {termsName} will contact you to schedule your install.</p>
+              {estimate?.selectedFlakeColor ? <p className="mt-1 text-sm">Flake color: {estimate.selectedFlakeColor}</p> : null}
             </div>
             {estimate?.deposit && estimate.deposit.amount > 0 ? (
               estimate.deposit.balance > 0 ? (
@@ -187,10 +230,11 @@ export default function PublicEstimatePage() {
               setBusy(true);
               const picked = optionId || options[0]?.id || "";
               if (multiple && !pickedIds.length) { setBusy(false); setError("Tick at least one option, then tap Approve estimate."); return; }
+              if (estimate?.offerFlakePicker && !flakeColor) { setBusy(false); setError("Pick a flake color, then tap Approve estimate."); return; }
               void fetch(`${API_URL}/public/estimates/${params.token}/approve`, {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify(multiple ? { optionId: pickedIds[0], optionIds: pickedIds } : { optionId: picked }),
+                body: JSON.stringify({ ...(multiple ? { optionId: pickedIds[0], optionIds: pickedIds } : { optionId: picked }), addonIds, flakeColor: flakeColor || undefined }),
               })
                 .then(async (response) => {
                   if (!response.ok) { setError(response.status === 409 ? "This estimate was already decided. Refresh the page." : "Choose an option and tap Approve estimate."); return; }
@@ -204,7 +248,36 @@ export default function PublicEstimatePage() {
           >
             <h2 className="text-lg font-semibold">Ready to move forward?</h2>
             <p className="mt-1 text-[13px] text-muted">{multiple ? "Tick every option you want, then approve." : options.length > 1 ? "Choose the option you want, then approve." : "Review the estimate above, then approve it here. No signature needed."}</p>
-            {options.length > 1 ? (
+            {tiered ? (
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="tier-cards">
+                {options.map((option, index) => {
+                  const total = optionTotal(estimate, option, addonIds);
+                  const month = estimate.financing?.enabled ? monthlyPayment(total, estimate.financing.apr, estimate.financing.termMonths) : 0;
+                  const selected = optionId === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      data-testid={`tier-card-${index + 1}`}
+                      className={`rounded-2xl border p-4 text-left ${selected ? "border-accent bg-tint/40 ring-2 ring-accent/20" : "border-line bg-white"}`}
+                      onClick={() => setOptionId(option.id)}
+                    >
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-accent">{option.name}</span>
+                        {option.recommended ? <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-white">Recommended</span> : null}
+                      </span>
+                      <span className="mt-2 block text-2xl font-extrabold tabular-nums">{money(total)}</span>
+                      {month > 0 ? <span className="mt-1 block text-[12px] text-muted">As low as {money(month)}/mo</span> : null}
+                      {option.highlights?.length ? (
+                        <ul className="mt-3 list-disc space-y-1 pl-4 text-[12.5px] text-muted">
+                          {option.highlights.map((item) => <li key={item}>{item}</li>)}
+                        </ul>
+                      ) : option.description ? <span className="mt-2 block text-[12.5px] text-muted">{option.description}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : options.length > 1 ? (
               <fieldset className="mt-4 space-y-2">
                 <legend className="sr-only">Option</legend>
                 {options.map((option, index) => (
@@ -219,9 +292,47 @@ export default function PublicEstimatePage() {
                       <span className="block font-semibold">{option.name}</span>
                       {option.description ? <span className="block text-[12.5px] text-muted">{option.description}</span> : null}
                     </span>
-                    <span className="whitespace-nowrap font-semibold tabular-nums">{money(optionTotal(estimate, option))}</span>
+                    <span className="whitespace-nowrap font-semibold tabular-nums">{money(optionTotal(estimate, option, addonIds))}</span>
                   </label>
                 ))}
+              </fieldset>
+            ) : null}
+            {chosenAddons.length ? (
+              <fieldset className="mt-4 space-y-2" data-testid="addon-toggles">
+                <legend className="text-sm font-semibold">Optional add-ons</legend>
+                {chosenAddons.map((line) => (
+                  <label key={line.id} className="flex cursor-pointer items-start gap-3 rounded-xl border border-line px-4 py-3 text-sm">
+                    <input
+                      className="mt-1 accent-[#0e1c33]"
+                      type="checkbox"
+                      checked={addonIds.includes(line.id)}
+                      onChange={(event) => setAddonIds((ids) => (event.target.checked ? [...ids, line.id] : ids.filter((value) => value !== line.id)))}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold">{line.name}</span>
+                      {line.description ? <span className="block text-[12.5px] text-muted">{line.description}</span> : null}
+                    </span>
+                    <span className="whitespace-nowrap font-semibold tabular-nums">{money(line.total)}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : null}
+            {estimate.offerFlakePicker ? (
+              <fieldset className="mt-4" data-testid="flake-picker">
+                <legend className="text-sm font-semibold">Pick your flake color</legend>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {(estimate.flakeSwatches ?? []).map((swatch) => (
+                    <button
+                      key={swatch.id}
+                      type="button"
+                      className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-[12px] ${flakeColor === swatch.name ? "border-accent bg-tint/40 ring-2 ring-accent/20" : "border-line"}`}
+                      onClick={() => setFlakeColor(swatch.name)}
+                    >
+                      <span className="h-4 w-4 rounded-full border border-black/10" style={{ background: swatch.hex }} />
+                      {swatch.name}
+                    </button>
+                  ))}
+                </div>
               </fieldset>
             ) : null}
             <div className="mt-4 flex items-baseline justify-between border-t border-line pt-4">
@@ -229,6 +340,7 @@ export default function PublicEstimatePage() {
               <span className="text-2xl font-extrabold tabular-nums">{money(chosenTotal)}</span>
             </div>
             {chosenDeposit > 0 ? <p className="mt-1 text-right text-[13px] text-muted" data-testid="approve-deposit">Deposit due at approval{depositNote}: <strong className="text-ink">{money(chosenDeposit)}</strong>. You can pay it right away or later.</p> : null}
+            {monthly > 0 ? <p className="mt-1 text-right text-[13px] text-muted" data-testid="approve-financing">As low as <strong className="text-ink">{money(monthly)}/mo</strong>. {estimate.financing?.disclosure}{estimate.financing?.applyUrl ? <> <a className="font-semibold text-accent underline" href={estimate.financing.applyUrl} target="_blank" rel="noreferrer">Apply for financing</a></> : null}</p> : null}
             {wantsDeposit && chosenDeposit > 0 ? <p className="mt-1 text-right text-[13px] text-accent" data-testid="deposit-link-note">Approve the estimate, then you can pay your deposit right here.</p> : null}
             <button
               className="mt-4 w-full rounded-full bg-accent px-6 py-3.5 text-base font-bold text-white shadow-[0_6px_18px_rgba(0,87,255,0.28)] hover:bg-accent-deep disabled:opacity-60"
@@ -290,6 +402,7 @@ export default function PublicEstimatePage() {
             <div className="min-w-0 flex-1">
               <div className="text-[11px] uppercase tracking-wide text-muted">{estimate?.number}</div>
               <div className="text-lg font-extrabold tabular-nums">{money(chosenTotal)}</div>
+              {monthly > 0 ? <div className="text-[11px] text-muted">As low as {money(monthly)}/mo</div> : null}
               {chosenDeposit > 0 ? <div className="text-[11px] text-muted" data-testid="sticky-deposit">Deposit{depositNote} {money(chosenDeposit)}</div> : null}
             </div>
             <button
