@@ -16,6 +16,7 @@ import type { AppDeps, SessionUser } from "../services/types";
 import { scoreAndDraftLead } from "./aiFeatures";
 import { brokerageZone } from "./clock";
 import { createEvent } from "./calendar";
+import { ensureListingForDeal } from "./listings";
 import { addParty, createDeal, saveDealNote } from "./service";
 import { createVendor } from "./vendors";
 
@@ -169,6 +170,9 @@ export async function quickAdd(deps: AppDeps, user: SessionUser, body: Record<st
   if (kind === "note") return addNote(deps, user, body);
   if (kind === "vendor") return addVendor(deps, user, body);
   const created = personDeal(deps, user, kind, body);
+  if (kind === "seller" || (kind === "deal" && created.deal.side === "seller")) {
+    ensureListingForDeal(deps, user, created.deal.id, { sellerName: created.party?.name, listPrice: created.deal.purchasePrice ?? null });
+  }
   if (kind === "lead" && created.party) {
     const intel = await scoreAndDraftLead(deps, user, {
       dealId: created.deal.id,

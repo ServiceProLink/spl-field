@@ -162,6 +162,15 @@ test("brokerage B cannot read, edit, or delete brokerage A records", async () =>
       const response = await call(ctx, officeB.token, method, path, method === "GET" || method === "DELETE" ? undefined : {});
       assert.equal(response.status, 404, `${method} ${path} -> ${response.status} ${response.text}`);
     }
+    const listing = await call(ctx, officeA.token, "POST", "/dealsteward/listings", { propertyAddress: "18 Listing Isolation Lane", sellerName: "Ada Seller", listPrice: 455000, status: "active" });
+    assert.equal(listing.status, 201, listing.text);
+    const listingId = listing.data.listing.id as string;
+    const listingHidden = await call(ctx, officeB.token, "GET", `/dealsteward/listings/${listingId}`);
+    assert.equal(listingHidden.status, 404);
+    const listingWrite = await call(ctx, officeB.token, "POST", `/dealsteward/listings/${listingId}/seller-updates`, { body: "Stolen update" });
+    assert.equal(listingWrite.status, 404);
+    const listingList = await call(ctx, officeB.token, "GET", "/dealsteward/listings");
+    assert.equal(JSON.stringify(listingList.data).includes("Isolation Lane"), false);
     const list = await call(ctx, officeB.token, "GET", "/dealsteward/deals");
     assert.equal(JSON.stringify(list.data).includes("Seagrape"), false);
     assert.equal(JSON.stringify(list.data).includes(dealId), false);

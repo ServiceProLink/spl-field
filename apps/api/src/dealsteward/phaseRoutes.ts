@@ -18,6 +18,7 @@ import { isDealStewardDemoCompany, resetDealStewardDemo } from "./demo";
 import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDocument, uploadDocument } from "./documents";
 import { attachLibraryForm, listFormLibrary, saveLicensedCopy } from "./formLibrary";
 import { askDealSteward, askSuggestions } from "./ask";
+import { publicOnboardingForm, submitOnboardingForm } from "./onboarding";
 import {
   buildListingKit,
   confirmVoiceNote,
@@ -315,6 +316,8 @@ export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
     return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType, "Cache-Control": "public, max-age=3600" });
   });
   app.get("/client/:token", (c) => c.json(publicClientPage(deps, c.req.param("token"))));
+  app.get("/dealsteward/onboarding/:token", (c) => c.json(publicOnboardingForm(deps, c.req.param("token"))));
+  app.post("/dealsteward/onboarding/:token", async (c) => c.json(submitOnboardingForm(deps, c.req.param("token"), await readJson(c)), 201));
   app.get("/showing-feedback/:token", (c) => c.json(publicShowingFeedbackForm(deps, c.req.param("token"))));
   app.post("/showing-feedback/:token", async (c) => c.json(submitPublicShowingFeedback(deps, c.req.param("token"), await readJson(c)), 201));
   app.get("/dealsteward/calendar/feed/:token", (c) => c.text(publicCalendarFeed(deps, c.req.param("token").replace(/\.ics$/, "")), 200, { "Content-Type": "text/calendar; charset=utf-8" }));

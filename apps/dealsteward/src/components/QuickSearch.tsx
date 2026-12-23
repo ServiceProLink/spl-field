@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { displayAddress } from "@/lib/format";
 
-type Hit = { id: string; kind: "Deal" | "Person" | "Message"; title: string; detail: string; href: string };
+type Hit = { id: string; kind: "Deal" | "Listing" | "Person" | "Message"; title: string; detail: string; href: string };
 
 export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
@@ -21,10 +21,12 @@ export function QuickSearch({ open, onClose }: { open: boolean; onClose: () => v
     setReady(false);
     Promise.all([
       api<{ deals: { id: string; propertyAddress: string; stage: string; side: string }[] }>("/dealsteward/deals"),
+      api<{ listings: { id: string; propertyAddress: string; status: string; sellerName: string }[] }>("/dealsteward/listings"),
       api<{ people: { id: string; name: string; propertyAddress: string; role: string }[] }>("/dealsteward/people"),
       api<{ conversations: { id: string; name: string; propertyAddress: string; lastBody: string | null }[] }>("/dealsteward/inbox"),
-    ]).then(([deals, people, inbox]) => {
+    ]).then(([deals, listings, people, inbox]) => {
       const next: Hit[] = [
+        ...listings.listings.map((listing) => ({ id: listing.id, kind: "Listing" as const, title: displayAddress(listing.propertyAddress), detail: `${listing.status.replaceAll("_", " ")} · ${listing.sellerName}`, href: `/listings/${listing.id}` })),
         ...deals.deals.map((deal) => ({ id: deal.id, kind: "Deal" as const, title: displayAddress(deal.propertyAddress), detail: `${deal.side} · ${deal.stage.replaceAll("_", " ")}`, href: `/deals/${deal.id}` })),
         ...people.people.map((person) => ({ id: person.id, kind: "Person" as const, title: person.name, detail: displayAddress(person.propertyAddress), href: `/people/${person.id}` })),
         ...inbox.conversations.map((row) => ({ id: row.id, kind: "Message" as const, title: row.name, detail: row.lastBody || displayAddress(row.propertyAddress), href: `/messages/${row.id}` })),

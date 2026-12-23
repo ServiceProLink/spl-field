@@ -716,6 +716,74 @@ export function migrateDealSteward(db: DB): void {
     );
     CREATE INDEX IF NOT EXISTS dealsteward_chat_messages_channel ON dealsteward_chat_messages(company_id, channel_id, created_at);
   `);
+  // Listing-centric inventory, separate from the deal board. Additive only.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS listings (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      deal_id TEXT,
+      agent_id TEXT NOT NULL,
+      property_address TEXT NOT NULL,
+      status TEXT NOT NULL,
+      list_price REAL,
+      listed_at TEXT,
+      expires_at TEXT,
+      closed_at TEXT,
+      seller_name TEXT,
+      seller_party_id TEXT,
+      mls_number TEXT,
+      beds INTEGER,
+      baths REAL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS listings_company ON listings(company_id, status, updated_at);
+    CREATE INDEX IF NOT EXISTS listings_agent ON listings(company_id, agent_id);
+    CREATE INDEX IF NOT EXISTS listings_deal ON listings(company_id, deal_id);
+
+    CREATE TABLE IF NOT EXISTS listing_price_history (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      listing_id TEXT NOT NULL,
+      price REAL NOT NULL,
+      changed_at TEXT NOT NULL,
+      note TEXT
+    );
+    CREATE INDEX IF NOT EXISTS listing_price_history_listing ON listing_price_history(company_id, listing_id, changed_at);
+
+    CREATE TABLE IF NOT EXISTS listing_seller_updates (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      listing_id TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS listing_seller_updates_listing ON listing_seller_updates(company_id, listing_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_onboarding_links (
+      id TEXT PRIMARY KEY,
+      company_id TEXT,
+      token_hash TEXT NOT NULL UNIQUE,
+      label TEXT NOT NULL,
+      created_by TEXT,
+      created_at TEXT NOT NULL,
+      expires_at TEXT,
+      submitted_at TEXT,
+      revoked_at TEXT,
+      demo INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_onboarding_links_company ON dealsteward_onboarding_links(company_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_onboarding_submissions (
+      id TEXT PRIMARY KEY,
+      link_id TEXT NOT NULL,
+      company_id TEXT,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_onboarding_submissions_company ON dealsteward_onboarding_submissions(company_id, created_at);
+  `);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

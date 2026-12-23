@@ -93,6 +93,8 @@ export function QuickAdd({ open, canAssign, onClose }: { open: boolean; canAssig
           ? "/people?tab=vendors"
         : created.kind === "note" && created.party
           ? `/people/${created.party.id}`
+          : created.kind === "seller"
+            ? "/listings"
           : created.deal
             ? `/deals/${created.deal.id}`
             : "/";
