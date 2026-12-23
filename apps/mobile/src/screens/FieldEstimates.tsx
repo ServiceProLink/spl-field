@@ -56,6 +56,18 @@ export function FieldEstimateScreen({ estimateId, onBack, onQueued }: { estimate
           <Text style={ui.meta}>{estimate.number}{estimate.summary ? ` · ${estimate.summary}` : ""}</Text>
           {estimate.customer && addressLine(estimate.customer) ? <Text style={ui.body}>{addressLine(estimate.customer)}</Text> : null}
           <PhotoSection target={{ kind: "estimate", id: estimateId }} onQueued={onQueued} />
+          {estimate.status === "scheduled" || estimate.status === "on_my_way" ? (
+            <>
+              <Pressable style={ui.card} onPress={() => void api(`/estimates/${estimateId}/tracking/start`, { method: "POST", body: JSON.stringify({ etaMinutes: 20 }) }).catch(() => undefined)}>
+                <Text style={ui.cardTitle}>On my way tracking</Text>
+                <Text style={ui.meta}>Creates a private customer link with your first name and ETA.</Text>
+              </Pressable>
+              <Pressable style={ui.card} onPress={() => void api(`/estimates/${estimateId}/tracking/status`, { method: "POST", body: JSON.stringify({ status: "arrived" }) }).catch(() => undefined)}>
+                <Text style={ui.cardTitle}>Arrived</Text>
+                <Text style={ui.meta}>Expires the tracking link so live location is no longer shared.</Text>
+              </Pressable>
+            </>
+          ) : null}
           <EstimateChecklistCard estimateId={estimateId} />
         </>
       ) : null}

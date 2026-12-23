@@ -248,7 +248,7 @@ export function ScheduleBoard() {
         <div className="flex flex-wrap items-center gap-2">
           <IconButton label="Calendar menu" onClick={() => setPanel((value) => !value)}><MenuIcon /></IconButton>
           <Button variant="outline" size="sm" type="button" onClick={() => setBulk(true)}>Bulk actions{selected.length ? ` ${selected.length}` : ""}</Button>
-          <Button variant="outline" size="sm" type="button" onClick={() => setOptimize(true)}>Optimize by drive time</Button>
+          <Button variant="outline" size="sm" type="button" onClick={() => setOptimize(true)} data-testid="optimize-route">Optimize Route</Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setTray((value) => !value)}>Unscheduled {unscheduled.length}</Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setDate(dateKeyInZone(new Date(), companyTz()))}>Today</Button>
           <IconButton label="Previous" onClick={() => setDate(shiftScheduleDate(date, view, span, -1))}><Chevron dir="left" /></IconButton>
@@ -377,7 +377,7 @@ export function ScheduleBoard() {
       {returnOpen && slot ? <ReturnVisit slot={slot} onClose={() => setReturnOpen(false)} onBooked={async () => { setReturnOpen(false); setSlot(null); await load(); }} /> : null}
       {gear ? <Gear settings={settings} onClose={() => setGear(false)} onSave={async (next) => { await api("/calendar/settings", { method: "PATCH", body: JSON.stringify(next) }); setGear(false); await load(); }} /> : null}
       {bulk ? <BulkPanel people={people} count={selected.length} onClose={() => setBulk(false)} onApply={async (personId, day, hour) => { for (const key of selected) { const [kind, id] = key.split(":"); const block = blocks.find((item) => item.kind === kind && item.id === id); if (block) await move(block, day, personId, hour); } setSelected([]); setBulk(false); }} /> : null}
-      {optimize ? <OptimizePreview date={date} blocks={dayBlocks.filter((block) => block.start)} onClose={() => setOptimize(false)} onApply={async (ordered) => { for (const [index, block] of ordered.entries()) await move(block, date, block.assigneeUserId, 8 + index); setOptimize(false); }} /> : null}
+      {optimize ? <OptimizePreview date={date} people={people} onClose={() => setOptimize(false)} onApplied={() => { setOptimize(false); void load(); }} /> : null}
     </div>
   );
 }
@@ -992,16 +992,58 @@ function BulkPanel({ people, count, onClose, onApply }: { people: Person[]; coun
   );
 }
 
-function OptimizePreview({ date, blocks, onClose, onApply }: { date: string; blocks: Block[]; onClose: () => void; onApply: (ordered: Block[]) => Promise<void> }) {
-  const ordered = [...blocks].sort((a, b) => (a.city || "").localeCompare(b.city || "") || (a.start || "").localeCompare(b.start || ""));
+function OptimizePreview({ date, people, onClose, onApplied }: { date: string; people: Person[]; onClose: () => void; onApplied: () => void }) {
+  const [userId, setUserId] = useState(people[0]?.id ?? "");
+  const [preview, setPreview] = useState<{ engine: string; totalMiles: number; totalMinutes: number; note: string; stops: { id: string; kind: string; number: string; name: string; address: string | null; order: number }[]; skipped: { number: string; reason: string }[] } | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!userId) return;
+    setPreview(null);
+    setError("");
+    api<typeof preview>(`/dispatch/route?date=${encodeURIComponent(date)}&userId=${encodeURIComponent(userId)}`)
+      .then(setPreview)
+      .catch((err) => setError(err instanceof ApiError ? err.message : "The route didn't load."));
+  }, [date, userId]);
+
+  async function apply() {
+    if (!preview) return;
+    setBusy(true);
+    try {
+      await api("/dispatch/route/apply", { method: "POST", body: JSON.stringify({ date, userId, stops: preview.stops.map((stop) => ({ id: stop.id, kind: stop.kind })) }) });
+      onApplied();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "The order didn't save.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-40 grid place-items-center bg-ink/30 p-4">
-      <div className="w-full max-w-md rounded-lg bg-white p-4">
-        <h2 className="text-lg font-medium">Suggested drive order</h2>
-        <p className="text-xs text-muted">{prettyDate(date)}. Nothing changes until you confirm. Customers are not texted.</p>
-        <ol className="mt-3 space-y-1 text-[12px]">{ordered.map((block, index) => <li key={block.id}>{index + 1}. {block.name} · {block.city || "No city"}</li>)}</ol>
-        {ordered.length === 0 ? <p className="mt-3 text-xs text-muted">No timed visits on this day.</p> : null}
-        <div className="mt-3 flex justify-end gap-2"><Button variant="outline" type="button" onClick={onClose}>Cancel</Button><Button type="button" onClick={() => void onApply(ordered)}>Apply order</Button></div>
+      <div className="w-full max-w-md rounded-lg bg-white p-4" data-testid="optimize-route-dialog">
+        <h2 className="text-lg font-medium">Optimize Route</h2>
+        <p className="text-xs text-muted">{prettyDate(date)}. Stops are ordered to cut drive time. Appointment times stay the same until you apply the stop order.</p>
+        <label className="mt-3 grid gap-1 text-[12px]">Crew or estimator
+          <select className="h-8 rounded border border-line px-2" value={userId} onChange={(event) => setUserId(event.target.value)} data-testid="optimize-assignee">
+            {people.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
+          </select>
+        </label>
+        {preview ? (
+          <>
+            <p className="mt-3 text-[12px]"><b>{preview.totalMiles} mi</b> · about <b>{preview.totalMinutes} min</b> drive · {preview.engine === "google_routes" ? "Google Routes" : "SPL Field estimator"}</p>
+            <p className="text-[11px] text-muted">{preview.note}</p>
+            <ol className="mt-3 space-y-1 text-[12px]">{preview.stops.map((stop) => <li key={`${stop.kind}:${stop.id}`}>{stop.order}. {stop.name} · {stop.number}{stop.address ? ` · ${stop.address}` : ""}</li>)}</ol>
+            {preview.stops.length === 0 ? <p className="mt-3 text-xs text-muted">No located visits for this person on this day.</p> : null}
+            {preview.skipped.length ? <p className="mt-2 text-[11px] text-muted">Skipped: {preview.skipped.map((item) => item.number).join(", ")}</p> : null}
+          </>
+        ) : !error ? <p className="mt-3 text-xs text-muted">Building the route…</p> : null}
+        {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
+        <div className="mt-3 flex justify-end gap-2">
+          <Button variant="outline" type="button" onClick={onClose}>Cancel</Button>
+          <Button type="button" disabled={busy || !preview?.stops.length} onClick={() => void apply()} data-testid="apply-route-order">Apply Order</Button>
+        </div>
       </div>
     </div>
   );

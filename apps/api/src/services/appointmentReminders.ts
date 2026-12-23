@@ -12,6 +12,7 @@ import { recordCustomerSend } from "./office";
 import { logSync } from "./stageSync";
 import type { AppDeps, JobRow, SessionUser } from "./types";
 import { featureOn } from "./features";
+import { startTracking, trackingLinkForMessage } from "./liveTrack";
 
 /**
  * Appointment reminders (automatic) and "On my way" (button).
@@ -560,7 +561,9 @@ export async function sendOnMyWay(deps: AppDeps, user: SessionUser, kind: Kind, 
   if (kind === "job" && (appt.status === "complete" || appt.status === "canceled")) throw new ApiError(409, "JOB_CLOSED", "This job is already finished.");
   const customer = loadCustomer(deps.db, appt.customerId);
   const now = deps.now().toISOString();
-  const body = input.body === undefined || input.body === null ? omwBody(deps.db, user, appt, customer) : customOmwBody(input.body);
+  let body = input.body === undefined || input.body === null ? omwBody(deps.db, user, appt, customer) : customOmwBody(input.body);
+  const trackingUrl = input.includeTrackingLink === true ? trackingLinkForMessage(deps, user, kind, appt.id) : null;
+  if (trackingUrl && !body.includes(trackingUrl)) body = `${body} Track arrival: ${trackingUrl}`;
   const reminderId = claim(deps.db, { companyId: appt.companyId, kind, refId: appt.id, key: "on_my_way", day: null, start: appt.start, channel: "text", now, senderId: user.id })!;
   const result = await sendText(deps, appt, customer, body, { automated: false, actor: user, templateKey: kind === "estimate" ? "estimate_omw" : "on_my_way" });
   finish(deps.db, reminderId, { status: result.status, body: result.body, to: customer.phone, error: result.error, messageId: result.messageId });
@@ -589,8 +592,19 @@ export async function sendOnMyWay(deps: AppDeps, user: SessionUser, kind: Kind, 
       run(deps.db, `UPDATE jobs SET on_my_way_at = ?, on_my_way_by = ? WHERE id = ?`, now, user.id, appt.id);
       await markEnRoute(deps, user, appt.id);
     }
+    try {
+      startTracking(deps, user, kind, appt.id, input);
+    } catch {
+      /* tracking is extra; the On my way text still went out */
+    }
   }
-  return { message: { status: result.status, body: result.body, error: result.error }, onMyWay: onMyWayStatus(deps, user, kind, refId) };
+  let tracking = null;
+  try {
+    tracking = startTracking(deps, user, kind, appt.id, input).tracking;
+  } catch {
+    tracking = null;
+  }
+  return { message: { status: result.status, body: result.body, error: result.error }, onMyWay: onMyWayStatus(deps, user, kind, refId), tracking };
 }
 
 /** The crew app's older "On my way" text (with ETA) also stamps the job. */

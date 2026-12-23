@@ -775,6 +775,9 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     depositPercent: rule.depositPercent,
     chosenOptionId: chosen?.id ?? null,
     publicToken: row.public_token,
+    firstViewedAt: (row as EstimateRow & { first_viewed_at?: string | null }).first_viewed_at ?? null,
+    lastViewedAt: (row as EstimateRow & { last_viewed_at?: string | null }).last_viewed_at ?? null,
+    viewCount: Number((row as EstimateRow & { view_count?: number | null }).view_count ?? 0) || 0,
     jobId: row.job_id,
     pipelineStage: (row as EstimateRow & { pipeline_stage?: string | null }).pipeline_stage ?? null,
     wonAt: (row as EstimateRow & { won_at?: string | null }).won_at ?? null,
@@ -1053,6 +1056,10 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     row.id,
     user.companyId,
   );
+  const nextStatus = input.status === undefined ? row.status : String(input.status);
+  if (nextStatus === "finished" || nextStatus === "canceled" || nextStatus === "declined" || nextStatus === "lost") {
+    run(db, `UPDATE tracking_sessions SET status = ?, lat = NULL, lng = NULL, revoked_at = COALESCE(revoked_at, ?), revoke_reason = COALESCE(revoke_reason, ?), updated_at = ? WHERE company_id = ? AND kind = 'estimate' AND ref_id = ? AND revoked_at IS NULL`, nextStatus === "finished" ? "complete" : "arrived", now, nextStatus === "finished" ? "complete" : "arrived", now, user.companyId, row.id);
+  }
   saveJobTypes(db, row.id, input);
   // A flat deposit typed by the office replaces a percent deposit; depositPercent (0-100, or null) sets a percent one.
   if (input.depositPercent !== undefined) {

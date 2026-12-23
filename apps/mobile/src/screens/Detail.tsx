@@ -323,6 +323,18 @@ export function JobDetailScreen({
           </Pressable>
         )
       ) : null}
+      {job.status === "en_route" || job.status === "scheduled" ? (
+        <View style={styles.card} testID="live-track-card">
+          <Text style={styles.cardLabel}>Live tracking</Text>
+          <Text style={styles.hint}>Share a private arrival link. It expires when you mark Arrived.</Text>
+          <Pressable style={styles.secondary} onPress={() => void api<{ tracking: { url: string } }>(`/jobs/${jobId}/tracking/start`, { method: "POST", body: JSON.stringify({ etaMinutes: 20 }) }).then((data) => { setNotice(`Tracking link: ${data.tracking.url}`); }).catch((err) => setError(err instanceof Error ? err.message : "Tracking didn't start."))}>
+            <Text style={styles.secondaryText}>Start / copy tracking link</Text>
+          </Pressable>
+          <Pressable style={styles.secondary} onPress={() => void api(`/jobs/${jobId}/tracking/status`, { method: "POST", body: JSON.stringify({ status: "arrived" }) }).then(() => { setNotice("Marked arrived. Tracking link expired."); void load(); }).catch((err) => setError(err instanceof Error ? err.message : "Couldn't mark arrived."))}>
+            <Text style={styles.secondaryText}>Arrived</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {job.status !== "in_progress" && job.status !== "complete" ? (
         <Pressable style={styles.primary} onPress={() => { void stampLocation("job_start", jobId); void act("Start", { kind: "start_job", jobId }, () => api(`/jobs/${jobId}/start`, { method: "POST" }).then(() => undefined)); }}>
           <Text style={styles.primaryText}>Start job</Text>

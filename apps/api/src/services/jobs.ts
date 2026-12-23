@@ -20,6 +20,7 @@ import { checklistType, cleanAnswer, itemDone, parseOptions, parseValue } from "
 import { featureOn } from "./features";
 import { missingRequiredJobFields } from "./round2";
 import { emitWebhookEvent } from "./outboundWebhooks";
+import { revokeTrackingFor, startTracking } from "./liveTrack";
 
 export const IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": "jpg",
@@ -552,6 +553,7 @@ export async function startJob(deps: AppDeps, user: SessionUser, jobId: string) 
     job.id,
   );
   event(deps.db, user, job, "started", job.status, "in_progress", null, now);
+  revokeTrackingFor(deps.db, job.company_id, "job", job.id, "arrived", now);
   const sync = await syncJobToGhl(deps, job.id, "started");
   return { job: getJobDetail(deps.db, user, jobId), sync };
 }
@@ -569,6 +571,11 @@ export async function markEnRoute(deps: AppDeps, user: SessionUser, jobId: strin
     job.id,
   );
   event(deps.db, user, job, "en_route", job.status, "en_route", null, now);
+  try {
+    startTracking(deps, user, "job", job.id);
+  } catch {
+    /* tracking is optional if the visit is already closed */
+  }
   return getJobDetail(deps.db, user, jobId);
 }
 
@@ -625,6 +632,7 @@ export async function completeJob(deps: AppDeps, user: SessionUser, jobId: strin
     job.id,
   );
   emitWebhookEvent(deps.db, job.company_id, "job.completed", { kind: "job", id: job.id });
+  revokeTrackingFor(deps.db, job.company_id, "job", job.id, "complete", now);
   event(deps.db, user, job, "completed", job.status, "complete", override && missing.length ? `Office override. Open steps: ${missing.join(", ")}` : skipped.length ? `Finished with the optional checklist not done: ${skipped.join(", ")}` : null, now);
   const sync = await syncJobToGhl(deps, job.id, "completed");
   const fresh = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;

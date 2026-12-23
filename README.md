@@ -119,6 +119,9 @@ Local development seeds the password `pilot-demo` and requires a new password at
 - The default checklist is the eight coating steps from the plan plus before photos and after photos (10). Admins edit the template. Jobs already created keep the copy they were given. A required photo or moisture reading blocks that step and blocks job completion.
 - Calls are not placed from the phone. The crew app tells the tech to call from LeadConnector so the customer sees the business number.
 - Offline work is an on-device queue. It sends in order and stops at the first failure, so a completion cannot pass a photo that has not uploaded.
+- Schedule › **Optimize Route** orders one person's stops for a day (saved pins or geocoding, Haversine nearest-neighbor + 2-opt). **Apply Order** saves the stop sequence. Optional `GOOGLE_ROUTES_API_KEY` uses Google Routes when set.
+- **On my way** can start a public `/track/<token>` link with the tech's first name, ETA, and status. The link expires on Arrived or Complete and never shows customer details or other jobs.
+- Follow-ups can turn on **Unopened estimate follow-up** (default off). Estimates sent more than 24 hours ago with 0 views appear in that queue.
 
 ## Tests
 

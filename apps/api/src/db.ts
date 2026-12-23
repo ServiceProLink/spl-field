@@ -695,6 +695,54 @@ function migrateHcpGaps(db: DB): void {
   ensureColumn(db, "feedback", "screenshot_type", "TEXT");
   migrateParity(db);
   migrateDealSteward(db);
+  migrateDispatchTracking(db);
+}
+
+/** Additive tables and columns for route order, live tracking, and unopened-estimate follow-up. */
+function migrateDispatchTracking(db: DB): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS dispatch_route_orders (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    assignee_user_id TEXT NOT NULL,
+    date_key TEXT NOT NULL,
+    stops_json TEXT NOT NULL,
+    total_miles REAL,
+    total_minutes INTEGER,
+    engine TEXT,
+    applied_by TEXT,
+    applied_at TEXT,
+    UNIQUE(company_id, assignee_user_id, date_key)
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS dispatch_route_orders_company ON dispatch_route_orders(company_id, date_key)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS tracking_sessions (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    tech_user_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    eta_minutes INTEGER,
+    eta_at TEXT,
+    lat REAL,
+    lng REAL,
+    location_at TEXT,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoke_reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS tracking_sessions_ref ON tracking_sessions(company_id, kind, ref_id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS tracking_sessions_token ON tracking_sessions(token)`);
+  ensureColumn(db, "jobs", "dispatch_seq", "INTEGER");
+  ensureColumn(db, "estimates", "dispatch_seq", "INTEGER");
+  ensureColumn(db, "estimates", "first_viewed_at", "TEXT");
+  ensureColumn(db, "estimates", "last_viewed_at", "TEXT");
+  ensureColumn(db, "estimates", "view_count", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "estimates", "unopened_followup_at", "TEXT");
+  ensureColumn(db, "companies", "unopened_estimate_followup", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "unopened_estimate_auto", "INTEGER NOT NULL DEFAULT 0");
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {
