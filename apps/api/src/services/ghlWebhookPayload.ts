@@ -292,6 +292,87 @@ function splitFullName(full: string | null): { firstName: string | null; lastNam
   return { firstName: parts[0], lastName: parts.slice(1).join(" ") };
 }
 
+const STREET_ADDRESS_KEYS = ["address1", "street", "street_address", "streetAddress", "address", "address_1"];
+const FULL_ADDRESS_KEYS = ["full_address", "fullAddress"];
+const STREET_SIGNAL =
+  /\b(?:\d+[a-z]?|p\.?\s*o\.?\s*box|box|street|st|avenue|ave|road|rd|drive|dr|lane|ln|boulevard|blvd|court|ct|circle|cir|way|place|pl|terrace|ter|parkway|pkwy|highway|hwy|trail|trl|loop|pike|alley|square|sq|apt|apartment|unit|suite|ste)\b/i;
+
+function normalizeAddressText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+}
+
+/**
+ * GoHighLevel fills `full_address` with city/state/zip even when the contact has no street
+ * (caller-ID lookup). Those values must not be copied into `address1`.
+ */
+function fullAddressIsLocalityOnly(
+  fullAddress: string,
+  city: string | null,
+  state: string | null,
+  postalCode: string | null,
+): boolean {
+  const normalized = normalizeAddressText(fullAddress);
+  if (!normalized) return true;
+
+  const cityNorm = city ? normalizeAddressText(city) : "";
+  const stateNorm = state ? normalizeAddressText(state) : "";
+  const zipNorm = postalCode ? normalizeAddressText(postalCode) : "";
+  const combos = new Set<string>();
+  const addCombo = (...parts: string[]) => {
+    const joined = parts.filter(Boolean).join(" ");
+    if (!joined) return;
+    combos.add(joined);
+    combos.add(`${joined} us`);
+    combos.add(`${joined} usa`);
+    combos.add(`${joined} united states`);
+  };
+  addCombo(cityNorm, stateNorm, zipNorm);
+  addCombo(cityNorm, stateNorm);
+  addCombo(cityNorm, zipNorm);
+  addCombo(stateNorm, zipNorm);
+  addCombo(cityNorm);
+  addCombo(stateNorm);
+  addCombo(zipNorm);
+  if (combos.has(normalized)) return true;
+
+  let remainder = ` ${normalized} `;
+  for (const part of [cityNorm, stateNorm, zipNorm].filter(Boolean).sort((a, b) => b.length - a.length)) {
+    remainder = remainder.split(` ${part} `).join(" ");
+  }
+  remainder = remainder.replace(/\b(?:us|usa|united states)\b/g, " ").replace(/\s+/g, " ").trim();
+  if (!remainder) return true;
+
+  const commaParts = fullAddress.split(",").map((part) => normalizeAddressText(part)).filter(Boolean);
+  if (commaParts.length >= 2 && cityNorm && commaParts[0] === cityNorm) return true;
+
+  // "TALLAHASSEE FL 32301" even when the city / state / zip fields are missing.
+  const cityStateZip = normalized.match(/^(.+?)\s+([a-z]{2})\s+(\d{5}(?:\s+\d{4})?)(?:\s+(?:us|usa|united states))?$/);
+  if (cityStateZip) {
+    const maybeCity = cityStateZip[1].trim();
+    if (maybeCity && !/\d/.test(maybeCity) && !STREET_SIGNAL.test(maybeCity)) return true;
+  }
+  return false;
+}
+
+function streetAddressFromLeadSources(
+  raw: Json,
+  contact: Json | null,
+  custom: Json | null,
+  city: string | null,
+  state: string | null,
+  postalCode: string | null,
+): string | null {
+  const street = firstText(
+    pick(raw, STREET_ADDRESS_KEYS),
+    pick(contact, STREET_ADDRESS_KEYS),
+    pick(custom, ["address1", "street", "street_address", "address"]),
+  );
+  if (street) return street;
+  const fullAddress = firstText(pick(raw, FULL_ADDRESS_KEYS), pick(contact, FULL_ADDRESS_KEYS), pick(custom, FULL_ADDRESS_KEYS));
+  if (!fullAddress || fullAddressIsLocalityOnly(fullAddress, city, state, postalCode)) return null;
+  return fullAddress;
+}
+
 /** Matches workflow names like "GPT ADS Caller" and source/tag/UTM values like "chatgpt ads". */
 const CHATGPT_ADS_PATTERN = /\b(chat\s*gpt|gpt[\s_-]*ads?|ads?[\s_-]*(?:chat\s*)?gpt)\b/i;
 
@@ -407,23 +488,22 @@ export function parseGhlLeadPayload(raw: Json): GhlLeadPayload {
     pick(custom, ["contactName", "fullName", "full_name", "name"]),
   );
   const split = splitFullName(full);
+  const city = firstText(pick(raw, ["city"]), pick(contact, ["city"]), pick(custom, ["city"]));
+  const state = firstText(pick(raw, ["state"]), pick(contact, ["state"]), pick(custom, ["state"]));
+  const postalCode = firstText(
+    pick(raw, ["postalCode", "postal_code", "zip", "zipCode", "zip_code"]),
+    pick(contact, ["postalCode", "postal_code", "zip", "zipCode", "zip_code"]),
+    pick(custom, ["postalCode", "postal_code", "zip"]),
+  );
   return {
     firstName: first ?? split.firstName ?? "Lead",
     lastName: last ?? split.lastName ?? "",
     phone: firstText(pick(raw, ["phone", "phoneNumber", "phone_number"]), pick(contact, ["phone", "phoneNumber", "phone_number"]), pick(custom, ["phone", "phoneNumber"])),
     email: firstText(pick(raw, ["email"]), pick(contact, ["email"]), pick(custom, ["email"])),
-    address1: firstText(
-      pick(raw, ["address1", "address", "address_1", "full_address", "fullAddress"]),
-      pick(contact, ["address1", "address", "address_1", "full_address", "fullAddress"]),
-      pick(custom, ["address1", "address", "full_address"]),
-    ),
-    city: firstText(pick(raw, ["city"]), pick(contact, ["city"]), pick(custom, ["city"])),
-    state: firstText(pick(raw, ["state"]), pick(contact, ["state"]), pick(custom, ["state"])),
-    postalCode: firstText(
-      pick(raw, ["postalCode", "postal_code", "zip", "zipCode", "zip_code"]),
-      pick(contact, ["postalCode", "postal_code", "zip", "zipCode", "zip_code"]),
-      pick(custom, ["postalCode", "postal_code", "zip"]),
-    ),
+    address1: streetAddressFromLeadSources(raw, contact, custom, city, state, postalCode),
+    city,
+    state,
+    postalCode,
     contactId: firstText(
       pick(raw, ["contactId", "contact_id"]),
       pick(custom, ["contactId", "contact_id"]),
