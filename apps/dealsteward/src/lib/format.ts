@@ -98,3 +98,34 @@ const STAGE_CLASS: Record<string, string> = {
 export function stageClass(stage: string): string {
   return STAGE_CLASS[stage] ?? "bg-[#f1f2f4] text-[#5e6772]";
 }
+
+const LISTING_STATUS_LABEL: Record<string, string> = {
+  coming_soon: "Coming Soon",
+  active: "Active",
+  pending: "Pending / Under Contract",
+  closed: "Closed",
+  expired: "Expired",
+  withdrawn: "Withdrawn",
+};
+
+const LISTING_STATUS_CLASS: Record<string, string> = {
+  coming_soon: "bg-[#f8f1e3] text-[#7a5410]",
+  active: "bg-[#e6f4f1] text-[#0c5c52]",
+  pending: "bg-[#e7eef8] text-[#1c4b86]",
+  closed: "bg-[#f1f2f4] text-[#5e6772]",
+  expired: "bg-[#f8eceb] text-[#b42318]",
+  withdrawn: "bg-[#f8eceb] text-[#b42318]",
+};
+
+export function listingStatusLabel(status: string): string {
+  return LISTING_STATUS_LABEL[status] ?? titleCase(status);
+}
+
+export function listingStatusClass(status: string): string {
+  return LISTING_STATUS_CLASS[status] ?? "bg-[#f1f2f4] text-[#5e6772]";
+}
+
+export function formatMoney(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "Price TBD";
+  return `$${Math.round(value).toLocaleString("en-US")}`;
+}

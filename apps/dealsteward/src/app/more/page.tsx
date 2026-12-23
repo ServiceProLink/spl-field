@@ -6,11 +6,14 @@ import { PageHeader, Panel } from "@/components/ui";
 import { api, clearToken } from "@/lib/api";
 
 const LINKS = [
+  { href: "/people", label: "People", detail: "Clients and vendors" },
+  { href: "/messages", label: "Messages", detail: "Drafts wait here until you approve them" },
   { href: "/team-chat", label: "Team chat", detail: "Message agents, brokers, and coordinators inside DealSteward" },
   { href: "/forms", label: "Forms library", detail: "Sample Florida disclosures and licensed-form placeholders" },
   { href: "/feedback", label: "App feedback", detail: "Notes sent about DealSteward. Not showing feedback." },
   { href: "/compliance", label: "Compliance", detail: "Files waiting on a sign-off" },
   { href: "/settings", label: "Brokerage settings", detail: "Name, checklist, texting, and team" },
+  { href: "/settings/onboarding", label: "Brokerage onboarding", detail: "Create intake links and read submitted brokerage forms" },
   { href: "/settings/integrations", label: "Integrations", detail: "API keys and webhooks" },
   { href: "/terms", label: "Terms", detail: "Software terms, Fair Housing, and the not-a-brokerage notice" },
   { href: "/privacy", label: "Privacy", detail: "What DealSteward stores, and how to ask for deletion" },

@@ -82,6 +82,7 @@ export default function LoginPage() {
         ))}
       </div>
       <p className="mt-3 text-xs text-muted">Harbor &amp; Pine Realty is made-up data. It is not a live office, and it does not text or email anyone.</p>
+      <p className="mt-2 text-center text-xs"><Link href="/onboarding/harbor-pine-onboarding-demo" className="font-medium text-teal" data-testid="login-onboarding-preview">Preview the brokerage onboarding form</Link></p>
       <p className="mt-4 text-center text-xs text-muted" data-testid="login-legal">
         <Link href="/terms">Terms</Link>
         {" · "}

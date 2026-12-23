@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Calendar, Eye, Home, Kanban, MessageSquare, MessagesSquare, MoreHorizontal, PanelLeft, Plus, Search, Users } from "lucide-react";
+import { Building2, Calendar, Eye, Home, Kanban, MessageSquare, MessagesSquare, MoreHorizontal, PanelLeft, Plus, Search, Users } from "lucide-react";
 import { api, clearToken, getToken, setToken } from "@/lib/api";
 import { initials, rememberBrokerageToday } from "@/lib/format";
 import { LogoMark, PersonaFace } from "@/components/brand";
@@ -15,11 +15,12 @@ type Viewer = { label: string; key?: string; email?: string; name?: string; over
 type Persona = { key: string; name: string; title: string; email: string };
 
 const PUBLIC_EXACT = new Set(["/login", "/health", "/terms", "/privacy", "/sms-terms", "/data-deletion"]);
-const PUBLIC = (path: string) => PUBLIC_EXACT.has(path) || path.startsWith("/sign") || path.startsWith("/tour") || path.startsWith("/client") || path.startsWith("/showing-feedback") || path.startsWith("/api/");
+const PUBLIC = (path: string) => PUBLIC_EXACT.has(path) || path.startsWith("/sign") || path.startsWith("/tour") || path.startsWith("/client") || path.startsWith("/showing-feedback") || path.startsWith("/onboarding/") || path.startsWith("/api/");
 
 const ICONS = {
   home: Home,
   deals: Kanban,
+  listings: Building2,
   calendar: Calendar,
   people: Users,
   messages: MessageSquare,
@@ -127,11 +128,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const tabs = [
     { href: "/", label: "Home", icon: "home" as const },
     { href: "/pipeline", label: "Deals", icon: "deals" as const },
+    { href: "/listings", label: "Listings", icon: "listings" as const },
     { href: "/calendar", label: "Calendar", icon: "calendar" as const },
-    { href: "/people", label: "People", icon: "people" as const },
-    { href: "/messages", label: "Messages", icon: "messages" as const },
+    { href: "/people", label: "People", icon: "people" as const, desktopOnly: true },
+    { href: "/messages", label: "Messages", icon: "messages" as const, desktopOnly: true },
     { href: "/team-chat", label: "Team chat", icon: "team" as const, desktopOnly: true },
-    ...(oversight ? [{ href: "/oversight", label: "Oversight", icon: "oversight" as const }] : []),
+    ...(oversight ? [{ href: "/oversight", label: "Oversight", icon: "oversight" as const, desktopOnly: true }] : []),
     { href: "/more", label: "More", icon: "more" as const },
   ];
   const active = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
@@ -243,7 +245,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <Icon size={20} strokeWidth={on ? 2.2 : 1.7} />
               <span className="truncate">{item.label}</span>
               {item.href === "/messages" && unread > 0 ? <span className="absolute right-[18%] top-1.5 h-1.5 w-1.5 rounded-full bg-coral" aria-label={`${unread} unread`} /> : null}
-              {item.href === "/more" && teamUnread > 0 ? <span className="absolute right-[18%] top-1.5 h-1.5 w-1.5 rounded-full bg-coral" aria-label={`${teamUnread} unread in team chat`} /> : null}
+              {item.href === "/more" && (unread > 0 || teamUnread > 0) ? <span className="absolute right-[18%] top-1.5 h-1.5 w-1.5 rounded-full bg-coral" aria-label={`${unread + teamUnread} unread`} /> : null}
             </Link>
           );
         })}

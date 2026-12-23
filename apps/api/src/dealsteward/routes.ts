@@ -9,6 +9,8 @@ import type { AppDeps, SessionUser } from "../services/types";
 import { getPerson, homeFeed, listInbox, listPeople, saveDraft } from "./commsHub";
 import { registerDealStewardPhaseRoutes } from "./phaseRoutes";
 import { registerDealStewardTeamChat } from "./teamChat";
+import { addListingPrice, addSellerUpdate, createListing, ensureListingForDeal, getListing, listListings, updateListing } from "./listings";
+import { createOnboardingLink, getOnboardingSubmission, listOnboardingLinks, revokeOnboardingLink } from "./onboarding";
 import { quickAdd } from "./quickAdd";
 import { assignVendor, createVendor, listVendors, updateVendor, vendorsForDeal } from "./vendors";
 import {
@@ -118,10 +120,24 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/vendors", (c) => c.json(listVendors(deps, actor(c))));
   app.post("/dealsteward/vendors", async (c) => c.json(createVendor(deps, actor(c), await readJson(c)), 201));
   app.patch("/dealsteward/vendors/:id", async (c) => c.json(updateVendor(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.get("/dealsteward/listings", (c) => c.json(listListings(deps, actor(c), c.req.query("status"))));
+  app.post("/dealsteward/listings", async (c) => c.json(createListing(deps, actor(c), await readJson(c)), 201));
+  app.get("/dealsteward/listings/:id", (c) => c.json(getListing(deps, actor(c), c.req.param("id"))));
+  app.patch("/dealsteward/listings/:id", async (c) => c.json(updateListing(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/listings/:id/price", async (c) => c.json(addListingPrice(deps, actor(c), c.req.param("id"), await readJson(c))));
+  app.post("/dealsteward/listings/:id/seller-updates", async (c) => c.json(addSellerUpdate(deps, actor(c), c.req.param("id"), await readJson(c)), 201));
+  app.get("/dealsteward/onboarding-links", (c) => c.json(listOnboardingLinks(deps, actor(c))));
+  app.post("/dealsteward/onboarding-links", async (c) => c.json(createOnboardingLink(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/onboarding-links/:id/revoke", (c) => c.json(revokeOnboardingLink(deps, actor(c), c.req.param("id"))));
+  app.get("/dealsteward/onboarding-submissions/:id", (c) => c.json(getOnboardingSubmission(deps, actor(c), c.req.param("id"))));
   app.get("/dealsteward/deals", (c) => c.json(listDeals(deps, actor(c))));
   app.post("/dealsteward/deals/:id/vendors/:vendorId", (c) => c.json(assignVendor(deps, actor(c), c.req.param("id"), c.req.param("vendorId"))));
   app.get("/dealsteward/deals/:id/vendors", (c) => c.json({ vendors: vendorsForDeal(deps.db, actor(c), c.req.param("id")) }));
-  app.post("/dealsteward/deals", async (c) => c.json(await createDeal(deps, actor(c), await readJson(c)), 201));
+  app.post("/dealsteward/deals", async (c) => {
+    const created = await createDeal(deps, actor(c), await readJson(c));
+    ensureListingForDeal(deps, actor(c), created.deal.id);
+    return c.json(created, 201);
+  });
   app.get("/dealsteward/deals/:id", (c) => c.json(getDeal(deps, actor(c), c.req.param("id"))));
   app.patch("/dealsteward/deals/:id", async (c) => c.json(updateDeal(deps, actor(c), c.req.param("id"), await readJson(c))));
   app.post("/dealsteward/deals/:id/checklist/:itemId", async (c) => {

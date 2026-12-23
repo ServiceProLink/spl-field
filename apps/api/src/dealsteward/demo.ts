@@ -8,6 +8,7 @@ import { defaultPermissions } from "../services/office";
 import { ensureCompanyBasics, ensureSubscription } from "../services/platform";
 import { extractContractRules } from "./aiFeatures";
 import { applyPlaybooksForCompany, ensureStarterPlaybooks } from "./playbooks";
+import { ensureDemoOnboardingLink } from "./onboarding";
 import { placeKey } from "../services/housePoint";
 
 /**
@@ -1350,11 +1351,74 @@ export function ensureDealStewardDemo(db: DB, now = new Date(), uploadDir: strin
       relabelDemoAi(db);
       ensureStarterPlaybooks(db, CO, now);
       applyPlaybooksForCompany(db, CO, now);
+      seedListings(db, now);
+      ensureDemoOnboardingLink(db, now);
     });
     return false;
   }
-  tx(db, () => seedRows(db, now, uploadDir));
+  tx(db, () => {
+    seedRows(db, now, uploadDir);
+    seedListings(db, now);
+    ensureDemoOnboardingLink(db, now);
+  });
   return true;
+}
+
+function seedListings(db: DB, now: Date): void {
+  const stamp = now.toISOString();
+  const listings = [
+    { id: "lst_ds_coming", deal: null as string | null, agent: DEALSTEWARD_DEMO_AGENT_ID, address: "64 Coming Soon Court, Jacksonville, FL 32207", status: "coming_soon", price: 459000, listed: day(now, 5), seller: "Nora Pine", mls: "HP210101", beds: 3, baths: 2 },
+    { id: "lst_ds_oleander", deal: "deal_ds_seller", agent: DEALSTEWARD_DEMO_OWNER_ID, address: "742 Oleander Avenue, Jacksonville, FL 32205", status: "active", price: 629000, listed: day(now, -28), seller: "Patrice Lang", mls: "HP190102", beds: 4, baths: 3 },
+    { id: "lst_ds_river", deal: "deal_ds_noemail", agent: DEALSTEWARD_DEMO_COORDINATOR_ID, address: "9 River Birch Way, Jacksonville, FL 32207", status: "coming_soon", price: 375000, listed: day(now, 3), seller: "Sam Ortega", mls: null, beds: 3, baths: 2 },
+    { id: "lst_ds_marsh", deal: "deal_ds_marsh", agent: DEALSTEWARD_DEMO_LUIS_ID, address: "220 Marsh View Lane, Jacksonville, FL 32225", status: "pending", price: 710000, listed: day(now, -46), seller: "Helen Marsh", mls: "HP204413", beds: 4, baths: 3 },
+    { id: "lst_ds_lighthouse", deal: "deal_ds_lighthouse", agent: DEALSTEWARD_DEMO_LUIS_ID, address: "12 Lighthouse Court, Jacksonville, FL 32233", status: "closed", price: 625000, listed: day(now, -72), seller: "Robin Hale", mls: "HP204414", beds: 3, baths: 2, closed: day(now, -12) },
+    { id: "lst_ds_expired", deal: null as string | null, agent: DEALSTEWARD_DEMO_PRIYA_ID, address: "19 Withdrawn Way, Jacksonville, FL 32216", status: "expired", price: 389000, listed: day(now, -120), seller: "Owen Hale", mls: "HP188201", beds: 3, baths: 2, closed: day(now, -8) },
+    { id: "lst_ds_sample", deal: "deal_ds_book_s4", agent: "usr_ds_samir", address: "11 Active Sample Listing, Jacksonville, FL 32205", status: "active", price: 525000, listed: day(now, -11), seller: "Sample Client", mls: null, beds: 3, baths: 2 },
+  ];
+  for (const listing of listings) {
+    if (one(db, `SELECT id FROM listings WHERE id = ?`, listing.id)) continue;
+    if (listing.deal && !one(db, `SELECT id FROM deals WHERE id = ? AND company_id = ?`, listing.deal, CO)) continue;
+    if (!one(db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, listing.agent, CO)) continue;
+    run(
+      db,
+      `INSERT INTO listings (id, company_id, deal_id, agent_id, property_address, status, list_price, listed_at, closed_at, seller_name, mls_number, beds, baths, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      listing.id, CO, listing.deal, listing.agent, listing.address, listing.status, listing.price, listing.listed, listing.closed ?? null, listing.seller, listing.mls, listing.beds, listing.baths, stamp, stamp,
+    );
+  }
+  const prices = [
+    ["lph_ds_oleander_1", "lst_ds_oleander", 649000, `${day(now, -28)}T15:00:00.000Z`, "Listed"],
+    ["lph_ds_oleander_2", "lst_ds_oleander", 629000, `${day(now, -9)}T15:00:00.000Z`, "Price improvement after two weekends of showings"],
+    ["lph_ds_coming_1", "lst_ds_coming", 459000, stamp, "Coming soon price"],
+    ["lph_ds_marsh_1", "lst_ds_marsh", 725000, `${day(now, -46)}T15:00:00.000Z`, "Listed"],
+    ["lph_ds_marsh_2", "lst_ds_marsh", 710000, `${day(now, -40)}T15:00:00.000Z`, "Accepted offer"],
+    ["lph_ds_light_1", "lst_ds_lighthouse", 625000, `${day(now, -72)}T15:00:00.000Z`, "Listed"],
+    ["lph_ds_expired_1", "lst_ds_expired", 399000, `${day(now, -120)}T15:00:00.000Z`, "Listed"],
+    ["lph_ds_expired_2", "lst_ds_expired", 389000, `${day(now, -40)}T15:00:00.000Z`, "Price change before expiration"],
+  ] as const;
+  for (const [idValue, listingId, price, changed, note] of prices) {
+    if (one(db, `SELECT id FROM listing_price_history WHERE id = ?`, idValue)) continue;
+    if (!one(db, `SELECT id FROM listings WHERE id = ?`, listingId)) continue;
+    run(db, `INSERT INTO listing_price_history (id, company_id, listing_id, price, changed_at, note) VALUES (?, ?, ?, ?, ?, ?)`, idValue, CO, listingId, price, changed, note);
+  }
+  const updates = [
+    ["lsu_ds_oleander_1", "lst_ds_oleander", DEALSTEWARD_DEMO_OWNER_ID, "Told Patrice the first weekend brought six showings. Two buyers asked about the roof age.", at(now, -12, 20)],
+    ["lsu_ds_oleander_2", "lst_ds_oleander", DEALSTEWARD_DEMO_OWNER_ID, "Price improvement is live. Next seller update is Friday after the open house.", at(now, -8, 19)],
+    ["lsu_ds_marsh_1", "lst_ds_marsh", DEALSTEWARD_DEMO_LUIS_ID, "Helen knows we are clear to close. Appraisal came in at contract price.", at(now, -4, 18)],
+    ["lsu_ds_coming_1", "lst_ds_coming", DEALSTEWARD_DEMO_AGENT_ID, "Nora approved the coming-soon photos. Go-live is next week.", at(now, -1, 17)],
+  ] as const;
+  for (const [idValue, listingId, userId, body, created] of updates) {
+    if (one(db, `SELECT id FROM listing_seller_updates WHERE id = ?`, idValue)) continue;
+    if (!one(db, `SELECT id FROM listings WHERE id = ?`, listingId)) continue;
+    run(db, `INSERT INTO listing_seller_updates (id, company_id, listing_id, body, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)`, idValue, CO, listingId, body, userId, created);
+  }
+  if (!one(db, `SELECT id FROM deal_parties WHERE id = 'dpty_ds_oleander_seller'`)) {
+    run(
+      db,
+      `INSERT INTO deal_parties (id, deal_id, company_id, role, name, email, phone, sms_consent_status) VALUES ('dpty_ds_oleander_seller', 'deal_ds_seller', ?, 'seller', 'Patrice Lang', 'patrice.lang@example.com', '+19045550165', 'unknown')`,
+      CO,
+    );
+  }
 }
 
 /**

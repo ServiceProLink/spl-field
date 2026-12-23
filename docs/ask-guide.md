@@ -26,3 +26,12 @@ Phase 2 on, questions about the company's own data. It never changes anything.
 3. If you add a screen, add its route to an article's `href`/`alsoCovers` (or to `NON_HELP_ROUTES` if it's not a staff screen).
 4. Run `npm test -w @serviceprolink/api`. `test/askKnowledge.test.ts` and `test/askGuide.test.ts` fail if a link isn't a real page, a quoted label
    isn't in the web or phone app, a screen or menu item has no article, or the satellite gate changed without updating `capabilities.ts`.
+
+## DealSteward Ask (`/dealsteward/ask`)
+DealSteward has its own guide in `apps/api/src/dealsteward/ask.ts`. It is separate from the SPL Field Ask articles above.
+
+When you add or change a DealSteward screen:
+1. Add or update the article in that file. Use the exact label from the DealSteward UI in "double quotes".
+2. Point `href` at a real DealSteward route (`/listings`, `/settings/onboarding`, and so on).
+3. Listing questions may cite `/listings/:id` and the linked `/deals/:id`. Answers stay inside the signed-in brokerage and, for an agent, inside that agent's files.
+4. Run `npm test -w @serviceprolink/api`. `test/dealstewardAsk.test.ts` and `test/dealstewardListings.test.ts` cover the guide and listing citations.
