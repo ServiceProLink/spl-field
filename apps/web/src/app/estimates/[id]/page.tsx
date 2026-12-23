@@ -604,7 +604,7 @@ export default function EstimateDetailPage() {
               <Link className="text-accent" href="/price-book">Edit price book</Link>
             </div> : null}
             <fieldset disabled={!canEditJobs} className="contents">
-            <div className="mt-2 overflow-x-auto">
+            <div className="spl-table-wrap mt-2 overflow-x-auto">
             <table className="w-full min-w-[520px] text-left text-[12px]">
               <thead className="text-[10px] uppercase text-muted">
                 <tr>

@@ -208,7 +208,7 @@ export function AgentDashboard({ agentId, embedded = false }: { agentId?: string
               <Stat label="Median first reply" value={data.leads.medianFirstResponseHours == null ? "—" : `${data.leads.medianFirstResponseHours}h`} />
               <Stat label="Lead to closing" value={data.leads.conversion == null ? "—" : `${Math.round(data.leads.conversion * 100)}%`} />
             </div>
-            <div className="mt-2 overflow-x-auto">
+            <div className="ds-table-wrap mt-2 overflow-x-auto">
               <table className="w-full min-w-[320px] text-left text-[13px]">
                 <thead className="text-[11px] uppercase tracking-wide text-faint"><tr><th className="py-2">Source</th><th>Leads</th><th>Closings</th><th>Commission</th></tr></thead>
                 <tbody>
@@ -312,7 +312,7 @@ export function TeamDashboard() {
               <button key={key} type="button" className={`rounded-full px-3 py-1 ${sort === key ? "bg-ink text-white" : "border border-line"}`} onClick={() => setSort(key)}>{key === "closingsYtd" ? "Closings" : key === "gci" ? "GCI" : key === "volume" ? "Volume" : "Name"}</button>
             ))}
           </div>
-          <div className="overflow-x-auto" data-testid="team-table">
+          <div className="ds-table-wrap overflow-x-auto" data-testid="team-table">
             <table className="w-full min-w-[640px] text-left text-[13px]">
               <thead className="text-[11px] uppercase tracking-wide text-faint">
                 <tr><th className="py-2">Agent</th><th>YTD</th><th>Volume</th><th>GCI</th><th>Company $</th><th>Pending</th><th>Forecast 30</th><th>Leads</th></tr>
@@ -335,7 +335,7 @@ export function TeamDashboard() {
           </div>
           <section>
             <SectionLabel>Lead source across the team</SectionLabel>
-            <div className="overflow-x-auto">
+            <div className="ds-table-wrap overflow-x-auto">
               <table className="w-full min-w-[320px] text-left text-[13px]">
                 <thead className="text-[11px] uppercase tracking-wide text-faint"><tr><th className="py-2">Source</th><th>Leads</th><th>Closings</th><th>Commission</th></tr></thead>
                 <tbody>

@@ -364,7 +364,7 @@ export default function CalendarPage() {
 
   return (
     <div data-testid="calendar-screen">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div className="sticky top-0 z-[15] mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-line bg-paper pb-2 pt-5 md:pt-6">
         <PageHeader title="Calendar" detail={`${cursor.toLocaleString(undefined, { month: "long", year: "numeric" })}. Showings, tasks, and contingency dates.`} />
         <div className="mb-5 flex flex-wrap gap-1.5 text-[13px]">
           {(["month", "week", "agenda"] as const).map((item) => (
@@ -415,7 +415,7 @@ export default function CalendarPage() {
           ))}
         </ul>
       ) : view === "week" ? (
-        <div className="overflow-x-auto" data-testid="cal-week">
+        <div className="ds-table-wrap overflow-x-auto" data-testid="cal-week">
           <div className="grid min-w-[760px] gap-px" style={{ gridTemplateColumns: "64px repeat(7, minmax(0, 1fr))" }}>
             <div />
             {days.map((date) => <p key={dayKey(date)} className="px-1 py-1 text-center text-[11px] font-medium text-muted">{date.toLocaleDateString(undefined, { weekday: "short" })} {date.getDate()}</p>)}

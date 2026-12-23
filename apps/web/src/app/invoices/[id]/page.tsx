@@ -90,7 +90,7 @@ export default function InvoiceDetailPage() {
               {invoice.paid > 0 ? (
                 <p className="mt-2 text-[11px] text-muted">Payments are recorded on this invoice, so line items are locked. Title and due date can still change.</p>
               ) : (
-                <div className="mt-3 overflow-x-auto">
+                <div className="spl-table-wrap mt-3 overflow-x-auto">
                   <table className="w-full min-w-[460px] text-left">
                     <thead className="text-[10px] uppercase text-muted"><tr><th>Item</th><th>Qty</th><th>Price</th><th className="text-right">Amount</th><th /></tr></thead>
                     <tbody>
@@ -117,7 +117,8 @@ export default function InvoiceDetailPage() {
           ) : null}
           <p className="text-sm font-medium">{invoice.customer ? `${invoice.customer.firstName} ${invoice.customer.lastName}` : ""}</p>
           <p className="text-[12px] text-muted">{invoice.customer?.address1} {invoice.customer?.city} {invoice.customer?.state} · {invoice.customer?.phone} · {invoice.customer?.email}</p>
-          <table className="mt-3 w-full text-left text-[12px]">
+          <div className="spl-table-wrap mt-3 overflow-x-auto">
+          <table className="w-full text-left text-[12px]">
             <thead className="text-[10px] uppercase text-muted"><tr><th>Item</th><th className="text-right">Qty</th><th className="text-right">Price</th><th className="text-right">Amount</th></tr></thead>
             <tbody>
               {invoice.lines.map((line, index) => (
@@ -125,6 +126,7 @@ export default function InvoiceDetailPage() {
               ))}
             </tbody>
           </table>
+          </div>
           <div className="mt-3 space-y-1 text-right text-[12px]">
             <p>Subtotal {money(invoice.subtotal)}</p>
             {invoice.tax ? <p>Tax {money(invoice.tax)}</p> : null}

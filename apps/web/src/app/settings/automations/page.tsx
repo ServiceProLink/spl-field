@@ -25,7 +25,7 @@ export default function AutomationsPage() {
         <p className="text-xs text-muted">Send message actions only queue to the outbox. Outbound stays blocked.</p>
         {!canEdit ? <p className="mt-2 rounded border border-line bg-paper px-3 py-2 text-[12px]" role="note">View only. Only the office can turn automations on or off.</p> : null}
         <div className="mt-3 flex gap-2 text-[12px]">{["leads", "estimates", "jobs"].map((item) => <button key={item} className={tab === item ? "font-semibold text-accent" : ""} type="button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}</div>
-        <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-white">
+        <div className="spl-table-wrap mt-3 overflow-x-auto rounded-lg border border-line bg-white">
           <table className="min-w-full text-left text-[12px]">
             <thead className="text-[10px] uppercase text-muted"><tr><th className="px-3 py-2">Type</th><th className="px-3 py-2">Trigger</th><th className="px-3 py-2">Actions</th><th className="px-3 py-2">Conditions</th><th className="px-3 py-2">On</th></tr></thead>
             <tbody>

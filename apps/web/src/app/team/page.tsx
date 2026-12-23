@@ -93,7 +93,7 @@ export default function TeamPage() {
           ) : null}
         </form>
       ) : null}
-      <div className="mt-3 overflow-x-auto rounded-xl border border-line bg-white">
+      <div className="spl-table-wrap mt-3 overflow-x-auto rounded-xl border border-line bg-white">
         <table className="min-w-full text-left text-[13px]">
           <thead className="text-[11px] uppercase text-muted"><tr><th className="px-3 py-2">Name</th><th className="px-3 py-2">Role</th><th className="px-3 py-2">Email</th><th className="px-3 py-2">Status</th></tr></thead>
           <tbody>

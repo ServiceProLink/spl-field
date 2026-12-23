@@ -19,7 +19,7 @@ export function StageChip({ stage, label }: { stage: string; label?: string }) {
 
 export function PageHeader({ title, detail }: { title: string; detail?: string }) {
   return (
-    <header className="mb-5">
+    <header className="ds-page-header mb-5">
       <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">{title}</h1>
       {detail ? <p className="mt-1 text-[13px] leading-5 text-muted">{detail}</p> : null}
     </header>

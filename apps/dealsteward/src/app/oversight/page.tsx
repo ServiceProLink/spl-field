@@ -182,7 +182,7 @@ export default function OversightPage() {
   if (!board) {
     return (
       <div>
-        <h1 className="text-3xl">Broker oversight</h1>
+        <h1 className="ds-page-header text-3xl">Broker oversight</h1>
         <p className="mt-3 text-sm text-muted">{error || "Loading the office view…"}</p>
         {error.includes("managing broker") ? <p className="mt-2 text-sm text-muted">Your own deals stay on the pipeline.</p> : null}
       </div>
@@ -194,12 +194,14 @@ export default function OversightPage() {
 
   return (
     <div>
+      <div className="ds-page-header">
       <p className="text-xs uppercase tracking-[0.18em] text-brass">{board.brokerage}</p>
       <div className="mt-1 flex flex-wrap items-end justify-between gap-3">
         <h1 className="text-3xl">Broker oversight</h1>
         <p className="text-sm text-muted">As of {board.asOfLabel}</p>
       </div>
       <p className="mt-2 max-w-2xl text-sm text-muted">Every agent, every file, and what still needs you.</p>
+      </div>
       <FileReviewQueue />
       {error ? <p className="mt-3 text-sm text-coral">{error}</p> : null}
       {status ? <p className="mt-3 text-sm text-teal">{status}</p> : null}
@@ -264,7 +266,7 @@ export default function OversightPage() {
             </article>
           ))}
         </div>
-        <div className="mt-3 hidden overflow-x-auto md:block">
+        <div className="ds-table-wrap mt-3 hidden overflow-x-auto md:block">
           <table className="w-full min-w-[44rem] border-collapse text-left text-sm">
             <caption className="sr-only">Agents at this brokerage</caption>
             <thead>

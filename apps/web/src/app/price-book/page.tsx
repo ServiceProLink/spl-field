@@ -349,7 +349,7 @@ export default function PriceBookPage() {
             </div>
           </form>
         ) : null}
-        <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">
+        <div className="spl-table-wrap mt-4 overflow-x-auto rounded-lg border border-line bg-white">
           <table className="min-w-full text-left text-[12px]">
             <thead className="text-[10px] uppercase text-muted">
               <tr>
