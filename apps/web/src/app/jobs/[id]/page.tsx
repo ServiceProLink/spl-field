@@ -19,6 +19,7 @@ import { HousePhoto } from "@/components/house-photo";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
+import { FloorVisualizer } from "@/components/floor-visualizer";
 
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
 
@@ -163,7 +164,10 @@ export default function JobPage() {
     <div>
       <p className="text-xs text-muted">Jobs &gt; {job.number}</p>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-medium">Job for {job.customer.firstName} {job.customer.lastName}</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl font-medium">Job for {job.customer.firstName} {job.customer.lastName}</h1>
+          <FloorVisualizer jobId={job.id} />
+        </div>
         {canEditJobs || canDeleteJobs ? (
           <div className="flex gap-2">
             {canEditJobs && !editing ? <Button type="button" size="sm" variant={job.scheduledStart ? "outline" : "default"} onClick={() => { setEditing(true); setSaved(""); }} data-testid="job-schedule-button">{job.scheduledStart ? "Reschedule" : "Schedule job"}</Button> : null}

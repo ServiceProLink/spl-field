@@ -18,6 +18,7 @@ import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { EstimatePricing } from "./EstimatePricing";
 import { MeasureScreen } from "./Measure";
 import { ShowCustomerCard } from "../office/ShowCustomer";
+import { FloorVisualizerCard } from "../office/FloorVisualizer";
 
 /**
  * Estimate detail (office only). Every action here is also office-only on the server:
@@ -575,6 +576,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         />
       ) : null}
 
+      <FloorVisualizerCard estimateId={estimateId} />
       <PhotoSection target={{ kind: "estimate", id: estimateId }} onQueued={onQueued} />
       <EstimateChecklistCard estimateId={estimateId} />
 

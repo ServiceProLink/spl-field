@@ -7,6 +7,7 @@ import { AddressFieldsState } from "@/components/address-fields";
 import { DeleteButton } from "@/components/confirm-delete";
 import { CompletenessPill, MissingInfoDraftDialog } from "@/components/lead-completeness";
 import { Button } from "@/components/ui/button";
+import { FloorVisualizer } from "@/components/floor-visualizer";
 import { API_URL, api, getToken } from "@/lib/api";
 import { formatLeadAddress } from "@/lib/lead-address";
 import { money, prettyDate } from "@/lib/palette";
@@ -276,6 +277,7 @@ export function LeadDetailDrawer({
         {lead && !editing ? (
           <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
             {canConvert ? <Button type="button" size="sm" variant="outline" data-testid="lead-detail-edit" onClick={() => setEditing(true)}>Edit</Button> : null}
+            {canConvert ? <FloorVisualizer leadId={lead.id} /> : null}
             {canConvert ? <Button type="button" size="sm" data-testid="lead-detail-estimate" disabled={busy} onClick={() => void convert("estimate")}>To estimate</Button> : null}
             {canConvert ? <Button type="button" size="sm" variant="outline" data-testid="lead-detail-job" disabled={busy} onClick={() => void convert("job")}>To job</Button> : null}
             {canConvert ? <DeleteButton kind="lead" id={lead.id} noun="lead" variant="ghost" className="h-8 px-2 text-[12px] text-attention" onDeleted={() => { onDeleted?.(); onClose(); }} /> : null}

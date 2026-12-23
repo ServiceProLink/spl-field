@@ -44,6 +44,7 @@ export function SettingsNav() {
       <Group title="Your business" />
       <Item href="/settings" path={path}>Company info, logo, terms</Item>
       <Item href="/price-book" path={path}>Price book</Item>
+      <Item href="/settings/floor-swatches" path={path}>Floor swatches</Item>
       <Item href="/settings/lead-sources" path={path}>Lead sources</Item>
       <Item href="/settings/features" path={path}>Features</Item>
       <Item href="/settings/job-fields" path={path}>Job fields</Item>
@@ -82,6 +83,7 @@ export function SettingsNav() {
       <Group title="Your business" />
       <Item href="/settings" path={path}>Company info, logo, terms</Item>
       <Item href="/price-book" path={path}>Price book</Item>
+      <Item href="/settings/floor-swatches" path={path}>Floor swatches</Item>
       <Item href="/settings/lead-sources" path={path}>Lead sources</Item>
       <Item href="/settings/features" path={path}>Features</Item>
       <Item href="/settings/job-fields" path={path}>Job fields</Item>

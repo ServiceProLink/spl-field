@@ -693,6 +693,39 @@ function migrateHcpGaps(db: DB): void {
   ensureColumn(db, "feedback", "source", "TEXT");
   ensureColumn(db, "feedback", "screenshot_path", "TEXT");
   ensureColumn(db, "feedback", "screenshot_type", "TEXT");
+  // AI Floor / Job Visualizer: company flake swatches and before/after generations. Additive only.
+  db.exec(`CREATE TABLE IF NOT EXISTS floor_swatches (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    name TEXT NOT NULL,
+    colors_json TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS floor_swatches_company ON floor_swatches(company_id, archived, position)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS floor_visualizations (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    estimate_id TEXT,
+    lead_id TEXT,
+    job_id TEXT,
+    surface_type TEXT NOT NULL,
+    swatch_id TEXT NOT NULL,
+    swatch_name TEXT NOT NULL,
+    before_path TEXT NOT NULL,
+    after_path TEXT NOT NULL,
+    before_type TEXT NOT NULL,
+    after_type TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    attached INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS floor_visualizations_estimate ON floor_visualizations(company_id, estimate_id, attached)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS floor_visualizations_lead ON floor_visualizations(company_id, lead_id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS floor_visualizations_job ON floor_visualizations(company_id, job_id)`);
   migrateParity(db);
   migrateDealSteward(db);
 }

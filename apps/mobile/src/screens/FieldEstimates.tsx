@@ -6,6 +6,7 @@ import { Text } from "../i18n";
 import { api, ApiError } from "../api";
 import { addressLine, customerName, type Estimate } from "../office/types";
 import { PhotoSection } from "../office/Photos";
+import { FloorVisualizerCard } from "../office/FloorVisualizer";
 import { ui } from "../office/ui";
 
 /**
@@ -55,6 +56,7 @@ export function FieldEstimateScreen({ estimateId, onBack, onQueued }: { estimate
           <Text style={ui.title}>{customerName(estimate.customer)}</Text>
           <Text style={ui.meta}>{estimate.number}{estimate.summary ? ` · ${estimate.summary}` : ""}</Text>
           {estimate.customer && addressLine(estimate.customer) ? <Text style={ui.body}>{addressLine(estimate.customer)}</Text> : null}
+          <FloorVisualizerCard estimateId={estimateId} />
           <PhotoSection target={{ kind: "estimate", id: estimateId }} onQueued={onQueued} />
           <EstimateChecklistCard estimateId={estimateId} />
         </>

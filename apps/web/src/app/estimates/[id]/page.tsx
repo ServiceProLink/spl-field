@@ -21,6 +21,7 @@ import { JobTypePicker } from "@/components/job-type-picker";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
+import { FloorVisualizer } from "@/components/floor-visualizer";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null; notes?: string | null };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -392,6 +393,7 @@ export default function EstimateDetailPage() {
         <h1 className="text-2xl font-medium">Estimate</h1>
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-muted">Status {estimate.status.replaceAll("_", " ")}</span>
+          <FloorVisualizer estimateId={estimate.id} onAttached={load} />
           <Link className="rounded-full border border-accent px-3 py-1 text-[11px] text-accent" href={`/estimates/${estimate.id}/present`}>Review & send</Link>
           {office && !estimate.jobId ? <MarkWonButton estimate={{ id: estimate.id, number: estimate.number, customerName: customer ? `${customer.firstName} ${customer.lastName}` : undefined, total: estimate.total }} onChanged={load} /> : null}
           {canDeleteJobs ? <DeleteButton kind="estimate" id={estimate.id} noun="estimate" onDeleted={() => router.push("/estimates")} /> : null}

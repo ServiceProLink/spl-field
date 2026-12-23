@@ -10,6 +10,7 @@ import { ReceiptCard } from "../office/ReceiptCard";
 import { AddonEstimateButton, AddressesCard, JobTagsCard } from "../office/P2Cards";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { PhotoSection } from "../office/Photos";
+import { FloorVisualizerCard } from "../office/FloorVisualizer";
 import { checklistStatus, formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { JobProgress } from "../office/JobProgress";
 import { useEffect, useState } from "react";
@@ -278,6 +279,7 @@ export function JobDetailScreen({
         </Text>
       </Pressable>
       <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} jobId={job.id} canEdit={canSeePrices} onSaved={() => void load()} />
+      <FloorVisualizerCard jobId={jobId} />
       <PhotoSection target={{ kind: "job", id: jobId }} onQueued={onQueued} />
       {canSeeCosts ? <JobProfitCard jobId={jobId} /> : null}
       {onInvoice && canSchedule && job.status === "complete" && invoiceState?.status !== "paid" && !invoiceState?.sentAt ? (

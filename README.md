@@ -101,6 +101,9 @@ Local development seeds the password `pilot-demo` and requires a new password at
 | `STRIPE_API_VERSION` | Optional override. Default `2026-11-18.endive`. |
 | `SPL_APPLICATION_FEE_PERCENT` | ServiceProLink platform fee per online payment. Default 0 (no fee). |
 | `FEATURE_PHASE2` | `1` turns on the AI rep, Ask, expenses, profit, accounting, time clock, timesheets, and the reporting dashboard outside the demo. Unset on live: those API routes return 404 and the nav hides them. `DEMO_MODE=1` and tests always have them on. |
+| `OPENAI_API_KEY` | Optional. When set (and the process is not a test or `DEMO_MODE=1`), Visualize Floor sends the bare-concrete photo to OpenAI image edits. Empty uses the local mock preview so UI and tests still work. Never commit a real key. |
+| `OPENAI_IMAGE_MODEL` | Optional image-edit model. Default `gpt-image-1`. |
+| `FLOOR_VISUALIZER_MODE` | Set to `mock` to force the local preview even when `OPENAI_API_KEY` is present. |
 | `AI_PROVIDER` | `openai_compatible` uses a real LLM for Ask (tool-calling over `/chat/completions`). Unset uses the built-in rules-based demo provider. Removed in the demo. |
 | `AI_API_KEY`, `AI_MODEL`, `AI_BASE_URL` | Key, model id, and base URL for that provider. Never set in the public demo. |
 | `AI_REP_SIMULATOR` | `1` shows the "play the lead" simulator outside demo and test. |
@@ -146,6 +149,14 @@ The office can turn a Google AI Mode request preference on or off under Booking.
 
 Not in this slice: customer portal, PDF completion packets (the share link is HTML), push notifications, S3, a self-serve account-deletion screen, and a live Google booking connection.
 
+
+## Floor visualizer
+
+- On an estimate, lead, or job, **Visualize Floor** lets the estimator upload or snap bare concrete, pick a surface (garage, patio, pool deck, porch, commercial) and a flake blend, then compare before and after.
+- Built-in blends: Saddle Tan, Cappuccino, Gravel/Gray, Granite, Midnight/Charcoal, Coastal Blue. Companies add their own under Settings > Floor swatches.
+- `POST /visualizer/generate` stores the pair under the signed-in company. **Attach to Estimate** puts it on the customer estimate link with an Illustrative preview caption.
+- Set `OPENAI_API_KEY` for live OpenAI image edits (`OPENAI_IMAGE_MODEL` defaults to `gpt-image-1`). With no key, tests, or `DEMO_MODE=1`, the API returns a local mock coating so the flow never depends on a paid key.
+- Photos must be JPEG, PNG, or WebP and under 8 MB. Previews, uploads, and custom swatches are isolated by `companyId`.
 
 ## Price book and payments (GB-3, GB-6)
 
