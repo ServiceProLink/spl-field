@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { geoAreaSqM, geoPerimeterFt, geometrySqFt, localAreaSqM, normalizeArea, SQFT_PER_SQM, totalSqFt, type GeoPoint } from "./measure.js";
+import { areaLinearFt, geoAreaSqM, geoPerimeterFt, geometrySqFt, localAreaSqM, localPerimeterFt, normalizeArea, rectangleFromFeet, SQFT_PER_SQM, totalLinearFt, totalSqFt, type GeoPoint } from "./measure.js";
 
 // Sample spot (public, not a customer): a rectangle near downtown Pensacola, 24 ft x 30 ft.
 const FT = 0.3048;
@@ -61,6 +61,24 @@ test("normalizeArea recomputes sq ft from geometry and ignores a client-sent num
   if (result.ok) {
     assert.ok(Math.abs(result.area.sqFt - 720) < 2);
     assert.equal(result.area.id, "x1");
+  }
+});
+
+test("manual rectangle and stem wall keep linear feet", () => {
+  const rect = rectangleFromFeet(20, 24);
+  assert.ok(Math.abs(geometrySqFt({ type: "local", units: "m", points: rect }) - 480) < 0.2);
+  assert.ok(Math.abs(localPerimeterFt(rect) - 88) < 0.2);
+  const wall = normalizeArea({ label: "Stem wall", kind: "stem_wall", source: "manual", geometry: { type: "none" }, linearFt: 42, heightFt: 1.5 }, () => "wall1");
+  assert.equal(wall.ok, true);
+  if (wall.ok) {
+    assert.equal(wall.area.linearFt, 42);
+    assert.equal(wall.area.sqFt, 63);
+  }
+  const driveway = normalizeArea({ source: "satellite", geometry: { type: "geo", points: rectangle(30.4, -87.2, 24, 30) } }, () => "d1");
+  assert.equal(driveway.ok, true);
+  if (driveway.ok) {
+    assert.ok(areaLinearFt(driveway.area) > 100);
+    assert.ok(totalLinearFt([driveway.area]) > 100);
   }
 });
 

@@ -17,6 +17,7 @@ import { LineItemFields } from "../office/LineItemFields";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { EstimatePricing } from "./EstimatePricing";
 import { MeasureScreen } from "./Measure";
+import { OnSiteMeasureScreen } from "./OnSiteMeasure";
 import { ShowCustomerCard } from "../office/ShowCustomer";
 
 /**
@@ -27,6 +28,7 @@ import { ShowCustomerCard } from "../office/ShowCustomer";
 export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimates", canSeePrices = true, canSeeCosts = false, canSchedule = false, canEditJobs = true, onQueued, onMessage }: { estimateId: string; onBack: () => void; backLabel?: string; /** Opens the customer's text thread (message center). */ onMessage?: (customerId: string) => void; canSeePrices?: boolean; canSeeCosts?: boolean; /** "Add and edit jobs" switch (Dec 10 2026): off hides option / line / deposit edits that save through PATCH /estimates/:id. */ canEditJobs?: boolean; /** Office / owner: offer "Schedule job" after winning. */ canSchedule?: boolean; onQueued?: () => void }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [measuring, setMeasuring] = useState(false);
+  const [onSite, setOnSite] = useState(false);
   const [sendBy, setSendBy] = useState({ email: true, text: true });
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [optionIndex, setOptionIndex] = useState(0);
@@ -311,6 +313,15 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
       />
     );
   }
+  if (onSite) {
+    return (
+      <OnSiteMeasureScreen
+        estimateId={estimate.id}
+        onBack={() => setOnSite(false)}
+        onSaved={(message) => { setOnSite(false); void load().then(() => setNotice(message)); }}
+      />
+    );
+  }
   // Live totals from the lines on screen (saved or not), using the same rule as the server and the web:
   // percent of the subtotal up to the cap, or a flat amount; tax on the amount after the discount.
   const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -490,9 +501,14 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
               <Text style={ui.secondaryText}>+ Add from price book</Text>
             </Pressable>
             {!approved ? (
-              <Pressable style={ui.secondary} onPress={() => { if (dirtyRef.current) { void save().then((ok) => { if (ok) setMeasuring(true); }); return; } setMeasuring(true); }} testID="open-measure">
-                <Text style={ui.secondaryText}>Measure from satellite</Text>
-              </Pressable>
+              <>
+                <Pressable style={ui.secondary} onPress={() => { if (dirtyRef.current) { void save().then((ok) => { if (ok) setMeasuring(true); }); return; } setMeasuring(true); }} testID="open-measure">
+                  <Text style={ui.secondaryText}>Measure from satellite</Text>
+                </Pressable>
+                <Pressable style={ui.secondary} onPress={() => { if (dirtyRef.current) { void save().then((ok) => { if (ok) setOnSite(true); }); return; } setOnSite(true); }} testID="open-onsite-measure">
+                  <Text style={ui.secondaryText}>Measure on site</Text>
+                </Pressable>
+              </>
             ) : null}
           </>
         )

@@ -14,7 +14,7 @@ Phase 2 on, questions about the company's own data. It never changes anything.
 - System prompt: in `ask()` (ask.ts). It tells a model to use the tool steps verbatim, say "That's not turned on yet" for flagged-off features,
   and never ask for or accept keys, passwords or card numbers.
 - Feature flags: `services/capabilities.ts` reads the same switches the app uses: payments (`PAYMENTS_PROVIDER` + `STRIPE_SECRET_KEY`),
-  existing-Stripe link (`STRIPE_CONNECT_CLIENT_ID`), satellite (`DEMO_MODE` or `SATELLITE_MEASURE=1`; the web gate is `NEXT_PUBLIC_DEMO_MODE`),
+  existing-Stripe link (`STRIPE_CONNECT_CLIENT_ID`), satellite (`DEMO_MODE`, `SATELLITE_MEASURE=1`, or an Esri token; production without a token hides keyless Esri; the web gate is `NEXT_PUBLIC_DEMO_MODE`),
   Phase 2 (`DEMO_MODE` / `FEATURE_PHASE2=1`), outbound texts and emails (`GHL_ALLOW_OUTBOUND=1`).
   An article (or a single step) with `requires` is only described when its flag is on; otherwise Ask says it isn't turned on yet and gives no steps.
 - Help-only mode: `ASK_HELP=1` turns Ask on without the rest of Phase 2. Only the guide and setup status are available; no company data.

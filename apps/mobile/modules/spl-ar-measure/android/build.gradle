@@ -1,4 +1,4 @@
-// SCAFFOLD: Expo module for ARCore floor measuring. Not built yet.
+// Expo module for ARCore floor measuring in SPL Field.
 apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 apply plugin: 'expo-module-gradle-plugin'

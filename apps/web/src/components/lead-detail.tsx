@@ -6,6 +6,8 @@ import { displayPhone, type LeadCompleteness, type LeadMissingField } from "@ser
 import { AddressFieldsState } from "@/components/address-fields";
 import { DeleteButton } from "@/components/confirm-delete";
 import { CompletenessPill, MissingInfoDraftDialog } from "@/components/lead-completeness";
+import { MeasureHistory } from "@/components/measure-history";
+import { SatelliteMeasure } from "@/components/satellite-measure";
 import { Button } from "@/components/ui/button";
 import { API_URL, api, getToken } from "@/lib/api";
 import { formatLeadAddress } from "@/lib/lead-address";
@@ -64,6 +66,11 @@ export function LeadDetailDrawer({
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [measuring, setMeasuring] = useState(false);
+  const [satellite, setSatellite] = useState(process.env.NEXT_PUBLIC_DEMO_MODE === "1");
+  useEffect(() => {
+    api<{ features?: { satellite?: boolean } }>("/auth/me").then((me) => { if (me.features?.satellite) setSatellite(true); }).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -241,6 +248,15 @@ export function LeadDetailDrawer({
                 <p className="mt-1 whitespace-pre-wrap" data-testid="lead-detail-notes">{lead.notes || <span className="text-muted">No notes yet.</span>}</p>
               </div>
               <div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-semibold uppercase text-muted">Measurements</p>
+                  {satellite ? <button type="button" className="text-[11px] font-semibold text-accent" data-testid="lead-satellite-measure" onClick={() => setMeasuring(true)}>Measure from satellite</button> : null}
+                </div>
+                <div className="mt-1">
+                  <MeasureHistory path={`/leads/${lead.id}/measurements`} title="Lead measurements" />
+                </div>
+              </div>
+              <div>
                 <p className="text-[10px] font-semibold uppercase text-muted">Photos</p>
                 {attachments.length === 0 ? <p className="mt-1 text-muted">No photos on this lead.</p> : (
                   <ul className="mt-2 grid grid-cols-2 gap-2">
@@ -282,6 +298,19 @@ export function LeadDetailDrawer({
           </div>
         ) : null}
       </aside>
+      {measuring && lead ? (
+        <SatelliteMeasure
+          leadId={lead.id}
+          optionId=""
+          address={{ address1: lead.address1, city: lead.city, state: lead.state, postalCode: lead.postalCode }}
+          lines={[]}
+          items={[]}
+          canApply={false}
+          beforeApply={async () => true}
+          onApplied={() => setMeasuring(false)}
+          onClose={() => setMeasuring(false)}
+        />
+      ) : null}
       {drafting && lead ? (
         <MissingInfoDraftDialog
           lead={{ id: lead.id, number: lead.number, name, email: lead.email, phone: lead.phone }}

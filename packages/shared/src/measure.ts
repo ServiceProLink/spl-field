@@ -8,7 +8,7 @@
  */
 
 export type MeasureSource = "satellite" | "ar" | "manual";
-export type MeasureKind = "driveway" | "patio" | "pool_deck" | "garage" | "walkway" | "other";
+export type MeasureKind = "driveway" | "patio" | "pool_deck" | "garage" | "walkway" | "stem_wall" | "apron" | "room" | "other";
 
 export type GeoPoint = { lat: number; lng: number };
 export type LocalPoint = { x: number; y: number };
@@ -33,6 +33,10 @@ export type MeasuredArea = {
   geometry: MeasureGeometry;
   /** Square feet, rounded to 0.1. Recomputed from geometry when there is geometry. */
   sqFt: number;
+  /** Perimeter (or run length for a stem wall), in feet, rounded to 0.1. */
+  linearFt?: number;
+  /** Stem-wall height in feet, when the estimator typed or measured it. */
+  heightFt?: number | null;
   accuracy?: MeasureAccuracy | null;
   /** Device or imagery note, e.g. "iPhone 15 Pro (LiDAR)" or "Esri World Imagery". */
   capturedWith?: string | null;
@@ -46,6 +50,9 @@ export const MEASURE_KINDS: { value: MeasureKind; label: string }[] = [
   { value: "pool_deck", label: "Pool deck" },
   { value: "garage", label: "Garage (confirm on site)" },
   { value: "walkway", label: "Walkway" },
+  { value: "room", label: "Room / interior" },
+  { value: "apron", label: "Apron" },
+  { value: "stem_wall", label: "Stem wall" },
   { value: "other", label: "Other" },
 ];
 
@@ -93,6 +100,58 @@ export function geometrySqFt(geometry: MeasureGeometry): number {
   if (geometry.type === "geo") return roundSqFt(geoAreaSqM(geometry.points) * SQFT_PER_SQM);
   if (geometry.type === "local") return roundSqFt(localAreaSqM(geometry.points) * SQFT_PER_SQM);
   return 0;
+}
+
+const FT_PER_M = 1 / 0.3048;
+
+/** Closed-ring perimeter of floor-plane points, in feet. */
+export function localPerimeterFt(points: LocalPoint[]): number {
+  if (points.length < 2) return 0;
+  let meters = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    meters += Math.hypot(b.x - a.x, b.y - a.y);
+  }
+  return Math.round(meters * FT_PER_M * 10) / 10;
+}
+
+/** Open run length (stem wall), in feet. Does not close back to the first point. */
+export function localRunFt(points: LocalPoint[]): number {
+  if (points.length < 2) return 0;
+  let meters = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    meters += Math.hypot(b.x - a.x, b.y - a.y);
+  }
+  return Math.round(meters * FT_PER_M * 10) / 10;
+}
+
+/** Axis-aligned rectangle in floor-plane meters from typed length and width in feet. */
+export function rectangleFromFeet(lengthFt: number, widthFt: number): LocalPoint[] {
+  const lengthM = Math.max(0, lengthFt) * 0.3048;
+  const widthM = Math.max(0, widthFt) * 0.3048;
+  return [
+    { x: 0, y: 0 },
+    { x: lengthM, y: 0 },
+    { x: lengthM, y: widthM },
+    { x: 0, y: widthM },
+  ];
+}
+
+/** Linear feet for one saved area: stem-wall run, otherwise the closed perimeter. */
+export function areaLinearFt(area: Pick<MeasuredArea, "kind" | "geometry" | "linearFt">): number {
+  if (typeof area.linearFt === "number" && Number.isFinite(area.linearFt) && area.linearFt > 0) return Math.round(area.linearFt * 10) / 10;
+  if (area.geometry.type === "geo") return geoPerimeterFt(area.geometry.points);
+  if (area.geometry.type === "local") return area.kind === "stem_wall" ? localRunFt(area.geometry.points) : localPerimeterFt(area.geometry.points);
+  return 0;
+}
+
+export function totalLinearFt(areas: Pick<MeasuredArea, "id" | "kind" | "geometry" | "linearFt">[], onlyIds?: string[] | null): number {
+  const picked = onlyIds && onlyIds.length ? areas.filter((area) => onlyIds.includes(area.id)) : areas;
+  const sum = picked.reduce((acc, area) => acc + areaLinearFt(area), 0);
+  return Math.round(sum * 10) / 10;
 }
 
 /** Perimeter in feet (handy for cove base / edge work later). */
@@ -157,11 +216,23 @@ export function normalizeArea(input: unknown, fallbackId: () => string): { ok: t
   }
   if (source === "satellite" && geometry.type !== "geo") return { ok: false, error: "A satellite area needs lat/lng corners." };
   if (source === "ar" && geometry.type !== "local") return { ok: false, error: "An AR area needs floor-plane corners in meters." };
-  const sqFt = geometry.type === "none" ? roundSqFt(Number(raw.sqFt) || 0) : geometrySqFt(geometry);
-  if (!(sqFt > 0)) return { ok: false, error: "That area measures 0 sq ft. Add more corners." };
+  const heightFt = finite(Number(raw.heightFt)) && Number(raw.heightFt) > 0 ? Math.round(Number(raw.heightFt) * 10) / 10 : null;
+  let linearFt = geometry.type === "none" ? Math.round((Number(raw.linearFt) || 0) * 10) / 10 : areaLinearFt({ kind, geometry });
+  if (kind === "stem_wall" && geometry.type === "none" && !(linearFt > 0) && Number(raw.sqFt) > 0 && heightFt) {
+    linearFt = Math.round((Number(raw.sqFt) / heightFt) * 10) / 10;
+  }
+  let sqFt = geometry.type === "none" ? roundSqFt(Number(raw.sqFt) || 0) : geometrySqFt(geometry);
+  if (kind === "stem_wall") {
+    if (!(linearFt > 0) && geometry.type === "local") linearFt = localRunFt(geometry.points);
+    if (!(linearFt > 0)) return { ok: false, error: "A stem wall needs a length in linear feet." };
+    sqFt = heightFt ? roundSqFt(linearFt * heightFt) : sqFt > 0 ? sqFt : 0;
+  } else if (!(sqFt > 0)) {
+    return { ok: false, error: "That area measures 0 sq ft. Add more corners." };
+  }
   if (sqFt > MAX_AREA_SQFT) return { ok: false, error: "That area is too big to be one job area. Check the trace." };
+  if (linearFt > 20000) return { ok: false, error: "That run is too long to be one job edge. Check the measurement." };
   const acc = raw.accuracy as Record<string, unknown> | null | undefined;
   const accuracy: MeasureAccuracy | null = acc && typeof acc.method === "string" ? { method: acc.method.slice(0, 40), ...(finite(acc.estErrorPct) ? { estErrorPct: Math.max(0, Math.min(100, acc.estErrorPct)) } : {}) } : null;
   const capturedWith = typeof raw.capturedWith === "string" && raw.capturedWith.trim() ? raw.capturedWith.trim().slice(0, 80) : null;
-  return { ok: true, area: { id, label, kind, source, geometry, sqFt, accuracy, capturedWith } };
+  return { ok: true, area: { id, label, kind, source, geometry, sqFt, linearFt, heightFt, accuracy, capturedWith } };
 }

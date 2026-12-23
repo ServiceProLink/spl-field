@@ -1,9 +1,9 @@
-import { geoAreaSqM, MEASURE_KINDS, roundSqFt, SQFT_PER_SQM, type GeoPoint, type MeasureKind } from "@serviceprolink/shared";
+import { geoAreaSqM, geoPerimeterFt, MEASURE_KINDS, roundSqFt, SQFT_PER_SQM, type GeoPoint, type MeasureKind } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { Text } from "../i18n";
 import Svg, { Circle, Polygon, Polyline } from "react-native-svg";
-import { api } from "../api";
+import { api, apiUrl, getToken } from "../api";
 import type { EstimateLine } from "../office/types";
 import { confirmAction, ui } from "../office/ui";
 
@@ -13,7 +13,7 @@ import { confirmAction, ui } from "../office/ui";
  * Tap corners on the image, finish the area, save, then put the total sq ft on a line. The server recomputes every sq ft.
  */
 const TILE = 256;
-const TILE_URL = (z: number, x: number, y: number) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+const TILE_URL = (z: number, x: number, y: number, token: string | null) => `${apiUrl()}/maps/esri/tile/${z}/${y}/${x}${token ? `?access_token=${encodeURIComponent(token)}` : ""}`;
 const MIN_ZOOM = 16;
 const MAX_ZOOM = 20;
 const COLORS = ["#ff7a1a", "#22c55e", "#3b82f6", "#e11d48", "#a855f7", "#eab308"];
@@ -50,8 +50,10 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [locateNote, setLocateNote] = useState("");
+  const [tileToken, setTileToken] = useState<string | null>(null);
 
   useEffect(() => {
+    void getToken().then(setTileToken);
     void (async () => {
       const [list, spot] = await Promise.all([
         api<{ areas: Area[] }>(`/estimates/${estimateId}/measurements`).catch(() => ({ areas: [] as Area[] })),
@@ -177,7 +179,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
       >
         <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: size, height: size }}>
           {tiles.map((t) => (
-            <Image key={t.key} source={{ uri: TILE_URL(t.z, t.x, t.y) }} style={{ position: "absolute", left: t.dx, top: t.dy, width: TILE, height: TILE }} />
+            <Image key={t.key} source={{ uri: TILE_URL(t.z, t.x, t.y, tileToken) }} style={{ position: "absolute", left: t.dx, top: t.dy, width: TILE, height: TILE }} />
           ))}
           <Svg width={size} height={size} style={{ position: "absolute", left: 0, top: 0 }}>
             {areas.map((a, i) => (a.points.length >= 3 ? <Polygon key={a.id} points={pts(a.points)} fill={COLORS[i % COLORS.length]} fillOpacity={0.25} stroke={COLORS[i % COLORS.length]} strokeWidth={3} /> : null))}
@@ -200,7 +202,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
 
       {drawing ? (
         <View style={ui.card}>
-          <Text style={ui.cardTitle}>Tracing: tap each corner ({drawing.length} so far{drawing.length >= 3 ? ` · ${fmt(sqFtOf(drawing))} sq ft` : ""})</Text>
+          <Text style={ui.cardTitle}>Tracing: tap each corner ({drawing.length} so far{drawing.length >= 3 ? ` · ${fmt(sqFtOf(drawing))} sq ft · ${fmt(geoPerimeterFt(drawing))} linear ft` : ""})</Text>
           <View style={[ui.row, { marginTop: 8 }]}>
             <Pressable style={[ui.secondary, { flex: 1 }]} onPress={() => setDrawing(drawing.slice(0, -1))} disabled={!drawing.length}><Text style={ui.secondaryText}>Undo point</Text></Pressable>
             <Pressable style={[ui.secondary, { flex: 1 }]} onPress={() => setDrawing(null)}><Text style={ui.secondaryText}>Cancel</Text></Pressable>
@@ -218,7 +220,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
         </>
       )}
 
-      <Text style={ui.section}>Areas · {fmt(total)} sq ft</Text>
+      <Text style={ui.section}>Areas · {fmt(total)} sq ft · {fmt(areas.reduce((sum, a) => sum + geoPerimeterFt(a.points), 0))} linear ft</Text>
       {areas.length === 0 ? <Text style={ui.meta}>No areas yet.</Text> : null}
       {areas.map((a, i) => (
         <View key={a.id} style={[ui.between, { paddingVertical: 8 }]}>

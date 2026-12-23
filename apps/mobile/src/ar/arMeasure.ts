@@ -9,11 +9,11 @@ import type { ArMeasureOptions, ArNativeResult, ArSupport, SplArMeasureNative } 
  * AND the native module is in the build. Expo Go, web, and builds without the module fall back to
  * typed sq ft or the office's satellite measure. See /workspace/spl-field-app-deploy/AR-MEASURE-PLAN.md.
  */
-export const AR_FEATURE_ON = process.env.EXPO_PUBLIC_FEATURE_AR_MEASURE === "1";
+export const AR_FEATURE_ON = process.env.EXPO_PUBLIC_FEATURE_AR_MEASURE !== "0";
 
 const native = requireOptionalNativeModule<SplArMeasureNative>("SplArMeasure");
 
-export const FALLBACK_HINT = "AR measuring isn't available on this phone yet. Type the sq ft, or ask the office to use Measure from satellite.";
+export const FALLBACK_HINT = "AR measuring isn't available on this phone. Type length and width, or use Measure from satellite.";
 
 export async function arSupport(): Promise<ArSupport> {
   const platform = Platform.OS === "ios" || Platform.OS === "android" || Platform.OS === "web" ? Platform.OS : "unknown";

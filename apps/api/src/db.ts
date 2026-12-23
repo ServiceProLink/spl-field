@@ -275,6 +275,25 @@ export function migrate(db: DB): void {
     updated_at TEXT NOT NULL
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS measured_areas_estimate ON measured_areas (company_id, estimate_id, position)`);
+  ensureColumn(db, "measured_areas", "lead_id", "TEXT");
+  ensureColumn(db, "measured_areas", "linear_ft", "REAL");
+  ensureColumn(db, "measured_areas", "height_ft", "REAL");
+  db.exec(`CREATE INDEX IF NOT EXISTS measured_areas_lead ON measured_areas (company_id, lead_id, position)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS measured_area_saves (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    estimate_id TEXT,
+    lead_id TEXT,
+    areas_json TEXT NOT NULL,
+    total_sq_ft REAL NOT NULL,
+    total_linear_ft REAL NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS measured_area_saves_estimate ON measured_area_saves (company_id, estimate_id, created_at)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS measured_area_saves_lead ON measured_area_saves (company_id, lead_id, created_at)`);
+  ensureColumn(db, "companies", "measure_settings_json", "TEXT");
+  ensureColumn(db, "estimates", "measure_calc_json", "TEXT");
   // Company discount types (Settings > Company). Replaces the single military-discount columns, which are still
   // filled in so older readers keep working. Existing single-discount Settings are copied into the list once.
   db.exec(`CREATE TABLE IF NOT EXISTS company_discount_types (

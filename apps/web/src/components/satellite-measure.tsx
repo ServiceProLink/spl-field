@@ -2,11 +2,12 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { geometrySqFt, MEASURE_KINDS, totalSqFt, type GeoPoint, type MeasureKind, type MeasuredArea } from "@serviceprolink/shared";
+import { areaLinearFt, calculateMaterials, geometrySqFt, MEASURE_KINDS, totalLinearFt, totalSqFt, type GeoPoint, type MeasureKind, type MeasuredArea } from "@serviceprolink/shared";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { addressLine, type MapAddress } from "@/components/address-map";
 import { AR_MEASURE_FLAG, arMeasureAvailability, measureWithAr } from "@/lib/arMeasure";
+import { ESRI_ATTRIBUTION, esriTileUrl } from "@/lib/esriImagery";
 
 type Located = { found: true; lat: number; lng: number; precision: string; source?: string; confidence?: "high" | "medium" | "low"; interpolated?: boolean; warning?: string | null } | { found: false; reason: string };
 type SavedPin = { lat: number; lng: number; status: "confirmed" | "moved" } | null;
@@ -15,11 +16,9 @@ type BookItem = { id: string; name: string; unit: string; unitPrice: number };
 type Draft = { id: string; label: string; kind: MeasureKind; points: GeoPoint[] };
 
 const COLORS = ["#ffcc00", "#00e5ff", "#ff5cf0", "#7CFF4F", "#ff8a3d", "#b18cff"];
-/** Keyless satellite imagery. A Google Map Tiles key can replace this later (see AR-MEASURE-PLAN.md, decisions). */
+/** Esri World Imagery through the SPL Field API proxy. Tokens never reach the browser. */
 const IMAGERY = {
-  url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-  labels: "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
-  attribution: "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community",
+  attribution: ESRI_ATTRIBUTION,
   name: "Esri World Imagery",
 };
 
@@ -35,6 +34,7 @@ function sq(points: GeoPoint[]): number {
 
 export function SatelliteMeasure({
   estimateId,
+  leadId,
   optionId,
   address,
   lines,
@@ -44,7 +44,8 @@ export function SatelliteMeasure({
   onApplied,
   onClose,
 }: {
-  estimateId: string;
+  estimateId?: string;
+  leadId?: string;
   optionId: string;
   address: MapAddress;
   lines: TargetLine[];
@@ -55,6 +56,8 @@ export function SatelliteMeasure({
   onApplied: (text: string) => void;
   onClose: () => void;
 }) {
+  const measurePath = leadId && !estimateId ? `/leads/${leadId}/measurements` : `/estimates/${estimateId}/measurements`;
+  const pinPath = estimateId ? `/estimates/${estimateId}/pin` : null;
   const host = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any>(null);
   const LRef = useRef<any>(null);
@@ -71,6 +74,9 @@ export function SatelliteMeasure({
   const [areas, setAreas] = useState<Draft[]>([]);
   // AR / manual areas saved elsewhere: kept and counted, never dropped when satellite traces are saved.
   const [otherAreas, setOtherAreas] = useState<MeasuredArea[]>([]);
+  const [history, setHistory] = useState<{ id: string; totalSqFt: number; totalLinearFt: number; areaCount: number; createdAt: string }[]>([]);
+  const [includePrimer, setIncludePrimer] = useState(false);
+  const [manualSqFt, setManualSqFt] = useState("");
   const [drawing, setDrawing] = useState<GeoPoint[] | null>(null);
   const [newKind, setNewKind] = useState<MeasureKind>("driveway");
   const [editing, setEditing] = useState<string | null>(null);
@@ -82,7 +88,13 @@ export function SatelliteMeasure({
   const drawingRef = useRef<GeoPoint[] | null>(null);
   drawingRef.current = drawing;
 
-  const total = useMemo(() => totalSqFt([...areas.map((area) => ({ id: area.id, sqFt: sq(area.points) })), ...otherAreas]), [areas, otherAreas]);
+  const draftAreas = useMemo(() => [
+    ...areas.map((area) => ({ id: area.id, kind: area.kind, sqFt: sq(area.points), geometry: { type: "geo" as const, points: area.points } })),
+    ...otherAreas,
+  ], [areas, otherAreas]);
+  const total = useMemo(() => totalSqFt(draftAreas), [draftAreas]);
+  const linear = useMemo(() => totalLinearFt(draftAreas), [draftAreas]);
+  const calc = useMemo(() => (total > 0 || Number(manualSqFt) > 0 ? calculateMaterials({ sqFt: total || Number(manualSqFt) || 0, linearFt: linear, includePrimer }) : null), [total, linear, includePrimer, manualSqFt]);
   const ar = useMemo(() => arMeasureAvailability(), []);
   const line = addressLine(address);
 
@@ -91,8 +103,8 @@ export function SatelliteMeasure({
     let cancelled = false;
     (async () => {
       const [saved, savedPin] = await Promise.all([
-        api<{ areas: MeasuredArea[] }>(`/estimates/${estimateId}/measurements`).catch(() => ({ areas: [] as MeasuredArea[] })),
-        api<{ pin: SavedPin }>(`/estimates/${estimateId}/pin`).then((r) => r.pin).catch(() => null as SavedPin),
+        api<{ areas: MeasuredArea[]; history?: { id: string; totalSqFt: number; totalLinearFt: number; areaCount: number; createdAt: string }[] }>(measurePath).catch(() => ({ areas: [] as MeasuredArea[], history: [] })),
+        pinPath ? api<{ pin: SavedPin }>(pinPath).then((r) => r.pin).catch(() => null as SavedPin) : Promise.resolve(null as SavedPin),
       ]);
       // A saved pin always wins: the same house opens every time, with no address lookup.
       const spot: Located = savedPin
@@ -101,16 +113,17 @@ export function SatelliteMeasure({
       const drafts = saved.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points }));
       setAreas(drafts);
       setOtherAreas(saved.areas.filter((area) => area.geometry.type !== "geo"));
+      setHistory(saved.history ?? []);
       const L = await loadLeaflet().catch(() => null);
       if (cancelled || !host.current) return;
       if (!L) { setMapNote("The map didn't load. Check the connection and reopen."); return; }
       LRef.current = L;
       const map = L.map(host.current, { maxZoom: 21, zoomControl: true, doubleClickZoom: false });
       mapRef.current = map;
-      const tiles = L.tileLayer(IMAGERY.url, { attribution: IMAGERY.attribution, maxZoom: 21, maxNativeZoom: 19 });
+      const tiles = L.tileLayer(esriTileUrl("tile"), { attribution: IMAGERY.attribution, maxZoom: 21, maxNativeZoom: 19 });
       tiles.on("tileerror", () => setMapNote("Some imagery tiles didn't load. Zoom out a step or try again."));
       tiles.addTo(map);
-      L.tileLayer(IMAGERY.labels, { maxZoom: 21, maxNativeZoom: 19, opacity: 0.8 }).addTo(map);
+      L.tileLayer(esriTileUrl("labels"), { maxZoom: 21, maxNativeZoom: 19, opacity: 0.8 }).addTo(map);
       layerRef.current = L.layerGroup().addTo(map);
       // The dialog lays out after the map is created; keep Leaflet's size in step so every tile loads.
       const observer = new ResizeObserver(() => map.invalidateSize());
@@ -144,7 +157,11 @@ export function SatelliteMeasure({
       });
       skipPinZoom += 1;
       map.setView([start.lat, start.lng], spot.found && spot.precision === "address" ? 20 : spot.found ? 17 : 13);
-      if (savedPin) {
+      if (!pinPath) {
+        setPinState("saved");
+        setPinStatus("confirmed");
+        setMapNote("Lead pre-quote. Drag the pin onto the right house if the lookup is off, then trace.");
+      } else if (savedPin) {
         setPinState("saved");
         setPinStatus(savedPin.status);
         setMapNote("Saved pin for this estimate. Drag it if it's on the wrong house.");
@@ -167,7 +184,7 @@ export function SatelliteMeasure({
     })();
     return () => { cancelled = true; mapRef.current?.remove(); mapRef.current = null; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [estimateId]);
+  }, [estimateId, leadId]);
 
   useEffect(() => {
     const el = mapRef.current?.getContainer?.();
@@ -219,9 +236,16 @@ export function SatelliteMeasure({
   async function persistPin(moved: boolean) {
     const pos = pinPos.current;
     if (!pos) return;
+    if (!pinPath) {
+      setPinState("saved");
+      setPinStatus(moved ? "moved" : "confirmed");
+      setPinWarning(null);
+      setMapNote(moved ? "Pin moved. You can trace now." : "Pin confirmed. You can trace now.");
+      return;
+    }
     setPinBusy(true);
     try {
-      const result = await api<{ pin: SavedPin }>(`/estimates/${estimateId}/pin`, { method: "PUT", body: JSON.stringify({ lat: pos.lat, lng: pos.lng, moved }) });
+      const result = await api<{ pin: SavedPin }>(pinPath, { method: "PUT", body: JSON.stringify({ lat: pos.lat, lng: pos.lng, moved }) });
       setPinState("saved");
       setPinStatus(result.pin?.status ?? (moved ? "moved" : "confirmed"));
       setPinWarning(null);
@@ -253,14 +277,15 @@ export function SatelliteMeasure({
   async function save(): Promise<boolean> {
     setBusy(true);
     try {
-      const result = await api<{ areas: MeasuredArea[] }>(`/estimates/${estimateId}/measurements`, {
+      const result = await api<{ areas: MeasuredArea[]; history?: typeof history }>(measurePath, {
         method: "PUT",
         body: JSON.stringify({ areas: [...areas.map((area) => ({ id: area.id, label: area.label, kind: area.kind, source: "satellite", geometry: { type: "geo", points: area.points }, accuracy: { method: "imagery", estErrorPct: 8 }, capturedWith: IMAGERY.name })), ...otherAreas] }),
       });
       setOtherAreas(result.areas.filter((area) => area.geometry.type !== "geo"));
       setAreas(result.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points })));
+      setHistory(result.history ?? []);
       setDirty(false);
-      setStatus({ ok: true, text: `Saved ${result.areas.length} area${result.areas.length === 1 ? "" : "s"} with this estimate.` });
+      setStatus({ ok: true, text: `Saved ${result.areas.length} area${result.areas.length === 1 ? "" : "s"} with this ${leadId && !estimateId ? "lead" : "estimate"}.` });
       return true;
     } catch (err) {
       setStatus({ ok: false, text: err instanceof Error ? `Didn't save: ${err.message}` : "Didn't save. Try again." });
@@ -271,6 +296,7 @@ export function SatelliteMeasure({
   }
 
   async function apply() {
+    if (!estimateId) { setStatus({ ok: false, text: "Convert this lead to an estimate to put the measurement on a line." }); return; }
     if (!target) { setStatus({ ok: false, text: "Pick the line to fill in." }); return; }
     if (!(total > 0)) { setStatus({ ok: false, text: "Trace at least one area first." }); return; }
     if (!(await beforeApply())) return;
@@ -286,6 +312,33 @@ export function SatelliteMeasure({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function applyMaterials() {
+    if (!estimateId) { setStatus({ ok: false, text: "Convert this lead to an estimate before applying materials." }); return; }
+    if (!(await beforeApply())) return;
+    if (dirty && !(await save())) return;
+    setBusy(true);
+    try {
+      const result = await api<{ calc: { billableSqFt: number; baseCoatGallons: number; topcoatGallons: number; flakeBoxes: number } }>(`/estimates/${estimateId}/measurements/apply-materials`, {
+        method: "POST",
+        body: JSON.stringify({ optionId, includePrimer, sqFt: total || Number(manualSqFt) || undefined }),
+      });
+      onApplied(`Applied ${fmt(result.calc.billableSqFt)} sq ft with ${fmt(result.calc.baseCoatGallons)} gal base coat, ${fmt(result.calc.topcoatGallons)} gal topcoat, and ${result.calc.flakeBoxes} flake box${result.calc.flakeBoxes === 1 ? "" : "es"}. Nothing was sent to the customer.`);
+    } catch (err) {
+      setStatus({ ok: false, text: err instanceof Error ? err.message : "Materials didn't apply." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function addManualArea() {
+    const sqFt = Number(manualSqFt);
+    if (!(sqFt > 0)) { setStatus({ ok: false, text: "Type the square footage first." }); return; }
+    const label = MEASURE_KINDS.find((k) => k.value === newKind)!.label.replace(/ \(.*\)$/, "");
+    setOtherAreas((list) => [...list, { id: newId(), label, kind: newKind, source: "manual", geometry: { type: "none" }, sqFt, linearFt: 0 }]);
+    setManualSqFt("");
+    setDirty(true);
   }
 
   return (
@@ -346,6 +399,7 @@ export function SatelliteMeasure({
                     <input aria-label="Area name" className="h-7 min-w-0 flex-1 rounded border border-line px-2" value={area.label} maxLength={60} onChange={(event) => { setAreas(areas.map((item) => item.id === area.id ? { ...item, label: event.target.value } : item)); setDirty(true); }} />
                     <b className="whitespace-nowrap" data-testid="area-sqft">{fmt(sq(area.points))} sq ft</b>
                   </div>
+                  <p className="mt-0.5 pl-5 text-[11px] text-muted" data-testid="area-linear">{fmt(areaLinearFt({ kind: area.kind, geometry: { type: "geo", points: area.points } }))} linear ft</p>
                   <div className="mt-1 flex gap-3 pl-5 text-[11px]">
                     <button type="button" className="text-accent" onClick={() => setEditing(editing === area.id ? null : area.id)}>{editing === area.id ? "Done editing" : "Edit corners"}</button>
                     <button type="button" className="text-attention" onClick={() => { setAreas(areas.filter((item) => item.id !== area.id)); setEditing(null); setDirty(true); }}>Delete</button>
@@ -357,19 +411,51 @@ export function SatelliteMeasure({
             {otherAreas.map((area) => (
               <div key={area.id} className="flex items-center justify-between rounded border border-dashed border-line px-2 py-1.5" data-testid="other-area-row">
                 <span>{area.label} <span className="text-muted">({area.source === "ar" ? "AR on site" : "typed in"})</span></span>
-                <span className="flex items-center gap-2"><b>{fmt(area.sqFt)} sq ft</b><button type="button" className="text-[11px] text-attention" onClick={() => { setOtherAreas(otherAreas.filter((item) => item.id !== area.id)); setDirty(true); }}>Delete</button></span>
+                <span className="flex items-center gap-2"><b>{fmt(area.sqFt)} sq ft · {fmt(area.linearFt || 0)} lf</b><button type="button" className="text-[11px] text-attention" onClick={() => { setOtherAreas(otherAreas.filter((item) => item.id !== area.id)); setDirty(true); }}>Delete</button></span>
               </div>
             ))}
+            <div className="rounded border border-line px-2 py-1.5 text-[11px]" data-testid="manual-measure-entry">
+              <p className="font-medium">Type sq ft or measure on site</p>
+              <div className="mt-1 flex gap-1">
+                <input aria-label="Typed square feet" data-testid="manual-sqft" className="h-8 min-w-0 flex-1 rounded border border-line px-2" inputMode="decimal" placeholder="Sq ft" value={manualSqFt} onChange={(event) => { if (/^\d*\.?\d*$/.test(event.target.value)) setManualSqFt(event.target.value); }} />
+                <Button type="button" size="sm" variant="outline" onClick={addManualArea}>Add typed area</Button>
+              </div>
+              <p className="mt-1 text-muted">On a phone, use Measure on site for AR, LiDAR, or length × width when the camera can't lock a floor.</p>
+            </div>
             {AR_MEASURE_FLAG ? (
               <div className="rounded border border-line px-2 py-1.5 text-[11px]" data-testid="ar-measure-entry">
                 <Button type="button" size="sm" variant="outline" disabled={!ar.available || busy} onClick={() => void measureWithAr(MEASURE_KINDS.find((k) => k.value === newKind)!.label.replace(/ \(.*\)$/, ""), newKind).then((area) => { if (area) { setOtherAreas((list) => [...list, area]); setDirty(true); } })}>Measure with phone AR</Button>
-                {!ar.available ? <p className="mt-1 text-muted">AR measuring works in the SPL phone app (coming with the store apps). In a browser, trace from satellite or type the sq ft.</p> : null}
+                {!ar.available ? <p className="mt-1 text-muted">AR measuring works in the SPL Field phone app. In a browser, trace from satellite or type the sq ft.</p> : null}
               </div>
-            ) : null}
+            ) : (
+              <div className="rounded border border-line px-2 py-1.5 text-[11px]" data-testid="ar-measure-entry">
+                <p className="text-muted">On-site AR / LiDAR lives in the SPL Field phone app, with a length × width fallback on phones without LiDAR.</p>
+              </div>
+            )}
             {editing ? <p className="text-[11px] text-muted">Drag the white handles to the true corners. Right-click a handle to remove that corner.</p> : null}
             <div className="flex items-center justify-between rounded bg-ink px-3 py-2 text-white" data-testid="measure-total">
-              <span>Total</span><b className="text-base">{fmt(total)} sq ft</b>
+              <span>Total</span><b className="text-base">{fmt(total)} sq ft · {fmt(linear)} linear ft</b>
             </div>
+            {calc ? (
+              <div className="rounded border border-line px-2 py-1.5 text-[11px]" data-testid="material-calc">
+                <p className="font-medium">Material and crew</p>
+                <p className="mt-1">{fmt(calc.billableSqFt)} sq ft with {calc.wasteFactorPct}% waste</p>
+                <p>Base coat {fmt(calc.baseCoatGallons)} gal · Topcoat {fmt(calc.topcoatGallons)} gal</p>
+                <p>Flake {fmt(calc.flakeLbs)} lb · {calc.flakeBoxes} box{calc.flakeBoxes === 1 ? "" : "es"}</p>
+                <p>Crew {fmt(calc.crewHours)} hr · {fmt(calc.crewDays)} day{calc.crewDays === 1 ? "" : "s"} ({calc.crewSize}-person crew)</p>
+                <label className="mt-1 flex items-center gap-1"><input type="checkbox" checked={includePrimer} onChange={(event) => setIncludePrimer(event.target.checked)} data-testid="include-primer" /> Include moisture barrier primer{includePrimer ? ` (${fmt(calc.primerGallons)} gal)` : ""}</label>
+              </div>
+            ) : null}
+            {history.length ? (
+              <div className="rounded border border-line px-2 py-1.5 text-[11px]" data-testid="measure-history">
+                <p className="font-medium">Measurement history</p>
+                <ul className="mt-1 space-y-0.5">
+                  {history.slice(0, 5).map((row) => (
+                    <li key={row.id}>{new Date(row.createdAt).toLocaleString()} · {fmt(row.totalSqFt)} sq ft · {row.areaCount} area{row.areaCount === 1 ? "" : "s"}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <p className="rounded border border-[#e7c66a] bg-[#fff8e1] px-2 py-1.5 text-[11px] text-[#5c4300]" data-testid="garage-note">
               Satellite shows the outside footprint only. Interior garage size (walls, steps, stem walls) must be confirmed on site, along with moisture testing, before final pricing.
             </p>
@@ -387,6 +473,7 @@ export function SatelliteMeasure({
                   </optgroup> : null}
                 </select>
                 <Button type="button" className="w-full" disabled={busy || !(total > 0) || !target} onClick={() => void apply()} data-testid="apply-measure">Apply {fmt(total)} sq ft to estimate</Button>
+                <Button type="button" className="w-full" variant="outline" disabled={busy || !(total > 0 || Number(manualSqFt) > 0)} onClick={() => void applyMaterials()} data-testid="apply-materials">Apply to Estimate</Button>
               </div>
             ) : <p className="text-[11px] text-muted">The office puts the total on the estimate.</p>}
             {status ? <p className={`rounded px-2 py-1 text-[11px] ${status.ok ? "bg-[#e8f5e9] text-[#1b5e20]" : "bg-[#fdecea] text-[#b3261e]"}`} role="status">{status.text}</p> : null}
