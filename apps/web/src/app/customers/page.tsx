@@ -27,8 +27,8 @@ export default function CustomersPage() {
     <div>
       <h1 className="text-2xl font-medium">Customers <span className="text-sm text-muted" data-testid="customer-count">{customers.length} {search.query ? (customers.length === 1 ? "match" : "matches") : "records"}</span></h1>
       <ListSearchBox value={search.text} onChange={search.setText} label="Search customers" placeholder="Search by name, address, zip or phone" testId="customer-search" />
-      <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-white">
-        <table className="min-w-full text-left text-[12px]">
+      <div className="spl-table-wrap mt-3 overflow-x-auto rounded-lg border border-line bg-white">
+        <table className="w-full text-left text-[12px]">
           <thead className="text-[10px] uppercase text-muted"><tr><th className="px-3 py-2">Name</th><th className="px-3 py-2">Address</th><th className="px-3 py-2">Phone</th><th className="px-3 py-2">Jobs</th></tr></thead>
           <tbody>
             {customers.map((customer) => (

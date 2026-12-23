@@ -59,8 +59,8 @@ export default function JobsPage() {
           </button>
         ))}
       </div>
-      <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-white">
-        <table className="min-w-full text-left text-[12px]">
+      <div className="spl-table-wrap mt-3 overflow-x-auto rounded-lg border border-line bg-white">
+        <table className="w-full text-left text-[12px]">
           <thead className="text-[10px] uppercase text-muted">
             <tr>
               <th className="px-3 py-2">Job #</th>

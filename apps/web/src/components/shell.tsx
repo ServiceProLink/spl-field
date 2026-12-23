@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { setCompanyTimeZone } from "@/lib/company-tz";
 import { JOB_STATUS_LABEL, mobileAccess, webPageAccess, type JobStatus } from "@serviceprolink/shared";
 import { API_URL, DEMO_MODE, PUBLIC_DEMO_SIGNUP_URL, api, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
@@ -51,8 +51,21 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
+  const chromeRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => setMenuOpen(false), [path]);
+
+  useEffect(() => {
+    const chrome = chromeRef.current;
+    if (!chrome) return;
+    const apply = () => {
+      document.documentElement.style.setProperty("--spl-sticky-top", `${Math.ceil(chrome.getBoundingClientRect().height)}px`);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(chrome);
+    return () => observer.disconnect();
+  }, [path, menuOpen, session]);
 
   // Back/forward can restore a page from the browser's back-forward cache with the old signed-in screen.
   // If the token is gone by then, go to the sign-in page instead of showing the restored dashboard.
@@ -197,7 +210,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </button>
           </div>
         ) : null}
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-line bg-white px-4 py-2">
+        <div ref={chromeRef} className="spl-sticky-chrome">
+        <header className="flex items-center gap-3 border-b border-line bg-white px-4 py-2">
           <form
             className="relative flex min-w-0 flex-1 items-center gap-2"
             role="search"
@@ -293,6 +307,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
           ) : null}
         </nav>
+        </div>
         {session?.trial?.active && session.access?.mode !== "read_only" ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-tint px-4 py-2 text-[12px]" data-testid="trial-banner">
             <span>
