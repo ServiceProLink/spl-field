@@ -96,6 +96,27 @@ export function migrate(db: DB): void {
   ensureColumn(db, "estimate_lines", "description", "TEXT");
   ensureColumn(db, "estimate_lines", "color", "TEXT");
   ensureColumn(db, "estimate_lines", "notes", "TEXT");
+  // Interactive estimates: optional add-ons, Good/Better/Best packages, flake picker, locked customer choices.
+  ensureColumn(db, "estimate_lines", "optional", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "estimate_lines", "optional_default", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "estimate_options", "recommended", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "estimate_options", "highlights_json", "TEXT");
+  ensureColumn(db, "estimates", "package_mode", "TEXT NOT NULL DEFAULT 'single'");
+  ensureColumn(db, "estimates", "offer_flake_picker", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "estimates", "flake_swatches_json", "TEXT");
+  ensureColumn(db, "estimates", "selected_flake_color", "TEXT");
+  ensureColumn(db, "estimates", "selected_addon_ids", "TEXT");
+  ensureColumn(db, "estimates", "approved_total", "REAL");
+  ensureColumn(db, "estimates", "approved_deposit", "REAL");
+  ensureColumn(db, "estimate_approvals", "selected_addon_ids", "TEXT");
+  ensureColumn(db, "estimate_approvals", "flake_color", "TEXT");
+  ensureColumn(db, "estimate_approvals", "approved_total", "REAL");
+  ensureColumn(db, "estimate_approvals", "approved_deposit", "REAL");
+  ensureColumn(db, "companies", "financing_enabled", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(db, "companies", "financing_apr", "REAL");
+  ensureColumn(db, "companies", "financing_term_months", "INTEGER");
+  ensureColumn(db, "companies", "financing_apply_url", "TEXT");
+  ensureColumn(db, "companies", "flake_swatches_json", "TEXT");
   // Cost book detail: how the item is sold, what one unit covers, and where the numbers came from.
   ensureColumn(db, "price_book_items", "unit_size", "TEXT");
   ensureColumn(db, "price_book_items", "coverage", "REAL");

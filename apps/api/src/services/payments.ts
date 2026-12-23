@@ -6,6 +6,7 @@ import { canDispatch } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
 import { withStopFooter } from "./compliance";
 import { customerPaymentInfo, effectiveDepositAmount, feeRateText, processingFee, type CustomerPaymentInfo } from "./estimatePricing";
+import { companyFinancing, companyFlakeSwatches, saveCompanyChoiceSettings } from "./estimateChoices";
 import { ApiError } from "./errors";
 import { autoCreateJobIfEnabled } from "./autoJob";
 import { decodePngDataUrl } from "./png";
@@ -195,10 +196,22 @@ export function presentPaymentSettings(db: DB, user: SessionUser) {
     acceptAch: row ? Boolean(row.accept_ach) : true,
     ...feeSettings(customerPaymentInfo(db, user.companyId)),
     autoSendReceipts: Boolean(loadCompany(db, user.companyId).auto_send_receipts),
+    ...choiceSettings(db, user.companyId),
     applicationFeePercent: applicationFeePercent(),
     onlineReady: onlineReady(db, user.companyId),
     stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY?.trim()) && mode === "stripe",
     webhookConfigured: Boolean(process.env.STRIPE_WEBHOOK_SECRET?.trim()) && mode === "stripe",
+  };
+}
+
+function choiceSettings(db: DB, companyId: string) {
+  const financing = companyFinancing(db, companyId);
+  return {
+    financingEnabled: financing.enabled,
+    financingApr: financing.apr,
+    financingTermMonths: financing.termMonths,
+    financingApplyUrl: financing.applyUrl,
+    flakeSwatches: companyFlakeSwatches(db, companyId),
   };
 }
 
@@ -453,6 +466,7 @@ export function updatePaymentSettings(deps: AppDeps, user: SessionUser, input: R
   if (input.achFeePercent !== undefined) run(deps.db, `UPDATE companies SET ach_fee_percent = ? WHERE id = ?`, rate(input.achFeePercent, "ACH fee percent", 10), user.companyId);
   if (input.achFeeCap !== undefined) run(deps.db, `UPDATE companies SET ach_fee_cap = ? WHERE id = ?`, rate(input.achFeeCap, "ACH fee maximum", 100), user.companyId);
   if (input.autoSendReceipts !== undefined) run(deps.db, `UPDATE companies SET auto_send_receipts = ? WHERE id = ?`, input.autoSendReceipts ? 1 : 0, user.companyId);
+  saveCompanyChoiceSettings(deps.db, user.companyId, input);
   return presentPaymentSettings(deps.db, user);
 }
 

@@ -12,6 +12,7 @@ import { id, many, one, run, tx, type DB } from "../db";
 import { assertJobAccess } from "./access";
 import { ApiError } from "./errors";
 import { createEstimate } from "./office";
+import { selectedAddonIds } from "./estimatePricing";
 import type { AppDeps, SessionUser } from "./types";
 
 function office(user: SessionUser) {
@@ -94,7 +95,9 @@ export function appendAddonToJob(db: DB, estimateId: string, optionIds: string[]
   const ids = optionIds.length ? optionIds : many<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ? ORDER BY position LIMIT 1`, estimateId).map((o) => o.id);
   let position = one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) AS n FROM job_lines WHERE job_id = ?`, job.id)?.n ?? 0;
   for (const optionId of ids) {
-    for (const line of many<TemplateLine>(db, `SELECT kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes FROM estimate_lines WHERE option_id = ? ORDER BY position`, optionId)) {
+    const selected = new Set(selectedAddonIds(db, estimateId));
+    for (const line of many<TemplateLine & { id: string; optional?: number | null }>(db, `SELECT id, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes, optional FROM estimate_lines WHERE option_id = ? ORDER BY position`, optionId)) {
+      if (line.optional && !selected.has(line.id)) continue;
       position += 1;
       run(
         db,

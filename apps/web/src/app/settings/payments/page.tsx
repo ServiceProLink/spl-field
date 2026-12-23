@@ -31,6 +31,11 @@ type Settings = {
   stripeConfigured: boolean;
   webhookConfigured: boolean;
   autoSendReceipts: boolean;
+  financingEnabled: boolean;
+  financingApr: number;
+  financingTermMonths: number;
+  financingApplyUrl: string | null;
+  flakeSwatches: { id: string; name: string; hex: string }[];
 };
 
 const money = (value: number) => `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -205,6 +210,46 @@ export default function PaymentSettingsPage() {
                 </p>
               ) : null}
               <Button type="submit" className="mt-3">Save processing fee</Button>
+            </form>
+            <form
+              className="rounded-lg border border-line bg-white p-4 text-[12px]"
+              data-testid="financing-settings"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                void patch({
+                  financingEnabled: form.get("financingEnabled") === "on",
+                  financingApr: form.get("financingApr"),
+                  financingTermMonths: form.get("financingTermMonths"),
+                  financingApplyUrl: form.get("financingApplyUrl"),
+                });
+              }}
+            >
+              <h2 className="text-lg">Customer financing estimate</h2>
+              <p className="mt-1 text-[12px] text-muted">Shows “As low as $XX/mo” on estimates. This is an estimate only. Paste a Wisetack (or other) application link when you have one.</p>
+              <label className="mt-2 flex items-center gap-2 py-1 text-[13px]"><input className="h-4 w-4 accent-[#ff7a1a]" type="checkbox" name="financingEnabled" defaultChecked={settings.financingEnabled} /> Show monthly financing estimates</label>
+              <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                <label className="block text-[12px] font-semibold">APR (%)<input name="financingApr" inputMode="decimal" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" defaultValue={settings.financingApr} /></label>
+                <label className="block text-[12px] font-semibold">Term (months)<input name="financingTermMonths" inputMode="numeric" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" defaultValue={settings.financingTermMonths} /></label>
+                <label className="block text-[12px] font-semibold">Application URL<input name="financingApplyUrl" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" placeholder="https://" defaultValue={settings.financingApplyUrl ?? ""} /></label>
+              </div>
+              <p className="mt-2 text-[11px] text-muted">Estimated monthly payment, subject to credit approval.</p>
+              <Button type="submit" className="mt-3">Save financing</Button>
+            </form>
+            <form
+              className="rounded-lg border border-line bg-white p-4 text-[12px]"
+              data-testid="flake-swatch-settings"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const names = String(form.get("flakeNames") ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+                void patch({ flakeSwatches: names.map((name, index) => ({ id: name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), name, hex: settings.flakeSwatches[index]?.hex ?? "#8a8175" })) });
+              }}
+            >
+              <h2 className="text-lg">Flake color swatches</h2>
+              <p className="mt-1 text-[12px] text-muted">One color name per line. Homeowners pick from this list when an estimate offers the flake picker.</p>
+              <textarea name="flakeNames" className="mt-2 min-h-32 w-full rounded-lg border border-line p-3 text-[13px]" defaultValue={settings.flakeSwatches.map((item) => item.name).join("\n")} />
+              <Button type="submit" className="mt-3">Save flake colors</Button>
             </form>
             <div className="mt-6 rounded-lg border border-line bg-white p-4">
               <h2 className="text-sm font-medium">Payment receipts</h2>

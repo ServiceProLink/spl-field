@@ -60,8 +60,8 @@ export function paymentMethodLines(company: DocCompany): string[] {
   return lines;
 }
 
-export type DocLine = { id: string; name: string; description: string | null; color?: string | null; notes?: string | null; unit: string | null; qty: number; unitPrice: number; total: number };
-export type DocOption = { id: string; position: number; name: string; description: string | null; subtotal: number; lines: DocLine[]; totals?: OptionPricing };
+export type DocLine = { id: string; name: string; description: string | null; color?: string | null; notes?: string | null; unit: string | null; qty: number; unitPrice: number; total: number; optional?: boolean };
+export type DocOption = { id: string; position: number; name: string; description: string | null; subtotal: number; lines: DocLine[]; totals?: OptionPricing & { monthly?: number | null }; recommended?: boolean; highlights?: string[] };
 
 export type DocEstimate = {
   number: string;
@@ -83,8 +83,13 @@ export type DocEstimate = {
   deposit: { amount: number; paid: number; balance: number; status: string };
   termsVersion?: { version: number; newer: boolean } | null;
   approvedTermsVersion?: { version: number; newer: boolean } | null;
-  approval: { signerName: string | null; signedAt: string; timezone: string; optionId?: string | null; consentText?: string | null } | null;
+  approval: { signerName: string | null; signedAt: string; timezone: string; optionId?: string | null; consentText?: string | null; flakeColor?: string | null; approvedTotal?: number | null } | null;
   decline: { signerName: string | null; reason: string | null; declinedAt: string; timezone: string } | null;
+  packageMode?: string;
+  offerFlakePicker?: boolean;
+  flakeSwatches?: { id: string; name: string; hex: string }[];
+  selectedFlakeColor?: string | null;
+  financing?: { enabled: boolean; apr: number; termMonths: number; applyUrl: string | null; disclosure: string } | null;
 };
 
 export type DocLinks = {
@@ -98,7 +103,7 @@ export type DocLinks = {
   logoUrl?: string | null;
 };
 
-export type OptionTotals = OptionPricing;
+export type OptionTotals = OptionPricing & { monthly?: number | null };
 
 type TotalsEstimate = Pick<DocEstimate, "discountAmount" | "discountName" | "taxRate" | "discountPercent" | "discountCap" | "depositAmount" | "depositPercent">;
 
@@ -270,8 +275,8 @@ export function renderEstimateDocument(
       const totals = optionTotals(estimate, option);
       const rows = option.lines
         .map((line) => {
-          return `<div class="line" role="row">
-            <div class="d" role="cell"><div class="n">${esc(line.name)}</div>${line.description ? `<div class="sub">${esc(line.description)}</div>` : ""}${line.color ? `<div class="sub">Color: <strong>${esc(line.color)}</strong></div>` : ""}${line.notes ? `<div class="sub">Notes: ${esc(line.notes)}</div>` : ""}
+          return `<div class="line${line.optional ? " optional" : ""}" role="row">
+            <div class="d" role="cell"><div class="n">${esc(line.name)}${line.optional ? ` <span class="pill">Optional add-on</span>` : ""}</div>${line.description ? `<div class="sub">${esc(line.description)}</div>` : ""}${line.color ? `<div class="sub">Color: <strong>${esc(line.color)}</strong></div>` : ""}${line.notes ? `<div class="sub">Notes: ${esc(line.notes)}</div>` : ""}
               <div class="m">${esc(qtyWithUnit(line.qty, line.unit))} × ${esc(unitPriceWithUnit(line.unitPrice, line.unit))}</div></div>
             <div class="q" role="cell">${esc(qtyWithUnit(line.qty, line.unit))}</div>
             <div class="p" role="cell">${esc(usd(line.unitPrice))}</div>
@@ -280,9 +285,12 @@ export function renderEstimateDocument(
         })
         .join("");
       const chosen = chosenId === option.id;
-      return `<section class="option${chosen ? " chosen" : ""}" aria-label="${esc(option.name)}">
+      const highlights = (option.highlights ?? []).map((item) => `<li>${esc(item)}</li>`).join("");
+      const monthly = totals.monthly && estimate.financing?.enabled ? `<tr class="fin"><td>As low as</td><td>${usd(totals.monthly)}/mo</td></tr>` : "";
+      return `<section class="option${chosen ? " chosen" : ""}${option.recommended ? " recommended" : ""}" aria-label="${esc(option.name)}">
         <div class="opt-head"><div>${multi ? `<div class="eyebrow">Option ${index + 1} of ${estimate.options.length}</div>` : ""}<h2>${esc(option.name)}</h2>
-        ${option.description ? `<p class="desc">${esc(option.description)}</p>` : ""}</div>${chosen ? `<span class="pill ok">Approved</span>` : ""}</div>
+        ${option.recommended ? `<span class="pill rec">Recommended</span>` : ""}
+        ${option.description ? `<p class="desc">${esc(option.description)}</p>` : ""}${highlights ? `<ul class="highlights">${highlights}</ul>` : ""}</div>${chosen ? `<span class="pill ok">Approved</span>` : ""}</div>
         <div class="lines" role="table">
           <div class="line head" role="row"><div role="columnheader">Description</div><div class="q" role="columnheader">Qty</div><div class="p" role="columnheader">${priceHeader(option)}</div><div class="a" role="columnheader">Amount</div></div>
           ${rows || `<div class="line"><div class="d"><div class="sub">No line items yet.</div></div></div>`}
@@ -292,6 +300,7 @@ export function renderEstimateDocument(
           ${totals.discount > 0 ? `<tr class="disc"><td>${esc(discountLabel(totals))}</td><td>-${usd(totals.discount)}</td></tr>` : ""}
           <tr><td>Tax${totals.taxRate ? ` (${trimNumber(totals.taxRate)}%)` : ""}</td><td>${usd(totals.tax)}</td></tr>
           <tr class="grand"><td>${multi ? "Option total" : "Total"}</td><td>${usd(totals.total)}</td></tr>
+          ${monthly}
           ${multi && totals.depositPercent !== null && totals.deposit > 0 ? `<tr class="dep"><td>${esc(depositLabel(totals))}</td><td>${usd(totals.deposit)}</td></tr>` : ""}
         </table>
       </section>`;
@@ -319,6 +328,12 @@ export function renderEstimateDocument(
     : "";
   const care = company.estimateCareNote?.trim()
     ? `<section class="block"><h3>After your install</h3><p class="note">${esc(company.estimateCareNote!.trim()).replace(/\n/g, "<br>")}</p></section>`
+    : "";
+  const flake = estimate.offerFlakePicker
+    ? `<section class="block"><h3>Flake color</h3>${estimate.selectedFlakeColor ? `<p class="note">Chosen color: <strong>${esc(estimate.selectedFlakeColor)}</strong></p>` : `<p class="note">Pick your flake color on the approval page before you approve.</p>`}<div class="swatches">${(estimate.flakeSwatches ?? []).map((item) => `<span class="swatch"><i style="background:${esc(item.hex)}"></i>${esc(item.name)}</span>`).join("")}</div></section>`
+    : "";
+  const financeNote = estimate.financing?.enabled
+    ? `<p class="note">${esc(estimate.financing.disclosure)} Example assumes ${trimNumber(estimate.financing.apr)}% APR over ${estimate.financing.termMonths} months.${estimate.financing.applyUrl ? ` <a href="${esc(estimate.financing.applyUrl)}" target="_blank" rel="noopener">Apply for financing</a>.` : ""}</p>`
     : "";
 
   const banner =
@@ -380,9 +395,19 @@ a{color:var(--accent);text-decoration:none}
 .overview p{margin:0;white-space:pre-wrap}
 .banner{border-radius:10px;padding:12px 16px;margin:0 0 18px;font-size:14px}
 .banner.ok{background:#e7f4ec;color:var(--ok)}.banner.muted{background:#f0f2f5;color:#3d4a59}.banner.warn{background:#fff4e0;color:#7a4b00}
-.options{display:${layout === "side" ? "grid" : "block"};grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.options{display:${layout === "side" ? "grid" : "block"};grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.options .line{grid-template-columns:${layout === "side" ? "1fr auto" : "1fr 110px 120px 110px"}}
+${layout === "side" ? ".options .line .q,.options .line .p,.options .line.head .q,.options .line.head .p{display:none}.options .line.head{display:none}.options .m{display:block;font-size:12.5px;color:var(--muted);margin-top:2px}.options .totals{width:100%}" : ""}
 .option{border:1px solid var(--line);border-radius:12px;padding:18px 18px 10px;margin-bottom:16px}
 .option.chosen{border-color:#8cc8a2;box-shadow:0 0 0 3px #e7f4ec}
+.option.recommended{border-color:#9bb7ff}
+.highlights{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
+.pill.rec{background:#e8f0ff;color:var(--accent);margin-left:8px}
+.line.optional .n{font-weight:600}
+.totals .fin td{color:var(--muted);font-size:13px}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.swatch{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 10px 4px 4px;font-size:12.5px}
+.swatch i{width:18px;height:18px;border-radius:50%;display:inline-block;border:1px solid rgba(0,0,0,.12)}
 .opt-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
 .eyebrow{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
 .option h2{font-size:17px;margin:0;font-weight:700}
@@ -444,6 +469,8 @@ a{color:var(--accent);text-decoration:none}
     ${estimate.summary?.trim() ? `<section class="overview"><div class="label">Project overview</div><p>${esc(estimate.summary.trim())}</p></section>` : ""}
     ${multi && state === "open" ? `<p class="sub" style="margin:0 0 10px">Choose one option when you approve.</p>` : ""}
     <div class="options">${optionHtml}</div>
+    ${flake}
+    ${financeNote}
     ${payment}
     ${care}
     ${cta}
@@ -723,7 +750,7 @@ export function renderEstimatePdfDocument(
     y -= 22;
     for (const line of option.lines) {
       const nameLines = wrap(line.name, 10, 250, true);
-      const detailLines = [...(line.description ? wrap(line.description, 8.5, 250) : []), ...(line.color ? [`Color: ${line.color}`] : []), ...(line.notes ? wrap(`Notes: ${line.notes}`, 8.5, 250) : [])];
+      const detailLines = [...(line.optional ? ["Optional add-on"] : []), ...(line.description ? wrap(line.description, 8.5, 250) : []), ...(line.color ? [`Color: ${line.color}`] : []), ...(line.notes ? wrap(`Notes: ${line.notes}`, 8.5, 250) : [])];
       ensure(nameLines.length * 12 + detailLines.length * 10 + 10);
       right(cQty, y, qtyWithUnit(line.qty, line.unit), 10);
       right(cPrice, y, usd(line.unitPrice), 10);
@@ -752,6 +779,11 @@ export function renderEstimatePdfDocument(
     if (totals.depositPercent !== null && totals.deposit > 0) {
       text(tl, y, depositLabel(totals), 10, false, MUTED);
       right(cAmt - 6, y, usd(totals.deposit), 10, true);
+      y -= 14;
+    }
+    if (totals.monthly && estimate.financing?.enabled) {
+      text(tl, y, "As low as", 10, false, MUTED);
+      right(cAmt - 6, y, `${usd(totals.monthly)}/mo`, 10, true);
       y -= 14;
     }
     y -= 8;
