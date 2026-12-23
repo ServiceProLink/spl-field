@@ -249,7 +249,7 @@ function floorPreviewHtml(estimate: DocEstimate, visualizerBase?: string | null)
         <input type="range" min="0" max="100" value="50" aria-label="Compare before and after floor preview" />
         <script>(function(){var root=document.currentScript&&document.currentScript.parentElement;if(!root)return;var wrap=root.querySelector(".before-wrap");var img=wrap&&wrap.querySelector("img");var range=root.querySelector("input");function fit(){if(img)img.style.width=root.clientWidth+"px"}function set(v){if(wrap)wrap.style.width=v+"%"}fit();set(range?range.value:50);if(range)range.addEventListener("input",function(){set(range.value)});addEventListener("resize",fit);if(img)img.addEventListener("load",fit)})();</script>
       </div>
-      <p class="fine">${esc(item.caption || "Illustrative preview")} · ${esc(item.swatchName)}. Existing expansion and control joints stay visible. Colors can vary from the finished floor.</p>`;
+      <p class="fine" style="color:#344252;font-size:13px">${esc(item.caption || "Illustrative preview")} · ${esc(item.swatchName)}. Existing expansion and control joints stay visible. Colors can vary from the finished floor.</p>`;
     })
     .join("");
   return `<section class="block" data-testid="floor-preview"><h3>Your floor preview</h3>${cards}</section>`;

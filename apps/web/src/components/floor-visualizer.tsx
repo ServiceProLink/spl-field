@@ -147,7 +147,7 @@ export function FloorVisualizer({
         Visualize Floor
       </Button>
       {open ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" data-testid="floor-visualizer">
+        <div className="fixed inset-0 z-[2000] grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" data-testid="floor-visualizer">
           <div className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-4 shadow-xl">
             <div className="flex items-start justify-between gap-2">
               <div>

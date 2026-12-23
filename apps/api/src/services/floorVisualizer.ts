@@ -324,7 +324,7 @@ function estimateForAttach(db: DB, user: SessionUser, row: VizRow, requested?: s
       }
     }
   }
-  throw new ApiError(400, "ESTIMATE_REQUIRED", "Convert this lead to an estimate first, then attach the preview.");
+  throw new ApiError(400, "ESTIMATE_REQUIRED", "Open or create an estimate for this customer first, then attach the preview.");
 }
 
 export function attachVisualization(deps: AppDeps, user: SessionUser, vizId: string, input: Record<string, unknown>) {

@@ -31,6 +31,7 @@ export default function FloorSwatchesPage() {
     try {
       await api("/visualizer/swatches", { method: "POST", body: JSON.stringify({ name, colors: colors.split(",").map((item) => item.trim()) }) });
       setName("");
+      setColors("#C4A574, #8D6B45, #E6D3B0");
       setMessage("Company swatch saved. Estimators will see it in Visualize Floor.");
       await load();
     } catch (err) {
