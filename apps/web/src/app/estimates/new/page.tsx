@@ -9,6 +9,7 @@ import { MemberSelect, SourceSelect } from "@/components/pickers";
 import { JobTypePicker } from "@/components/job-type-picker";
 import { api } from "@/lib/api";
 import { HousePhoto } from "@/components/house-photo";
+import { WalkAndTalkButton } from "@/components/walk-and-talk";
 
 type Found = { id: string; firstName: string; lastName: string; phone: string | null; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null };
 const fullName = (c: Found) => `${c.firstName} ${c.lastName}`.trim();
@@ -101,6 +102,15 @@ function Form() {
         <li className="rounded-lg bg-search px-2.5 py-1 text-muted">3. Review and send</li>
       </ol>
       <p className="mt-2 text-[13px] text-muted">Pick an existing customer or add a new one. Saving does not text or email the customer.</p>
+      {picked ? (
+        <div className="mt-3">
+          <WalkAndTalkButton
+            customerId={picked.id}
+            firstName={picked.firstName}
+            onApplied={(estimateId) => router.push(`/estimates/${estimateId}`)}
+          />
+        </div>
+      ) : null}
       {params.get("start") ? <p className="mt-1 text-xs text-muted">Visit window {params.get("start")}</p> : null}
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <div className="flex gap-2 sm:col-span-2" role="tablist">

@@ -18,6 +18,7 @@ import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { EstimatePricing } from "./EstimatePricing";
 import { MeasureScreen } from "./Measure";
 import { ShowCustomerCard } from "../office/ShowCustomer";
+import { WalkAndTalkCard } from "../office/WalkAndTalk";
 
 /**
  * Estimate detail (office only). Every action here is also office-only on the server:
@@ -416,6 +417,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         </>
       ) : null}
 
+      {editLines ? <WalkAndTalkCard estimateId={estimate.id} onApplied={() => { void load(); setNotice("Walk & Talk lines and notes are on this estimate. Nothing was sent."); }} /> : null}
       <Text style={ui.section}>Line items</Text>
       {lines.length === 0 ? <Text style={ui.meta}>No line items yet.</Text> : null}
       {lines.map((line, index) => (

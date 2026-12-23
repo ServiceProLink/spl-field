@@ -86,6 +86,7 @@ import { ask, askSuggestions } from "./services/ai/ask";
 import { listEstimatePhotos, listPhotoIssues, readEstimatePhoto, resolvePhotoIssue, saveEstimatePhoto } from "./services/photos";
 import { createPhotoIssue, getPhotoIssue, listPhotoIssueRecords, readPhotoIssueImage, resolvePhotoIssueRecord } from "./services/photoIssues";
 import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
+import { applyWalkAndTalk, assertCanWalkAndTalk, parseWalkAndTalk, readWalkAndTalkAudio, walkAndTalkAudioStatus } from "./services/walkAndTalk";
 import { askMode, satelliteMeasureOn } from "./services/capabilities";
 import { adminFeedbackScreenshot, adminListFeedback, feedbackScreenshotForUser, checkAdminFeedbackToken, createFeedback, listFeedback, updateFeedback } from "./services/feedback";
 import { checkFeedbackKey, createDemoFeedback, deleteDemoFeedback, demoFeedbackCsv, listDemoFeedback } from "./services/demoFeedback";
@@ -2244,6 +2245,15 @@ export function createApp(deps: AppDeps) {
   authed.post("/estimates/ai-draft", async (c) => c.json({ proposal: await draftEstimateProposal(deps, c.get("user"), (await readJson(c)) as Parameters<typeof draftEstimateProposal>[2]) }));
   authed.post("/estimates/ai-draft/save", async (c) => c.json(saveEstimateProposal(deps, c.get("user"), (await readJson(c)) as Parameters<typeof saveEstimateProposal>[2]), 201));
 
+  // Walk & Talk: record or paste a walkthrough, match this company's price book, then populate after review.
+  authed.get("/estimates/walk-and-talk", (c) => {
+    assertCanWalkAndTalk(deps, c.get("user"));
+    return c.json({ audio: walkAndTalkAudioStatus(), canUse: true });
+  });
+  authed.post("/estimates/walk-and-talk/parse", async (c) => c.json({ proposal: await parseWalkAndTalk(deps, c.get("user"), await readJson(c)) }));
+  authed.post("/estimates/walk-and-talk/audio", async (c) => c.json({ proposal: await parseWalkAndTalk(deps, c.get("user"), await readWalkAndTalkAudio(c)) }));
+  authed.post("/estimates/walk-and-talk/apply", async (c) => c.json(await applyWalkAndTalk(deps, c.get("user"), await readJson(c))));
+
   authed.get("/estimates/:id", (c) => {
     const estimate = getEstimate(deps.db, c.get("user"), c.req.param("id"));
     // Route-based scheduling note (Phase 2, staff-only screen; never on customer pages).
@@ -2547,7 +2557,7 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<R
 
 /** Ordinary text fields are capped; file/image payload fields (CSV text, receipts, signatures, logos) are not. */
 const MAX_TEXT = 20_000;
-const LONG_OK = new Set(["signature", "text", "csv", "content", "receipt", "signatureData", "logoDataUrl", "dataBase64", "dataUrl", "data", "image", "photo", "files"]);
+const LONG_OK = new Set(["signature", "text", "csv", "content", "receipt", "signatureData", "logoDataUrl", "dataBase64", "dataUrl", "data", "image", "photo", "files", "audioBase64", "audio", "transcript"]);
 function findOverlong(value: unknown, key: string, depth = 0): string | null {
   if (LONG_OK.has(key) || depth > 8) return null;
   if (typeof value === "string") return value.length > MAX_TEXT ? key || "text" : null;
