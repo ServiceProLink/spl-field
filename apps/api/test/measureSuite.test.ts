@@ -125,6 +125,40 @@ test("manual sq ft and stem wall save, calc uses company waste, Apply to Estimat
   assert.ok(lines.some((line) => /base coat|foundation/i.test(line.name)));
   assert.ok(lines.some((line) => /topcoat|final/i.test(line.name)));
   assert.ok(lines.some((line) => /flake/i.test(line.name) && line.name !== "Full-broadcast flake system"));
+  const flakeLine = lines.find((line) => /flake/i.test(line.name) && line.name !== "Full-broadcast flake system") as { name: string; qty: number; unit?: string | null } | undefined;
+  assert.ok(flakeLine && flakeLine.qty < 20, "flake qty is boxes, not square feet");
   const blob = JSON.stringify(result);
   assert.doesNotMatch(blob, /expansion joint|control joint/i);
+});
+
+test("Apply to Estimate leaves a flat-priced coating line alone and adds a sq ft line", async () => {
+  const ctx = createContext();
+  const dawn = await login(ctx.app, "dmenke2222@gmail.com");
+  const created = await ctx.app.request("/estimates", {
+    method: "POST",
+    headers: auth(dawn.token),
+    body: JSON.stringify({ firstName: "Sample", lastName: "Flat", phone: "850-555-0177", email: "", address1: "100 Sample St", city: "Pensacola", state: "FL", postalCode: "32502", summary: "Garage", scheduledStart: null, scheduledEnd: null, assigneeUserId: null }),
+  });
+  const estimate = ((await created.json()) as { estimate: { id: string; options: { id: string }[] } }).estimate;
+  await ctx.app.request(`/estimates/${estimate.id}`, {
+    method: "PATCH",
+    headers: auth(dawn.token),
+    body: JSON.stringify({ optionId: estimate.options[0].id, lines: [{ kind: "service", name: "Garage floor coating", unit: "each", qty: 1, unitPrice: 1860 }] }),
+  });
+  await ctx.app.request(`/estimates/${estimate.id}/measurements`, {
+    method: "PUT",
+    headers: auth(dawn.token),
+    body: JSON.stringify({ areas: [{ label: "Garage", kind: "garage", source: "manual", geometry: { type: "none" }, sqFt: 400 }] }),
+  });
+  const applied = await ctx.app.request(`/estimates/${estimate.id}/measurements/apply-materials`, {
+    method: "POST",
+    headers: auth(dawn.token),
+    body: JSON.stringify({ optionId: estimate.options[0].id }),
+  });
+  assert.equal(applied.status, 200);
+  const lines = ((await applied.json()) as { estimate: { options: { lines: { name: string; qty: number; unitPrice: number }[] }[] } }).estimate.options[0].lines;
+  const flat = lines.find((line) => line.name === "Garage floor coating")!;
+  assert.equal(flat.qty, 1);
+  assert.equal(flat.unitPrice, 1860);
+  assert.ok(lines.some((line) => line.name !== "Garage floor coating" && line.qty >= 400 && line.qty < 500));
 });

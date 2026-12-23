@@ -102,11 +102,12 @@ export function applyMaterialCalc(db: DB, user: SessionUser, estimateId: string,
   const preview = estimateMaterialCalc(db, user, estimateId, input);
   const optionId = String(input.optionId ?? "") || one<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ? ORDER BY position LIMIT 1`, estimateId)?.id || "";
   if (!one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, optionId, estimateId)) throw new ApiError(404, "NOT_FOUND", "Option not found.");
-  const existing = many<{ id: string; name: string; kind: string; qty: number }>(db, `SELECT id, name, kind, qty FROM estimate_lines WHERE option_id = ? ORDER BY position`, optionId);
+  const existing = many<{ id: string; name: string; kind: string; qty: number; unit: string | null }>(db, `SELECT id, name, kind, qty, unit FROM estimate_lines WHERE option_id = ? ORDER BY position`, optionId);
   const applied: { name: string; qty: number; unit: string }[] = [];
+  const unitOf = (line: { unit: string | null }) => String(line.unit ?? "").toLowerCase();
 
-  const coating = existing.find((line) => (line.kind !== "material") && /sq/.test(String((one<{ unit: string | null }>(db, `SELECT unit FROM estimate_lines WHERE id = ?`, line.id)?.unit) || "sq ft").toLowerCase()))
-    ?? existing.find((line) => line.kind !== "material");
+  // Only rewrite a coating line that is already priced per sq ft. A flat "each" or job price must keep its qty.
+  const coating = existing.find((line) => line.kind !== "material" && /sq/.test(unitOf(line)));
   const coatingQty = Math.ceil(preview.calc.billableSqFt);
   if (coating) {
     run(db, `UPDATE estimate_lines SET qty = ? WHERE id = ?`, coatingQty, coating.id);
@@ -124,14 +125,16 @@ export function applyMaterialCalc(db: DB, user: SessionUser, estimateId: string,
 
   const used = new Set<string>(coating ? [coating.id] : []);
   for (const draft of preview.lines.filter((line) => line.kind === "material")) {
-    const match = existing.find((line) => !used.has(line.id) && line.kind === "material" && (line.name.toLowerCase() === draft.name.toLowerCase() || line.name.toLowerCase().includes(draft.name.toLowerCase())));
+    const match = existing.find((line) => !used.has(line.id) && line.kind === "material" && unitOf(line) === draft.unit && (line.name.toLowerCase() === draft.name.toLowerCase() || line.name.toLowerCase().includes(draft.name.toLowerCase())));
     if (match) {
       used.add(match.id);
-      run(db, `UPDATE estimate_lines SET qty = ?, unit = COALESCE(unit, ?) WHERE id = ?`, draft.qty, draft.unit, match.id);
+      run(db, `UPDATE estimate_lines SET qty = ? WHERE id = ?`, draft.qty, match.id);
       applied.push({ name: match.name, qty: draft.qty, unit: draft.unit });
       continue;
     }
     const book = matchBookItem(db, user.companyId, draft);
+    const bookUnit = String(book?.unit ?? "").toLowerCase();
+    const useBook = Boolean(book && bookUnit === draft.unit);
     const position = (one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) AS n FROM estimate_lines WHERE option_id = ?`, optionId)?.n ?? 0) + 1;
     run(
       db,
@@ -139,15 +142,15 @@ export function applyMaterialCalc(db: DB, user: SessionUser, estimateId: string,
       id("line"),
       optionId,
       position,
-      book?.name ?? draft.name,
+      useBook ? book!.name : draft.name,
       draft.qty,
-      Number(book?.unit_price) || 0,
-      Number(book?.unit_cost) || 0,
-      book?.unit || draft.unit,
-      book?.id ?? null,
+      useBook ? Number(book?.unit_price) || 0 : 0,
+      useBook ? Number(book?.unit_cost) || 0 : 0,
+      draft.unit,
+      useBook ? book!.id : null,
       draft.description,
     );
-    applied.push({ name: book?.name ?? draft.name, qty: draft.qty, unit: book?.unit || draft.unit });
+    applied.push({ name: useBook ? book!.name : draft.name, qty: draft.qty, unit: draft.unit });
   }
 
   const now = new Date().toISOString();

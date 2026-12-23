@@ -12,7 +12,7 @@ function fmt(n: number): string {
 }
 
 /** Saved satellite / AR / typed areas on an estimate, job, or lead. */
-export function MeasureHistory({ path, title = "Saved measurements" }: { path: string; title?: string }) {
+export function MeasureHistory({ path, title = "Saved measurements", emptyText }: { path: string; title?: string; emptyText?: string }) {
   const [data, setData] = useState<Payload | null>(null);
   useEffect(() => {
     let live = true;
@@ -20,7 +20,7 @@ export function MeasureHistory({ path, title = "Saved measurements" }: { path: s
     return () => { live = false; };
   }, [path]);
   if (!data) return null;
-  if (!data.areas.length && !(data.history ?? []).length) return null;
+  if (!data.areas.length && !(data.history ?? []).length) return emptyText ? <p className="text-muted">{emptyText}</p> : null;
   return (
     <section className="rounded-lg border border-line bg-white p-3 text-xs" data-testid="saved-measurements">
       <p className="font-semibold">{title}</p>

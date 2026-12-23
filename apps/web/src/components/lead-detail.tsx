@@ -253,7 +253,7 @@ export function LeadDetailDrawer({
                   {satellite ? <button type="button" className="text-[11px] font-semibold text-accent" data-testid="lead-satellite-measure" onClick={() => setMeasuring(true)}>Measure from satellite</button> : null}
                 </div>
                 <div className="mt-1">
-                  <MeasureHistory path={`/leads/${lead.id}/measurements`} title="Lead measurements" />
+                  <MeasureHistory path={`/leads/${lead.id}/measurements`} title="Lead measurements" emptyText="No measurements on this lead yet." />
                 </div>
               </div>
               <div>

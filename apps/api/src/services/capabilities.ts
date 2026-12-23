@@ -21,7 +21,9 @@ import type { CapabilitySnapshot } from "./ai/helpGuide";
  */
 export function satelliteMeasureOn(): boolean {
   if (!esriImageryAllowed()) return false;
-  return process.env.DEMO_MODE === "1" || process.env.SATELLITE_MEASURE === "1" || Boolean(esriApiKey());
+  if (process.env.DEMO_MODE === "1" || process.env.SATELLITE_MEASURE === "1" || Boolean(esriApiKey())) return true;
+  // Local development (not tests, not production): keyless Esri is allowed so measuring can be tried without a token.
+  return process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test";
 }
 
 export type AskMode = "full" | "help" | "off";

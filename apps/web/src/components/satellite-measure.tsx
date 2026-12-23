@@ -349,7 +349,7 @@ export function SatelliteMeasure({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
           <div className="min-w-0">
             <h2 className="text-sm font-semibold">Measure from satellite</h2>
-            <p className="truncate text-[11px] text-muted">{line || "No address on this estimate"}</p>
+            <p className="truncate text-[11px] text-muted">{line || (leadId && !estimateId ? "No address on this lead" : "No address on this estimate")}</p>
           </div>
           <Button type="button" size="sm" variant="ghost" onClick={() => { if (!dirty || window.confirm("Close without saving these areas?")) onClose(); }}>Close</Button>
         </div>
