@@ -168,7 +168,7 @@ export default function TimeClockPage() {
         <Stat label="Waiting for approval" value={String(sheet?.totals.pending ?? 0)} />
       </div>
 
-      <section className="mt-4 rounded-lg border border-line bg-white">
+      <section className="spl-table-wrap mt-4 rounded-lg border border-line bg-white">
         <div className="flex items-center justify-between border-b border-line px-3 py-2">
           <h2 className="text-sm font-medium">My entries this week</h2>
           <Button type="button" size="sm" variant="outline" onClick={() => setDraft({ shiftId: null, kind: "add", clockIn: "", clockOut: "", breakMinutes: "0", jobId: "", reason: "" })}>Add missed time</Button>

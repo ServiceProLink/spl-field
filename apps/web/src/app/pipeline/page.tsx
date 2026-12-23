@@ -10,9 +10,10 @@ import { initials, money, prettyDate } from "@/lib/palette";
 import { pipelineMatches } from "@serviceprolink/shared";
 import { useMyAccess } from "@/lib/my-access";
 import { COMPLETENESS_STYLE, CompletenessPill, MissingInfoDraftDialog } from "@/components/lead-completeness";
+import { LeadDetailDrawer, type LeadDetailRecord } from "@/components/lead-detail";
 import type { LeadCompleteness, LeadMissingField } from "@serviceprolink/shared";
 
-type Lead = { id: string; number: string; firstName: string; lastName: string; status: string; value: number; source: string | null; city: string | null; createdAt: string; lastActivityAt: string; assigneeName: string | null; archived: boolean; archivedReason?: "manual" | "older_than_60_days" | null; notes: string | null; phone?: string | null; email?: string | null; completeness?: LeadCompleteness; missingFields?: LeadMissingField[]; ai?: { conversationId: string; status: string; label: string } | null };
+type Lead = LeadDetailRecord & { archived: boolean; archivedReason?: "manual" | "older_than_60_days" | null; lastActivityAt: string; completeness?: LeadCompleteness; missingFields?: LeadMissingField[] };
 type Estimate = { id: string; number: string; status: string; total: number; jobId?: string | null; createdAt: string; pipelineStage?: string | null; customer: { firstName: string; lastName: string } | null; leadSource: string | null; scheduledStart: string | null; assignee: { name: string } | null; wonAt?: string | null; updatedAt?: string | null };
 type Board = "leads" | "estimates" | "jobs";
 type Card = { id: string; stage: string; number: string; customer: string; value: number; source: string | null; activity: string; created: string; href: string; description: string; assignee: string | null; ai?: string | null; jobId?: string | null; status?: string; completeness?: LeadCompleteness; missingFields?: LeadMissingField[]; phone?: string | null; email?: string | null };
@@ -64,6 +65,7 @@ export default function PipelinePage() {
   const [leadFilter, setLeadFilter] = useState<"all" | "missing" | "ready">("all");
   const [drafting, setDrafting] = useState<Card | null>(null);
   const [info, setInfo] = useState("");
+  const [viewingLead, setViewingLead] = useState<Lead | null>(null);
 
   function load() {
     return api<{ leads: Lead[]; estimates: Estimate[]; jobs: Job[] }>("/pipeline").then((data) => {
@@ -200,7 +202,7 @@ export default function PipelinePage() {
         .filter((lead) => (archived ? lead.archived : !lead.archived))
         .filter((lead) => leadFilter === "all" || (leadFilter === "ready" ? lead.completeness === "green" : lead.completeness === "red" || lead.completeness === "yellow"))
         .map((lead) => ({
-          id: lead.id, stage: lead.status, number: lead.number, customer: `${lead.firstName} ${lead.lastName}`.trim(), value: lead.value, source: lead.source, activity: lead.lastActivityAt, created: lead.createdAt, href: lead.ai ? `/ai-rep?c=${lead.ai.conversationId}` : "/leads", description: lead.notes || "", assignee: lead.assigneeName, ai: lead.ai?.label ?? null,
+          id: lead.id, stage: lead.status, number: lead.number, customer: `${lead.firstName} ${lead.lastName}`.trim(), value: lead.value, source: lead.source, activity: lead.lastActivityAt, created: lead.createdAt, href: lead.ai ? `/ai-rep?c=${lead.ai.conversationId}` : "/leads", description: lead.notes || "", assignee: lead.assigneeName ?? null, ai: lead.ai?.label ?? null,
           completeness: lead.completeness, missingFields: lead.missingFields ?? [], phone: lead.phone ?? null, email: lead.email ?? null,
         }));
     }
@@ -441,6 +443,10 @@ export default function PipelinePage() {
       if (!moved) {
         // A plain click doesn't need a trace, but an early cancel during a press does.
         if (next.type !== "pointerup" && next.type !== "mouseup") trace?.send({ result: `no-drag:${next.type}` });
+        if (tab === "leads" && (next.type === "pointerup" || next.type === "mouseup")) {
+          const full = leads.find((lead) => lead.id === card.id);
+          if (full) setViewingLead(full);
+        }
         return;
       }
       if (next.cancelable) next.preventDefault();
@@ -498,7 +504,7 @@ export default function PipelinePage() {
               <li key={`${result.board}-${result.id}`} className="flex flex-wrap items-center justify-between gap-2 py-1.5" data-testid="pipeline-search-result">
                 <span className="min-w-0 flex-1"><span className="font-semibold">{result.name}</span> <span className="text-muted">{result.number}{result.detail ? ` · ${result.detail}` : ""}</span></span>
                 <span className="rounded-full bg-tint px-2 py-0.5 text-[11px] font-semibold">{result.board[0]!.toUpperCase() + result.board.slice(1)} · {result.stage}</span>
-                <span className="flex gap-2"><button type="button" className="text-accent" onClick={() => showInBoard(result)}>Show in {result.stage}</button><Link className="text-accent" href={result.href}>Open</Link></span>
+                <span className="flex gap-2"><button type="button" className="text-accent" onClick={() => showInBoard(result)}>Show in {result.stage}</button>{result.board === "leads" ? <button type="button" className="text-accent" onClick={() => { const full = leads.find((lead) => lead.id === result.id); if (full) setViewingLead(full); }}>Open</button> : <Link className="text-accent" href={result.href}>Open</Link>}</span>
               </li>
             ))}
           </ul>
@@ -559,6 +565,20 @@ export default function PipelinePage() {
                     const estimateCard = tab === "estimates" ? (card as { jobId?: string | null }) : null;
                     return (
                     <div key={card.id} draggable={false} onDragStart={(event) => event.preventDefault()} onPointerDown={(event) => onCardPointerDown(event, card)} className={`rounded-md bg-white p-2 text-[12px] shadow-sm ${tab === "leads" && card.completeness ? COMPLETENESS_STYLE[card.completeness].border : ""} ${office ? "cursor-grab select-none active:cursor-grabbing" : ""}`} data-testid="pipeline-card" data-card={card.number} data-completeness={tab === "leads" ? card.completeness : undefined}>
+                      {tab === "leads" ? (
+                        <div role="button" tabIndex={0} className="block w-full text-left" data-testid={`pipeline-lead-open-${card.id}`} onClick={() => { if (didDrag.current) return; const full = leads.find((lead) => lead.id === card.id); if (full) setViewingLead(full); }} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); const full = leads.find((lead) => lead.id === card.id); if (full) setViewingLead(full); } }}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <p className="font-semibold">{card.customer || "Unnamed"}</p>
+                              <p className="text-accent">{card.number}</p>
+                            </div>
+                            <span className="grid h-6 w-6 place-items-center rounded-full bg-accent text-[9px] text-white" title={card.assignee || "Unassigned"}>{initials(card.assignee || "?")}</span>
+                          </div>
+                          <p className="mt-1">{money(card.value)}{(card as { ai?: string | null }).ai ? <span className="ml-1 rounded-full bg-tint px-1.5 py-0.5 text-[9px] font-semibold text-accent">AI · {(card as { ai?: string | null }).ai}</span> : null}</p>
+                          <p className="text-[10px] text-muted">{card.source || "No source"} · {ageLabel(card.created)} · {card.assignee || "Unassigned"}</p>
+                          <p className="mt-1"><CompletenessPill completeness={card.completeness} missingFields={card.missingFields} /></p>
+                        </div>
+                      ) : (
                       <Link href={card.href} className="block" draggable={false} onClick={(event) => { if (didDrag.current) event.preventDefault(); }}>
                         <div className="flex items-start justify-between gap-2">
                           <div>
@@ -569,8 +589,8 @@ export default function PipelinePage() {
                         </div>
                         <p className="mt-1">{money(card.value)}{(card as { ai?: string | null }).ai ? <span className="ml-1 rounded-full bg-tint px-1.5 py-0.5 text-[9px] font-semibold text-accent">AI · {(card as { ai?: string | null }).ai}</span> : null}</p>
                         <p className="text-[10px] text-muted">{card.source || "No source"} · {ageLabel(card.created)} · {card.assignee || "Unassigned"}</p>
-                        {tab === "leads" ? <p className="mt-1"><CompletenessPill completeness={card.completeness} missingFields={card.missingFields} /></p> : null}
                       </Link>
+                      )}
                       {office && !(tab === "estimates" && !canEditEstimates) ? (
                         <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-line pt-2" onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}>
                           <button type="button" className="h-7 rounded-full bg-accent px-3 text-[11px] font-semibold text-white" aria-expanded={picking === card.id} aria-label={`Move ${card.number}`} data-testid="move-button" onClick={() => setPicking(picking === card.id ? null : card.id)}>Move</button>
@@ -617,13 +637,13 @@ export default function PipelinePage() {
           <p className="mt-2 text-right text-[10px] text-muted" data-testid="build-tag">build {BUILD_TAG}</p>
         </div>
       ) : (
-        <div className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">
+        <div className="spl-table-wrap mt-4 overflow-x-auto rounded-lg border border-line bg-white">
           <table className="min-w-full text-left text-[12px]">
             <thead className="text-[10px] uppercase text-muted"><tr>{["Number", "Customer", "Description", "Lead source", "Status", "Tags", "Last activity", "Created", "Assignee", "Value"].map((heading) => <th key={heading} className="px-3 py-2">{heading}</th>)}</tr></thead>
             <tbody>
               {cards.map((card) => (
-                <tr key={card.id} className="border-t border-line">
-                  <td className="px-3 py-2"><Link className="text-accent" href={card.href}>{card.number}</Link></td>
+                <tr key={card.id} className={`border-t border-line ${tab === "leads" ? "cursor-pointer hover:bg-paper" : ""}`} onClick={() => { if (tab !== "leads") return; const full = leads.find((lead) => lead.id === card.id); if (full) setViewingLead(full); }}>
+                  <td className="px-3 py-2">{tab === "leads" ? <button type="button" className="text-accent" onClick={(event) => { event.stopPropagation(); const full = leads.find((lead) => lead.id === card.id); if (full) setViewingLead(full); }}>{card.number}</button> : <Link className="text-accent" href={card.href}>{card.number}</Link>}</td>
                   <td className="px-3 py-2">{card.customer}</td>
                   <td className="px-3 py-2">{card.description}</td>
                   <td className="px-3 py-2">{card.source}</td>
@@ -640,6 +660,16 @@ export default function PipelinePage() {
           </table>
         </div>
       )}
+      {viewingLead ? (
+        <LeadDetailDrawer
+          leadId={viewingLead.id}
+          seed={viewingLead}
+          canConvert={office}
+          onClose={() => setViewingLead(null)}
+          onChanged={(message) => { if (message) setInfo(message); void load(); }}
+          onDeleted={() => { setViewingLead(null); void load(); }}
+        />
+      ) : null}
       {drafting ? (
         <MissingInfoDraftDialog
           lead={{ id: drafting.id, number: drafting.number, name: drafting.customer, email: drafting.email, phone: drafting.phone }}

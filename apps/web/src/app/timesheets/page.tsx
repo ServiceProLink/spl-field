@@ -139,7 +139,7 @@ export default function TimesheetsPage() {
         </section>
       ) : null}
 
-      <section className="mt-4 overflow-x-auto rounded-lg border border-line bg-white">
+      <section className="spl-table-wrap mt-4 overflow-x-auto rounded-lg border border-line bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
           <h2 className="text-sm font-medium">Team hours</h2>
           <div className="flex gap-2">
