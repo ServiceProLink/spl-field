@@ -44,6 +44,7 @@ const CASCADE: Record<string, [string, string][]> = {
   jobs: [
     ["job_checklist_items", "job_id"], ["photos", "job_id"], ["notes", "job_id"], ["messages", "job_id"], ["share_links", "job_id"],
     ["signatures", "job_id"], ["time_entries", "job_id"], ["job_events", "job_id"], ["job_costs", "job_id"], ["invoices", "job_id"], ["payments", "job_id"],
+    ["job_marketing_assets", "job_id"], ["job_marketing_posts", "job_id"],
   ],
   invoices: [["payments", "invoice_id"]],
   time_shifts: [["time_breaks", "shift_id"], ["time_edit_requests", "shift_id"]],

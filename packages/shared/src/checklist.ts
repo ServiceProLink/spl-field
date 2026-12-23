@@ -91,8 +91,9 @@ export const DEFAULT_CHECKLIST: ChecklistStepSeed[] = [
   },
 ];
 
-export function photoCategoryForStep(stepKey: string): "before" | "during" | "after" {
+export function photoCategoryForStep(stepKey: string): "before" | "prep" | "during" | "after" {
   if (stepKey === "before_photos") return "before";
+  if (stepKey === "moisture_test") return "prep";
   if (stepKey === "after_photos" || stepKey === "walkthrough") return "after";
   return "during";
 }

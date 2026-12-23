@@ -175,6 +175,7 @@ type CompanyRow = {
   default_tax_rate?: number | null;
   service_area_json?: string | null;
   review_url?: string | null;
+  estimate_photo_release?: number | null;
   estimate_discount_enabled?: number | null;
   estimate_discount_label?: string | null;
   estimate_discount_percent?: number | null;
@@ -237,6 +238,8 @@ export function presentCompany(db: DB, row: CompanyRow) {
     defaultTaxRate: row.default_tax_rate ?? null,
     serviceArea: row.service_area_json ? (JSON.parse(row.service_area_json) as string[]) : [],
     reviewUrl: row.review_url ?? null,
+    /** Default for new jobs: finished-floor photos may be used in marketing and review requests. Off until the office turns it on. */
+    estimatePhotoRelease: Boolean(row.estimate_photo_release),
   };
 }
 
@@ -293,6 +296,9 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
     if (raw && !/^https:\/\//i.test(raw)) throw new ApiError(400, "BAD_REVIEW_URL", "The review link must start with https://.");
     if (raw.length > 300) throw new ApiError(400, "BAD_REVIEW_URL", "That review link is too long.");
     run(db, `UPDATE companies SET review_url = ? WHERE id = ?`, raw || null, user.companyId);
+  }
+  if (input.estimatePhotoRelease !== undefined) {
+    run(db, `UPDATE companies SET estimate_photo_release = ? WHERE id = ?`, input.estimatePhotoRelease === true || input.estimatePhotoRelease === "true" || input.estimatePhotoRelease === 1 || input.estimatePhotoRelease === "on" ? 1 : 0, user.companyId);
   }
   if (input.discountTypes !== undefined) {
     replaceDiscountTypes(db, user.companyId, input.discountTypes);
@@ -363,6 +369,7 @@ export const NOTIFICATION_DEFAULTS: { key: string; channel: "text" | "email"; na
   { key: "invoice_reminder", channel: "email", name: "Reminder", group: "Invoices", locked: false, subject: "Reminder: invoice {Invoice Number} is due from {Company Name}", body: "Hi {Customer First Name}, this is a reminder from {Company Name} that invoice {Invoice Number} is due.", config: { everyDays: 7, maxReminders: 5, enabled: false } },
   { key: "invoice_reminder", channel: "text", name: "Reminder", group: "Invoices", locked: false, subject: null, body: "Hi {Customer First Name}, a quick reminder from {Company Name} that invoice {Invoice Number} has a balance of {Balance}. You can pay here: {Pay Link}", config: { everyDays: 7, maxReminders: 5 } },
   { key: "review_request", channel: "text", name: "Review request", group: "Reviews", locked: false, subject: null, body: "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out." },
+  { key: "review_request", channel: "email", name: "Review request", group: "Reviews", locked: false, subject: "How did the floor turn out?", body: "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out." },
   { key: "team_estimate_viewed", channel: "email", name: "Estimate viewed", group: "Team", locked: false, subject: "Estimate viewed", body: "{Customer Display Name} opened estimate {Estimate Number}." },
   { key: "team_estimate_decided", channel: "email", name: "Estimate approved or declined", group: "Team", locked: false, subject: "Estimate decision", body: "{Customer Display Name} {Decision} estimate {Estimate Number}." },
 ];

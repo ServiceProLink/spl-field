@@ -10,7 +10,8 @@ import { ApiError } from "./errors";
 import { estimateLink, recordCustomerSend } from "./office";
 import { invoiceBalances, payLink } from "./payments";
 import { withStopFooter } from "./compliance";
-import type { AppDeps, SessionUser } from "./types";
+import type { AppDeps, JobRow, SessionUser } from "./types";
+import { buildReviewRequestCopy } from "./jobMarketing";
 
 export type DraftKind = "estimate_followup" | "invoice_reminder" | "review_request";
 const DAY = 86_400_000;
@@ -270,7 +271,12 @@ export async function approveDraft(deps: AppDeps, user: SessionUser, draftId: st
     to: row.to_address,
     subject: row.subject,
     body: row.channel === "text" ? withStopFooter(body) : body,
-    html: null,
+    html: row.kind === "review_request" && row.channel === "email"
+      ? (() => {
+          const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ? AND company_id = ?`, row.ref_id, user.companyId);
+          return job ? buildReviewRequestCopy(deps, job, "there").emailHtml : null;
+        })()
+      : null,
     attachmentName: null,
     actorId: user.id,
   });
@@ -382,8 +388,10 @@ export function queueReviewDrafts(deps: AppDeps, companyId: string): number {
     const channel = textable(c) ? "text" : c?.email ? "email" : null;
     run(deps.db, `UPDATE jobs SET review_requested_at = ? WHERE id = ?`, deps.now().toISOString(), job.id);
     if (!channel) continue;
-    const body = fill(channel === "email" && emailRow?.body ? emailRow.body : row.body, { ...vars, "Customer First Name": c?.first_name || "there" });
-    if (insertDraft(deps.db, { companyId, kind: "review_request", refId: job.id, step: 1, channel, to: channel === "text" ? c!.phone : c!.email, subject: channel === "email" ? emailRow?.subject ?? `Thanks from ${vars["Company Name"]}` : null, body, dueAt: deps.now().toISOString(), now: deps.now().toISOString() })) queued += 1;
+    const fullJob = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ? AND company_id = ?`, job.id, companyId);
+    const copy = fullJob ? buildReviewRequestCopy(deps, fullJob, c?.first_name || "there") : null;
+    const body = copy ? (channel === "email" ? copy.emailBody : copy.smsBody) : fill(channel === "email" && emailRow?.body ? emailRow.body : row.body, { ...vars, "Customer First Name": c?.first_name || "there" });
+    if (insertDraft(deps.db, { companyId, kind: "review_request", refId: job.id, step: 1, channel, to: channel === "text" ? c!.phone : c!.email, subject: channel === "email" ? copy?.emailSubject ?? emailRow?.subject ?? `Thanks from ${vars["Company Name"]}` : null, body, dueAt: deps.now().toISOString(), now: deps.now().toISOString() })) queued += 1;
   }
   return queued;
 }

@@ -10,7 +10,8 @@ import { ReceiptCard } from "../office/ReceiptCard";
 import { AddonEstimateButton, AddressesCard, JobTagsCard } from "../office/P2Cards";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { PhotoSection } from "../office/Photos";
-import { checklistStatus, formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
+import { JobMarketingCard } from "../office/JobMarketing";
+import { checklistStatus, formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, photoCompleteness, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { JobProgress } from "../office/JobProgress";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
@@ -55,6 +56,8 @@ type DetailJob = {
   lines?: { id: string; kind: string; name: string; description: string | null; color?: string | null; notes?: string | null; unit: string | null; qty: number; unit_price?: number; unitPrice?: number }[];
   events?: JobEvent[];
   notes?: JobNote[];
+  photos?: { id: string; category: string }[];
+  photoChecklist?: { warning: string | null };
 };
 
 export function JobDetailScreen({
@@ -279,6 +282,10 @@ export function JobDetailScreen({
       </Pressable>
       <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} jobId={job.id} canEdit={canSeePrices} onSaved={() => void load()} />
       <PhotoSection target={{ kind: "job", id: jobId }} onQueued={onQueued} />
+      {(() => {
+        const warning = job.photoChecklist?.warning ?? photoCompleteness((job.photos ?? []).map((photo) => photo.category)).warning;
+        return warning && job.status !== "complete" ? <Text style={[styles.notice, { marginTop: 8 }]} testID="photo-complete-warning">{warning}</Text> : null;
+      })()}
       {canSeeCosts ? <JobProfitCard jobId={jobId} /> : null}
       {onInvoice && canSchedule && job.status === "complete" && invoiceState?.status !== "paid" && !invoiceState?.sentAt ? (
         <BalanceLinkCard jobId={jobId} onSent={() => void api<{ invoice: { status: string; sentAt?: string | null } | null }>(`/jobs/${jobId}/invoice`).then((r) => setInvoiceState(r.invoice)).catch(() => undefined)} />
@@ -336,11 +343,17 @@ export function JobDetailScreen({
             <Text style={{ flex: 1, color: "#334" }}>Text the customer that the job is done</Text>
             <Switch value={notifyOnFinish} onValueChange={setNotifyOnFinish} testID="notify-on-finish-switch" />
           </View>
-          <Pressable style={styles.primary} testID="complete-job" onPress={() => { void stampLocation("job_finish", jobId); void act("Complete", { kind: "complete_job", jobId, ...(notifyOnFinish ? {} : { notifyCustomer: false }) }, () => api(`/jobs/${jobId}/complete`, { method: "POST", body: JSON.stringify(notifyOnFinish ? {} : { notifyCustomer: false }) }).then(() => undefined)); }}>
+          <Pressable style={styles.primary} testID="complete-job" onPress={() => {
+            const warning = job.photoChecklist?.warning ?? photoCompleteness((job.photos ?? []).map((photo) => photo.category)).warning;
+            const finish = () => { void stampLocation("job_finish", jobId); void act("Complete", { kind: "complete_job", jobId, ...(notifyOnFinish ? {} : { notifyCustomer: false }) }, () => api(`/jobs/${jobId}/complete`, { method: "POST", body: JSON.stringify(notifyOnFinish ? {} : { notifyCustomer: false }) }).then(() => undefined)); };
+            if (warning) Alert.alert("Photos still missing", `${warning} Finish anyway?`, [{ text: "Keep working", style: "cancel" }, { text: "Finish job", onPress: finish }]);
+            else finish();
+          }}>
             <Text style={styles.primaryText}>Complete job</Text>
           </Pressable>
         </>
       ) : null}
+      {job.status === "complete" || job.status === "in_progress" ? <JobMarketingCard jobId={jobId} /> : null}
       {job.lastSync?.detail?.warning ? <Text style={styles.notice}>{job.lastSync.detail.warning}</Text> : null}
       {actMsg ? <Text style={actMsg.error ? styles.error : styles.notice} testID="job-action-message">{actMsg.text}</Text> : null}
       <Pressable

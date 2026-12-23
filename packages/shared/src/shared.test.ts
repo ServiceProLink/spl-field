@@ -4,6 +4,7 @@ import { DEFAULT_CHECKLIST } from "./checklist.js";
 import { OfflineQueue, memoryStore } from "./offlineQueue.js";
 import { badgeText, pipelineMatches, invoiceIsPastDue, JOB_LIST_TABS, jobMatchesTab, jobProgressSteps } from "./mobileAccess.js";
 import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL } from "./types.js";
+import { draftMarketingPosts, marketingCopyIssues, photoCompleteness } from "./jobMarketing.js";
 import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, renderTemplate } from "./templates.js";
 import {
   addDaysKey,
@@ -170,11 +171,12 @@ test("job types: known keys only, standard order, readable label with the Other 
   assert.equal(jobTypeLabel([], null), "");
 });
 
-test("photo categories: job Before/During/Completed/Issue, estimate Site/Measurement/Issue", () => {
-  assert.deepEqual(JOB_PHOTO_CATEGORIES.map((item) => item.label), ["Before", "During", "Completed", "Issue"]);
-  assert.deepEqual(JOB_PHOTO_CATEGORIES.map((item) => item.key), ["before", "during", "after", "issue"]);
+test("photo categories: job Before/Prep/During/After/Issue, estimate Site/Measurement/Issue", () => {
+  assert.deepEqual(JOB_PHOTO_CATEGORIES.map((item) => item.label), ["Before", "Prep / Moisture Check", "During", "After", "Issue"]);
+  assert.deepEqual(JOB_PHOTO_CATEGORIES.map((item) => item.key), ["before", "prep", "during", "after", "issue"]);
   assert.deepEqual(ESTIMATE_PHOTO_CATEGORIES.map((item) => item.label), ["Site", "Measurement", "Issue"]);
-  assert.equal(PHOTO_CATEGORY_LABEL.after, "Completed");
+  assert.equal(PHOTO_CATEGORY_LABEL.after, "After");
+  assert.equal(PHOTO_CATEGORY_LABEL.prep, "Prep / Moisture Check");
 });
 
 test("offline queue keeps several photos with captions, job and estimate, in the order they were taken", async () => {
@@ -258,4 +260,32 @@ test("date keys stay correct across midnight, DST, and Dec 19 to Dec 20, even af
     formatTimeInZone(stamp, CHICAGO);
   }
   assert.ok(Date.now() - started < 1500, "cached zone formatters should keep thousands of lookups cheap");
+});
+
+test("photo completeness warns when Before or After is missing and never blocks", () => {
+  const missing = photoCompleteness(["during", "prep"]);
+  assert.equal(missing.complete, false);
+  assert.deepEqual(missing.missing, ["Before", "After"]);
+  assert.match(missing.warning ?? "", /still close the job/);
+  const ready = photoCompleteness(["before", "after"]);
+  assert.equal(ready.complete, true);
+  assert.equal(ready.warning, null);
+});
+
+test("marketing drafts use city, surface, and flake color without banned claims", () => {
+  const posts = draftMarketingPosts({
+    companyName: "Fortress Floor Coatings",
+    city: "Gulf Breeze",
+    areaType: "garage",
+    color: "Domino",
+  });
+  assert.match(posts.google, /garage floor/);
+  assert.match(posts.google, /Gulf Breeze/);
+  assert.match(posts.google, /Domino/);
+  assert.match(posts.google, /finished floor photo/);
+  assert.doesNotMatch(posts.google, /before and after/i);
+  assert.match(posts.facebook, /patio/);
+  assert.equal(marketingCopyIssues(posts.google).length, 0);
+  assert.equal(marketingCopyIssues(posts.facebook).length, 0);
+  assert.equal(marketingCopyIssues("We are a franchise and filled the expansion joints. Walk on it in 24 hours.").length > 0, true);
 });
