@@ -31,7 +31,9 @@ test("public slug lookup returns only that company's branding and catalog", asyn
   const page = await json(await ctx.app.request("/public/visualizer/fortress"));
   assert.equal(page.company.slug, "fortress");
   assert.equal(page.company.name, "Fortress Floor Coatings");
-  assert.ok(page.blends.some((item: { name: string }) => item.name === "Saddle Tan"));
+  assert.ok(page.blends.some((item: { name: string }) => item.name === "Fortress"));
+  assert.equal(page.stockedHeading, "Fortress Stocked Flakes");
+  assert.equal(page.blends.some((item: { name: string }) => item.name === "Saddle Tan" || item.name === "Gravel/Gray" || item.name === "Granite"), false);
   assert.equal(page.rooms.length, 6);
   assert.equal("id" in page.company, false);
   const missing = await ctx.app.request("/public/visualizer/not-a-company");
@@ -46,7 +48,7 @@ test("turning publicFloorVisualizer off hides the public page and lead intake", 
   const lead = await ctx.app.request("/public/visualizer/fortress/leads", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: "Pat Home", phone: "8505550199", email: "pat@example.com", blendId: "preset_saddle_tan", floorSystem: "flake" }),
+    body: JSON.stringify({ name: "Pat Home", phone: "8505550199", email: "pat@example.com", blendId: "stock_fortress", floorSystem: "flake" }),
   });
   assert.equal(lead.status, 404);
 });
@@ -114,7 +116,7 @@ test("custom blend validation and public lead land in the right company", async 
   const otherLead = await ctx.app.request(`/public/visualizer/${other.slug}/leads`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: "Other Home", phone: "8505550222", email: "otherhome@example.com", blendId: "preset_granite", floorSystem: "flake", roomId: "patio" }),
+    body: JSON.stringify({ name: "Other Home", phone: "8505550222", email: "otherhome@example.com", blendId: "stock_domino", floorSystem: "flake", roomId: "patio" }),
   });
   assert.equal(otherLead.status, 201);
   const otherRow = one<{ company_id: string }>(ctx.db, `SELECT company_id FROM leads WHERE email = ?`, "otherhome@example.com")!;
@@ -152,7 +154,7 @@ test("custom visualizer origins can read config, submit leads, and load the comp
   const lead = await ctx.app.request("/public/visualizer/fortress/leads", {
     method: "POST",
     headers: { origin, "content-type": "application/json" },
-    body: JSON.stringify({ name: "Pat Home", phone: "8505550199", email: "pat-cors@example.com", blendId: "preset_saddle_tan", floorSystem: "flake" }),
+    body: JSON.stringify({ name: "Pat Home", phone: "8505550199", email: "pat-cors@example.com", blendId: "stock_fortress", floorSystem: "flake" }),
   });
   assert.equal(lead.status, 201);
   assert.equal(lead.headers.get("access-control-allow-origin"), "*");
@@ -188,7 +190,7 @@ test("public preview falls back to the local mock coating", async () => {
   const preview = await ctx.app.request("/public/visualizer/fortress/preview", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ dataBase64: PNG, blendId: "preset_midnight", floorSystem: "flake" }),
+    body: JSON.stringify({ dataBase64: PNG, blendId: "stock_nightfall", floorSystem: "flake" }),
   });
   const body = await json(preview);
   assert.equal(preview.status, 200, JSON.stringify(body));
@@ -204,7 +206,7 @@ test("public preview accepts omitted or null customBlend with a standard blend",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         dataBase64: PNG,
-        blendId: "preset_granite",
+        blendId: "stock_domino",
         floorSystem: "flake",
         ...(customBlend === undefined ? {} : { customBlend }),
       }),
@@ -212,7 +214,7 @@ test("public preview accepts omitted or null customBlend with a standard blend",
     const body = await json(preview);
     assert.equal(preview.status, 200, JSON.stringify(body));
     assert.notEqual(body.error?.code, "BAD_BLEND");
-    assert.equal(body.blendName, "Granite");
+    assert.equal(body.blendName, "Domino");
     assert.ok(String(body.dataBase64).length > 20);
   }
 });
@@ -223,23 +225,30 @@ test("public preview rejects oversized and non-image uploads", async () => {
   const tooBig = await ctx.app.request("/public/visualizer/fortress/preview", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ dataBase64: huge, blendId: "preset_granite", floorSystem: "flake" }),
+    body: JSON.stringify({ dataBase64: huge, blendId: "stock_domino", floorSystem: "flake" }),
   });
   assert.equal(tooBig.status, 413);
   const bad = await ctx.app.request("/public/visualizer/fortress/preview", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ dataBase64: Buffer.from("not-an-image").toString("base64"), blendId: "preset_granite", floorSystem: "flake" }),
+    body: JSON.stringify({ dataBase64: Buffer.from("not-an-image").toString("base64"), blendId: "stock_domino", floorSystem: "flake" }),
   });
   assert.equal(bad.status, 400);
 });
 
-test("public catalog lists Granite once and the coat prompt stays on the floor slab", async () => {
+test("public catalog lists Torginol tiers and the coat prompt stays on the floor slab", async () => {
   const ctx = createContext();
   const page = await json(await ctx.app.request("/public/visualizer/fortress"));
-  const granite = page.blends.filter((item: { name: string; system: string }) => item.system === "flake" && item.name === "Granite");
-  assert.equal(granite.length, 1);
-  const prompt = publicFloorCoatPrompt({ name: "Granite", colors: ["#4a4e52"] });
+  const flake = page.blends.filter((item: { system: string }) => item.system === "flake");
+  assert.equal(flake.some((item: { name: string }) => item.name === "Granite" || item.name === "Saddle Tan"), false);
+  assert.equal(flake.filter((item: { name: string }) => item.name === "Domino").length, 1);
+  assert.equal(flake.find((item: { name: string }) => item.name === "Fortress")?.tier, "stocked");
+  assert.equal(flake.find((item: { name: string }) => item.name === "Cabin Fever")?.tier, "premium");
+  assert.equal(flake.find((item: { name: string }) => item.name === "Gravel")?.tier, "catalog");
+  assert.ok(flake.every((item: { image?: string }) => typeof item.image === "string" && item.image.startsWith("/flake/")));
+  const prompt = publicFloorCoatPrompt({ name: "Domino", colors: ["#1a1a1a"] });
   assert.match(prompt, /concrete floor slab/i);
   assert.match(prompt, /Never paint walls, garage doors, baseboards/i);
+  assert.match(prompt, /1\/4 inch Torginol/i);
+  assert.match(prompt, /control joints/i);
 });

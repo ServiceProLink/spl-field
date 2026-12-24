@@ -129,7 +129,7 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
     href: "/estimates",
     alsoCovers: ["/estimates/[id]", "/jobs/[id]", "/settings/floor-swatches"],
     audience: "office",
-    keywords: ["visualize floor", "floor visualizer", "before after", "flake preview", "coating preview", "swatch", "saddle tan", "job visualizer"],
+    keywords: ["visualize floor", "floor visualizer", "before after", "flake preview", "coating preview", "swatch", "torginol", "domino", "job visualizer"],
     steps: [
       "Open the estimate, lead, or job and click \"Visualize Floor\".",
       "Upload or snap a photo of the bare concrete, pick the surface type, and choose a flake blend from the swatches.",
@@ -138,7 +138,7 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
       "To add a company blend, open Settings and click \"Floor swatches\", then \"Add swatch\".",
     ],
     notes: [
-      "Built-in blends include Saddle Tan, Cappuccino, Gravel/Gray, Granite, Midnight/Charcoal, and Coastal Blue.",
+      "Built-in blends are authentic Torginol 1/4 inch flake, grouped as stocked flakes, Premium Flakes, and All Torginol Blends.",
       "Without OPENAI_API_KEY the preview uses a local mock coating so the flow still works.",
       "Existing expansion and control joints stay visible in the preview.",
     ],

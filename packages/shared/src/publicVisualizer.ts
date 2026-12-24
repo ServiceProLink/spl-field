@@ -21,6 +21,9 @@ export type ColorFilter = (typeof COLOR_FILTERS)[number];
 export const FLAKE_CHIP_SIZES = ['1/16"', '1/8"', '1/4"'] as const;
 export type FlakeChipSize = (typeof FLAKE_CHIP_SIZES)[number];
 
+export const FLAKE_TIERS = ["stocked", "premium", "catalog"] as const;
+export type FlakeTier = (typeof FLAKE_TIERS)[number];
+
 export type FloorBlend = {
   id: string;
   name: string;
@@ -29,6 +32,8 @@ export type FloorBlend = {
   filters: ColorFilter[];
   image?: string;
   preset: boolean;
+  /** Stocked / Premium / remaining Torginol catalog. Other floor systems omit this. */
+  tier?: FlakeTier;
 };
 
 export type SampleRoom = {
@@ -54,14 +59,23 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     mask: [
       [0.0, 1.0],
       [1.0, 1.0],
-      [1.0, 0.718],
-      [0.93, 0.638],
-      [0.82, 0.552],
-      [0.76, 0.514],
-      [0.30, 0.506],
-      [0.22, 0.526],
-      [0.10, 0.582],
-      [0.0, 0.638],
+      [1.0, 0.752],
+      [0.962, 0.708],
+      [0.922, 0.666],
+      [0.872, 0.622],
+      [0.822, 0.584],
+      [0.782, 0.554],
+      [0.752, 0.536],
+      [0.70, 0.522],
+      [0.58, 0.518],
+      [0.46, 0.517],
+      [0.36, 0.519],
+      [0.304, 0.526],
+      [0.250, 0.542],
+      [0.190, 0.566],
+      [0.130, 0.596],
+      [0.070, 0.626],
+      [0.0, 0.656],
     ],
   },
   {
@@ -72,12 +86,19 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     mask: [
       [0.0, 1.0],
       [1.0, 1.0],
-      [1.0, 0.648],
-      [0.91, 0.592],
-      [0.80, 0.554],
-      [0.22, 0.552],
-      [0.09, 0.588],
-      [0.0, 0.638],
+      [1.0, 0.668],
+      [0.962, 0.634],
+      [0.918, 0.604],
+      [0.868, 0.582],
+      [0.812, 0.570],
+      [0.72, 0.566],
+      [0.58, 0.565],
+      [0.42, 0.565],
+      [0.28, 0.567],
+      [0.214, 0.572],
+      [0.148, 0.590],
+      [0.082, 0.618],
+      [0.0, 0.656],
     ],
   },
   {
@@ -88,14 +109,18 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     mask: [
       [0.0, 1.0],
       [1.0, 1.0],
-      [1.0, 0.548],
-      [0.86, 0.528],
-      [0.70, 0.518],
-      [0.52, 0.502],
-      [0.38, 0.518],
-      [0.22, 0.548],
-      [0.06, 0.568],
-      [0.0, 0.578],
+      [1.0, 0.552],
+      [0.94, 0.538],
+      [0.86, 0.526],
+      [0.76, 0.518],
+      [0.66, 0.512],
+      [0.54, 0.504],
+      [0.44, 0.508],
+      [0.34, 0.522],
+      [0.24, 0.542],
+      [0.14, 0.558],
+      [0.06, 0.570],
+      [0.0, 0.580],
     ],
   },
   {
@@ -172,86 +197,94 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     mask: [
       [0.0, 1.0],
       [1.0, 1.0],
-      [1.0, 0.648],
-      [0.91, 0.578],
-      [0.80, 0.545],
-      [0.22, 0.538],
-      [0.110, 0.546],
+      [1.0, 0.652],
+      [0.955, 0.612],
+      [0.912, 0.578],
+      [0.86, 0.556],
+      [0.80, 0.546],
+      [0.62, 0.540],
+      [0.42, 0.538],
+      [0.28, 0.540],
+      [0.22, 0.542],
+      [0.148, 0.546],
+      [0.118, 0.552],
+      [0.110, 0.578],
       [0.108, 0.606],
-      [0.070, 0.616],
-      [0.030, 0.626],
-      [0.0, 0.634],
+      [0.086, 0.614],
+      [0.058, 0.622],
+      [0.028, 0.628],
+      [0.0, 0.636],
     ],
   },
 ];
 
-const FLAKE_IMAGE: Record<string, string> = {
-  Basil: "/flake/basil.jpg",
-  Bluejay: "/flake/bluejay.jpg",
-  "Cabin Fever": "/flake/cabin-fever.jpg",
-  Cardinal: "/flake/cardinal.jpg",
-  Chestnut: "/flake/chestnut.jpg",
-  Cinnamon: "/flake/cinnamon.jpg",
-  "Coffee Bean": "/flake/coffee-bean.jpg",
-  Cyberspace: "/flake/cyberspace.jpg",
-  Domino: "/flake/domino.jpg",
-  Driftwood: "/flake/driftwood.jpg",
-  Fog: "/flake/fog.jpg",
-  Fortress: "/flake/fortress.jpg",
-  Granite: "/flake/granite.jpg",
-  Graphite: "/flake/graphite.jpg",
-  Hog: "/flake/hog.jpg",
-  Latte: "/flake/latte.jpg",
-  Madras: "/flake/madras.jpg",
-  "Madras Without White": "/flake/madras.jpg",
-  Nightfall: "/flake/nightfall.jpg",
-  Nutmeg: "/flake/nutmeg.jpg",
-  "Olive Grove": "/flake/olive-grove.jpg",
-  "Pebble Beach": "/flake/pebble-beach.jpg",
-  Pecan: "/flake/pecan.jpg",
-  "River Rock": "/flake/river-rock.jpg",
-  Sandstone: "/flake/sandstone.jpg",
-  "Sea Serpent": "/flake/sea-serpent.jpg",
-  Slatestone: "/flake/slatestone.jpg",
-  Smoke: "/flake/smoke.jpg",
-  Stone: "/flake/stone.jpg",
-  "Tidal Wave": "/flake/tidal-wave.jpg",
-  Twilight: "/flake/twilight.jpg",
-};
+type FlakeDef = { name: string; image: string; colors: string[]; filters: ColorFilter[]; tier: FlakeTier };
 
-const FLAKE_META: Record<string, { colors: string[]; filters: ColorFilter[] }> = {
-  Basil: { colors: ["#6b7a4a", "#c5c8a8", "#3f4a2c", "#8d9a62"], filters: ["Neutral", "Light"] },
-  Bluejay: { colors: ["#3d6f9c", "#d7e4ee", "#1f3f5c", "#7aa0b8"], filters: ["Blue", "Light"] },
-  "Cabin Fever": { colors: ["#6b3a2a", "#c4a484", "#3e241c", "#8d5a42"], filters: ["Brown", "Dark"] },
-  Cardinal: { colors: ["#8b2e2e", "#d8c4b0", "#4a1818", "#b85a4a"], filters: ["Bright", "Brown"] },
-  Chestnut: { colors: ["#6a4330", "#c4a07a", "#3d261c", "#8d6244"], filters: ["Brown"] },
-  Cinnamon: { colors: ["#8a4e32", "#d2b08a", "#5a2e1c", "#b06a48"], filters: ["Brown", "Bright"] },
-  "Coffee Bean": { colors: ["#3a2a22", "#8a7060", "#1c1410", "#5a4438"], filters: ["Brown", "Dark", "Black"] },
-  Cyberspace: { colors: ["#3a4a5c", "#c5d0d8", "#1c2834", "#6a7c8c"], filters: ["Blue", "Grey", "Dark"] },
-  Domino: { colors: ["#1a1a1a", "#f2f2f2", "#8a8a8a", "#4a4a4a"], filters: ["Black", "White", "Grey"] },
-  Driftwood: { colors: ["#8a7a68", "#d8cfc2", "#5a4e42", "#b0a090"], filters: ["Brown", "Neutral", "Light"] },
-  Fog: { colors: ["#b8bcc0", "#eceeef", "#8a9096", "#d4d8db"], filters: ["Grey", "Light", "White"] },
-  Fortress: { colors: ["#4a4e52", "#c8c4bc", "#2a2e32", "#7a7e82"], filters: ["Grey", "Dark"] },
-  Granite: { colors: ["#4a4e52", "#d8d6d1", "#2b2e31", "#9aa0a6"], filters: ["Grey"] },
-  Graphite: { colors: ["#3a3e42", "#9aa0a4", "#1c1e20", "#6a7074"], filters: ["Grey", "Dark", "Black"] },
-  Hog: { colors: ["#7a5a42", "#c8b09a", "#4a3426", "#9a7458"], filters: ["Brown", "Neutral"] },
-  Latte: { colors: ["#c4a888", "#efe4d4", "#8a7058", "#d8c4a8"], filters: ["Brown", "Light", "Neutral"] },
-  Madras: { colors: ["#8a5a3a", "#d8c4a0", "#3a2a22", "#b07a52"], filters: ["Brown", "Neutral"] },
-  "Madras Without White": { colors: ["#7a4e32", "#c4a078", "#3a281c", "#a06a48"], filters: ["Brown"] },
-  Nightfall: { colors: ["#1f2328", "#5a616a", "#0e1114", "#3a4048"], filters: ["Black", "Dark", "Grey"] },
-  Nutmeg: { colors: ["#7a5238", "#c8a888", "#4a3020", "#9a6a48"], filters: ["Brown"] },
-  "Olive Grove": { colors: ["#5a6238", "#c4c8a0", "#343820", "#7a8450"], filters: ["Neutral", "Dark"] },
-  "Pebble Beach": { colors: ["#8a8478", "#e4ddd2", "#5a564c", "#b8b0a4"], filters: ["Neutral", "Light", "Grey"] },
-  Pecan: { colors: ["#8a5e3c", "#d8b898", "#5a3a24", "#b07a52"], filters: ["Brown", "Light"] },
-  "River Rock": { colors: ["#6a6660", "#c8c2b8", "#3a3834", "#8a847c"], filters: ["Grey", "Neutral"] },
-  Sandstone: { colors: ["#c4a878", "#efe4cc", "#8a7048", "#d8c4a0"], filters: ["Brown", "Light", "Neutral"] },
-  "Sea Serpent": { colors: ["#2f6f6a", "#d0e4e0", "#1a3f3c", "#5a9a94"], filters: ["Blue", "Bright"] },
-  Slatestone: { colors: ["#5a646c", "#d0d4d6", "#2e3438", "#8a949c"], filters: ["Grey", "Blue"] },
-  Smoke: { colors: ["#6a6e72", "#d4d6d8", "#3a3e42", "#9aa0a4"], filters: ["Grey"] },
-  Stone: { colors: ["#8a8680", "#e0dcd6", "#5a5650", "#b0aaa4"], filters: ["Grey", "Neutral", "Light"] },
-  "Tidal Wave": { colors: ["#2a5a78", "#d4e4ec", "#163448", "#5a8aa0"], filters: ["Blue"] },
-  Twilight: { colors: ["#3a3450", "#c8c4d4", "#1c1830", "#6a6480"], filters: ["Dark", "Blue", "Grey"] },
-};
+/**
+ * Fortress Floor Coatings of NWFL stocked vs premium lineup, from
+ * fortress-flooring.com/floor-colors. Remaining names are authentic Torginol
+ * 1/4" blends used to complete the catalog.
+ */
+const FLAKE_DEFS: FlakeDef[] = [
+  { name: "Fortress", image: "/flake/fortress.jpg", colors: ["#4a4e52", "#c8c4bc", "#2a2e32", "#7a7e82"], filters: ["Grey", "Dark"], tier: "stocked" },
+  { name: "Domino", image: "/flake/domino.jpg", colors: ["#1a1a1a", "#f2f2f2", "#8a8a8a", "#4a4a4a"], filters: ["Black", "White", "Grey"], tier: "stocked" },
+  { name: "Slate Stone", image: "/flake/slatestone.jpg", colors: ["#5a646c", "#d0d4d6", "#2e3438", "#8a949c"], filters: ["Grey", "Blue"], tier: "stocked" },
+  { name: "Smoke", image: "/flake/smoke.jpg", colors: ["#6a6e72", "#d4d6d8", "#3a3e42", "#9aa0a4"], filters: ["Grey"], tier: "stocked" },
+  { name: "Driftwood", image: "/flake/driftwood.jpg", colors: ["#8a7a68", "#d8cfc2", "#5a4e42", "#b0a090"], filters: ["Brown", "Neutral", "Light"], tier: "stocked" },
+  { name: "Pebble Beach", image: "/flake/pebble-beach.jpg", colors: ["#8a8478", "#e4ddd2", "#5a564c", "#b8b0a4"], filters: ["Neutral", "Light", "Grey"], tier: "stocked" },
+  { name: "Sandstone", image: "/flake/sandstone.jpg", colors: ["#c4a878", "#efe4cc", "#8a7048", "#d8c4a0"], filters: ["Brown", "Light", "Neutral"], tier: "stocked" },
+  { name: "River Rock", image: "/flake/river-rock.jpg", colors: ["#6a6660", "#c8c2b8", "#3a3834", "#8a847c"], filters: ["Grey", "Neutral"], tier: "stocked" },
+  { name: "Twilight", image: "/flake/twilight.jpg", colors: ["#3a3450", "#c8c4d4", "#1c1830", "#6a6480"], filters: ["Dark", "Blue", "Grey"], tier: "stocked" },
+  { name: "Pecan", image: "/flake/pecan.jpg", colors: ["#8a5e3c", "#d8b898", "#5a3a24", "#b07a52"], filters: ["Brown", "Light"], tier: "stocked" },
+  { name: "Madras", image: "/flake/madras.jpg", colors: ["#8a5a3a", "#d8c4a0", "#3a2a22", "#b07a52"], filters: ["Brown", "Neutral"], tier: "stocked" },
+  { name: "Cabin Fever", image: "/flake/cabin-fever.jpg", colors: ["#6b3a2a", "#c4a484", "#3e241c", "#8d5a42"], filters: ["Brown", "Dark"], tier: "premium" },
+  { name: "Cyberspace", image: "/flake/cyberspace.jpg", colors: ["#3a4a5c", "#c5d0d8", "#1c2834", "#6a7c8c"], filters: ["Blue", "Grey", "Dark"], tier: "premium" },
+  { name: "Fog", image: "/flake/fog.jpg", colors: ["#b8bcc0", "#eceeef", "#8a9096", "#d4d8db"], filters: ["Grey", "Light", "White"], tier: "premium" },
+  { name: "Sea Serpent", image: "/flake/sea-serpent.jpg", colors: ["#2f6f6a", "#d0e4e0", "#1a3f3c", "#5a9a94"], filters: ["Blue", "Bright"], tier: "premium" },
+  { name: "Blue Jay", image: "/flake/bluejay.jpg", colors: ["#3d6f9c", "#d7e4ee", "#1f3f5c", "#7aa0b8"], filters: ["Blue", "Light"], tier: "premium" },
+  { name: "Cardinal", image: "/flake/cardinal.jpg", colors: ["#8b2e2e", "#d8c4b0", "#4a1818", "#b85a4a"], filters: ["Bright", "Brown"], tier: "premium" },
+  { name: "Coffee Bean", image: "/flake/coffee-bean.jpg", colors: ["#3a2a22", "#8a7060", "#1c1410", "#5a4438"], filters: ["Brown", "Dark", "Black"], tier: "premium" },
+  { name: "Basil", image: "/flake/basil.jpg", colors: ["#6b7a4a", "#c5c8a8", "#3f4a2c", "#8d9a62"], filters: ["Neutral", "Light"], tier: "catalog" },
+  { name: "Chestnut", image: "/flake/chestnut.jpg", colors: ["#6a4330", "#c4a07a", "#3d261c", "#8d6244"], filters: ["Brown"], tier: "catalog" },
+  { name: "Cinnamon", image: "/flake/cinnamon.jpg", colors: ["#8a4e32", "#d2b08a", "#5a2e1c", "#b06a48"], filters: ["Brown", "Bright"], tier: "catalog" },
+  { name: "Coyote", image: "/flake/coyote.jpg", colors: ["#b08958", "#8a6840", "#d8c4a0", "#4a3426"], filters: ["Brown", "Neutral"], tier: "catalog" },
+  { name: "Creekbed", image: "/flake/creekbed.jpg", colors: ["#8a8478", "#c8c2b8", "#5a564c", "#d8cfc0"], filters: ["Brown", "Neutral", "Grey"], tier: "catalog" },
+  { name: "Graphite", image: "/flake/graphite.jpg", colors: ["#3a3e42", "#9aa0a4", "#1c1e20", "#6a7074"], filters: ["Grey", "Dark", "Black"], tier: "catalog" },
+  { name: "Gravel", image: "/flake/gravel.jpg", colors: ["#d8d6d1", "#9aa0a6", "#5c6166", "#f2f0ea"], filters: ["Grey", "Light"], tier: "catalog" },
+  { name: "Hog", image: "/flake/hog.jpg", colors: ["#7a5a42", "#c8b09a", "#4a3426", "#9a7458"], filters: ["Brown", "Neutral"], tier: "catalog" },
+  { name: "Latte", image: "/flake/latte.jpg", colors: ["#c4a888", "#efe4d4", "#8a7058", "#d8c4a8"], filters: ["Brown", "Light", "Neutral"], tier: "catalog" },
+  { name: "Madras Without White", image: "/flake/madras.jpg", colors: ["#7a4e32", "#c4a078", "#3a281c", "#a06a48"], filters: ["Brown"], tier: "catalog" },
+  { name: "Nightfall", image: "/flake/nightfall.jpg", colors: ["#1f2328", "#5a616a", "#0e1114", "#3a4048"], filters: ["Black", "Dark", "Grey"], tier: "catalog" },
+  { name: "Nutmeg", image: "/flake/nutmeg.jpg", colors: ["#7a5238", "#c8a888", "#4a3020", "#9a6a48"], filters: ["Brown"], tier: "catalog" },
+  { name: "Olive Grove", image: "/flake/olive-grove.jpg", colors: ["#5a6238", "#c4c8a0", "#343820", "#7a8450"], filters: ["Neutral", "Dark"], tier: "catalog" },
+  { name: "Orbit", image: "/flake/orbit.jpg", colors: ["#2f5f9c", "#1a1a1a", "#f2f2f2", "#8a9096"], filters: ["Blue", "Dark"], tier: "catalog" },
+  { name: "Outback", image: "/flake/outback.jpg", colors: ["#c4a070", "#8a5a38", "#6a4330", "#c47868"], filters: ["Brown", "Bright"], tier: "catalog" },
+  { name: "Shoreline", image: "/flake/shoreline.jpg", colors: ["#e6d3b0", "#f4efe4", "#8a6a48", "#2a2a2a"], filters: ["Brown", "Light", "Neutral"], tier: "catalog" },
+  { name: "Silver Bells", image: "/flake/silver-bells.jpg", colors: ["#d8dce0", "#f4f6f8", "#9aa0a6", "#5c6166"], filters: ["Grey", "Light", "White"], tier: "catalog" },
+  { name: "Stone", image: "/flake/stone.jpg", colors: ["#8a8680", "#e0dcd6", "#5a5650", "#b0aaa4"], filters: ["Grey", "Neutral", "Light"], tier: "catalog" },
+  { name: "Stonehenge", image: "/flake/stonehenge.jpg", colors: ["#eceae4", "#b8bcc0", "#5a5e62", "#8a9096"], filters: ["Grey", "Light"], tier: "catalog" },
+  { name: "Tidal Wave", image: "/flake/tidal-wave.jpg", colors: ["#2a5a78", "#d4e4ec", "#163448", "#5a8aa0"], filters: ["Blue"], tier: "catalog" },
+  { name: "Wombat", image: "/flake/wombat.jpg", colors: ["#3a3e42", "#1a1a1a", "#8a9096", "#f0f0f0"], filters: ["Grey", "Dark", "Black"], tier: "catalog" },
+];
+
+export const STOCKED_FLAKE_NAMES = FLAKE_DEFS.filter((item) => item.tier === "stocked").map((item) => item.name);
+export const PREMIUM_FLAKE_NAMES = FLAKE_DEFS.filter((item) => item.tier === "premium").map((item) => item.name);
+export const REMOVED_GENERIC_FLAKE_NAMES = ["Saddle Tan", "Cappuccino", "Gravel/Gray", "Granite", "Midnight/Charcoal", "Coastal Blue"] as const;
+
+function flakeId(name: string): string {
+  return `stock_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+}
+
+const STOCK_FLAKE: FloorBlend[] = FLAKE_DEFS.map((item) => ({
+  id: flakeId(item.name),
+  name: item.name,
+  system: "flake" as const,
+  colors: item.colors,
+  filters: item.filters,
+  image: item.image,
+  preset: true,
+  tier: item.tier,
+}));
 
 export const CHIP_COLORS: { name: string; hex: string; filters: ColorFilter[] }[] = [
   { name: "Black", hex: "#1A1A1A", filters: ["Black", "Dark"] },
@@ -269,29 +302,6 @@ export const CHIP_COLORS: { name: string; hex: string; filters: ColorFilter[] }[
   { name: "Green", hex: "#4F6B3A", filters: ["Neutral"] },
   { name: "Cream", hex: "#E6D3B0", filters: ["Light", "Neutral", "White"] },
 ];
-
-const PRESET_FLAKE: FloorBlend[] = [
-  { id: "preset_saddle_tan", name: "Saddle Tan", system: "flake", colors: ["#c4a574", "#8d6b45", "#e6d3b0", "#5c4632", "#d9c4a0"], filters: ["Brown", "Light", "Neutral"], preset: true },
-  { id: "preset_cappuccino", name: "Cappuccino", system: "flake", colors: ["#6f4e37", "#c4a484", "#3e2a1f", "#a67c52", "#e8d5c4"], filters: ["Brown"], preset: true },
-  { id: "preset_gravel_gray", name: "Gravel/Gray", system: "flake", colors: ["#8b8f93", "#5c6166", "#c5c8cb", "#3f4347", "#a7adb2"], filters: ["Grey"], preset: true },
-  { id: "preset_granite", name: "Granite", system: "flake", colors: ["#4a4e52", "#d8d6d1", "#2b2e31", "#9aa0a6", "#6d7278"], filters: ["Grey"], image: "/flake/granite.jpg", preset: true },
-  { id: "preset_midnight", name: "Midnight/Charcoal", system: "flake", colors: ["#1f2328", "#3a4048", "#0e1114", "#5a616a", "#2c3138"], filters: ["Black", "Dark", "Grey"], preset: true },
-  { id: "preset_coastal_blue", name: "Coastal Blue", system: "flake", colors: ["#3d6f8c", "#d7e4ea", "#1f3f54", "#7aa0b5", "#eef4f6"], filters: ["Blue", "Light"], preset: true },
-];
-
-const PRESET_FLAKE_NAMES = new Set(PRESET_FLAKE.map((item) => item.name.toLowerCase()));
-
-const STOCK_FLAKE: FloorBlend[] = Object.entries(FLAKE_META)
-  .filter(([name]) => !PRESET_FLAKE_NAMES.has(name.toLowerCase()))
-  .map(([name, meta]) => ({
-    id: `stock_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
-    name,
-    system: "flake" as const,
-    colors: meta.colors,
-    filters: meta.filters,
-    image: FLAKE_IMAGE[name],
-    preset: true,
-  }));
 
 const OTHER_SYSTEMS: FloorBlend[] = [
   { id: "quartz_shoreline", name: "Shoreline Quartz", system: "quartz", colors: ["#d8cfc0", "#8a8478", "#f2eee6", "#5a564c"], filters: ["Neutral", "Light"], preset: true },
@@ -315,7 +325,24 @@ const OTHER_SYSTEMS: FloorBlend[] = [
 ];
 
 export function defaultFloorCatalog(): FloorBlend[] {
-  return [...PRESET_FLAKE, ...STOCK_FLAKE, ...OTHER_SYSTEMS];
+  return [...STOCK_FLAKE, ...OTHER_SYSTEMS];
+}
+
+export function defaultFlakeCatalog(): FloorBlend[] {
+  return STOCK_FLAKE.map((item) => ({ ...item, colors: [...item.colors], filters: [...item.filters] }));
+}
+
+/** White-label heading for the company's in-stock flake tier. */
+export function stockedFlakesHeading(companyName: string, slug?: string | null): string {
+  const name = companyName.replace(/\s+/g, " ").trim();
+  if ((slug ?? "").toLowerCase() === "fortress" || /fortress/i.test(name)) return "Fortress Stocked Flakes";
+  if (!name) return "Stocked Flakes";
+  const short = name.replace(/\s+(Floor Coatings|of NWFL|LLC|Inc\.?).*$/i, "").trim() || name;
+  return `${short} Stocked Flakes`;
+}
+
+export function flakeBlendsInTier(blends: FloorBlend[], tier: FlakeTier): FloorBlend[] {
+  return blends.filter((item) => item.system === "flake" && (item.tier ?? (item.preset ? "catalog" : "stocked")) === tier);
 }
 
 export function isFloorSystemId(value: unknown): value is FloorSystemId {
