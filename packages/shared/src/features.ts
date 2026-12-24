@@ -53,7 +53,7 @@ export const FEATURES = [
   // Optional field tools (Dec 2026). Off hides every button, panel, and customer widget for that tool.
   { key: "goodBetterBest", label: "Good / Better / Best packages and add-ons", description: "Offer Good, Better, and Best packages plus optional add-ons on estimates.", group: "Optional tools", defaultOn: true },
   { key: "flakeColorPicker", label: "Flake / color swatch picker", description: "Let the homeowner pick a flake or color swatch before they approve.", group: "Optional tools", defaultOn: true },
-  { key: "financingCalculator", label: "Monthly financing calculator", description: "Show an estimated monthly payment on estimates and the approval page.", group: "Optional tools", defaultOn: true },
+  { key: "financingCalculator", label: "Customer financing", description: "Show a financing prequalification link on estimates, the PDF, and customer messages.", group: "Optional tools", defaultOn: true },
   { key: "aiFloorVisualizer", label: "AI Floor and Job Visualizer", description: "Preview a coated floor from a bare-concrete photo on estimates, leads, and jobs.", group: "Optional tools", defaultOn: true },
   { key: "satelliteArMeasuring", label: "Satellite and AR measuring", description: "Measure areas from satellite or the phone camera and fill estimate quantities.", group: "Optional tools", defaultOn: true },
   { key: "voiceToEstimate", label: "Walk and Talk voice-to-estimate", description: "Turn a spoken or pasted walkthrough into price-book estimate lines.", group: "Optional tools", defaultOn: true },

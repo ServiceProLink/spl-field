@@ -544,7 +544,7 @@ export const NOT_IN_APP: { keywords: string[]; answer: string }[] = [
   { keywords: ["gps tracking", "track trucks", "fleet tracking", "live location"], answer: "There's no live GPS or fleet tracking. The time clock can stamp a location at clock in and out." },
   { keywords: ["email marketing", "newsletter", "text blast", "marketing campaign", "mass text"], answer: "ServiceProLink doesn't send marketing campaigns or mass texts." },
   { keywords: ["refund", "chargeback", "dispute a payment", "issue a refund", "refund a customer"], answer: "ServiceProLink doesn't issue refunds or handle disputes. Card and bank payments go straight to your own Stripe account, so refunds and disputes are done in the Stripe Dashboard." },
-  { keywords: ["financing", "consumer financing", "loan"], answer: "Customer financing isn't built into ServiceProLink." },
+  { keywords: ["financing", "consumer financing", "loan", "wisetack"], answer: "Add your financing prequalification link in Settings > Company. Customers see Monthly Payments Available on estimates at or above the minimum amount, unless you turn financing off on that estimate." },
   { keywords: ["deactivate user", "remove employee", "fire", "disable user"], answer: "There's no deactivate button on the Team screen yet. Ask SPL support to turn off a login." },
 ];
 

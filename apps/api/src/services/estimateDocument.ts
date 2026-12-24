@@ -89,7 +89,18 @@ export type DocEstimate = {
   offerFlakePicker?: boolean;
   flakeSwatches?: { id: string; name: string; hex: string }[];
   selectedFlakeColor?: string | null;
-  financing?: { enabled: boolean; apr: number; termMonths: number; applyUrl: string | null; disclosure: string } | null;
+  financing?: {
+    enabled: boolean;
+    apr: number;
+    termMonths: number;
+    applyUrl: string | null;
+    url?: string | null;
+    disclosure: string;
+    heading?: string;
+    body?: string;
+    cta?: string;
+    extraNote?: string | null;
+  } | null;
   visualizations?: { id: string; swatchName: string; surfaceType: string; caption: string }[];
 };
 
@@ -309,7 +320,6 @@ export function renderEstimateDocument(
         .join("");
       const chosen = chosenId === option.id;
       const highlights = (option.highlights ?? []).map((item) => `<li>${esc(item)}</li>`).join("");
-      const monthly = totals.monthly && estimate.financing?.enabled ? `<tr class="fin"><td>As low as</td><td>${usd(totals.monthly)}/mo</td></tr>` : "";
       return `<section class="option${chosen ? " chosen" : ""}${option.recommended ? " recommended" : ""}" aria-label="${esc(option.name)}">
         <div class="opt-head"><div>${multi ? `<div class="eyebrow">Option ${index + 1} of ${estimate.options.length}</div>` : ""}<h2>${esc(option.name)}</h2>
         ${option.recommended ? `<span class="pill rec">Recommended</span>` : ""}
@@ -323,7 +333,6 @@ export function renderEstimateDocument(
           ${totals.discount > 0 ? `<tr class="disc"><td>${esc(discountLabel(totals))}</td><td>-${usd(totals.discount)}</td></tr>` : ""}
           <tr><td>Tax${totals.taxRate ? ` (${trimNumber(totals.taxRate)}%)` : ""}</td><td>${usd(totals.tax)}</td></tr>
           <tr class="grand"><td>${multi ? "Option total" : "Total"}</td><td>${usd(totals.total)}</td></tr>
-          ${monthly}
           ${multi && totals.depositPercent !== null && totals.deposit > 0 ? `<tr class="dep"><td>${esc(depositLabel(totals))}</td><td>${usd(totals.deposit)}</td></tr>` : ""}
         </table>
       </section>`;
@@ -355,9 +364,7 @@ export function renderEstimateDocument(
   const flake = estimate.offerFlakePicker
     ? `<section class="block"><h3>Flake color</h3>${estimate.selectedFlakeColor ? `<p class="note">Chosen color: <strong>${esc(estimate.selectedFlakeColor)}</strong></p>` : `<p class="note">Pick your flake color on the approval page before you approve.</p>`}<div class="swatches">${(estimate.flakeSwatches ?? []).map((item) => `<span class="swatch"><i style="background:${esc(item.hex)}"></i>${esc(item.name)}</span>`).join("")}</div></section>`
     : "";
-  const financeNote = estimate.financing?.enabled
-    ? `<p class="note">${esc(estimate.financing.disclosure)} Example assumes ${trimNumber(estimate.financing.apr)}% APR over ${estimate.financing.termMonths} months.${estimate.financing.applyUrl ? ` <a href="${esc(estimate.financing.applyUrl)}" target="_blank" rel="noopener">Apply for financing</a>.` : ""}</p>`
-    : "";
+  const financeNote = financingCalloutHtml(estimate, Boolean(options.embed));
 
   const banner =
     state === "approved"
@@ -427,7 +434,11 @@ ${layout === "side" ? ".options .line .q,.options .line .p,.options .line.head .
 .highlights{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:13px}
 .pill.rec{background:#e8f0ff;color:var(--accent);margin-left:8px}
 .line.optional .n{font-weight:600}
-.totals .fin td{color:var(--muted);font-size:13px}
+.financing{border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:8px 0 16px;background:#f7f9fc}
+.financing h3{margin:0 0 6px;font-size:16px}
+.financing p{margin:0 0 10px;color:#344252;font-size:13.5px}
+.financing .btn{margin-top:4px}
+.financing .fine{margin-top:10px}
 .swatches{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .swatch{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:4px 10px 4px 4px;font-size:12.5px}
 .swatch i{width:18px;height:18px;border-radius:50%;display:inline-block;border:1px solid rgba(0,0,0,.12)}
@@ -576,6 +587,7 @@ export function renderEstimateEmail(company: DocCompany, estimate: DocEstimate, 
     </td></tr></table>
   </td></tr>
   <tr><td style="padding:16px 28px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${optionsHtml}${deposit}</table></td></tr>
+  ${financingEmailHtml(estimate, font)}
   ${paymentMethodLines(company).length ? `<tr><td style="padding:14px 28px 0"><div style="font-family:${font};font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#5d6b7b">Payment</div><div style="font-family:${font};font-size:13.5px;line-height:1.5;color:#344252;padding-top:4px">${paymentMethodLines(company).map(esc).join("<br>")}</div></td></tr>` : ""}
   <tr><td align="center" style="padding:24px 28px 6px">
     <a href="${esc(links.approveUrl)}" style="display:inline-block;background:#0057ff;color:#ffffff;font-family:${font};font-size:16px;font-weight:700;text-decoration:none;border-radius:999px;padding:14px 30px">Review &amp; approve estimate</a>
@@ -609,16 +621,52 @@ export const ESTIMATE_EMAIL_DEFAULT =
  * Short, professional text: greeting, the estimate link and a callback number. No prices and no separate terms link:
  * the customer reaches the Terms and Conditions through the estimate itself. The STOP footer is added by the caller.
  */
-export function composeEstimateText(body: string, links: { approveUrl: string; depositUrl?: string | null }, phone: string | null): string {
+export function composeEstimateText(body: string, links: { approveUrl: string; depositUrl?: string | null; financingUrl?: string | null }, phone: string | null): string {
   const parts = [`${body.trim()}\n${links.approveUrl}`];
   if (links.depositUrl) parts.push(`To hold your spot, you can pay the deposit right after you approve:\n${links.depositUrl}`);
+  if (links.financingUrl) parts.push(`Monthly payments available: ${links.financingUrl}`);
   if (phone) parts.push(`Questions? Call ${phone}.`);
   return parts.join("\n\n");
 }
 
 /** Plain-text email body (the HTML part carries the full estimate). */
-export function composeEstimateEmailText(body: string, links: { approveUrl: string; depositUrl?: string | null; termsUrl: string; pdfUrl: string }): string {
-  return `${body.trim()}\n\nReview and approve your estimate: ${links.approveUrl}${links.depositUrl ? `\nApprove and pay your deposit online: ${links.depositUrl}` : ""}\nPDF copy: ${links.pdfUrl}\nPlease make sure to read our Terms and Conditions: ${links.termsUrl}`;
+export function composeEstimateEmailText(body: string, links: { approveUrl: string; depositUrl?: string | null; termsUrl: string; pdfUrl: string; financingUrl?: string | null }): string {
+  const financing = links.financingUrl ? `\nMonthly payments available: ${links.financingUrl}` : "";
+  return `${body.trim()}\n\nReview and approve your estimate: ${links.approveUrl}${links.depositUrl ? `\nApprove and pay your deposit online: ${links.depositUrl}` : ""}\nPDF copy: ${links.pdfUrl}${financing}\nPlease make sure to read our Terms and Conditions: ${links.termsUrl}`;
+}
+
+function financingUrl(estimate: DocEstimate): string | null {
+  if (!estimate.financing?.enabled) return null;
+  return estimate.financing.url?.trim() || estimate.financing.applyUrl?.trim() || null;
+}
+
+function financingCalloutHtml(estimate: DocEstimate, embed: boolean): string {
+  const url = financingUrl(estimate);
+  if (!url || embed) return "";
+  const heading = estimate.financing?.heading || "Monthly Payments Available";
+  const body = estimate.financing?.body || "Check your financing options in about 60 seconds with no impact to your credit score, or ask us about our 3-month 0% APR option.";
+  const cta = estimate.financing?.cta || "Check Financing Options";
+  const disclaimer = estimate.financing?.disclosure || "All financing is subject to credit approval. Terms may vary.";
+  const note = estimate.financing?.extraNote?.trim();
+  return `<section class="financing" data-testid="financing-callout"><h3>${esc(heading)}</h3><p>${esc(body)}</p>${note ? `<p>${esc(note)}</p>` : ""}<a class="btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(cta)}</a><p class="fine">${esc(disclaimer)}</p><p class="fine"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(url)}</a></p></section>`;
+}
+
+function financingEmailHtml(estimate: DocEstimate, font: string): string {
+  const url = financingUrl(estimate);
+  if (!url) return "";
+  const heading = estimate.financing?.heading || "Monthly Payments Available";
+  const body = estimate.financing?.body || "Check your financing options in about 60 seconds with no impact to your credit score, or ask us about our 3-month 0% APR option.";
+  const cta = estimate.financing?.cta || "Check Financing Options";
+  const disclaimer = estimate.financing?.disclosure || "All financing is subject to credit approval. Terms may vary.";
+  const note = estimate.financing?.extraNote?.trim();
+  return `<tr><td style="padding:16px 28px 0"><div style="border:1px solid #e3e8ef;border-radius:10px;padding:16px 18px;background:#f7f9fc">
+    <div style="font-family:${font};font-size:16px;font-weight:700;color:#16202c">${esc(heading)}</div>
+    <div style="font-family:${font};font-size:13.5px;line-height:1.5;color:#344252;padding-top:6px">${esc(body)}</div>
+    ${note ? `<div style="font-family:${font};font-size:13px;line-height:1.5;color:#344252;padding-top:6px">${esc(note)}</div>` : ""}
+    <div style="padding-top:12px"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:#0057ff;color:#ffffff;font-family:${font};font-size:14px;font-weight:700;text-decoration:none;border-radius:999px;padding:10px 20px">${esc(cta)}</a></div>
+    <div style="font-family:${font};font-size:12px;color:#5d6b7b;padding-top:10px">${esc(disclaimer)}</div>
+    <div style="font-family:${font};font-size:12px;padding-top:4px"><a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:#0057ff">${esc(url)}</a></div>
+  </div></td></tr>`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -681,6 +729,7 @@ export function renderEstimatePdfDocument(
   const W = 612, H = 792, L = 48, R = 564;
   const tz = company.timezone || "America/Chicago";
   const pages: string[][] = [[]];
+  const pdfLinks: { page: number; x1: number; y1: number; x2: number; y2: number; url: string }[] = [];
   let y = H - 48;
   const page = () => pages[pages.length - 1]!;
   const color = (c: Rgb) => `${c[0].toFixed(3)} ${c[1].toFixed(3)} ${c[2].toFixed(3)}`;
@@ -812,11 +861,6 @@ export function renderEstimatePdfDocument(
       right(cAmt - 6, y, usd(totals.deposit), 10, true);
       y -= 14;
     }
-    if (totals.monthly && estimate.financing?.enabled) {
-      text(tl, y, "As low as", 10, false, MUTED);
-      right(cAmt - 6, y, `${usd(totals.monthly)}/mo`, 10, true);
-      y -= 14;
-    }
     y -= 8;
   });
 
@@ -848,6 +892,33 @@ export function renderEstimatePdfDocument(
     for (const line of wrap(company.estimateCareNote.trim(), 9.5, R - L)) { ensure(13); text(L, y, line, 9.5); y -= 12; }
     y -= 8;
   }
+  const pdfFinanceUrl = financingUrl(estimate);
+  if (pdfFinanceUrl) {
+    const heading = estimate.financing?.heading || "Monthly Payments Available";
+    const body = estimate.financing?.body || "Check your financing options in about 60 seconds with no impact to your credit score, or ask us about our 3-month 0% APR option.";
+    const cta = estimate.financing?.cta || "Check Financing Options";
+    const disclaimer = estimate.financing?.disclosure || "All financing is subject to credit approval. Terms may vary.";
+    ensure(90);
+    text(L, y, heading.toUpperCase(), 8, true, MUTED);
+    y -= 14;
+    for (const line of wrap(body, 9.5, R - L)) { ensure(13); text(L, y, line, 9.5); y -= 12; }
+    if (estimate.financing?.extraNote?.trim()) {
+      for (const line of wrap(estimate.financing.extraNote.trim(), 9.5, R - L)) { ensure(13); text(L, y, line, 9.5); y -= 12; }
+    }
+    ensure(16);
+    text(L, y, cta, 10, true, BRAND);
+    const ctaWidth = textWidth(cta, 10, true);
+    pdfLinks.push({ page: pages.length - 1, x1: L, y1: y - 2, x2: L + ctaWidth, y2: y + 10, url: pdfFinanceUrl });
+    y -= 14;
+    for (const line of wrap(pdfFinanceUrl, 9, R - L)) {
+      ensure(13);
+      text(L, y, line, 9, false, BRAND);
+      pdfLinks.push({ page: pages.length - 1, x1: L, y1: y - 2, x2: Math.min(R, L + textWidth(line, 9)), y2: y + 10, url: pdfFinanceUrl });
+      y -= 12;
+    }
+    for (const line of wrap(disclaimer, 8.5, R - L)) { ensure(12); text(L, y, line, 8.5, false, MUTED); y -= 11; }
+    y -= 8;
+  }
   ensure(70);
   rule(y + 4);
   y -= 12;
@@ -875,14 +946,22 @@ export function renderEstimatePdfDocument(
       Buffer.from("\nendstream endobj\n"),
     ]));
   }
+  const annotStart = firstPage + pages.length * 2;
   pages.forEach((commands, index) => {
     const pageId = firstPage + index * 2;
     const contentId = pageId + 1;
     if (total > 1) commands.push(`BT /F1 8.5 Tf ${color(MUTED)} rg ${(R - textWidth(`Page ${index + 1} of ${total}`, 8.5)).toFixed(2)} 40 Td (Page ${index + 1} of ${total}) Tj ET`);
     const stream = Buffer.from(commands.join("\n"), "latin1");
     const resources = `/Resources<< /Font<< /F1 ${fontF1} 0 R /F2 ${fontF2} 0 R >>${image ? ` /XObject<< /Im1 ${img} 0 R >>` : ""} >>`;
-    objects.push(Buffer.from(`${pageId} 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents ${contentId} 0 R ${resources} >>endobj\n`));
+    const pageLinks = pdfLinks.filter((item) => item.page === index);
+    const annots = pageLinks.length
+      ? ` /Annots [${pageLinks.map((_, linkIndex) => `${annotStart + pdfLinks.filter((item) => item.page < index).length + linkIndex} 0 R`).join(" ")}]`
+      : "";
+    objects.push(Buffer.from(`${pageId} 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents ${contentId} 0 R ${resources}${annots} >>endobj\n`));
     objects.push(Buffer.concat([Buffer.from(`${contentId} 0 obj<< /Length ${stream.length} >>stream\n`), stream, Buffer.from("\nendstream endobj\n")]));
+  });
+  pdfLinks.forEach((item, index) => {
+    objects.push(Buffer.from(`${annotStart + index} 0 obj<< /Type /Annot /Subtype /Link /Rect [${item.x1.toFixed(2)} ${item.y1.toFixed(2)} ${item.x2.toFixed(2)} ${item.y2.toFixed(2)}] /Border [0 0 0] /A << /S /URI /URI (${pdfBytes(item.url)}) >> >>endobj\n`));
   });
   let body = Buffer.from("%PDF-1.4\n");
   const offsets: number[] = [];

@@ -3,13 +3,45 @@
  * and the monthly financing estimate shown on the public estimate.
  */
 
-export const FINANCING_DISCLOSURE = "Estimated monthly payment, subject to credit approval.";
+export const FINANCING_DISCLOSURE = "All financing is subject to credit approval. Terms may vary.";
+
+export const FINANCING_HEADING = "Monthly Payments Available";
+export const FINANCING_BODY =
+  "Check your financing options in about 60 seconds with no impact to your credit score, or ask us about our 3-month 0% APR option.";
+export const FINANCING_CTA = "Check Financing Options";
+export const DEFAULT_FINANCING_PROVIDER = "wisetack";
+export const DEFAULT_FINANCING_MIN_AMOUNT = 500;
+/** Fortress Floor Coatings of NWFL Wisetack prequalification link. Seeded only when that company has no URL yet. */
+export const FORTRESS_WISETACK_PREQUAL_URL = "https://wisetack.us/#/iww35cws7zz9bw2z/prequalify";
 
 export const DEFAULT_FINANCING = {
   enabled: true,
   apr: 9.99,
   termMonths: 60,
 } as const;
+
+export function financingCopy(note?: string | null): { heading: string; body: string; cta: string; disclaimer: string; note: string | null } {
+  const extra = String(note ?? "").trim();
+  return {
+    heading: FINANCING_HEADING,
+    body: FINANCING_BODY,
+    cta: FINANCING_CTA,
+    disclaimer: FINANCING_DISCLOSURE,
+    note: extra || null,
+  };
+}
+
+/** Customer-facing financing shows only when the company turned it on and saved a prequalification URL. */
+export function companyFinancingReady(input: { enabled?: boolean | null; url?: string | null }): boolean {
+  return Boolean(input.enabled) && Boolean(String(input.url ?? "").trim());
+}
+
+/** Default the per-estimate toggle on when the company is ready and the total meets the minimum. */
+export function defaultIncludeFinancing(ready: boolean, total: number, minAmount: number): boolean {
+  if (!ready) return false;
+  const min = Number.isFinite(minAmount) ? minAmount : DEFAULT_FINANCING_MIN_AMOUNT;
+  return (Number(total) || 0) >= min;
+}
 
 export type FlakeSwatch = { id: string; name: string; hex: string };
 

@@ -118,6 +118,14 @@ export function migrate(db: DB): void {
   ensureColumn(db, "companies", "financing_apr", "REAL");
   ensureColumn(db, "companies", "financing_term_months", "INTEGER");
   ensureColumn(db, "companies", "financing_apply_url", "TEXT");
+  ensureColumn(db, "companies", "financing_provider", "TEXT NOT NULL DEFAULT 'wisetack'");
+  ensureColumn(db, "companies", "financing_url", "TEXT");
+  ensureColumn(db, "companies", "financing_min_amount", "REAL NOT NULL DEFAULT 500");
+  ensureColumn(db, "companies", "financing_note", "TEXT");
+  ensureColumn(db, "estimates", "include_financing", "INTEGER");
+  // Keep the older application-link column in step with the prequalification URL.
+  db.exec(`UPDATE companies SET financing_url = financing_apply_url WHERE (financing_url IS NULL OR trim(financing_url) = '') AND financing_apply_url IS NOT NULL AND trim(financing_apply_url) != ''`);
+  db.exec(`UPDATE companies SET financing_apply_url = financing_url WHERE (financing_apply_url IS NULL OR trim(financing_apply_url) = '') AND financing_url IS NOT NULL AND trim(financing_url) != ''`);
   ensureColumn(db, "companies", "flake_swatches_json", "TEXT");
   // Cost book detail: how the item is sold, what one unit covers, and where the numbers came from.
   ensureColumn(db, "price_book_items", "unit_size", "TEXT");
@@ -423,6 +431,16 @@ function migrateTenancy(db: DB): void {
   ensureColumn(db, "companies", "created_via", "TEXT");
   // Every existing company keeps the FT- job numbers it already printed.
   db.exec(`UPDATE companies SET job_prefix = 'FT' WHERE job_prefix IS NULL AND id = 'co_fortress'`);
+  // Pilot prequalification link: fill Fortress only when neither financing URL has been set yet.
+  db.exec(`UPDATE companies SET
+      financing_enabled = 1,
+      financing_provider = COALESCE(NULLIF(trim(financing_provider), ''), 'wisetack'),
+      financing_url = 'https://wisetack.us/#/iww35cws7zz9bw2z/prequalify',
+      financing_apply_url = 'https://wisetack.us/#/iww35cws7zz9bw2z/prequalify',
+      financing_min_amount = COALESCE(financing_min_amount, 500)
+    WHERE id = 'co_fortress'
+      AND (financing_url IS NULL OR trim(financing_url) = '')
+      AND (financing_apply_url IS NULL OR trim(financing_apply_url) = '')`);
 
   // Housecall Pro import keeps what HCP knows about a customer that the core table had no place for.
   ensureColumn(db, "customers", "company_name", "TEXT");

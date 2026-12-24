@@ -31,7 +31,7 @@ import {
 } from "./estimateDocument";
 import { appendAddonToJob, customerPhotosForEstimate } from "./p2extras";
 import { approvedOptionIds, chosenOptionId, effectiveDepositAmount, lineCountsTowardTotal, priceOption, ruleFromRow, selectedAddonIds } from "./estimatePricing";
-import { companyFinancing, enableTierPackages, estimateFlakeSwatches, financingMonthly, lockApprovalChoices, presentOptionHighlights, resolveApprovalChoices, updateOptionPresentation } from "./estimateChoices";
+import { companyFinancing, enableTierPackages, estimateFinancing, estimateFlakeSwatches, lockApprovalChoices, presentOptionHighlights, resolveApprovalChoices, saveCompanyChoiceSettings, updateOptionPresentation } from "./estimateChoices";
 import { ensureGhlContact, ghlFor } from "./ghlConnect";
 import {
   DEFAULT_DISCOUNT_LABEL,
@@ -249,6 +249,21 @@ export function presentCompany(db: DB, row: CompanyRow) {
     })(),
     /** Default for new jobs: finished-floor photos may be used in marketing and review requests. Off until the office turns it on. */
     estimatePhotoRelease: Boolean(row.estimate_photo_release),
+    ...companyFinancingSettings(db, row.id),
+  };
+}
+
+function companyFinancingSettings(db: DB, companyId: string) {
+  const financing = companyFinancing(db, companyId);
+  const row = one<{ financing_enabled?: number | null }>(db, `SELECT financing_enabled FROM companies WHERE id = ?`, companyId);
+  return {
+    financingEnabled: row?.financing_enabled == null ? true : Boolean(row.financing_enabled),
+    financingProvider: financing.provider,
+    financingUrl: financing.url,
+    financingApplyUrl: financing.url,
+    financingMinAmount: financing.minAmount,
+    financingNote: financing.extraNote,
+    financingAvailable: financing.available,
   };
 }
 
@@ -337,6 +352,7 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
   if (input.autoSendReceipts !== undefined) {
     run(db, `UPDATE companies SET auto_send_receipts = ? WHERE id = ?`, input.autoSendReceipts ? 1 : 0, user.companyId);
   }
+  saveCompanyChoiceSettings(db, user.companyId, input);
   ensureTermsHistory(db, user.companyId, user.id, new Date().toISOString());
   return presentCompany(db, loadCompany(db, user.companyId));
 }
@@ -745,8 +761,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     }));
     const subtotal = Math.round(lines.reduce((sum, line) => (lineCountsTowardTotal(line, selectedAddons) ? sum + line.total : sum), 0) * 100) / 100;
     const totals = priceOption(rule, subtotal);
-    const financing = companyFinancing(db, row.company_id);
-    return { id: option.id, position: option.position, name: option.name, description: option.description, recommended: Boolean(option.recommended), highlights: presentOptionHighlights(option.highlights_json), lines, subtotal, totals: { ...totals, monthly: financingMonthly(financing, totals.total) } };
+    return { id: option.id, position: option.position, name: option.name, description: option.description, recommended: Boolean(option.recommended), highlights: presentOptionHighlights(option.highlights_json), lines, subtotal, totals: { ...totals, monthly: null } };
   });
   // Money is about the approved option (or the first one before approval).
   const chosenId = chosenOptionId(db, row.id);
@@ -778,7 +793,9 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     flakeSwatches: estimateFlakeSwatches(db, row.company_id, (row as EstimateRow & { flake_swatches_json?: string | null }).flake_swatches_json),
     selectedFlakeColor: (row as EstimateRow & { selected_flake_color?: string | null }).selected_flake_color ?? null,
     selectedAddonIds: addonIds,
-    financing: companyFinancing(db, row.company_id),
+    financing: estimateFinancing(db, row.company_id, (row as EstimateRow & { include_financing?: number | null }).include_financing, total),
+    includeFinancing: estimateFinancing(db, row.company_id, (row as EstimateRow & { include_financing?: number | null }).include_financing, total).includeFinancing,
+    financingAvailable: companyFinancing(db, row.company_id).available,
     summary: row.summary,
     /** Job / area types chosen on the estimate ("garage", "patio", ...), plus the typed text for Misc / Other. */
     jobTypes: parseJobTypes(row.job_types),
@@ -1227,6 +1244,11 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     if (!featureOn(db, user.companyId, "flakeColorPicker")) throw new ApiError(403, "FEATURE_OFF", "The flake color picker is turned off for this company. The owner can turn it on in Settings > Features.", { feature: "flakeColorPicker" });
     run(db, `UPDATE estimates SET offer_flake_picker = ? WHERE id = ?`, input.offerFlakePicker ? 1 : 0, row.id);
   }
+  if (input.includeFinancing !== undefined) {
+    if (!featureOn(db, user.companyId, "financingCalculator")) throw new ApiError(403, "FEATURE_OFF", "Customer financing is turned off for this company. The owner can turn it on in Settings > Features.", { feature: "financingCalculator" });
+    const on = input.includeFinancing === true || input.includeFinancing === "true" || input.includeFinancing === 1 || input.includeFinancing === "on";
+    run(db, `UPDATE estimates SET include_financing = ? WHERE id = ?`, on ? 1 : 0, row.id);
+  }
   updateOptionPresentation(db, row.id, input);
   return getEstimate(db, user, row.id);
 }
@@ -1275,13 +1297,13 @@ export function buildEstimateMessages(deps: AppDeps, companyId: string, row: Est
       enabled: Boolean(emailTemplate?.enabled),
       to: one<{ email: string | null }>(deps.db, `SELECT email FROM customers WHERE id = ?`, row.customer_id)?.email ?? null,
       subject: fill(emailTemplate?.subject ?? "Estimate {Estimate Number} from {Company Name}", vars),
-      body: composeEstimateEmailText(emailMessage, links),
+      body: composeEstimateEmailText(emailMessage, { ...links, financingUrl: estimate.financing?.enabled ? estimate.financing.url || estimate.financing.applyUrl : null }),
       html: renderEstimateEmail(company, estimate, emailMessage, links),
       attachmentName: `${estimate.number}.pdf`,
     },
     text: {
       enabled: Boolean(textTemplate?.enabled),
-      body: withStopFooter(composeEstimateText(fill(textBody, vars), links, company.phone)),
+      body: withStopFooter(composeEstimateText(fill(textBody, vars), { ...links, financingUrl: estimate.financing?.enabled ? estimate.financing.url || estimate.financing.applyUrl : null }, company.phone)),
     },
   };
 }
@@ -1488,6 +1510,7 @@ export function toPublicEstimate(estimate: ReturnType<typeof presentEstimate>) {
     selectedFlakeColor: estimate.selectedFlakeColor,
     selectedAddonIds: estimate.selectedAddonIds,
     financing: estimate.financing,
+    includeFinancing: estimate.includeFinancing,
     summary: estimate.summary,
     jobTypeLabel: estimate.jobTypeLabel,
     createdAt: estimate.createdAt,

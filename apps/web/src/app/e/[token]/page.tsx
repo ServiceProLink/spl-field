@@ -5,12 +5,12 @@ import { useEffect, useRef, useState } from "react";
 import { API_URL } from "@/lib/api";
 import { money } from "@/lib/palette";
 import { PayBox, PaymentBadge, type PublicPaymentOptions } from "@/components/demo-pay-form";
-import { monthlyPayment } from "@serviceprolink/shared";
+import { FinancingCallout } from "@/components/financing-callout";
 
 type OptionTotals = { subtotal: number; discount: number; tax: number; total: number; deposit: number; depositPercent: number | null; monthly?: number | null };
 type PublicLine = { id: string; name: string; description: string | null; qty: number; unitPrice: number; total: number; optional?: boolean; optionalDefault?: boolean };
 type PublicOption = { id: string; name: string; description: string | null; subtotal: number; totals?: OptionTotals; recommended?: boolean; highlights?: string[]; lines?: PublicLine[] };
-type Financing = { enabled: boolean; apr: number; termMonths: number; applyUrl: string | null; disclosure: string };
+type Financing = { enabled: boolean; apr: number; termMonths: number; applyUrl: string | null; url?: string | null; disclosure: string; heading?: string; body?: string; cta?: string; extraNote?: string | null };
 type PublicEstimate = {
   number: string;
   customerCanApprove?: string;
@@ -151,7 +151,6 @@ export default function PublicEstimatePage() {
   const depositPercent = liveChosen?.depositPercent ?? chosen?.totals?.depositPercent ?? estimate?.depositPercent ?? null;
   const chosenDeposit = multiple && depositPercent !== null ? pickedOptions.reduce((sum, option) => sum + priceFromSubtotal(estimate!, optionSubtotal(option, addonIds)).deposit, 0) : depositPercent !== null && liveChosen ? liveChosen.deposit : estimate?.deposit?.amount ?? 0;
   const depositNote = depositPercent !== null ? ` (${depositPercent}%)` : "";
-  const monthly = estimate?.financing?.enabled ? monthlyPayment(chosenTotal, estimate.financing.apr, estimate.financing.termMonths) : 0;
   const chosenAddons = (chosen?.lines ?? []).filter((line) => line.optional);
   const tiered = (estimate?.packageMode === "tiers" || options.length > 1) && !multiple;
 
@@ -168,6 +167,8 @@ export default function PublicEstimatePage() {
           src={`${API_URL}/public/estimates/${params.token}/page?embed=1`}
         />
       </div>
+
+      {estimate?.financing?.enabled ? <div className="px-3 sm:px-0"><FinancingCallout financing={estimate.financing} /></div> : null}
 
       {estimate?.photos?.length ? (
         <div className="mt-3 px-3 sm:px-0" data-testid="estimate-photos">
@@ -252,7 +253,6 @@ export default function PublicEstimatePage() {
               <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="tier-cards">
                 {options.map((option, index) => {
                   const total = optionTotal(estimate, option, addonIds);
-                  const month = estimate.financing?.enabled ? monthlyPayment(total, estimate.financing.apr, estimate.financing.termMonths) : 0;
                   const selected = optionId === option.id;
                   return (
                     <button
@@ -267,7 +267,6 @@ export default function PublicEstimatePage() {
                         {option.recommended ? <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold text-white">Recommended</span> : null}
                       </span>
                       <span className="mt-2 block text-2xl font-extrabold tabular-nums">{money(total)}</span>
-                      {month > 0 ? <span className="mt-1 block text-[12px] text-muted">As low as {money(month)}/mo</span> : null}
                       {option.highlights?.length ? (
                         <ul className="mt-3 list-disc space-y-1 pl-4 text-[12.5px] text-muted">
                           {option.highlights.map((item) => <li key={item}>{item}</li>)}
@@ -340,7 +339,6 @@ export default function PublicEstimatePage() {
               <span className="text-2xl font-extrabold tabular-nums">{money(chosenTotal)}</span>
             </div>
             {chosenDeposit > 0 ? <p className="mt-1 text-right text-[13px] text-muted" data-testid="approve-deposit">Deposit due at approval{depositNote}: <strong className="text-ink">{money(chosenDeposit)}</strong>. You can pay it right away or later.</p> : null}
-            {monthly > 0 ? <p className="mt-1 text-right text-[13px] text-muted" data-testid="approve-financing">As low as <strong className="text-ink">{money(monthly)}/mo</strong>. {estimate.financing?.disclosure}{estimate.financing?.applyUrl ? <> <a className="font-semibold text-accent underline" href={estimate.financing.applyUrl} target="_blank" rel="noreferrer">Apply for financing</a></> : null}</p> : null}
             {wantsDeposit && chosenDeposit > 0 ? <p className="mt-1 text-right text-[13px] text-accent" data-testid="deposit-link-note">Approve the estimate, then you can pay your deposit right here.</p> : null}
             <button
               className="mt-4 w-full rounded-full bg-accent px-6 py-3.5 text-base font-bold text-white shadow-[0_6px_18px_rgba(0,87,255,0.28)] hover:bg-accent-deep disabled:opacity-60"
@@ -402,7 +400,7 @@ export default function PublicEstimatePage() {
             <div className="min-w-0 flex-1">
               <div className="text-[11px] uppercase tracking-wide text-muted">{estimate?.number}</div>
               <div className="text-lg font-extrabold tabular-nums">{money(chosenTotal)}</div>
-              {monthly > 0 ? <div className="text-[11px] text-muted">As low as {money(monthly)}/mo</div> : null}
+              {estimate?.financing?.enabled ? <div className="text-[11px] text-muted">Monthly payments available</div> : null}
               {chosenDeposit > 0 ? <div className="text-[11px] text-muted" data-testid="sticky-deposit">Deposit{depositNote} {money(chosenDeposit)}</div> : null}
             </div>
             <button
