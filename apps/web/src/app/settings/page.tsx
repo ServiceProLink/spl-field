@@ -48,6 +48,11 @@ type Company = {
   termsUrl: string;
   reviewUrl: string | null;
   estimatePhotoRelease?: boolean;
+  financingEnabled?: boolean;
+  financingProvider?: string;
+  financingUrl?: string | null;
+  financingMinAmount?: number;
+  financingNote?: string | null;
 };
 
 const blankType = (): DiscountType => ({ name: "", kind: "percent", value: "", cap: "", enabled: true });
@@ -103,7 +108,7 @@ export default function CompanySettingsPage() {
               cap: type.kind === "percent" && type.cap !== "" ? type.cap : null,
               enabled: type.enabled,
             }));
-          void api("/settings/company", { method: "PATCH", body: JSON.stringify({ ...body, discountTypes: types, autoJobOnApproval: form.get("autoJobOnApproval") === "true", logoDataUrl: company.logoDataUrl, terms: company.terms, footerMessage: company.footerMessage, reviewUrl: String(form.get("reviewUrl") ?? ""), estimatePhotoRelease: form.get("estimatePhotoRelease") === "true" }) })
+          void api("/settings/company", { method: "PATCH", body: JSON.stringify({ ...body, discountTypes: types, autoJobOnApproval: form.get("autoJobOnApproval") === "true", logoDataUrl: company.logoDataUrl, terms: company.terms, footerMessage: company.footerMessage, reviewUrl: String(form.get("reviewUrl") ?? ""), estimatePhotoRelease: form.get("estimatePhotoRelease") === "true", financingEnabled: form.get("financingEnabled") === "true", financingProvider: String(form.get("financingProvider") ?? "wisetack"), financingUrl: String(form.get("financingUrl") ?? ""), financingMinAmount: String(form.get("financingMinAmount") ?? "500"), financingNote: String(form.get("financingNote") ?? "") }) })
             .then(async () => {
               const data = await api<{ company: Company }>("/settings/company");
               setCompany(data.company);
@@ -230,6 +235,30 @@ export default function CompanySettingsPage() {
               ))}
             </ul>
             <Button type="button" size="sm" variant="outline" className="mt-2" data-testid="add-discount-type" onClick={() => setDiscountTypes((current) => [...current, blankType()])}>Add discount type</Button>
+          </div>
+        </fieldset>
+        <fieldset className="mt-4 rounded-lg border border-line p-3" data-testid="financing-settings">
+          <legend className="px-1 font-display text-lg font-bold">Customer financing</legend>
+          <p className="text-[11px] text-muted">Paste your Wisetack (or other) prequalification link. Customers only see financing when this is on and a link is saved. Estimates under the minimum hide it unless you turn it on for that estimate.</p>
+          <label className="mt-3 flex items-start gap-2 text-[12px]" data-testid="financing-enabled">
+            <input type="checkbox" name="financingEnabled" value="true" defaultChecked={company.financingEnabled !== false} className="mt-0.5" />
+            <span><span className="font-semibold">Offer financing on estimates</span><br /><span className="text-muted">Turn this off to hide financing everywhere for this company.</span></span>
+          </label>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="block text-[12px] font-semibold">Provider
+              <Input name="financingProvider" data-testid="financing-provider" defaultValue={company.financingProvider ?? "wisetack"} />
+            </label>
+            <label className="block text-[12px] font-semibold">Minimum estimate amount ($)
+              <Input name="financingMinAmount" data-testid="financing-min-amount" inputMode="decimal" defaultValue={company.financingMinAmount ?? 500} />
+            </label>
+            <div className="sm:col-span-2">
+              <Label htmlFor="financingUrl">Prequalification link</Label>
+              <Input id="financingUrl" name="financingUrl" data-testid="financing-url" defaultValue={company.financingUrl ?? ""} placeholder="https://" />
+              <p className="mt-1 text-[10px] text-muted">Must start with https://. Leave blank to hide financing.</p>
+            </div>
+            <label className="block text-[12px] font-semibold sm:col-span-2">Optional note on the estimate
+              <textarea name="financingNote" data-testid="financing-note" className="mt-1 w-full rounded-lg border border-line p-2 text-[13px]" defaultValue={company.financingNote ?? ""} placeholder="Shown under the financing message when filled in." />
+            </label>
           </div>
         </fieldset>
         <label className="mt-3 block text-[12px] font-semibold">More payment terms on the customer estimate<textarea name="estimatePaymentTerms" className="mt-1 w-full rounded-lg border border-line p-2 text-[13px]" placeholder="Example: when the remaining balance is due and which payment methods you accept. The deposit line is added for you. Leave blank to show only the deposit." defaultValue={company.estimatePaymentTerms ?? ""} /></label>

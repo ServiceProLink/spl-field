@@ -42,7 +42,9 @@ type Estimate = {
   packageMode?: string;
   offerFlakePicker?: boolean;
   selectedFlakeColor?: string | null;
-  financing?: { enabled: boolean; apr: number; termMonths: number; disclosure: string } | null;
+  financing?: { enabled: boolean; available?: boolean; apr: number; termMonths: number; disclosure: string } | null;
+  includeFinancing?: boolean;
+  financingAvailable?: boolean;
   summary: string | null;
   jobTypes?: string[];
   jobTypeOther?: string | null;
@@ -589,6 +591,18 @@ export default function EstimateDetailPage() {
             />
             ) : null}
             {companyFeatureOn(companyFeatures, "flakeColorPicker") && estimate.selectedFlakeColor ? <p className="mt-2 text-[12px]" data-testid="locked-flake">Customer flake color: <strong>{estimate.selectedFlakeColor}</strong></p> : null}
+            {companyFeatureOn(companyFeatures, "financingCalculator") && estimate.financingAvailable ? (
+              <label className="mt-3 flex items-start gap-2 text-[12px]" data-testid="include-financing">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={Boolean(estimate.includeFinancing)}
+                  disabled={!canEditJobs || approved}
+                  onChange={(event) => patchEstimate({ includeFinancing: event.target.checked }, event.target.checked ? "Financing will show on this estimate." : "Financing is hidden on this estimate.")}
+                />
+                <span><span className="font-semibold">Include financing on this estimate</span><br /><span className="text-muted">On by default when the total meets the company minimum. Turn it off for commercial bids.</span></span>
+              </label>
+            ) : null}
             <div className="mt-3" data-testid="job-type-section">
               <JobTypePicker
                 types={jobTypes}

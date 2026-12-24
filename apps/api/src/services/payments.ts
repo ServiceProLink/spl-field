@@ -206,11 +206,17 @@ export function presentPaymentSettings(db: DB, user: SessionUser) {
 
 function choiceSettings(db: DB, companyId: string) {
   const financing = companyFinancing(db, companyId);
+  const row = one<{ financing_enabled?: number | null }>(db, `SELECT financing_enabled FROM companies WHERE id = ?`, companyId);
   return {
-    financingEnabled: financing.enabled,
+    financingEnabled: row?.financing_enabled == null ? true : Boolean(row.financing_enabled),
     financingApr: financing.apr,
     financingTermMonths: financing.termMonths,
     financingApplyUrl: financing.applyUrl,
+    financingUrl: financing.url,
+    financingProvider: financing.provider,
+    financingMinAmount: financing.minAmount,
+    financingNote: financing.extraNote,
+    financingAvailable: financing.available,
     flakeSwatches: companyFlakeSwatches(db, companyId),
   };
 }

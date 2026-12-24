@@ -71,7 +71,7 @@ test("Good / Better / Best, add-ons, flake color, and financing lock into the si
   assert.equal(publicView.estimate.financing.enabled, true);
   assert.equal(publicView.estimate.financing.applyUrl, "https://wisetack.example/apply");
   assert.match(publicView.estimate.financing.disclosure, /subject to credit approval/);
-  assert.ok((publicView.estimate.options[0]?.totals.monthly ?? 0) > 0);
+  assert.equal(publicView.estimate.options[0]?.totals.monthly ?? null, null);
   const better = publicView.estimate.options.find((option) => option.name === "Better")!;
   const apron = better.lines.find((line) => line.name === "Garage apron")!;
   assert.equal(apron.optional, true);

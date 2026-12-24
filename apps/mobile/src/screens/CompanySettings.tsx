@@ -45,6 +45,11 @@ type Company = {
   serviceArea?: string[];
   reviewUrl?: string | null;
   estimatePhotoRelease?: boolean;
+  financingEnabled?: boolean;
+  financingProvider?: string;
+  financingUrl?: string | null;
+  financingMinAmount?: number;
+  financingNote?: string | null;
 };
 function termsLabel(days: number | null | undefined): string {
   const value = days ?? 14;
@@ -111,6 +116,10 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
     if (JSON.stringify(parsedArea) !== JSON.stringify(saved!.serviceArea ?? [])) changes.push("Service area");
     if ((form.reviewUrl ?? "") !== (saved!.reviewUrl ?? "")) changes.push("Google Review URL");
     if (Boolean(form.estimatePhotoRelease) !== Boolean(saved!.estimatePhotoRelease)) changes.push("Estimate photo release");
+    if (Boolean(form.financingEnabled) !== Boolean(saved!.financingEnabled)) changes.push(`Customer financing: ${form.financingEnabled ? "on" : "off"}`);
+    if ((form.financingUrl ?? "") !== (saved!.financingUrl ?? "")) changes.push("Financing prequalification link");
+    if ((form.financingMinAmount ?? 500) !== (saved!.financingMinAmount ?? 500)) changes.push(`Financing minimum: $${form.financingMinAmount ?? 500}`);
+    if ((form.financingNote ?? "") !== (saved!.financingNote ?? "")) changes.push("Financing note");
     if (!(await confirmAction("Save company settings?", `${changes.join("\n")}\n\nThis changes every new estimate and invoice for the company.`, "Save"))) return;
     setBusy(true);
     setError("");
@@ -127,6 +136,11 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       body.serviceArea = parsedArea;
       body.reviewUrl = form.reviewUrl ?? "";
       body.estimatePhotoRelease = Boolean(form.estimatePhotoRelease);
+      body.financingEnabled = Boolean(form.financingEnabled);
+      body.financingProvider = form.financingProvider ?? "wisetack";
+      body.financingUrl = form.financingUrl ?? "";
+      body.financingMinAmount = form.financingMinAmount ?? 500;
+      body.financingNote = form.financingNote ?? "";
       const data = await api<{ company: Company }>("/settings/company", { method: "PATCH", body: JSON.stringify(body) });
       setSaved(data.company);
       setForm(data.company);
@@ -228,6 +242,18 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       </Pressable>
       <Text style={ui.label}>Payment terms (shown on estimates)</Text>
       <TextInput style={[ui.input, { minHeight: 70, textAlignVertical: "top" }]} multiline value={form.estimatePaymentTerms ?? ""} onChangeText={(text) => setForm({ ...form, estimatePaymentTerms: text })} />
+      <Text style={ui.section}>Customer financing</Text>
+      <Text style={ui.hint}>Paste your Wisetack prequalification link. Customers only see financing when this is on and a link is saved.</Text>
+      <View style={ui.between}>
+        <Text style={ui.label}>Offer financing on estimates</Text>
+        <Switch value={form.financingEnabled !== false} onValueChange={(value) => setForm({ ...form, financingEnabled: value })} testID="co-financingEnabled" />
+      </View>
+      <Text style={ui.label}>Prequalification link</Text>
+      <TextInput testID="co-financingUrl" style={ui.input} keyboardType="url" autoCapitalize="none" value={form.financingUrl ?? ""} onChangeText={(text) => setForm({ ...form, financingUrl: text })} placeholder="https://" />
+      <Text style={ui.label}>Minimum estimate amount ($)</Text>
+      <TextInput testID="co-financingMin" style={ui.input} keyboardType="decimal-pad" value={form.financingMinAmount == null ? "500" : String(form.financingMinAmount)} onChangeText={(text) => setForm({ ...form, financingMinAmount: text.trim() === "" ? 500 : Number(text.replace(/[^0-9.]/g, "")) || 0 })} />
+      <Text style={ui.label}>Optional note</Text>
+      <TextInput testID="co-financingNote" style={[ui.input, { minHeight: 70, textAlignVertical: "top" }]} multiline value={form.financingNote ?? ""} onChangeText={(text) => setForm({ ...form, financingNote: text })} />
 
       <Text style={ui.section}>Discount types</Text>
       {form.discountTypes.map((type, index) => (

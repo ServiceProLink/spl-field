@@ -1,12 +1,17 @@
 /**
  * Estimator and customer choices on an estimate: Good / Better / Best packages, optional add-ons,
- * flake swatches, and the financing assumptions shown as "As low as $XX/mo".
+ * flake swatches, and the company's consumer-financing prequalification link.
  */
 import {
   DEFAULT_FINANCING,
+  DEFAULT_FINANCING_MIN_AMOUNT,
+  DEFAULT_FINANCING_PROVIDER,
   DEFAULT_FLAKE_SWATCHES,
   FINANCING_DISCLOSURE,
   TIER_PRESETS,
+  companyFinancingReady,
+  defaultIncludeFinancing,
+  financingCopy,
   monthlyPayment,
   parseFlakeSwatches,
   parseHighlights,
@@ -19,11 +24,22 @@ import { priceOption, ruleFromRow, selectedAddonIds } from "./estimatePricing";
 import { featureOn } from "./features";
 
 export type FinancingOffer = {
+  /** True when this estimate should show the customer-facing financing callout. */
   enabled: boolean;
+  /** True when the company has financing on and a prequalification URL saved. */
+  available: boolean;
+  includeFinancing: boolean;
   apr: number;
   termMonths: number;
   applyUrl: string | null;
+  url: string | null;
+  provider: string;
+  minAmount: number;
+  extraNote: string | null;
   disclosure: string;
+  heading: string;
+  body: string;
+  cta: string;
 };
 
 type CompanyFinanceRow = {
@@ -31,20 +47,63 @@ type CompanyFinanceRow = {
   financing_apr?: number | null;
   financing_term_months?: number | null;
   financing_apply_url?: string | null;
+  financing_url?: string | null;
+  financing_provider?: string | null;
+  financing_min_amount?: number | null;
+  financing_note?: string | null;
   flake_swatches_json?: string | null;
 };
 
+function financingUrlFromRow(row: CompanyFinanceRow): string | null {
+  return row.financing_url?.trim() || row.financing_apply_url?.trim() || null;
+}
+
 export function companyFinancing(db: DB, companyId: string): FinancingOffer {
-  const row = one<CompanyFinanceRow>(db, `SELECT financing_enabled, financing_apr, financing_term_months, financing_apply_url FROM companies WHERE id = ?`, companyId) ?? {};
+  const row = one<CompanyFinanceRow>(
+    db,
+    `SELECT financing_enabled, financing_apr, financing_term_months, financing_apply_url, financing_url, financing_provider, financing_min_amount, financing_note FROM companies WHERE id = ?`,
+    companyId,
+  ) ?? {};
   const apr = row.financing_apr == null || !Number.isFinite(Number(row.financing_apr)) ? DEFAULT_FINANCING.apr : Number(row.financing_apr);
   const termMonths = row.financing_term_months == null || !Number.isFinite(Number(row.financing_term_months)) ? DEFAULT_FINANCING.termMonths : Math.round(Number(row.financing_term_months));
+  const url = financingUrlFromRow(row);
+  const enabledFlag = featureOn(db, companyId, "financingCalculator") && (row.financing_enabled == null ? DEFAULT_FINANCING.enabled : Boolean(row.financing_enabled));
+  const available = companyFinancingReady({ enabled: enabledFlag, url });
+  const minAmount = row.financing_min_amount == null || !Number.isFinite(Number(row.financing_min_amount))
+    ? DEFAULT_FINANCING_MIN_AMOUNT
+    : Math.max(0, Math.round(Number(row.financing_min_amount) * 100) / 100);
+  const copy = financingCopy(row.financing_note);
   return {
-    enabled: featureOn(db, companyId, "financingCalculator") && (row.financing_enabled == null ? DEFAULT_FINANCING.enabled : Boolean(row.financing_enabled)),
+    enabled: available,
+    available,
+    includeFinancing: available,
     apr,
     termMonths: Math.min(Math.max(termMonths, 1), 120),
-    applyUrl: row.financing_apply_url?.trim() || null,
-    disclosure: FINANCING_DISCLOSURE,
+    applyUrl: url,
+    url,
+    provider: (row.financing_provider?.trim() || DEFAULT_FINANCING_PROVIDER).slice(0, 40),
+    minAmount,
+    extraNote: copy.note,
+    disclosure: copy.disclaimer,
+    heading: copy.heading,
+    body: copy.body,
+    cta: copy.cta,
   };
+}
+
+/** Resolve whether this estimate shows financing. `include_financing` NULL means use the company default. */
+export function estimateFinancing(
+  db: DB,
+  companyId: string,
+  includeFinancing: number | null | undefined,
+  total: number,
+): FinancingOffer {
+  const company = companyFinancing(db, companyId);
+  if (!company.available) {
+    return { ...company, enabled: false, includeFinancing: false };
+  }
+  const include = includeFinancing == null ? defaultIncludeFinancing(true, total, company.minAmount) : Boolean(includeFinancing);
+  return { ...company, enabled: include, includeFinancing: include };
 }
 
 export function companyFlakeSwatches(db: DB, companyId: string): FlakeSwatch[] {
@@ -64,9 +123,17 @@ export function financingMonthly(offer: FinancingOffer, total: number): number |
   return monthly > 0 ? monthly : null;
 }
 
+function saveFinancingUrl(db: DB, companyId: string, rawValue: unknown): void {
+  const raw = String(rawValue ?? "").trim();
+  if (raw && !/^https:\/\//i.test(raw)) throw new ApiError(400, "BAD_FINANCING_URL", "The financing application link must start with https://.");
+  if (raw.length > 400) throw new ApiError(400, "BAD_FINANCING_URL", "That financing link is too long.");
+  run(db, `UPDATE companies SET financing_url = ?, financing_apply_url = ? WHERE id = ?`, raw || null, raw || null, companyId);
+}
+
 export function saveCompanyChoiceSettings(db: DB, companyId: string, input: Record<string, unknown>): void {
   if (input.financingEnabled !== undefined) {
-    run(db, `UPDATE companies SET financing_enabled = ? WHERE id = ?`, input.financingEnabled ? 1 : 0, companyId);
+    const on = input.financingEnabled === true || input.financingEnabled === "true" || input.financingEnabled === 1 || input.financingEnabled === "on";
+    run(db, `UPDATE companies SET financing_enabled = ? WHERE id = ?`, on ? 1 : 0, companyId);
   }
   if (input.financingApr !== undefined) {
     const apr = Number(input.financingApr);
@@ -78,11 +145,20 @@ export function saveCompanyChoiceSettings(db: DB, companyId: string, input: Reco
     if (!Number.isFinite(months) || months < 6 || months > 120) throw new ApiError(400, "BAD_NUMBER", "Term must be between 6 and 120 months.");
     run(db, `UPDATE companies SET financing_term_months = ? WHERE id = ?`, months, companyId);
   }
-  if (input.financingApplyUrl !== undefined) {
-    const raw = String(input.financingApplyUrl ?? "").trim();
-    if (raw && !/^https:\/\//i.test(raw)) throw new ApiError(400, "BAD_FINANCING_URL", "The financing application link must start with https://.");
-    if (raw.length > 400) throw new ApiError(400, "BAD_FINANCING_URL", "That financing link is too long.");
-    run(db, `UPDATE companies SET financing_apply_url = ? WHERE id = ?`, raw || null, companyId);
+  if (input.financingUrl !== undefined) saveFinancingUrl(db, companyId, input.financingUrl);
+  else if (input.financingApplyUrl !== undefined) saveFinancingUrl(db, companyId, input.financingApplyUrl);
+  if (input.financingProvider !== undefined) {
+    const provider = String(input.financingProvider ?? "").trim().slice(0, 40) || DEFAULT_FINANCING_PROVIDER;
+    run(db, `UPDATE companies SET financing_provider = ? WHERE id = ?`, provider, companyId);
+  }
+  if (input.financingMinAmount !== undefined) {
+    const raw = input.financingMinAmount;
+    const amount = raw === null || raw === undefined || (typeof raw === "string" && raw.trim() === "") ? DEFAULT_FINANCING_MIN_AMOUNT : Number(raw);
+    if (!Number.isFinite(amount) || amount < 0 || amount > 1_000_000) throw new ApiError(400, "BAD_NUMBER", "The financing minimum must be between 0 and 1,000,000.");
+    run(db, `UPDATE companies SET financing_min_amount = ? WHERE id = ?`, Math.round(amount * 100) / 100, companyId);
+  }
+  if (input.financingNote !== undefined) {
+    run(db, `UPDATE companies SET financing_note = ? WHERE id = ?`, String(input.financingNote ?? "").trim().slice(0, 400) || null, companyId);
   }
   if (input.flakeSwatches !== undefined) {
     const swatches = parseFlakeSwatches(input.flakeSwatches);

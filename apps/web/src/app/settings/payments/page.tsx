@@ -36,6 +36,10 @@ type Settings = {
   financingApr: number;
   financingTermMonths: number;
   financingApplyUrl: string | null;
+  financingUrl?: string | null;
+  financingProvider?: string;
+  financingMinAmount?: number;
+  financingNote?: string | null;
   flakeSwatches: { id: string; name: string; hex: string }[];
 };
 
@@ -222,21 +226,23 @@ export default function PaymentSettingsPage() {
                 const form = new FormData(event.currentTarget);
                 void patch({
                   financingEnabled: form.get("financingEnabled") === "on",
-                  financingApr: form.get("financingApr"),
-                  financingTermMonths: form.get("financingTermMonths"),
-                  financingApplyUrl: form.get("financingApplyUrl"),
+                  financingProvider: form.get("financingProvider"),
+                  financingUrl: form.get("financingUrl"),
+                  financingMinAmount: form.get("financingMinAmount"),
+                  financingNote: form.get("financingNote"),
                 });
               }}
             >
-              <h2 className="text-lg">Customer financing estimate</h2>
-              <p className="mt-1 text-[12px] text-muted">Shows “As low as $XX/mo” on estimates. This is an estimate only. Paste a Wisetack (or other) application link when you have one.</p>
-              <label className="mt-2 flex items-center gap-2 py-1 text-[13px]"><input className="h-4 w-4 accent-[#ff7a1a]" type="checkbox" name="financingEnabled" defaultChecked={settings.financingEnabled} /> Show monthly financing estimates</label>
-              <div className="mt-2 grid gap-3 sm:grid-cols-3">
-                <label className="block text-[12px] font-semibold">APR (%)<input name="financingApr" inputMode="decimal" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" defaultValue={settings.financingApr} /></label>
-                <label className="block text-[12px] font-semibold">Term (months)<input name="financingTermMonths" inputMode="numeric" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" defaultValue={settings.financingTermMonths} /></label>
-                <label className="block text-[12px] font-semibold">Application URL<input name="financingApplyUrl" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" placeholder="https://" defaultValue={settings.financingApplyUrl ?? ""} /></label>
+              <h2 className="text-lg">Customer financing</h2>
+              <p className="mt-1 text-[12px] text-muted">Paste your Wisetack prequalification link. Customers see a financing option only when this is on and a link is saved. The same settings are on Company settings.</p>
+              <label className="mt-2 flex items-center gap-2 py-1 text-[13px]"><input className="h-4 w-4 accent-[#ff7a1a]" type="checkbox" name="financingEnabled" defaultChecked={settings.financingEnabled} /> Offer financing on estimates</label>
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                <label className="block text-[12px] font-semibold">Provider<input name="financingProvider" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" defaultValue={settings.financingProvider ?? "wisetack"} /></label>
+                <label className="block text-[12px] font-semibold">Minimum amount ($)<input name="financingMinAmount" inputMode="decimal" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" defaultValue={settings.financingMinAmount ?? 500} /></label>
+                <label className="block text-[12px] font-semibold sm:col-span-2">Prequalification link<input name="financingUrl" className="mt-1 h-10 w-full rounded-lg border border-line px-3 text-[13px]" placeholder="https://" defaultValue={settings.financingUrl ?? settings.financingApplyUrl ?? ""} /></label>
+                <label className="block text-[12px] font-semibold sm:col-span-2">Optional note<textarea name="financingNote" className="mt-1 min-h-16 w-full rounded-lg border border-line p-2 text-[13px]" defaultValue={settings.financingNote ?? ""} /></label>
               </div>
-              <p className="mt-2 text-[11px] text-muted">Estimated monthly payment, subject to credit approval.</p>
+              <p className="mt-2 text-[11px] text-muted">All financing is subject to credit approval. Terms may vary.</p>
               <Button type="submit" className="mt-3">Save financing</Button>
             </form>
             ) : null}

@@ -1,6 +1,7 @@
 import {
   DEFAULT_CHECKLIST,
   FORTRESS_GHL,
+  FORTRESS_WISETACK_PREQUAL_URL,
   PILOT_COMPANY_NAME,
   TEMPLATE_SEEDS,
   dateKeyInZone,
@@ -184,6 +185,13 @@ export function seedFortress(db: DB, options?: { inProgressStageId?: string; now
     );
     run(db, `INSERT INTO offices (id, company_id, name, address, city, state, postal_code) VALUES (?, ?, ?, ?, ?, ?, ?)`, IDS.gulf, IDS.company, "Gulf Breeze", "3106 Gulf Breeze Pkwy", "Gulf Breeze", "FL", "32563");
     run(db, `UPDATE companies SET default_office_id = ?, job_prefix = 'FT' WHERE id = ?`, IDS.gulf, IDS.company);
+    run(
+      db,
+      `UPDATE companies SET financing_enabled = 1, financing_provider = 'wisetack', financing_url = ?, financing_apply_url = ?, financing_min_amount = 500 WHERE id = ?`,
+      FORTRESS_WISETACK_PREQUAL_URL,
+      FORTRESS_WISETACK_PREQUAL_URL,
+      IDS.company,
+    );
     run(db, `INSERT INTO offices (id, company_id, name, address, city, state, postal_code) VALUES (?, ?, ?, ?, ?, ?, ?)`, IDS.pensacola, IDS.company, "Pensacola", null, "Pensacola", "FL", null);
     run(db, `INSERT INTO offices (id, company_id, name, address, city, state, postal_code) VALUES (?, ?, ?, ?, ?, ?, ?)`, IDS.panama, IDS.company, "Panama City", null, "Panama City", "FL", null);
 
