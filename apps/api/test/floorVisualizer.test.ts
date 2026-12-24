@@ -34,8 +34,9 @@ test("lists preset flake blends and lets the office add a company swatch", async
   const dawn = await login(ctx.app, DAWN_EMAIL);
   const listed = await json(await send(ctx, "GET", "/visualizer/swatches", dawn.token));
   assert.equal(listed.mode, "mock");
-  assert.ok(listed.swatches.some((item: { name: string }) => item.name === "Saddle Tan"));
-  assert.ok(listed.swatches.some((item: { name: string }) => item.name === "Coastal Blue"));
+  assert.ok(listed.swatches.some((item: { name: string }) => item.name === "Fortress"));
+  assert.ok(listed.swatches.some((item: { name: string }) => item.name === "Domino"));
+  assert.equal(listed.swatches.some((item: { name: string }) => item.name === "Saddle Tan" || item.name === "Coastal Blue" || item.name === "Granite"), false);
   const created = await json(await send(ctx, "POST", "/visualizer/swatches", dawn.token, { name: "Shop Blend", colors: ["#112233", "#AABBCC", "#445566"] }));
   assert.equal(created.swatch.name, "Shop Blend");
   assert.equal(created.swatch.preset, false);
@@ -50,7 +51,7 @@ test("generate, before/after images, attach to estimate, and customer link", asy
   const generated = await send(ctx, "POST", "/visualizer/generate", dawn.token, {
     estimateId: estimate.id,
     surfaceType: "garage",
-    swatchId: "preset_saddle_tan",
+    swatchId: "stock_fortress",
     contentType: "image/png",
     dataBase64: PNG,
   });
@@ -91,12 +92,12 @@ test("rejects oversized, non-image, and other-company access", async () => {
   const dawn = await login(ctx.app, DAWN_EMAIL);
   const estimate = await newEstimate(ctx, dawn.token);
   const huge = Buffer.alloc(8_000_001, 0xff).toString("base64");
-  const tooBig = await send(ctx, "POST", "/visualizer/generate", dawn.token, { estimateId: estimate.id, surfaceType: "patio", swatchId: "preset_granite", dataBase64: huge });
+  const tooBig = await send(ctx, "POST", "/visualizer/generate", dawn.token, { estimateId: estimate.id, surfaceType: "patio", swatchId: "stock_domino", dataBase64: huge });
   assert.equal(tooBig.status, 413);
-  const bad = await send(ctx, "POST", "/visualizer/generate", dawn.token, { estimateId: estimate.id, surfaceType: "patio", swatchId: "preset_granite", dataBase64: Buffer.from("not-an-image").toString("base64") });
+  const bad = await send(ctx, "POST", "/visualizer/generate", dawn.token, { estimateId: estimate.id, surfaceType: "patio", swatchId: "stock_domino", dataBase64: Buffer.from("not-an-image").toString("base64") });
   assert.equal(bad.status, 400);
 
-  const generated = await json(await send(ctx, "POST", "/visualizer/generate", dawn.token, { estimateId: estimate.id, surfaceType: "porch", swatchId: "preset_midnight", dataBase64: PNG }));
+  const generated = await json(await send(ctx, "POST", "/visualizer/generate", dawn.token, { estimateId: estimate.id, surfaceType: "porch", swatchId: "stock_nightfall", dataBase64: PNG }));
   const signup = await json(
     await ctx.app.request("/public/signup", {
       method: "POST",
@@ -116,7 +117,7 @@ test("crew can generate on an assigned estimate path only when they can open it;
   const dawn = await login(ctx.app, DAWN_EMAIL);
   const crew = await login(ctx.app, CREW_LEAD);
   const estimate = await newEstimate(ctx, dawn.token);
-  const blocked = await send(ctx, "POST", "/visualizer/generate", crew.token, { estimateId: estimate.id, surfaceType: "garage", swatchId: "preset_cappuccino", dataBase64: PNG });
+  const blocked = await send(ctx, "POST", "/visualizer/generate", crew.token, { estimateId: estimate.id, surfaceType: "garage", swatchId: "stock_smoke", dataBase64: PNG });
   assert.equal(blocked.status, 404);
   const swatch = await send(ctx, "POST", "/visualizer/swatches", crew.token, { name: "Crew Blend", colors: ["#111111", "#EEEEEE"] });
   assert.equal(swatch.status, 403);

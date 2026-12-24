@@ -14,7 +14,7 @@ export function FloorVisualizerCard({ estimateId, jobId }: { estimateId?: string
   const [swatches, setSwatches] = useState<Swatch[]>([]);
   const [surfaces, setSurfaces] = useState<Surface[]>([]);
   const [surfaceType, setSurfaceType] = useState("garage");
-  const [swatchId, setSwatchId] = useState("preset_saddle_tan");
+  const [swatchId, setSwatchId] = useState("stock_fortress");
   const [photo, setPhoto] = useState<{ contentType: string; dataBase64: string } | null>(null);
   const [preview, setPreview] = useState<Visualization | null>(null);
   const [token, setToken] = useState<string | null>(null);

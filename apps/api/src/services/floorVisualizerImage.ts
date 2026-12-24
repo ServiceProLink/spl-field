@@ -130,23 +130,74 @@ function solidFloor(width: number, height: number, colors: [number, number, numb
   return coatRaster({ width, height, rgb }, colors, seed);
 }
 
-/** Recolor the photo as a full-broadcast flake floor while keeping lighting and camera angle. */
+function nearestChip(x: number, y: number, cell: number, seed: number): { id: number; edge: number } {
+  const gx = Math.floor(x / cell);
+  const gy = Math.floor(y / cell);
+  let best = Infinity;
+  let second = Infinity;
+  let bestId = 0;
+  for (let oy = -1; oy <= 1; oy += 1) {
+    for (let ox = -1; ox <= 1; ox += 1) {
+      const id = hash32(gx + ox, gy + oy, seed);
+      const px = (gx + ox) * cell + ((id % 1000) / 1000) * cell;
+      const py = (gy + oy) * cell + (((id >>> 10) % 1000) / 1000) * cell;
+      const dx = x - px;
+      const dy = y - py;
+      const dist = dx * dx + dy * dy;
+      if (dist < best) {
+        second = best;
+        best = dist;
+        bestId = id;
+      } else if (dist < second) {
+        second = dist;
+      }
+    }
+  }
+  return { id: bestId, edge: Math.sqrt(second) - Math.sqrt(best) };
+}
+
+function floorCoverage(src: Raster, x: number, y: number): number {
+  const horizon = src.height * 0.5;
+  if (y < horizon - 6) return 0;
+  if (y >= horizon + 8) return 1;
+  return Math.max(0, Math.min(1, (y - (horizon - 6)) / 14));
+}
+
+/** Recolor the photo as a full-broadcast 1/4" flake floor while keeping lighting and camera angle. */
 export function coatRaster(src: Raster, hexColors: string[] | [number, number, number][], seed: number): Raster {
   const colors = hexColors.map((item) => (typeof item === "string" ? parseHex(item) : item));
   const palette = colors.length ? colors : ([[140, 140, 140], [90, 90, 90], [200, 200, 200]] as [number, number, number][]);
   const rgb = Buffer.alloc(src.width * src.height * 3);
+  const horizon = src.height * 0.5;
+  const cx = src.width * 0.5;
+  const focal = src.height * 1.05;
   for (let y = 0; y < src.height; y += 1) {
+    const depth = Math.max(14, y - horizon + 18);
+    const worldZ = focal / depth;
     for (let x = 0; x < src.width; x += 1) {
       const i = (y * src.width + x) * 3;
+      const coverage = floorCoverage(src, x, y);
+      if (coverage <= 0) {
+        rgb[i] = src.rgb[i]!;
+        rgb[i + 1] = src.rgb[i + 1]!;
+        rgb[i + 2] = src.rgb[i + 2]!;
+        continue;
+      }
       const lum = (src.rgb[i]! * 0.3 + src.rgb[i + 1]! * 0.59 + src.rgb[i + 2]! * 0.11) / 255;
-      const chip = hash32(x, y, seed);
-      const flake = palette[chip % palette.length]!;
-      const speck = (chip >>> 8) % 17 === 0 ? palette[(chip >>> 3) % palette.length]! : flake;
-      const light = 0.42 + lum * 0.7;
-      const gloss = lum > 0.78 ? 18 : 0;
-      rgb[i] = clamp(speck[0] * light + gloss);
-      rgb[i + 1] = clamp(speck[1] * light + gloss);
-      rgb[i + 2] = clamp(speck[2] * light + gloss);
+      const worldX = ((x - cx) * worldZ) / focal;
+      const chip = nearestChip(worldX * 310, worldZ * 310, 7.2, seed);
+      const flake = palette[chip.id % palette.length]!;
+      const edge = chip.edge < 0.55 ? 0.8 : 1;
+      const light = Math.max(0.4, Math.min(1.08, 0.58 + lum * 0.62));
+      const gloss = lum > 0.8 ? 14 : lum > 0.68 ? 6 : 2;
+      const coated = [
+        clamp(flake[0] * light * edge + gloss),
+        clamp(flake[1] * light * edge + gloss),
+        clamp(flake[2] * light * edge + gloss),
+      ];
+      rgb[i] = clamp(src.rgb[i]! * (1 - coverage) + coated[0]! * coverage);
+      rgb[i + 1] = clamp(src.rgb[i + 1]! * (1 - coverage) + coated[1]! * coverage);
+      rgb[i + 2] = clamp(src.rgb[i + 2]! * (1 - coverage) + coated[2]! * coverage);
     }
   }
   return { width: src.width, height: src.height, rgb };

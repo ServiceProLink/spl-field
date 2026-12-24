@@ -5,8 +5,7 @@ import { BeforeAfterSlider } from "@/components/before-after-slider";
 import { Button } from "@/components/ui/button";
 import { API_URL, api, getToken } from "@/lib/api";
 
-type Swatch = { id: string; name: string; colors: string[]; preset: boolean };
-const PRESET_NAMES = ["Saddle Tan", "Cappuccino", "Gravel/Gray", "Granite", "Midnight/Charcoal", "Coastal Blue"];
+type Swatch = { id: string; name: string; colors: string[]; preset: boolean; image?: string };
 type Surface = { id: string; label: string };
 type Visualization = {
   id: string;
@@ -29,11 +28,15 @@ function SwatchChip({ swatch, selected, onSelect }: { swatch: Swatch; selected: 
       className={`rounded-lg border p-2 text-left ${selected ? "border-accent ring-2 ring-accent/30" : "border-line"}`}
       data-testid={`swatch-${swatch.id}`}
     >
-      <span className="flex h-10 overflow-hidden rounded">
-        {swatch.colors.map((color) => (
-          <span key={color} className="flex-1" style={{ background: color }} />
-        ))}
-      </span>
+      {swatch.image ? (
+        <img alt="" src={swatch.image} className="h-10 w-full rounded object-cover" />
+      ) : (
+        <span className="flex h-10 overflow-hidden rounded">
+          {swatch.colors.map((color) => (
+            <span key={color} className="flex-1" style={{ background: color }} />
+          ))}
+        </span>
+      )}
       <span className="mt-1 block text-[11px] font-semibold">{swatch.name}</span>
     </button>
   );
@@ -55,7 +58,7 @@ export function FloorVisualizer({
   const [surfaces, setSurfaces] = useState<Surface[]>([]);
   const [mode, setMode] = useState<"openai" | "mock">("mock");
   const [surfaceType, setSurfaceType] = useState("garage");
-  const [swatchId, setSwatchId] = useState("preset_saddle_tan");
+  const [swatchId, setSwatchId] = useState("stock_fortress");
   const [file, setFile] = useState<{ name: string; contentType: string; dataBase64: string } | null>(null);
   const [preview, setPreview] = useState<Visualization | null>(null);
   const [history, setHistory] = useState<Visualization[]>([]);
@@ -152,7 +155,7 @@ export function FloorVisualizer({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-lg font-medium">Visualize Floor</h2>
-                <p className="text-[12px] text-muted">Snap or upload bare concrete, pick a flake blend, then compare before and after. Built-in blends include {PRESET_NAMES.join(", ")}. {mode === "mock" ? "Local mock preview is on until OPENAI_API_KEY is set." : "Live AI preview is on."}</p>
+                <p className="text-[12px] text-muted">Snap or upload bare concrete, pick a Torginol 1/4&quot; flake blend, then compare before and after. {mode === "mock" ? "Local mock preview is on until OPENAI_API_KEY is set." : "Live AI preview is on."}</p>
               </div>
               <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
                 Close

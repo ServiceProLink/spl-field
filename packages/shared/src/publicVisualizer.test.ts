@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { COLOR_FILTERS, SAMPLE_ROOMS, defaultFloorCatalog, normalizeCustomBlend } from "./publicVisualizer";
+import {
+  COLOR_FILTERS,
+  PREMIUM_FLAKE_NAMES,
+  REMOVED_GENERIC_FLAKE_NAMES,
+  SAMPLE_ROOMS,
+  STOCKED_FLAKE_NAMES,
+  defaultFloorCatalog,
+  flakeBlendsInTier,
+  normalizeCustomBlend,
+  stockedFlakesHeading,
+} from "./publicVisualizer";
 
 test("default catalog covers every floor system and color filter", () => {
   const catalog = defaultFloorCatalog();
@@ -11,12 +21,22 @@ test("default catalog covers every floor system and color filter", () => {
     assert.ok(catalog.some((item) => item.filters.includes(filter)), filter);
   }
   assert.equal(SAMPLE_ROOMS.length, 6);
-  const flakeNames = catalog.filter((item) => item.system === "flake").map((item) => item.name);
-  assert.equal(flakeNames.filter((name) => name === "Granite").length, 1);
+  const flake = catalog.filter((item) => item.system === "flake");
+  const flakeNames = flake.map((item) => item.name);
   assert.equal(new Set(flakeNames).size, flakeNames.length);
-  const granite = catalog.find((item) => item.system === "flake" && item.name === "Granite");
-  assert.equal(granite?.id, "preset_granite");
-  assert.equal(granite?.image, "/flake/granite.jpg");
+  for (const banned of REMOVED_GENERIC_FLAKE_NAMES) {
+    assert.equal(flakeNames.includes(banned), false, banned);
+  }
+  assert.deepEqual(flakeBlendsInTier(catalog, "stocked").map((item) => item.name), [...STOCKED_FLAKE_NAMES]);
+  assert.deepEqual(flakeBlendsInTier(catalog, "premium").map((item) => item.name), [...PREMIUM_FLAKE_NAMES]);
+  assert.ok(flakeBlendsInTier(catalog, "catalog").some((item) => item.name === "Gravel"));
+  assert.ok(flakeBlendsInTier(catalog, "catalog").some((item) => item.name === "Nightfall"));
+  for (const blend of flake) {
+    assert.ok(blend.image?.startsWith("/flake/"), blend.name);
+    assert.ok(blend.tier === "stocked" || blend.tier === "premium" || blend.tier === "catalog", blend.name);
+  }
+  assert.equal(stockedFlakesHeading("Fortress Floor Coatings", "fortress"), "Fortress Stocked Flakes");
+  assert.equal(stockedFlakesHeading("Bayou Floors", "bayou-floors"), "Bayou Floors Stocked Flakes");
 });
 
 test("basement floor mask cuts the left column out of the coating", () => {

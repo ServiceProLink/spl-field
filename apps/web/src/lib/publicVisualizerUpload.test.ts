@@ -10,7 +10,7 @@ test("upload validation rejects photos over 8 MB and non-image files", () => {
 });
 
 test("preview requests omit customBlend unless a custom recipe is active", () => {
-  const omitted = publicPreviewRequestBody({ dataBase64: "abc", blendId: "preset_granite", floorSystem: "flake", customBlend: null });
+  const omitted = publicPreviewRequestBody({ dataBase64: "abc", blendId: "stock_domino", floorSystem: "flake", customBlend: null });
   assert.equal("customBlend" in omitted, false);
   const custom = publicPreviewRequestBody({
     dataBase64: "abc",

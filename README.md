@@ -165,7 +165,7 @@ The company owner turns optional tools on or off in **Settings > Features**. Whe
 ## Floor visualizer
 
 - On an estimate, lead, or job, **Visualize Floor** lets the estimator upload or snap bare concrete, pick a surface (garage, patio, pool deck, porch, commercial) and a flake blend, then compare before and after.
-- Built-in blends: Saddle Tan, Cappuccino, Gravel/Gray, Granite, Midnight/Charcoal, Coastal Blue. Companies add their own under Settings > Floor swatches.
+- Built-in blends are authentic Torginol 1/4" flake, grouped as stocked flakes, Premium Flakes, and All Torginol Blends. Companies add their own under Settings > Floor swatches.
 - `POST /visualizer/generate` stores the pair under the signed-in company. **Attach to Estimate** puts it on the customer estimate link with an Illustrative preview caption.
 - Set `OPENAI_API_KEY` for live OpenAI image edits (`OPENAI_IMAGE_MODEL` defaults to `gpt-image-1`). With no key, tests, or `DEMO_MODE=1`, the API returns a local mock coating so the flow never depends on a paid key.
 - Photos must be JPEG, PNG, or WebP and under 8 MB. Previews, uploads, and custom swatches are isolated by `companyId`.
@@ -181,7 +181,7 @@ Office users can open **Walk & Talk Voice Estimate** on a new estimate, an estim
 
 ## Public Floor Visualizer
 
-Each company can share a white-label homeowner visualizer at `/v/<company-slug>` when Settings > Features > Public Floor Visualizer is on. The page uses that company's logo, name, and phone, the flake catalog, and sample rooms. Homeowners can upload a floor photo, compare before and after, build a custom flake mix, and submit Save Design & Get Free Estimate. That creates a Lead tagged Public Floor Visualizer for that company only. Settings > Features shows the public URL, website embed snippet, and an optional custom hostname. Turning the feature off hides the setup card and makes the public page unavailable. A Visualizer Only company can leave this on and turn the other optional tools off.
+Each company can share a white-label homeowner visualizer at `/v/<company-slug>` when Settings > Features > Public Floor Visualizer is on. The page uses that company's logo, name, and phone, a Torginol 1/4" flake catalog in three sections (stocked flakes, Premium Flakes, and All Torginol Blends), and sample rooms. Homeowners can upload a floor photo, compare before and after, build a custom flake mix, and submit Save Design & Get Free Estimate. That creates a Lead tagged Public Floor Visualizer for that company only. Settings > Features shows the public URL, website embed snippet, and an optional custom hostname. Turning the feature off hides the setup card and makes the public page unavailable. A Visualizer Only company can leave this on and turn the other optional tools off.
 
 ## Price book and payments (GB-3, GB-6)
 

@@ -11,7 +11,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { canDispatch } from "@serviceprolink/shared";
+import { canDispatch, defaultFlakeCatalog } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
 import { assertJobAccess } from "./access";
 import { ApiError } from "./errors";
@@ -30,14 +30,13 @@ export const FLOOR_SURFACES = [
 
 export type FloorSurfaceId = (typeof FLOOR_SURFACES)[number]["id"];
 
-export const PRESET_SWATCHES = [
-  { id: "preset_saddle_tan", name: "Saddle Tan", colors: ["#c4a574", "#8d6b45", "#e6d3b0", "#5c4632", "#d9c4a0"] },
-  { id: "preset_cappuccino", name: "Cappuccino", colors: ["#6f4e37", "#c4a484", "#3e2a1f", "#a67c52", "#e8d5c4"] },
-  { id: "preset_gravel_gray", name: "Gravel/Gray", colors: ["#8b8f93", "#5c6166", "#c5c8cb", "#3f4347", "#a7adb2"] },
-  { id: "preset_granite", name: "Granite", colors: ["#4a4e52", "#d8d6d1", "#2b2e31", "#9aa0a6", "#6d7278"] },
-  { id: "preset_midnight", name: "Midnight/Charcoal", colors: ["#1f2328", "#3a4048", "#0e1114", "#5a616a", "#2c3138"] },
-  { id: "preset_coastal_blue", name: "Coastal Blue", colors: ["#3d6f8c", "#d7e4ea", "#1f3f54", "#7aa0b5", "#eef4f6"] },
-] as const;
+export const PRESET_SWATCHES = defaultFlakeCatalog().map((item) => ({
+  id: item.id,
+  name: item.name,
+  colors: item.colors,
+  image: item.image,
+  tier: item.tier,
+}));
 
 const MAX_BYTES = 8_000_000;
 const ILLUSTRATIVE_CAPTION = "Illustrative preview";
@@ -62,7 +61,7 @@ type VizRow = {
   created_at: string;
 };
 
-export type FloorSwatch = { id: string; name: string; colors: string[]; preset: boolean; archived: boolean; system: string };
+export type FloorSwatch = { id: string; name: string; colors: string[]; preset: boolean; archived: boolean; system: string; image?: string; tier?: string };
 
 function parseColors(value: unknown): string[] {
   const raw = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
@@ -104,7 +103,7 @@ export function listFloorSwatches(db: DB, user: SessionUser, includeArchived = f
     user.companyId,
   ).map(presentSwatch);
   return {
-    swatches: [...PRESET_SWATCHES.map((item) => ({ id: item.id, name: item.name, colors: [...item.colors], preset: true, archived: false, system: "flake" })), ...custom],
+    swatches: [...PRESET_SWATCHES.map((item) => ({ id: item.id, name: item.name, colors: [...item.colors], preset: true, archived: false, system: "flake", image: item.image, tier: item.tier })), ...custom],
     surfaces: FLOOR_SURFACES,
     mode: visualizerLiveEnabled() ? "openai" : "mock",
     maxBytes: MAX_BYTES,
@@ -129,7 +128,7 @@ export function createFloorSwatch(deps: AppDeps, user: SessionUser, input: Recor
 
 export function updateFloorSwatch(deps: AppDeps, user: SessionUser, swatchId: string, input: Record<string, unknown>) {
   requireOffice(user);
-  if (swatchId.startsWith("preset_")) throw new ApiError(400, "PRESET", "Built-in flake blends stay as they are. Add a company swatch to customize.");
+  if (swatchId.startsWith("preset_") || swatchId.startsWith("stock_")) throw new ApiError(400, "PRESET", "Built-in flake blends stay as they are. Add a company swatch to customize.");
   const row = one<SwatchRow>(deps.db, `SELECT * FROM floor_swatches WHERE id = ? AND company_id = ?`, swatchId, user.companyId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Swatch not found.");
   const name = input.name !== undefined ? cleanName(input.name) : row.name;
@@ -142,7 +141,7 @@ export function updateFloorSwatch(deps: AppDeps, user: SessionUser, swatchId: st
 
 function resolveSwatch(db: DB, companyId: string, swatchId: string): FloorSwatch {
   const preset = PRESET_SWATCHES.find((item) => item.id === swatchId);
-  if (preset) return { id: preset.id, name: preset.name, colors: [...preset.colors], preset: true, archived: false, system: "flake" };
+  if (preset) return { id: preset.id, name: preset.name, colors: [...preset.colors], preset: true, archived: false, system: "flake", image: preset.image, tier: preset.tier };
   const row = one<SwatchRow>(db, `SELECT * FROM floor_swatches WHERE id = ? AND company_id = ? AND archived = 0`, swatchId, companyId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Swatch not found.");
   return presentSwatch(row);
@@ -199,9 +198,10 @@ function coatPrompt(surface: FloorSurfaceId, swatch: FloorSwatch): string {
   return [
     `Edit this photo of a bare concrete ${surfaceLabel.toLowerCase()}.`,
     "Keep the same camera angle, walls, edges, and objects.",
-    `Coat only the concrete with a realistic full-broadcast vinyl flake floor in the ${swatch.name} blend (${swatch.colors.join(", ")}).`,
-    "Keep existing expansion joints and control joints visible in the coated floor.",
-    "Photorealistic, even flake coverage, slight satin sheen.",
+    `Coat only the concrete with a true full-broadcast 1/4 inch Torginol vinyl flake polyurea/polyaspartic floor in the ${swatch.name} blend (${swatch.colors.join(", ")}).`,
+    "Use fine, crisp, organically irregular 1/4 inch vinyl chips broadcast to 100% rejection, with accurate perspective foreshortening and smooth floor edges.",
+    "Keep existing expansion joints and control joints visible in the coated floor. Do not fill or hide them.",
+    "Photorealistic satin-to-semi-gloss polyaspartic clear topcoat sheen, preserved natural shadows and reflections.",
     "Do not add people, text, logos, or extra objects.",
   ].join(" ");
 }

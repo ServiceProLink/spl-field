@@ -13,6 +13,7 @@ import {
   defaultFloorCatalog,
   isFloorSystemId,
   normalizeCustomBlend,
+  stockedFlakesHeading,
   normalizePhone,
   type CustomBlendRecipe,
   type FloorBlend,
@@ -102,6 +103,7 @@ function companyCatalog(db: DB, companyId: string): FloorBlend[] {
       colors: parseColors(row.colors_json),
       filters: ["Neutral"] as FloorBlend["filters"],
       preset: false,
+      tier: system === "flake" ? "stocked" as const : undefined,
     };
   });
   return [...defaultFloorCatalog(), ...custom];
@@ -128,6 +130,7 @@ export function publicVisualizerConfig(deps: AppDeps, slug: string) {
     blends: companyCatalog(deps.db, company.id),
     rooms: SAMPLE_ROOMS,
     chipSizes: ['1/16"', '1/8"', '1/4"'],
+    stockedHeading: stockedFlakesHeading(company.name, company.slug),
     mode: visualizerLiveEnabled() ? "openai" : "mock",
   };
 }
@@ -180,9 +183,12 @@ export function publicFloorCoatPrompt(blend: { name: string; colors: string[] })
   return [
     "Edit this photo of bare concrete.",
     "Keep the same camera angle, walls, garage doors, baseboards, shelving, vehicles, and other objects.",
-    `Coat only the concrete floor slab with a realistic ${blend.name} floor (${blend.colors.join(", ")}).`,
+    `Coat only the concrete floor slab with a true full-broadcast 1/4 inch Torginol vinyl flake polyurea/polyaspartic floor in the ${blend.name} blend (${blend.colors.join(", ")}).`,
+    "Broadcast fine, crisp, organically irregular 1/4 inch vinyl chips to 100% rejection. Never use large blocky pixels, stretched chips, or a flat painted color.",
+    "Match camera perspective: chips foreshorten and become finer toward the back garage door and walls, and stay naturally scaled 1/4 inch chips in the foreground.",
+    "Keep clean, smooth, anti-aliased boundaries along garage doors, walls, baseboards, and stem walls. Do not leave jagged or stair-stepped mask edges.",
+    "Finish with a realistic satin-to-semi-gloss polyaspartic clear topcoat sheen. Preserve natural room shadows, reflections, and existing expansion joints and control joints. Do not fill, hide, or imply that control joints are filled.",
     "Never paint walls, garage doors, baseboards, columns, shelving, vehicles, ceilings, or anything that is not the floor slab.",
-    "Keep existing expansion joints and control joints visible.",
     "Photorealistic. Do not add people, text, or logos.",
   ].join(" ");
 }

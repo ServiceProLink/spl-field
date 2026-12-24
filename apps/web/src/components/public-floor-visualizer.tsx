@@ -7,7 +7,9 @@ import {
   FLAKE_CHIP_SIZES,
   blendMatchesQuery,
   customBlendLabel,
+  flakeBlendsInTier,
   normalizeCustomBlend,
+  stockedFlakesHeading,
   type CustomBlendChip,
   type CustomBlendRecipe,
   type FloorBlend,
@@ -24,6 +26,7 @@ type Config = {
   blends: FloorBlend[];
   rooms: SampleRoom[];
   mode: "openai" | "mock";
+  stockedHeading?: string;
 };
 
 type Tab = "blends" | "customize";
@@ -51,14 +54,13 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [tab, setTab] = useState<Tab>("blends");
   const [filter, setFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [chipSize, setChipSize] = useState<(typeof FLAKE_CHIP_SIZES)[number]>('1/8"');
+  const [chipSize, setChipSize] = useState<(typeof FLAKE_CHIP_SIZES)[number]>('1/4"');
   const [chips, setChips] = useState<CustomBlendChip[]>([
     { name: "Black", hex: "#1A1A1A", percent: 25 },
     { name: "White", hex: "#F4F1EA", percent: 25 },
     { name: "Grey", hex: "#8A9096", percent: 50 },
   ]);
   const [split, setSplit] = useState(0);
-  const [drawer, setDrawer] = useState(false);
   const [leadOpen, setLeadOpen] = useState(false);
   const [done, setDone] = useState<{ leadNumber: string; blendName: string; roomLabel: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,6 +77,15 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
 
   const recipe = useMemo(() => (tab === "customize" ? normalizeCustomBlend({ chipSize, chips }) : null), [tab, chipSize, chips]);
   const blends = useMemo(() => (config?.blends ?? []).filter((item) => item.system === system && blendMatchesQuery(item, query, filter)), [config, system, query, filter]);
+  const stockedHeading = config?.stockedHeading || stockedFlakesHeading(config?.company.name ?? "", config?.company.slug);
+  const flakeSections = useMemo(() => {
+    if (system !== "flake") return [];
+    return [
+      { id: "stocked", title: stockedHeading, items: flakeBlendsInTier(blends, "stocked") },
+      { id: "premium", title: "Premium Flakes", items: flakeBlendsInTier(blends, "premium") },
+      { id: "catalog", title: "All Torginol Blends", items: flakeBlendsInTier(blends, "catalog") },
+    ].filter((section) => section.items.length > 0);
+  }, [blends, stockedHeading, system]);
   const selected = useMemo(() => {
     if (tab === "customize" && recipe) {
       return { id: "custom", name: customBlendLabel(recipe), system: "flake" as const, colors: recipe.chips.map((chip) => chip.hex), filters: ["Neutral" as const], preset: false };
@@ -310,15 +321,13 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">Before</span>
             <span className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
           </div>
-          <button type="button" className="absolute bottom-14 left-1/2 z-20 -translate-x-1/2 rounded-full bg-white px-4 py-2 text-[12px] font-bold shadow lg:hidden" onClick={() => setDrawer(true)}>Browse floors</button>
           {busy ? <p className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/95 px-4 py-2 text-[13px] font-semibold shadow" data-testid="rendering-floor">Rendering your floor…</p> : null}
           {notice ? <p className="absolute left-3 top-10 rounded bg-white/90 px-2 py-1 text-[11px]">{notice}</p> : null}
         </section>
 
-        <aside className={`${drawer ? "fixed inset-x-0 bottom-0 z-30 max-h-[78vh] overflow-y-auto rounded-t-2xl" : "hidden"} w-full border-l border-line bg-white lg:static lg:block lg:h-full lg:w-[360px] lg:overflow-y-auto`} data-testid="visualizer-sidebar">
+        <aside className="w-full border-t border-line bg-white lg:h-full lg:w-[360px] lg:overflow-y-auto lg:border-l lg:border-t-0" data-testid="visualizer-sidebar">
           <div className="flex items-center justify-between border-b border-line px-3 py-2 lg:hidden">
             <p className="text-sm font-bold">Floors</p>
-            <button type="button" onClick={() => setDrawer(false)}>Close</button>
           </div>
           <div className="grid gap-3 p-3">
             <label className="grid gap-1 text-[12px] font-semibold">
@@ -341,7 +350,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               <>
                 {selected ? (
                   <div className="overflow-hidden rounded-xl border border-line" data-testid="active-blend">
-                    {selected.image ? <img alt="" src={selected.image} className="h-28 w-full object-cover" /> : <div className="flex h-28">{selected.colors.map((color) => <span key={color} className="flex-1" style={{ background: color }} />)}</div>}
+                    {selected.image ? <img alt="" src={selected.image} className="h-28 w-full object-cover" /> : selected.system === "flake" ? <div className="grid h-28 place-items-center bg-[#eceff2] text-[11px] text-muted">Flake preview</div> : <div className="flex h-28">{selected.colors.map((color) => <span key={color} className="flex-1" style={{ background: color }} />)}</div>}
                     <p className="px-3 py-2 text-sm font-bold">{selected.name}</p>
                   </div>
                 ) : null}
@@ -349,6 +358,23 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
                   <div className="rounded-xl border border-dashed border-line px-3 py-6 text-center" data-testid="blend-search-empty">
                     <p className="text-sm font-semibold">No matching floors found</p>
                     <button type="button" className="mt-3 min-h-11 rounded-lg border border-line px-3 py-2 text-[12px] font-semibold" data-testid="clear-blend-search" onClick={() => { setQuery(""); setFilter(null); }}>Clear search</button>
+                  </div>
+                ) : (
+                  system === "flake" ? (
+                  <div className="grid gap-4" data-testid="flake-sections">
+                    {flakeSections.map((section) => (
+                      <section key={section.id} data-testid={`flake-section-${section.id}`}>
+                        <h3 className="mb-2 text-[12px] font-bold uppercase tracking-wide text-ink">{section.title}</h3>
+                        <div className="grid grid-cols-2 gap-2">
+                          {section.items.map((blend) => (
+                            <button key={blend.id} type="button" className={`rounded-lg border p-1.5 text-left ${blend.id === selected?.id ? "border-ink ring-2 ring-ink/15" : "border-line"}`} data-testid={`blend-${blend.id}`} onClick={() => setBlendId(blend.id)}>
+                              {blend.image ? <img alt="" src={blend.image} className="h-16 w-full rounded object-cover" /> : <span className="grid h-16 place-items-center rounded bg-[#eceff2] text-[10px] text-muted">Flake</span>}
+                              <span className="mt-1 block text-[11px] font-semibold">{blend.name}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    ))}
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 gap-2">
@@ -359,6 +385,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
                       </button>
                     ))}
                   </div>
+                )
                 )}
               </>
             ) : (
