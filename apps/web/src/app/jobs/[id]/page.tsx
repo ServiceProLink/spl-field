@@ -18,6 +18,7 @@ import { AddressMap } from "@/components/address-map";
 import { HousePhoto } from "@/components/house-photo";
 import { MeasureHistory } from "@/components/measure-history";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
+import { LiveTrackPanel } from "@/components/live-track";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
 import { FloorVisualizer } from "@/components/floor-visualizer";
@@ -333,6 +334,7 @@ export default function JobPage() {
               onClose={(changed) => { setOmwOpen(false); if (changed) { omwStatus.reload(); void load(); } }}
             />
           ) : null}
+          <LiveTrackPanel kind="job" id={job.id} disabled={job.status === "complete"} />
           <p className="text-[11px] text-muted">Invoice and Pay stay in the office system. Only the On my way button texts the customer, after you confirm.</p>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Schedule and crew</h2>

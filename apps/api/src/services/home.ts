@@ -8,6 +8,7 @@ import { fieldScheduleFilter, hasPermission, listEstimates, loadCompany } from "
 import { invoiceBalances } from "./payments";
 import { canSeeCosts } from "./priceBook";
 import { reports } from "./reports";
+import { unopenedQueue } from "./unopenedEstimates";
 import type { AppDeps, SessionUser } from "./types";
 
 /**
@@ -162,7 +163,8 @@ export function homeSummary(deps: AppDeps, user: SessionUser) {
     .sort((a, b) => (a.at < b.at ? 1 : -1))
     .slice(0, 12);
 
-  return { today, cards, monthToDate, boardCount: jobs.length, employeeStatus, activity, canSeePrices: prices, canSeeRevenue: finance };
+  const unopened = unopenedQueue(deps, user);
+  return { today, cards, monthToDate, boardCount: jobs.length, employeeStatus, activity, canSeePrices: prices, canSeeRevenue: finance, unopenedEstimates: unopened };
 }
 
 export function jobEventLabel(type: string, toStatus: string | null): string {

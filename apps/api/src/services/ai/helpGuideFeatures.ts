@@ -327,6 +327,7 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
     keywords: ["follow up", "follow-up", "follow-ups", "estimate follow up", "chase estimate", "invoice reminder", "payment reminder", "past due", "overdue invoice", "payment terms", "net 30", "net 15", "due on receipt"],
     steps: [
       "Open \"Follow-ups\". Turn on \"Estimate follow-ups\" (drafts 1, 3 and 5 days after an estimate is sent) and \"Invoice reminders\" (drafts after an invoice is past due).",
+      "Turn on \"Unopened estimate follow-up\" to list estimates sent more than 24 hours ago with no customer views. \"Send reminder\" texts or emails that customer. \"Automated unopened follow-up\" stays off until you turn it on.",
       "Each draft waits under \"Waiting for approval\". Edit the words if you like, then click \"Approve & send\", or \"Skip\" to drop it.",
       "On an invoice, pick the \"Payment terms\" (\"Due on receipt\", Net 7, 15 or 30). The due date follows the terms.",
     ],

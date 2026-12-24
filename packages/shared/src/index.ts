@@ -14,6 +14,7 @@ export * from "./estimateChoices";
 export * from "./mobileAccess";
 export * from "./dispatch";
 export * from "./dispatchTimeline";
+export * from "./routeOptimize";
 export * from "./jobTypes";
 export * from "./features";
 export * from "./recurrence";

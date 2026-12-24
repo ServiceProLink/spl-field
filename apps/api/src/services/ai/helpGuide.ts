@@ -208,7 +208,7 @@ const BASE_ARTICLES: HelpArticle[] = [
     requires: ["phase2"],
     whenOn: "Rank open visit times by who is already nearby, and see the day on a map.",
     keywords: ["route", "routing", "territory", "territories", "map", "day map", "drive time", "best times", "optimize", "estimator area", "home base", "zip"],
-    steps: ["Set territories in Settings > \"AI rep\" under \"Estimators and territories (route-based scheduling)\": click \"Add estimator\", enter the home base and the towns or ZIPs they cover, then \"Save estimators\".", "On an estimate, click \"Best times & map\" to rank open times by who is already nearby that day, and book one.", "On \"Schedule\", switch to \"Map\" to see the day's stops, and use \"Optimize by drive time\" for a \"Suggested drive order\", then \"Apply order\"."],
+    steps: ["Set territories in Settings > \"AI rep\" under \"Estimators and territories (route-based scheduling)\": click \"Add estimator\", enter the home base and the towns or ZIPs they cover, then \"Save estimators\".", "On an estimate, click \"Best times & map\" to rank open times by who is already nearby that day, and book one.", "On \"Schedule\", switch to \"Map\" to see the day's stops, and use \"Optimize Route\" for a drive-time order, then \"Apply Order\"."],
   },
   {
     id: "events",
@@ -535,7 +535,7 @@ const BASE_ARTICLES: HelpArticle[] = [
 export const HELP_ARTICLES: HelpArticle[] = [...FEATURE_ARTICLES, ...BASE_ARTICLES];
 
 /** Screens that aren't staff features (public or customer pages) and need no article. */
-export const NON_HELP_ROUTES = ["/", "/e/[token]", "/pay/[token]", "/privacy", "/privacy/california", "/terms", "/terms/[slug]", "/terms/[slug]/v/[version]", "/signup", "/delete-account", "/feedback", "/demo"];
+export const NON_HELP_ROUTES = ["/", "/e/[token]", "/pay/[token]", "/track/[token]", "/privacy", "/privacy/california", "/terms", "/terms/[slug]", "/terms/[slug]/v/[version]", "/signup", "/delete-account", "/feedback", "/demo"];
 
 /** Common asks that aren't in the app, so Ask says so instead of inventing steps. */
 export const NOT_IN_APP: { keywords: string[]; answer: string }[] = [

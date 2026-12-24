@@ -16,6 +16,7 @@ export type HomeSummary = {
   monthToDate: HomeKpi[] | null;
   boardCount: number;
   employeeStatus: HomeEmployee[];
+  unopenedEstimates?: { settings: { enabled: boolean; autoFollowUp: boolean }; estimates: { id: string; number: string; customerName: string; sentAt: string }[] };
 };
 
 export type HomeKpiView = { key: string; label: string; value: string; note?: string };

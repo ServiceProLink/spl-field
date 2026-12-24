@@ -20,6 +20,7 @@ import { MeasureHistory } from "@/components/measure-history";
 import { ColorTypeahead } from "@/components/color-typeahead";
 import { JobTypePicker } from "@/components/job-type-picker";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
+import { LiveTrackPanel } from "@/components/live-track";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
 import { EstimatePackagesPanel } from "@/components/estimate-packages";
@@ -65,6 +66,8 @@ type Estimate = {
   pipelineStage?: string | null;
   canUndoWon?: boolean;
   publicToken: string;
+  firstViewedAt?: string | null;
+  viewCount?: number;
   scheduledStart?: string | null;
   bookingHold?: string | null;
   route?: RouteNote;
@@ -509,6 +512,8 @@ export default function EstimateDetailPage() {
               </div>
             ) : omwStatus.info?.lastSentAt ? <p className="mt-2 text-[11px] text-muted" data-testid="estimate-omw-status">{sentLabel(omwStatus.info)}</p> : null}
             {omwOpen ? <OnMyWayDialog kind="estimate" id={estimate.id} onClose={(didSend) => { setOmwOpen(false); if (didSend) { omwStatus.reload(); load(); } }} /> : null}
+            {scheduled && !sent ? <div className="mt-2"><LiveTrackPanel kind="estimate" id={estimate.id} disabled={estimate.status === "finished"} /></div> : null}
+            {estimate.viewCount !== undefined ? <p className="mt-2 text-[11px] text-muted">Customer views: {estimate.viewCount}{estimate.firstViewedAt ? ` · first opened ${prettyDate(estimate.firstViewedAt)}` : " · not opened yet"}</p> : null}
             {scheduleOpen ? (
               <form className="mt-3 grid gap-2 rounded border border-line bg-paper p-3 text-[12px] sm:grid-cols-4" onSubmit={(event) => { event.preventDefault(); void saveVisit(); }}>
                 <p className="sm:col-span-4 font-medium">Schedule the visit. Nothing is texted.</p>

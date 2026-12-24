@@ -31,11 +31,13 @@ export default function FollowUpsPage() {
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [unopened, setUnopened] = useState<{ settings: { enabled: boolean; autoFollowUp: boolean }; estimates: { id: string; number: string; customerName: string; sentAt: string; followUpAt: string | null }[] } | null>(null);
 
   function load() {
     api<{ drafts: Draft[] }>("/approval-drafts").then((data) => setDrafts(data.drafts)).catch((err) => setError(err instanceof Error ? err.message : "Didn't load."));
     api<{ drafts: Draft[] }>("/approval-drafts?status=all").then((data) => setHistory(data.drafts.filter((item) => item.status !== "pending").slice(0, 30))).catch(() => undefined);
     api<{ settings: Settings }>("/approval-drafts/settings").then((data) => setSettings(data.settings)).catch(() => undefined);
+    api<{ settings: { enabled: boolean; autoFollowUp: boolean }; estimates: { id: string; number: string; customerName: string; sentAt: string; followUpAt: string | null }[] }>("/estimates/unopened").then(setUnopened).catch(() => undefined);
   }
   useEffect(load, []);
 
@@ -64,6 +66,38 @@ export default function FollowUpsPage() {
     <div className="max-w-4xl">
       <h1 className="text-2xl font-medium">Follow-ups</h1>
       <p className="mt-1 text-xs text-muted">Estimate follow-ups, invoice reminders and review requests are queued as drafts. Nothing goes to a customer until you approve it.</p>
+      {unopened ? (
+        <div className="mt-4 grid gap-3 rounded border border-line bg-white p-4 text-sm">
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={unopened.settings.enabled} onChange={(event) => void api("/settings/unopened-estimates", { method: "PATCH", body: JSON.stringify({ enabled: event.target.checked }) }).then(load)} data-testid="fu-unopened" />
+            <span>
+              <b>Unopened estimate follow-up</b>
+              <span className="block text-xs text-muted">Off until you turn it on. Shows estimates sent more than 24 hours ago that the customer has not opened.</span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={unopened.settings.autoFollowUp} disabled={!unopened.settings.enabled} onChange={(event) => void api("/settings/unopened-estimates", { method: "PATCH", body: JSON.stringify({ autoFollowUp: event.target.checked }) }).then(load)} data-testid="fu-unopened-auto" />
+            <span>
+              <b>Automated unopened follow-up</b>
+              <span className="block text-xs text-muted">When on, SPL Field sends one reminder after 24 hours with no views. Outbound still follows this company's texting rules.</span>
+            </span>
+          </label>
+        </div>
+      ) : null}
+      {unopened?.settings.enabled ? (
+        <div className="mt-4" data-testid="unopened-followups">
+          <h2 className="text-sm font-semibold">Unopened estimates (24h+)</h2>
+          {!unopened.estimates.length ? <p className="mt-2 text-xs text-muted">None waiting.</p> : null}
+          <ul className="mt-2 grid gap-2">
+            {unopened.estimates.map((estimate) => (
+              <li key={estimate.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-white p-3 text-sm">
+                <span>{estimate.customerName} · {estimate.number}{estimate.followUpAt ? " · reminder sent" : ""}</span>
+                <Button type="button" size="sm" onClick={() => void api(`/estimates/${estimate.id}/unopened-follow-up`, { method: "POST", body: "{}" }).then(() => { setMessage("Follow-up reminder queued."); load(); }).catch((err) => setError(err instanceof Error ? err.message : "Didn't send."))}>Send reminder</Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {settings ? (
         <div className="mt-4 grid gap-3 rounded border border-line bg-white p-4 text-sm sm:grid-cols-2">
           <label className="flex items-start gap-2">

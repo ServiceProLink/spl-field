@@ -149,6 +149,9 @@ import { draftMissingInfo, getWebFormSettings, ingestWebForm, pushLeadReadyIfFli
 import { scheduledMessagePreview } from "./services/messages";
 import { geocodeAddress } from "./services/geocode";
 import { parseRouteNote, routeBook, routeDay, routeSuggestions } from "./services/routing";
+import { applyDispatchRoute, previewDispatchRoute } from "./services/routeDispatch";
+import { publicTracking, setTrackingStatus, startTracking, trackingStatus, updateTracking, type TrackStatus } from "./services/liveTrack";
+import { recordEstimateView, sendUnopenedFollowUp, unopenedQueue, unopenedSettings, updateUnopenedSettings } from "./services/unopenedEstimates";
 import { disconnectGhl, ghlFor, presentGhlConnection, rotateWebhookSecret, saveGhlConnection, testGhlConnection } from "./services/ghlConnect";
 import {
   acceptInvite,
@@ -617,7 +620,10 @@ export function createApp(deps: AppDeps) {
     }
   });
 
-  app.get("/public/estimates/:token/page", (c) => c.html(renderEstimatePage(deps, c.req.param("token"), c.req.query("layout") || "simple", { embed: c.req.query("embed") === "1" })));
+  app.get("/public/estimates/:token/page", (c) => {
+    if (c.req.query("embed") !== "1") recordEstimateView(deps, c.req.param("token"));
+    return c.html(renderEstimatePage(deps, c.req.param("token"), c.req.query("layout") || "simple", { embed: c.req.query("embed") === "1" }));
+  });
 
   app.get("/public/estimates/:token/document.pdf", (c) => {
     const pdf = renderEstimatePdf(deps, c.req.param("token"));
@@ -644,7 +650,12 @@ export function createApp(deps: AppDeps) {
     return c.body(new Uint8Array(image.bytes), 200, { "Content-Type": image.contentType, "Cache-Control": "public, max-age=600" });
   });
 
-  app.get("/public/estimates/:token", (c) => c.json(publicEstimate(deps.db, c.req.param("token"))));
+  app.get("/public/estimates/:token", (c) => {
+    recordEstimateView(deps, c.req.param("token"));
+    return c.json(publicEstimate(deps.db, c.req.param("token")));
+  });
+
+  app.get("/public/track/:token", (c) => c.json(publicTracking(deps, c.req.param("token")), 200, { "Cache-Control": "no-store" }));
 
   app.post("/public/estimates/:token/approve", async (c) => {
     // Fly-Client-IP is set by the edge and can't be spoofed by the browser; X-Forwarded-For is a fallback for local runs.
@@ -1952,7 +1963,7 @@ export function createApp(deps: AppDeps) {
     return c.json({ suggestions: await suggestAddresses(query, known, geoFetch(user), { session }) });
   });
 
-  authed.get("/leads", (c) => c.json({ leads: listLeads(deps.db, c.get("user")), stages: LEAD_STAGES }));
+  authed.get("/leads", (c) => c.json({ leads: listLeads(deps.db, c.get("user"), deps.now().getTime()), stages: LEAD_STAGES }));
 
   authed.post("/leads", async (c) => c.json({ lead: createLead(deps, c.get("user"), await readJson(c)) }, 201));
 
@@ -2012,7 +2023,7 @@ export function createApp(deps: AppDeps) {
   authed.get("/pipeline", (c) => {
     const user = c.get("user");
     const page = pageParams(c.req.query("limit"), c.req.query("offset"));
-    const leads = pageOf(listLeads(deps.db, user), page);
+    const leads = pageOf(listLeads(deps.db, user, deps.now().getTime()), page);
     const estimates = pageOf(listEstimates(deps.db, user), page);
     const jobs = pageOf(listJobs(deps.db, user, {}), page);
     return c.json({
@@ -2215,6 +2226,28 @@ export function createApp(deps: AppDeps) {
   authed.patch("/approval-drafts/settings", async (c) => c.json({ settings: updateDraftSettings(deps.db, c.get("user"), await readJson(c), deps.now()) }));
   authed.post("/approval-drafts/:id/approve", async (c) => c.json(await approveDraft(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/approval-drafts/:id/skip", (c) => c.json(skipDraft(deps, c.get("user"), c.req.param("id"))));
+
+  authed.get("/dispatch/route", async (c) => c.json(await previewDispatchRoute(deps, c.get("user"), { date: c.req.query("date") ?? undefined, userId: c.req.query("userId") ?? undefined })));
+  authed.post("/dispatch/route/apply", async (c) => c.json(await applyDispatchRoute(deps, c.get("user"), await readJson(c))));
+
+  authed.get("/jobs/:id/tracking", (c) => c.json(trackingStatus(deps, c.get("user"), "job", c.req.param("id"))));
+  authed.post("/jobs/:id/tracking/start", async (c) => c.json(startTracking(deps, c.get("user"), "job", c.req.param("id"), await readJson(c))));
+  authed.post("/jobs/:id/tracking/location", async (c) => c.json(updateTracking(deps, c.get("user"), "job", c.req.param("id"), await readJson(c))));
+  authed.post("/jobs/:id/tracking/status", async (c) => {
+    const body = await readJson(c);
+    return c.json(setTrackingStatus(deps, c.get("user"), "job", c.req.param("id"), String(body.status ?? "") as TrackStatus));
+  });
+  authed.get("/estimates/:id/tracking", (c) => c.json(trackingStatus(deps, c.get("user"), "estimate", c.req.param("id"))));
+  authed.post("/estimates/:id/tracking/start", async (c) => c.json(startTracking(deps, c.get("user"), "estimate", c.req.param("id"), await readJson(c))));
+  authed.post("/estimates/:id/tracking/location", async (c) => c.json(updateTracking(deps, c.get("user"), "estimate", c.req.param("id"), await readJson(c))));
+  authed.post("/estimates/:id/tracking/status", async (c) => {
+    const body = await readJson(c);
+    return c.json(setTrackingStatus(deps, c.get("user"), "estimate", c.req.param("id"), String(body.status ?? "") as TrackStatus));
+  });
+  authed.get("/estimates/unopened", (c) => c.json(unopenedQueue(deps, c.get("user"))));
+  authed.get("/settings/unopened-estimates", (c) => c.json({ settings: unopenedSettings(deps.db, c.get("user").companyId) }));
+  authed.patch("/settings/unopened-estimates", async (c) => c.json({ settings: updateUnopenedSettings(deps.db, c.get("user"), await readJson(c)) }));
+  authed.post("/estimates/:id/unopened-follow-up", async (c) => c.json(await sendUnopenedFollowUp(deps, c.get("user"), c.req.param("id"))));
 
   authed.get("/calendar", (c) => c.json(calendarPayload(deps.db, c.get("user"), deps.now())));
 
