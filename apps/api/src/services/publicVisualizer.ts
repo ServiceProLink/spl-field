@@ -176,9 +176,20 @@ function decodeImage(input: Record<string, unknown>, field = "dataBase64"): { by
   return { bytes, ...sniffed };
 }
 
+export function publicFloorCoatPrompt(blend: { name: string; colors: string[] }): string {
+  return [
+    "Edit this photo of bare concrete.",
+    "Keep the same camera angle, walls, garage doors, baseboards, shelving, vehicles, and other objects.",
+    `Coat only the concrete floor slab with a realistic ${blend.name} floor (${blend.colors.join(", ")}).`,
+    "Never paint walls, garage doors, baseboards, columns, shelving, vehicles, ceilings, or anything that is not the floor slab.",
+    "Keep existing expansion joints and control joints visible.",
+    "Photorealistic. Do not add people, text, or logos.",
+  ].join(" ");
+}
+
 function resolveBlend(db: DB, companyId: string, input: Record<string, unknown>): { blend: FloorBlend; recipe: CustomBlendRecipe | null } {
-  const recipe = input.customBlend !== undefined ? normalizeCustomBlend(input.customBlend) : null;
-  if (input.customBlend !== undefined && !recipe) throw new ApiError(400, "BAD_BLEND", "Custom blends need a chip size and at least one named color with a hex value.");
+  const recipe = input.customBlend != null ? normalizeCustomBlend(input.customBlend) : null;
+  if (input.customBlend != null && !recipe) throw new ApiError(400, "BAD_BLEND", "Custom blends need a chip size and at least one named color with a hex value.");
   if (recipe) {
     return {
       recipe,
@@ -211,7 +222,7 @@ export async function publicVisualizerPreview(deps: AppDeps, slug: string, input
       afterBytes = await openAiCoatFloor({
         bytes: upload.bytes,
         contentType: upload.contentType,
-        prompt: `Edit this photo of bare concrete. Keep the same camera angle, walls, and objects. Coat only the concrete with a realistic ${blend.name} floor (${blend.colors.join(", ")}). Keep existing expansion joints and control joints visible. Photorealistic. Do not add people, text, or logos.`,
+        prompt: publicFloorCoatPrompt(blend),
       });
       mode = "openai";
     } catch {

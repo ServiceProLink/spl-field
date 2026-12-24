@@ -176,16 +176,11 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
       [0.91, 0.578],
       [0.80, 0.545],
       [0.22, 0.538],
-      [0.12, 0.555],
-      [0.0, 0.588],
-    ],
-    holes: [
-      [
-        [0.0, 0.42],
-        [0.125, 0.42],
-        [0.132, 0.625],
-        [0.0, 0.588],
-      ],
+      [0.110, 0.546],
+      [0.108, 0.606],
+      [0.070, 0.616],
+      [0.030, 0.626],
+      [0.0, 0.634],
     ],
   },
 ];
@@ -284,15 +279,19 @@ const PRESET_FLAKE: FloorBlend[] = [
   { id: "preset_coastal_blue", name: "Coastal Blue", system: "flake", colors: ["#3d6f8c", "#d7e4ea", "#1f3f54", "#7aa0b5", "#eef4f6"], filters: ["Blue", "Light"], preset: true },
 ];
 
-const STOCK_FLAKE: FloorBlend[] = Object.entries(FLAKE_META).map(([name, meta]) => ({
-  id: `stock_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
-  name,
-  system: "flake" as const,
-  colors: meta.colors,
-  filters: meta.filters,
-  image: FLAKE_IMAGE[name],
-  preset: true,
-}));
+const PRESET_FLAKE_NAMES = new Set(PRESET_FLAKE.map((item) => item.name.toLowerCase()));
+
+const STOCK_FLAKE: FloorBlend[] = Object.entries(FLAKE_META)
+  .filter(([name]) => !PRESET_FLAKE_NAMES.has(name.toLowerCase()))
+  .map(([name, meta]) => ({
+    id: `stock_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+    name,
+    system: "flake" as const,
+    colors: meta.colors,
+    filters: meta.filters,
+    image: FLAKE_IMAGE[name],
+    preset: true,
+  }));
 
 const OTHER_SYSTEMS: FloorBlend[] = [
   { id: "quartz_shoreline", name: "Shoreline Quartz", system: "quartz", colors: ["#d8cfc0", "#8a8478", "#f2eee6", "#5a564c"], filters: ["Neutral", "Light"], preset: true },
