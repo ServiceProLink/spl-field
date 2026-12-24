@@ -337,6 +337,8 @@ export function createApp(deps: AppDeps) {
   app.use("/webhooks/web-form/*", cors({ origin: "*", allowMethods: ["POST", "OPTIONS"], allowHeaders: ["Content-Type", "X-Form-Token"] }));
   // Public visualizer pages (including custom hostnames and website embeds) call these routes from any origin.
   app.use("/public/visualizer/*", cors({ origin: "*", allowMethods: ["GET", "POST", "OPTIONS"], allowHeaders: ["Content-Type"] }));
+  // Company logos are loaded from custom visualizer hosts and estimate emails.
+  app.use("/public/companies/:slug/logo", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"], allowHeaders: ["Content-Type"] }));
   app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature", "X-Feedback-Key"], exposeHeaders: ["Content-Disposition"] }));
   app.onError((error, c) => {
     if (error instanceof ApiError) {

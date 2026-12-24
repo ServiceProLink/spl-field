@@ -1,5 +1,6 @@
 import type { JobStatus } from "@serviceprolink/shared";
 import { markDemoSignedOut } from "@/lib/demo-sign-out";
+import { isCustomVisualizerHostname } from "@/lib/public-visualizer-host";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4310";
 /** Public demo build only. Live images build with this unset. */
@@ -153,24 +154,31 @@ export async function enterDemoCompany(companyId: string): Promise<string> {
   return data.token;
 }
 
-/** Paths that render without the signed-in shell. */
-export function isPublicPath(path: string): boolean {
+/** Paths that render without the signed-in shell. Custom visualizer hosts rewrite `/` to `/v/<slug>`, so `/` stays public there. */
+export function isPublicPath(path: string, host?: string | null): boolean {
+  const pathname = (path.split("?")[0] || "/").replace(/\/+$/, "") || "/";
+  if (isCustomVisualizerHostname(host) && (pathname === "/" || pathname.startsWith("/v/"))) return true;
   return (
-    path === "/login" ||
-    path === "/demo" ||
-    path === "/privacy" ||
-    path.startsWith("/privacy/") ||
-    path === "/terms" ||
-    path === "/signup" ||
-    path === "/delete-account" ||
-    path.startsWith("/invite/") ||
-    path.startsWith("/e/") ||
-    path.startsWith("/portal/") ||
-    path.startsWith("/pay/") ||
-    path.startsWith("/track/") ||
-    path.startsWith("/terms/") ||
-    path.startsWith("/v/")
+    pathname === "/login" ||
+    pathname === "/demo" ||
+    pathname === "/privacy" ||
+    pathname.startsWith("/privacy/") ||
+    pathname === "/terms" ||
+    pathname === "/signup" ||
+    pathname === "/delete-account" ||
+    pathname.startsWith("/invite/") ||
+    pathname.startsWith("/e/") ||
+    pathname.startsWith("/portal/") ||
+    pathname.startsWith("/pay/") ||
+    pathname.startsWith("/track/") ||
+    pathname.startsWith("/terms/") ||
+    pathname.startsWith("/v/")
   );
+}
+
+export function browserPublicHost(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.location.hostname;
 }
 
 export class ApiError extends Error {
@@ -204,7 +212,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     localStorage.removeItem("spl.token");
     // Demo: a dead session must not bounce straight back into the demo from /login.
     if (DEMO_MODE) markDemoSignedOut();
-    if (window.location.pathname !== "/login") window.location.href = DEMO_MODE ? "/login?signedout=1" : "/login";
+    if (!isPublicPath(window.location.pathname, window.location.hostname) && window.location.pathname !== "/login") {
+      window.location.href = DEMO_MODE ? "/login?signedout=1" : "/login";
+    }
   }
   if (!response.ok) throw new ApiError(data.error?.message || "Request failed.", response.status);
   return data as T;
