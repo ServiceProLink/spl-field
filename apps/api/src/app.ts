@@ -63,6 +63,7 @@ import {
   markEnRoute,
   readPhoto,
   replaceJobLines,
+  retagPhoto,
   savePhoto,
   saveSignature,
   startJob,
@@ -70,6 +71,7 @@ import {
   updateJobPlan,
   editNote,
 } from "./services/jobs";
+import { buildJobCollage, generateDraftsAfterComplete, generateJobMarketingDrafts, jobMarketingOverview, previewJobReviewRequest, readJobCollage, readPublicAfterPhoto, sendJobReviewRequest, setJobPhotoMarketingConsent } from "./services/jobMarketing";
 import { listInbox, listTemplates, markInboxRead, sendJobMessage } from "./services/messages";
 import { hashPassword, verifyPassword } from "./password";
 import { renderSharePage, sharePhoto } from "./publicPage";
@@ -404,6 +406,41 @@ export function createApp(deps: AppDeps) {
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const image = readVisualizationImage(deps.db, user, c.req.param("id"), c.req.param("side"));
     return c.body(new Uint8Array(readFileSync(image.path)), 200, { "Content-Type": image.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
+  app.get("/public/after-photos/:token", (c) => {
+    const photo = readPublicAfterPhoto(deps.db, c.req.param("token"));
+    if (!photo) return c.text("Not found", 404);
+    const bytes = new Uint8Array(readFileSync(photo.path));
+    const download = c.req.query("download") === "1";
+    return c.body(bytes, 200, {
+      "Content-Type": photo.contentType,
+      "Cache-Control": "private, max-age=3600",
+      "X-Robots-Tag": "noindex",
+      ...(download ? { "Content-Disposition": `attachment; filename="finished-floor.${photo.contentType.includes("png") ? "png" : "jpg"}"` } : {}),
+    });
+  });
+
+  app.get("/jobs/:id/marketing/after-photo/content", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const marketing = jobMarketingOverview(deps, user, c.req.param("id"));
+    if (!marketing.afterPhoto) return c.json({ error: { code: "NOT_FOUND", message: "No clean After photo is available for this job." } }, 404);
+    const photo = readPhoto(deps.db, user, marketing.afterPhoto.id);
+    return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
+  app.get("/jobs/:id/marketing/collage/:collageId/content", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const file = readJobCollage(deps, user, c.req.param("id"), c.req.param("collageId"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType, "Cache-Control": "private, max-age=3600" });
   });
 
   // Customer links (estimates, invoices, job share pages, terms) stop working once a company is closed.
@@ -1193,7 +1230,8 @@ export function createApp(deps: AppDeps) {
     queueAiReviewRequests(deps, c.get("user").companyId);
     // Features > "Send invoice when job is finished" (off by default). Never blocks finishing the job.
     const autoInvoice = await autoInvoiceOnFinish(deps, c.get("user").companyId, c.req.param("id")).catch(() => null);
-    return c.json({ ...result, autoInvoice });
+    generateDraftsAfterComplete(deps, c.get("user"), c.req.param("id"));
+    return c.json({ ...result, autoInvoice, marketing: jobMarketingOverview(deps, c.get("user"), c.req.param("id")) });
   });
 
   authed.post("/jobs/:id/sync", async (c) => {
@@ -1225,6 +1263,28 @@ export function createApp(deps: AppDeps) {
       caption: typeof body.caption === "string" ? body.caption : null,
     });
     return c.json({ photo }, 201);
+  });
+
+  authed.patch("/photos/:id", async (c) => {
+    const body = await readJson(c);
+    return c.json(retagPhoto(deps, c.get("user"), c.req.param("id"), body.category));
+  });
+
+  authed.get("/jobs/:id/marketing", (c) => c.json(jobMarketingOverview(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/marketing/posts", (c) => c.json(generateJobMarketingDrafts(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/marketing/collage", async (c) => c.json(buildJobCollage(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
+  authed.get("/jobs/:id/marketing/collage/:collageId", (c) => {
+    const file = readJobCollage(deps, c.get("user"), c.req.param("id"), c.req.param("collageId"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType, "Cache-Control": "private, max-age=3600", "Content-Disposition": `attachment; filename="before-after.${file.contentType.includes("svg") ? "svg" : "png"}"` });
+  });
+  authed.get("/jobs/:id/review-request", (c) => c.json(previewJobReviewRequest(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/review-request", async (c) => c.json(await sendJobReviewRequest(deps, c.get("user"), c.req.param("id"))));
+  authed.patch("/jobs/:id/marketing/consent", async (c) => c.json(setJobPhotoMarketingConsent(deps, c.get("user"), c.req.param("id"), (await readJson(c)).consent)));
+  authed.get("/jobs/:id/marketing/after-photo", (c) => {
+    const marketing = jobMarketingOverview(deps, c.get("user"), c.req.param("id"));
+    if (!marketing.afterPhoto) throw new ApiError(404, "NOT_FOUND", "No clean After photo is available for this job.");
+    const photo = readPhoto(deps.db, c.get("user"), marketing.afterPhoto.id);
+    return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600", "Content-Disposition": `attachment; filename="finished-floor.${photo.contentType.includes("png") ? "png" : "jpg"}"` });
   });
 
   authed.post("/jobs/:id/notes", async (c) => {

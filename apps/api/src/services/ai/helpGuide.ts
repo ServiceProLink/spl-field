@@ -313,7 +313,7 @@ const BASE_ARTICLES: HelpArticle[] = [
     requires: ["phase2"],
     whenOn: "Ask customers for a review after each completed job.",
     keywords: ["review", "reviews", "google review", "review request", "ask for review"],
-    steps: ["Go to Settings > \"AI rep\" and tick \"Send a review request when a job is complete\".", "Edit the wording in \"Message templates\" (Review request template) and click \"Save\".", "One request goes out per completed job. While outbound is off it waits in the outbox."],
+    steps: ["Go to Settings > \"Company\" and save your Google Review URL.", "On a finished job, open Marketing and tap \"Send Review Request\". A customer is asked once.", "Go to Settings > \"AI rep\" and tick \"Send a review request when a job is complete\" if you also want the automatic request.", "Edit the wording in \"Message templates\" (Review request template) and click \"Save\". While outbound is off the request waits in the outbox."],
   },
   // ---------- Edit/delete ----------
   {
@@ -496,8 +496,8 @@ const BASE_ARTICLES: HelpArticle[] = [
     href: "/settings",
     alsoCovers: ["/settings/lead-sources", "/settings/notifications", "/settings/reminders", "/settings/integrations", "/settings/outbox", "/settings/automations", "/settings/gohighlevel", "/sync", "/templates", "/checklists", "/onboarding", "/account", "/account/password"],
     audience: "owner",
-    keywords: ["settings", "company info", "logo", "terms", "phone number", "time zone", "timezone", "business hours", "lead sources", "notifications", "appointment reminders", "outbox", "gohighlevel", "integrations", "automations", "checklist"],
-    steps: ["Open \"Settings\". \"Company\" holds your business name, phone, address, time zone, license #, invoice message and terms. Click \"Save\".", "The time zone sets schedule times, reminder send times and every time shown in the app.", "Other settings pages: \"Lead sources\" (\"Add source\", \"Rename\", \"Archive\"), \"Notifications\", \"Payments\", \"AI rep\", \"Accounting\", \"Integrations\", \"Outbox preview\", \"Pipeline automations\" and \"GoHighLevel connection\"."],
+    keywords: ["settings", "company info", "logo", "terms", "phone number", "time zone", "timezone", "business hours", "lead sources", "notifications", "appointment reminders", "outbox", "gohighlevel", "integrations", "automations", "checklist", "google review", "review url"],
+    steps: ["Open \"Settings\". \"Company\" holds your business name, phone, address, time zone, license #, Google Review URL, invoice message and terms. Click \"Save\".", "The time zone sets schedule times, reminder send times and every time shown in the app.", "Other settings pages: \"Lead sources\" (\"Add source\", \"Rename\", \"Archive\"), \"Notifications\", \"Payments\", \"AI rep\", \"Accounting\", \"Integrations\", \"Outbox preview\", \"Pipeline automations\" and \"GoHighLevel connection\"."],
     notes: ["Every company keeps its own settings."],
   },
   {

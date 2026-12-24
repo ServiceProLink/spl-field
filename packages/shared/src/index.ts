@@ -34,3 +34,4 @@ export * from "./dealstewardVendors";
 export * from "./dealstewardAutopilot";
 export * from "./dealstewardDashboard";
 export * from "./legal";
+export * from "./jobMarketing";

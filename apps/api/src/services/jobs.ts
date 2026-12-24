@@ -2,7 +2,7 @@ import { visitsByJob } from "./visits";
 import { assigneeMatchSql, assigneesByJob, jobAssigneeIds, readAssigneeInput, setJobAssignees } from "./assignees";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { canDispatch, coversDate, normalizePhone, photoCategoryForStep, type SignatureStroke } from "@serviceprolink/shared";
+import { canDispatch, coversDate, JOB_PHOTO_CATEGORY_KEYS, normalizePhone, photoCategoryForStep, photoCompleteness, type SignatureStroke } from "@serviceprolink/shared";
 import { id, many, one, run, tx, type DB } from "../db";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import { assertJobAccess, requireDispatch } from "./access";
@@ -191,8 +191,9 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
   const photos = many<Record<string, unknown>>(
     db,
     `SELECT p.id, p.checklist_item_id, p.category, p.content_type, p.taken_by, p.created_at, p.caption, p.resolved_at, p.origin_estimate_id, p.origin_category, u.name AS taken_by_name
-     FROM photos p LEFT JOIN users u ON u.id = p.taken_by WHERE p.job_id = ? ORDER BY p.created_at`,
+     FROM photos p LEFT JOIN users u ON u.id = p.taken_by WHERE p.job_id = ? AND p.company_id = ? ORDER BY p.created_at`,
     jobId,
+    String(row.company_id),
   );
   const notes = many<Record<string, unknown>>(
     db,
@@ -256,6 +257,7 @@ export function getJobDetail(db: DB, user: SessionUser, jobId: string) {
       originCategory: photo.origin_category ? String(photo.origin_category) : null,
       createdAt: String(photo.created_at),
     })),
+    photoChecklist: photoCompleteness(photos.map((photo) => String(photo.category))),
     notes: notes.map((note) => ({
       id: String(note.id),
       body: String(note.body),
@@ -448,6 +450,8 @@ export async function createManualJob(deps: AppDeps, user: SessionUser, input: R
       now.toISOString(),
     );
     copyDefaultChecklist(deps.db, jobId, str(input.areaType));
+    const photoRelease = one<{ estimate_photo_release: number | null }>(deps.db, `SELECT estimate_photo_release FROM companies WHERE id = ?`, user.companyId)?.estimate_photo_release ? 1 : 0;
+    run(deps.db, `UPDATE jobs SET photo_marketing_consent = ? WHERE id = ?`, photoRelease, jobId);
     if (typeof input.recurrence === "string" && input.recurrence.trim()) {
       run(deps.db, `UPDATE jobs SET recurrence = ? WHERE id = ?`, input.recurrence.trim(), jobId);
     }
@@ -609,7 +613,10 @@ function skippedChecklistSteps(db: DB, jobId: string): string[] {
 
 export async function completeJob(deps: AppDeps, user: SessionUser, jobId: string, override = false, notifyCustomer = true) {
   const job = assertJobAccess(deps.db, user, jobId);
-  if (job.status === "complete") return { job: getJobDetail(deps.db, user, jobId), sync: null, sms: null };
+  if (job.status === "complete") {
+    const detail = getJobDetail(deps.db, user, jobId);
+    return { job: detail, sync: null, sms: null, photoWarning: detail.photoChecklist.warning };
+  }
   if (job.status !== "in_progress" && !(override && (user.role === "owner" || user.role === "dispatcher"))) {
     throw new ApiError(409, "NOT_STARTED", "Start the job before completing it.");
   }
@@ -644,7 +651,8 @@ export async function completeJob(deps: AppDeps, user: SessionUser, jobId: strin
     automated: true,
     dedupeKey: `job_complete:${job.id}`,
   });
-  return { job: getJobDetail(deps.db, user, jobId), sync, sms };
+  const detail = getJobDetail(deps.db, user, jobId);
+  return { job: detail, sync, sms, photoWarning: detail.photoChecklist.warning };
 }
 
 export function updateChecklistItem(deps: AppDeps, user: SessionUser, jobId: string, itemId: string, input: { completed?: boolean; reading?: string | null; note?: string | null; value?: unknown }) {
@@ -722,7 +730,7 @@ export function savePhoto(
     if (!item) throw new ApiError(404, "NOT_FOUND", "Checklist step not found.");
     category = photoCategoryForStep(item.step_key);
   }
-  if (!["before", "during", "after", "issue"].includes(category)) category = "during";
+  if (!(JOB_PHOTO_CATEGORY_KEYS as readonly string[]).includes(category)) category = "during";
   const caption = (input.caption ?? "").toString().replace(/\s+/g, " ").trim().slice(0, 300);
   if (category === "issue" && caption.length < 3) throw new ApiError(400, "NOTE_REQUIRED", "Add a short note about the issue so the office knows what to look at.");
   const photoId = id("photo");
@@ -865,10 +873,22 @@ function num(value: unknown): number | null {
 }
 
 export function readPhoto(db: DB, user: SessionUser, photoId: string): { path: string; contentType: string } {
-  const photo = one<{ storage_path: string; content_type: string; job_id: string }>(db, `SELECT storage_path, content_type, job_id FROM photos WHERE id = ?`, photoId);
+  const photo = one<{ storage_path: string; content_type: string; job_id: string }>(db, `SELECT storage_path, content_type, job_id FROM photos WHERE id = ? AND company_id = ?`, photoId, user.companyId);
   if (!photo) throw new ApiError(404, "NOT_FOUND", "Photo not found.");
   assertJobAccess(db, user, photo.job_id);
   return { path: photo.storage_path, contentType: photo.content_type };
+}
+
+export function retagPhoto(deps: AppDeps, user: SessionUser, photoId: string, category: unknown) {
+  const photo = one<{ id: string; job_id: string; category: string }>(deps.db, `SELECT id, job_id, category FROM photos WHERE id = ? AND company_id = ?`, photoId, user.companyId);
+  if (!photo) throw new ApiError(404, "NOT_FOUND", "Photo not found.");
+  assertJobAccess(deps.db, user, photo.job_id);
+  const next = String(category ?? "");
+  if (!(JOB_PHOTO_CATEGORY_KEYS as readonly string[]).includes(next)) throw new ApiError(400, "BAD_CATEGORY", "Tag the photo as Before, Prep / Moisture Check, During, After, or Issue.");
+  if (next === "issue" && photo.category !== "issue") throw new ApiError(400, "NOTE_REQUIRED", "Flag an issue from the photo so the office gets a note.");
+  run(deps.db, `UPDATE photos SET category = ? WHERE id = ? AND company_id = ?`, next, photo.id, user.companyId);
+  run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), photo.job_id, user.companyId);
+  return { id: photo.id, category: next, job: getJobDetail(deps.db, user, photo.job_id) };
 }
 
 /** Edit a job note: the author, or the office. */
