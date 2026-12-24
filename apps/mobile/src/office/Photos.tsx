@@ -13,7 +13,7 @@ import { confirmAction, ui } from "./ui";
 import { FlagIssueSheet } from "./FlagIssueSheet";
 
 /**
- * Photos for every role. On a job: Before / During / Completed / Issue. On an estimate: Site / Measurement / Issue.
+ * Photos for every role. On a job: Before / Prep / Moisture Check / During / After / Issue. On an estimate: Site / Measurement / Issue.
  * Camera or library (several at once), one caption for the batch, saved on the phone when offline and uploaded later
  * (same queue as the checklist photos). An Issue needs a short note and flags it for the office; nothing is sent to the customer.
  * The server decides who can see or add photos (field techs: their own jobs and estimates only).
@@ -297,6 +297,18 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
                 <Pressable onPress={() => { const photo = viewing; setViewing(null); setMarking(photo); }} accessibilityRole="button" testID="photo-markup" style={[ui.secondaryFit, { marginTop: 12, alignSelf: "stretch" }]}>
                   <Text style={ui.secondaryText}>{markups[viewing.id]?.length ? "Edit markup" : "Mark up"}</Text>
                 </Pressable>
+              ) : null}
+              {target.kind === "job" ? (
+                <View style={{ marginTop: 12, gap: 8 }}>
+                  <Text style={{ color: colors.white, fontFamily: fonts.semibold }}>Tag this photo</Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    {JOB_PHOTO_CATEGORIES.filter((item) => item.key !== "issue").map((item) => (
+                      <Pressable key={item.key} accessibilityRole="button" testID={`photo-retag-${item.key}`} onPress={() => void api(`/photos/${viewing.id}`, { method: "PATCH", body: JSON.stringify({ category: item.key }) }).then(() => { setViewing({ ...viewing, category: item.key }); setPhotos((all) => all.map((photo) => (photo.id === viewing.id ? { ...photo, category: item.key } : photo))); }).catch(() => setLoadError("That tag didn't save."))} style={[{ borderWidth: 1.5, borderColor: viewing.category === item.key ? colors.accent : colors.line, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 }]}>
+                        <Text style={{ color: colors.white, fontFamily: fonts.semibold }}>{item.label}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
               ) : null}
               {target.kind === "job" ? (
                 <Pressable onPress={() => { const photo = viewing; setViewing(null); setFlagIssue({ photo }); }} accessibilityRole="button" testID="photo-flag-issue" style={[ui.secondaryFit, { marginTop: 12, alignSelf: "stretch" }]}>

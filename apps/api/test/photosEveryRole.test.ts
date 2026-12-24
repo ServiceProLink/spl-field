@@ -1,5 +1,5 @@
 /**
- * Photos for every role (Dec 7, 2026): job photos (Before / During / Completed / Issue, caption, issue note), estimate photos
+ * Photos for every role (Dec 7, 2026): job photos (Before / Prep / During / After / Issue, caption, issue note), estimate photos
  * (Site / Measurement / Issue) that carry onto the job, field techs limited to their own jobs and estimates, the office issue list
  * (no customer message), and issue photos never shown to the customer.
  */

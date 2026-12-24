@@ -176,6 +176,7 @@ type CompanyRow = {
   default_tax_rate?: number | null;
   service_area_json?: string | null;
   review_url?: string | null;
+  estimate_photo_release?: number | null;
   estimate_discount_enabled?: number | null;
   estimate_discount_label?: string | null;
   estimate_discount_percent?: number | null;
@@ -246,6 +247,8 @@ export function presentCompany(db: DB, row: CompanyRow) {
         return null;
       }
     })(),
+    /** Default for new jobs: finished-floor photos may be used in marketing and review requests. Off until the office turns it on. */
+    estimatePhotoRelease: Boolean(row.estimate_photo_release),
   };
 }
 
@@ -302,6 +305,9 @@ export function updateCompany(db: DB, user: SessionUser, input: Record<string, u
     if (raw && !/^https:\/\//i.test(raw)) throw new ApiError(400, "BAD_REVIEW_URL", "The review link must start with https://.");
     if (raw.length > 300) throw new ApiError(400, "BAD_REVIEW_URL", "That review link is too long.");
     run(db, `UPDATE companies SET review_url = ? WHERE id = ?`, raw || null, user.companyId);
+  }
+  if (input.estimatePhotoRelease !== undefined) {
+    run(db, `UPDATE companies SET estimate_photo_release = ? WHERE id = ?`, input.estimatePhotoRelease === true || input.estimatePhotoRelease === "true" || input.estimatePhotoRelease === 1 || input.estimatePhotoRelease === "on" ? 1 : 0, user.companyId);
   }
   if (input.discountTypes !== undefined) {
     replaceDiscountTypes(db, user.companyId, input.discountTypes);
@@ -372,6 +378,7 @@ export const NOTIFICATION_DEFAULTS: { key: string; channel: "text" | "email"; na
   { key: "invoice_reminder", channel: "email", name: "Reminder", group: "Invoices", locked: false, subject: "Reminder: invoice {Invoice Number} is due from {Company Name}", body: "Hi {Customer First Name}, this is a reminder from {Company Name} that invoice {Invoice Number} is due.", config: { everyDays: 7, maxReminders: 5, enabled: false } },
   { key: "invoice_reminder", channel: "text", name: "Reminder", group: "Invoices", locked: false, subject: null, body: "Hi {Customer First Name}, a quick reminder from {Company Name} that invoice {Invoice Number} has a balance of {Balance}. You can pay here: {Pay Link}", config: { everyDays: 7, maxReminders: 5 } },
   { key: "review_request", channel: "text", name: "Review request", group: "Reviews", locked: false, subject: null, body: "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out." },
+  { key: "review_request", channel: "email", name: "Review request", group: "Reviews", locked: false, subject: "How did the floor turn out?", body: "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out." },
   { key: "team_estimate_viewed", channel: "email", name: "Estimate viewed", group: "Team", locked: false, subject: "Estimate viewed", body: "{Customer Display Name} opened estimate {Estimate Number}." },
   { key: "team_estimate_decided", channel: "email", name: "Estimate approved or declined", group: "Team", locked: false, subject: "Estimate decision", body: "{Customer Display Name} {Decision} estimate {Estimate Number}." },
 ];
@@ -758,6 +765,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
   );
   return {
     id: row.id,
+    companyId: row.company_id,
     number: row.number,
     status: row.status,
     scheduledStart: row.scheduled_start,
@@ -765,8 +773,8 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     expirationDate: row.expiration_date,
     customerCanApprove: row.customer_can_approve,
     layout: row.layout,
-    packageMode: (row as EstimateRow & { package_mode?: string | null }).package_mode === "tiers" ? "tiers" : "single",
-    offerFlakePicker: Boolean((row as EstimateRow & { offer_flake_picker?: number | null }).offer_flake_picker),
+    packageMode: featureOn(db, row.company_id, "goodBetterBest") && (row as EstimateRow & { package_mode?: string | null }).package_mode === "tiers" ? "tiers" : "single",
+    offerFlakePicker: featureOn(db, row.company_id, "flakeColorPicker") && Boolean((row as EstimateRow & { offer_flake_picker?: number | null }).offer_flake_picker),
     flakeSwatches: estimateFlakeSwatches(db, row.company_id, (row as EstimateRow & { flake_swatches_json?: string | null }).flake_swatches_json),
     selectedFlakeColor: (row as EstimateRow & { selected_flake_color?: string | null }).selected_flake_color ?? null,
     selectedAddonIds: addonIds,
@@ -796,6 +804,9 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     depositPercent: rule.depositPercent,
     chosenOptionId: chosen?.id ?? null,
     publicToken: row.public_token,
+    firstViewedAt: (row as EstimateRow & { first_viewed_at?: string | null }).first_viewed_at ?? null,
+    lastViewedAt: (row as EstimateRow & { last_viewed_at?: string | null }).last_viewed_at ?? null,
+    viewCount: Number((row as EstimateRow & { view_count?: number | null }).view_count ?? 0) || 0,
     jobId: row.job_id,
     pipelineStage: (row as EstimateRow & { pipeline_stage?: string | null }).pipeline_stage ?? null,
     wonAt: (row as EstimateRow & { won_at?: string | null }).won_at ?? null,
@@ -1080,6 +1091,10 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     row.id,
     user.companyId,
   );
+  const nextStatus = input.status === undefined ? row.status : String(input.status);
+  if (nextStatus === "finished" || nextStatus === "canceled" || nextStatus === "declined" || nextStatus === "lost") {
+    run(db, `UPDATE tracking_sessions SET status = ?, lat = NULL, lng = NULL, revoked_at = COALESCE(revoked_at, ?), revoke_reason = COALESCE(revoke_reason, ?), updated_at = ? WHERE company_id = ? AND kind = 'estimate' AND ref_id = ? AND revoked_at IS NULL`, nextStatus === "finished" ? "complete" : "arrived", now, nextStatus === "finished" ? "complete" : "arrived", now, user.companyId, row.id);
+  }
   saveJobTypes(db, row.id, input);
   // A flat deposit typed by the office replaces a percent deposit; depositPercent (0-100, or null) sets a percent one.
   if (input.depositPercent !== undefined) {
@@ -1200,13 +1215,16 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     );
   }
   if (input.enableTiers === true) {
+    if (!featureOn(db, user.companyId, "goodBetterBest")) throw new ApiError(403, "FEATURE_OFF", "Good / Better / Best packages are turned off for this company. The owner can turn them on in Settings > Features.", { feature: "goodBetterBest" });
     if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "APPROVED", "The customer already approved this estimate, so its packages are locked.");
     enableTierPackages(db, row.id);
   }
   if (input.packageMode === "single" || input.packageMode === "tiers") {
+    if (!featureOn(db, user.companyId, "goodBetterBest")) throw new ApiError(403, "FEATURE_OFF", "Good / Better / Best packages are turned off for this company. The owner can turn them on in Settings > Features.", { feature: "goodBetterBest" });
     run(db, `UPDATE estimates SET package_mode = ? WHERE id = ?`, input.packageMode, row.id);
   }
   if (input.offerFlakePicker !== undefined) {
+    if (!featureOn(db, user.companyId, "flakeColorPicker")) throw new ApiError(403, "FEATURE_OFF", "The flake color picker is turned off for this company. The owner can turn it on in Settings > Features.", { feature: "flakeColorPicker" });
     run(db, `UPDATE estimates SET offer_flake_picker = ? WHERE id = ?`, input.offerFlakePicker ? 1 : 0, row.id);
   }
   updateOptionPresentation(db, row.id, input);
@@ -1601,7 +1619,21 @@ export function publicEstimate(db: DB, token: string) {
   const publicView = toPublicEstimate(presentEstimate(db, row));
   // Settings > Features "Hide material lines from customers": one Materials line per option.
   publicView.options = publicView.options.map((option) => ({ ...option, lines: customerLines(db, row.company_id, option.lines, `materials-${option.id}`) }));
-  return { company, estimate: { ...withDeposit(db, row, publicView), terms: publicTerms(db, row), photos: customerPhotosForEstimate(db, row.id) }, payments: publicPaymentOptions(db, row.company_id) };
+  if (!featureOn(db, row.company_id, "goodBetterBest")) {
+    publicView.options = publicView.options.map((option) => ({
+      ...option,
+      lines: option.lines.map((line) => ({ ...line, optional: false, optionalDefault: false })),
+    }));
+  }
+  const visualizations = featureOn(db, row.company_id, "aiFloorVisualizer")
+    ? many<{ id: string; swatch_name: string; surface_type: string }>(db, `SELECT id, swatch_name, surface_type FROM floor_visualizations WHERE estimate_id = ? AND company_id = ? AND attached = 1 ORDER BY created_at`, row.id, row.company_id).map((item) => ({
+      id: item.id,
+      swatchName: item.swatch_name,
+      surfaceType: item.surface_type,
+      caption: "Illustrative preview",
+    }))
+    : [];
+  return { company, estimate: { ...withDeposit(db, row, publicView), terms: publicTerms(db, row), photos: customerPhotosForEstimate(db, row.id), visualizations, publicToken: row.public_token }, payments: publicPaymentOptions(db, row.company_id) };
 }
 
 export function approvePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {
@@ -1700,7 +1732,7 @@ export function renderEstimatePage(deps: AppDeps, token: string, layout = "simpl
   if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   const { company, estimate, links } = customerDocument(deps, row);
   const chosen = layout === "stacked" || estimate.layout === "stacked" ? "stacked" : layout === "side" || estimate.layout === "side" ? "side" : "simple";
-  return renderEstimateDocument(company, estimate, { ...links, termsHref: links.termsUrl }, { embed: options.embed, layout: chosen, now: deps.now() });
+  return renderEstimateDocument(company, estimate, { ...links, termsHref: links.termsUrl, visualizerBase: `${deps.publicApiUrl.replace(/\/$/, "")}/public/estimates/${row.public_token}/visualizations` }, { embed: options.embed, layout: chosen, now: deps.now() });
 }
 
 export function renderEstimatePdf(deps: AppDeps, token: string): Uint8Array {

@@ -27,3 +27,13 @@ test("round 2: team map needs GPS stamps; late fees and leaderboard start off", 
   for (const key of ["late_fees", "tech_leaderboard", "hide_material_lines", "techs_full_schedule"] as const) assert.equal(d[key], false, key);
   for (const key of ["job_fields", "batch_invoicing", "merge_customers", "spanish", "biometric_unlock"] as const) assert.equal(d[key], true, key);
 });
+
+test("optional field tools default on except unopened estimate follow-up", () => {
+  const d = defaultFeatures();
+  for (const key of ["goodBetterBest", "flakeColorPicker", "financingCalculator", "aiFloorVisualizer", "satelliteArMeasuring", "voiceToEstimate", "beforeAfterMarketing", "routeDispatchTracker"] as const) {
+    assert.equal(d[key], true, key);
+  }
+  assert.equal(d.unopenedEstimateFollowUp, false);
+  assert.equal(resolveFeatures({ unopenedEstimateFollowUp: true }).unopenedEstimateFollowUp, true);
+  assert.equal(resolveFeatures({ goodBetterBest: false }).goodBetterBest, false);
+});

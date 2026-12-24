@@ -386,7 +386,7 @@ export function createLead(deps: AppDeps, user: SessionUser, input: Record<strin
   return presentLead(lead as Record<string, unknown>);
 }
 
-export function listLeads(db: DB, user: SessionUser) {
+export function listLeads(db: DB, user: SessionUser, now = Date.now()) {
   ensureLeadSetup(db, user.companyId);
   const ai = aiStatusByLead(db, user.companyId);
   return many<Record<string, unknown>>(
@@ -398,7 +398,7 @@ export function listLeads(db: DB, user: SessionUser) {
     // Crew only see leads assigned to them.
     ...(canDispatch(user.role) ? [user.companyId] : [user.companyId, user.id]),
   ).map((row) => {
-    const lead = presentLead(row);
+    const lead = presentLead(row, now);
     return { ...lead, ai: ai.get(lead.id) ?? null };
   });
 }
@@ -507,7 +507,7 @@ export function leadServiceType(value: unknown, serviceTypes?: readonly string[]
   return cleanServiceType(text, serviceTypes) ?? classifyService(text, serviceTypes);
 }
 
-function presentLead(row: Record<string, unknown>) {
+function presentLead(row: Record<string, unknown>, now = Date.now()) {
   return {
     id: String(row.id),
     number: String(row.number),
@@ -530,8 +530,8 @@ function presentLead(row: Record<string, unknown>) {
     tags: parseLeadTags(row.tags),
     attachmentCount: Number(row.attachment_count ?? 0),
     // archived = off the board: archived by hand, or Won/Lost with no activity for 60 days (a date rule; data stays).
-    archived: Boolean(row.archived) || isAutoArchived(String(row.status), row.last_activity_at as string | null),
-    archivedReason: row.archived ? "manual" : isAutoArchived(String(row.status), row.last_activity_at as string | null) ? "older_than_60_days" : null,
+    archived: Boolean(row.archived) || isAutoArchived(String(row.status), row.last_activity_at as string | null, now),
+    archivedReason: row.archived ? "manual" : isAutoArchived(String(row.status), row.last_activity_at as string | null, now) ? "older_than_60_days" : null,
     createdAt: String(row.created_at),
     lastActivityAt: String(row.last_activity_at),
   };

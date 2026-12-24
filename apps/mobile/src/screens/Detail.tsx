@@ -10,7 +10,9 @@ import { ReceiptCard } from "../office/ReceiptCard";
 import { AddonEstimateButton, AddressesCard, JobTagsCard } from "../office/P2Cards";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { PhotoSection } from "../office/Photos";
-import { checklistStatus, formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, type JobStatus, displayPhone } from "@serviceprolink/shared";
+import { FloorVisualizerCard } from "../office/FloorVisualizer";
+import { JobMarketingCard } from "../office/JobMarketing";
+import { checklistStatus, formatTimeInZone, JOB_STATUS_LABEL, jobProgressSteps, photoCompleteness, type JobStatus, displayPhone } from "@serviceprolink/shared";
 import { JobProgress } from "../office/JobProgress";
 import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
@@ -19,9 +21,11 @@ import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction } from "../office/ui";
 import { JobProfitCard } from "./JobProfit";
+import { WalkAndTalkCard } from "../office/WalkAndTalk";
 import { ActivityCard, LineItemsCard, PaymentHistoryCard, type JobEvent, type JobNote } from "../office/JobSections";
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
+import { featureOn } from "../features";
 
 
 type OnMyWayPreview = { to: string | null; customerName: string; body: string; draft?: string; footer?: string; maxLength?: number; blocked: string | null; lastSentAt: string | null; lastSentBy: string | null };
@@ -55,6 +59,8 @@ type DetailJob = {
   lines?: { id: string; kind: string; name: string; description: string | null; color?: string | null; notes?: string | null; unit: string | null; qty: number; unit_price?: number; unitPrice?: number }[];
   events?: JobEvent[];
   notes?: JobNote[];
+  photos?: { id: string; category: string }[];
+  photoChecklist?: { warning: string | null };
 };
 
 export function JobDetailScreen({
@@ -236,6 +242,7 @@ export function JobDetailScreen({
       <ReceiptCard jobId={jobId} />
       {canSchedule ? <JobTagsCard jobId={jobId} tags={(job as { tags?: string[] }).tags ?? []} /> : null}
       {canSchedule && onOpenEstimate ? <AddonEstimateButton jobId={jobId} onOpenEstimate={onOpenEstimate} /> : null}
+      {canSchedule && onOpenEstimate && featureOn("voiceToEstimate") ? <WalkAndTalkCard jobId={jobId} onApplied={onOpenEstimate} /> : null}
       {canSchedule && job.customer.id ? <AddressesCard customerId={job.customer.id} jobId={jobId} onUsed={() => void load()} /> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
@@ -278,7 +285,12 @@ export function JobDetailScreen({
         </Text>
       </Pressable>
       <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} jobId={job.id} canEdit={canSeePrices} onSaved={() => void load()} />
+      {featureOn("aiFloorVisualizer") ? <FloorVisualizerCard jobId={jobId} /> : null}
       <PhotoSection target={{ kind: "job", id: jobId }} onQueued={onQueued} />
+      {featureOn("beforeAfterMarketing") ? (() => {
+        const warning = job.photoChecklist?.warning ?? photoCompleteness((job.photos ?? []).map((photo) => photo.category)).warning;
+        return warning && job.status !== "complete" ? <Text style={[styles.notice, { marginTop: 8 }]} testID="photo-complete-warning">{warning}</Text> : null;
+      })() : null}
       {canSeeCosts ? <JobProfitCard jobId={jobId} /> : null}
       {onInvoice && canSchedule && job.status === "complete" && invoiceState?.status !== "paid" && !invoiceState?.sentAt ? (
         <BalanceLinkCard jobId={jobId} onSent={() => void api<{ invoice: { status: string; sentAt?: string | null } | null }>(`/jobs/${jobId}/invoice`).then((r) => setInvoiceState(r.invoice)).catch(() => undefined)} />
@@ -323,6 +335,18 @@ export function JobDetailScreen({
           </Pressable>
         )
       ) : null}
+      {job.status === "en_route" || job.status === "scheduled" ? (
+        <View style={styles.card} testID="live-track-card">
+          <Text style={styles.cardLabel}>Live tracking</Text>
+          <Text style={styles.hint}>Share a private arrival link. It expires when you mark Arrived.</Text>
+          <Pressable style={styles.secondary} onPress={() => void api<{ tracking: { url: string } }>(`/jobs/${jobId}/tracking/start`, { method: "POST", body: JSON.stringify({ etaMinutes: 20 }) }).then((data) => { setNotice(`Tracking link: ${data.tracking.url}`); }).catch((err) => setError(err instanceof Error ? err.message : "Tracking didn't start."))}>
+            <Text style={styles.secondaryText}>Start / copy tracking link</Text>
+          </Pressable>
+          <Pressable style={styles.secondary} onPress={() => void api(`/jobs/${jobId}/tracking/status`, { method: "POST", body: JSON.stringify({ status: "arrived" }) }).then(() => { setNotice("Marked arrived. Tracking link expired."); void load(); }).catch((err) => setError(err instanceof Error ? err.message : "Couldn't mark arrived."))}>
+            <Text style={styles.secondaryText}>Arrived</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {job.status !== "in_progress" && job.status !== "complete" ? (
         <Pressable style={styles.primary} onPress={() => { void stampLocation("job_start", jobId); void act("Start", { kind: "start_job", jobId }, () => api(`/jobs/${jobId}/start`, { method: "POST" }).then(() => undefined)); }}>
           <Text style={styles.primaryText}>Start job</Text>
@@ -336,11 +360,17 @@ export function JobDetailScreen({
             <Text style={{ flex: 1, color: "#334" }}>Text the customer that the job is done</Text>
             <Switch value={notifyOnFinish} onValueChange={setNotifyOnFinish} testID="notify-on-finish-switch" />
           </View>
-          <Pressable style={styles.primary} testID="complete-job" onPress={() => { void stampLocation("job_finish", jobId); void act("Complete", { kind: "complete_job", jobId, ...(notifyOnFinish ? {} : { notifyCustomer: false }) }, () => api(`/jobs/${jobId}/complete`, { method: "POST", body: JSON.stringify(notifyOnFinish ? {} : { notifyCustomer: false }) }).then(() => undefined)); }}>
+          <Pressable style={styles.primary} testID="complete-job" onPress={() => {
+            const warning = job.photoChecklist?.warning ?? photoCompleteness((job.photos ?? []).map((photo) => photo.category)).warning;
+            const finish = () => { void stampLocation("job_finish", jobId); void act("Complete", { kind: "complete_job", jobId, ...(notifyOnFinish ? {} : { notifyCustomer: false }) }, () => api(`/jobs/${jobId}/complete`, { method: "POST", body: JSON.stringify(notifyOnFinish ? {} : { notifyCustomer: false }) }).then(() => undefined)); };
+            if (warning) Alert.alert("Photos still missing", `${warning} Finish anyway?`, [{ text: "Keep working", style: "cancel" }, { text: "Finish job", onPress: finish }]);
+            else finish();
+          }}>
             <Text style={styles.primaryText}>Complete job</Text>
           </Pressable>
         </>
       ) : null}
+      {featureOn("beforeAfterMarketing") && (job.status === "complete" || job.status === "in_progress") ? <JobMarketingCard jobId={jobId} /> : null}
       {job.lastSync?.detail?.warning ? <Text style={styles.notice}>{job.lastSync.detail.warning}</Text> : null}
       {actMsg ? <Text style={actMsg.error ? styles.error : styles.notice} testID="job-action-message">{actMsg.text}</Text> : null}
       <Pressable

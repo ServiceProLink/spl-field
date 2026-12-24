@@ -8,7 +8,8 @@ import { ApiError } from "../errors";
 import { ensureGhlContact } from "../ghlConnect";
 import { createEstimate, loadCompany, presentCompany, recordCustomerSend } from "../office";
 import { loadConnection } from "../stageSync";
-import type { AppDeps, SessionUser } from "../types";
+import type { AppDeps, JobRow, SessionUser } from "../types";
+import { buildReviewRequestCopy } from "../jobMarketing";
 import { aiProviderStatus, getAiProvider } from "./provider";
 import { customerGuide } from "./companyKnowledge";
 import { dayStartIso, recordAiUsage, withAiUsageLogging } from "./usage";
@@ -634,6 +635,7 @@ function writeOutboxDraft(
   text: string,
   kind: string,
   holdReason: string | null,
+  html: string | null = null,
 ): { outboxId: string; status: string } {
   const delivery = ghlDelivery(deps.db, companyId);
   const blocked = delivery === "blocked";
@@ -650,7 +652,7 @@ function writeOutboxDraft(
   run(
     deps.db,
     `INSERT INTO outbox_messages (id, company_id, estimate_id, channel, to_address, subject, body, html, attachment_name, status, reason, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
     outboxId,
     companyId,
     estimateId,
@@ -658,6 +660,7 @@ function writeOutboxDraft(
     to,
     channel === "email" ? (kind === "Review request" ? `How did your floor turn out? ${company.name}` : `Your floor coating request with ${company.name}`) : null,
     text,
+    html,
     status,
     reason,
     deps.now().toISOString(),
@@ -1053,11 +1056,13 @@ export function queueReviewRequests(deps: AppDeps, companyId: string): number {
     const channel = job.phone && !job.sms_opted_out ? "text" : job.email ? "email" : null;
     run(deps.db, `UPDATE jobs SET review_requested_at = ? WHERE id = ?`, stamp, job.id);
     if (!channel) continue;
-    const body = (template?.body ?? "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out.")
+    const fullJob = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ? AND company_id = ?`, job.id, companyId);
+    const copy = fullJob ? buildReviewRequestCopy(deps, fullJob, job.first_name || "there") : null;
+    const body = copy ? (channel === "email" ? copy.emailBody : copy.smsBody) : (template?.body ?? "Thanks for choosing {Company Name}. If you have a minute, tell us how the floor turned out.")
       .replace(/\{Company Name\}/g, company.name)
       .replace(/\{Customer First Name\}/g, job.first_name || "there");
     const estimate = one<{ id: string }>(deps.db, `SELECT id FROM estimates WHERE job_id = ? LIMIT 1`, job.id);
-    const { outboxId, status } = writeOutboxDraft(deps, companyId, estimate?.id ?? null, channel, channel === "text" ? job.phone : job.email, body, "Review request", null);
+    const { outboxId, status } = writeOutboxDraft(deps, companyId, estimate?.id ?? null, channel, channel === "text" ? job.phone : job.email, body, "Review request", null, channel === "email" ? copy?.emailHtml ?? null : null);
     queued += 1;
     // AI-booked jobs: show it in the conversation too, so the hand-off pipeline reaches "Review request".
     const conversation = estimate ? one<ConversationRow>(deps.db, `SELECT * FROM ai_conversations WHERE estimate_id = ? AND company_id = ?`, estimate.id, companyId) : undefined;

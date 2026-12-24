@@ -348,7 +348,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
                       <Text style={ui.secondaryText}>Convert to job</Text>
                     </Pressable>
                   </View>
-                  <LeadExtras lead={item.lead} members={members} onUpdated={() => void load()} />
+                  <LeadExtras lead={item.lead} members={members} onUpdated={() => void load()} onOpenEstimate={onOpenEstimate} />
                 </View>
               ) : null}
               {moving?.id === item.id ? (

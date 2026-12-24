@@ -120,7 +120,29 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
       "Click \"Save lines\" to keep the lines.",
     ],
     notes: ["Flake and color choices come from your own price book, so each company sets its own list."],
-    next: ["estimate-discount-deposit", "satellite-measure"],
+    next: ["estimate-discount-deposit", "floor-visualizer", "satellite-measure"],
+  },
+  {
+    id: "floor-visualizer",
+    title: "Visualize a coated floor from a bare concrete photo",
+    area: "Estimates",
+    href: "/estimates",
+    alsoCovers: ["/estimates/[id]", "/jobs/[id]", "/settings/floor-swatches"],
+    audience: "office",
+    keywords: ["visualize floor", "floor visualizer", "before after", "flake preview", "coating preview", "swatch", "saddle tan", "job visualizer"],
+    steps: [
+      "Open the estimate, lead, or job and click \"Visualize Floor\".",
+      "Upload or snap a photo of the bare concrete, pick the surface type, and choose a flake blend from the swatches.",
+      "Click \"Generate preview\", then drag the before/after slider to compare.",
+      "Click \"Attach to Estimate\" to put the pair on the customer estimate link. The customer sees an \"Illustrative preview\" caption.",
+      "To add a company blend, open Settings and click \"Floor swatches\", then \"Add swatch\".",
+    ],
+    notes: [
+      "Built-in blends include Saddle Tan, Cappuccino, Gravel/Gray, Granite, Midnight/Charcoal, and Coastal Blue.",
+      "Without OPENAI_API_KEY the preview uses a local mock coating so the flow still works.",
+      "Existing expansion and control joints stay visible in the preview.",
+    ],
+    next: ["estimate-send"],
   },
   {
     id: "satellite-measure",
@@ -305,6 +327,7 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
     keywords: ["follow up", "follow-up", "follow-ups", "estimate follow up", "chase estimate", "invoice reminder", "payment reminder", "past due", "overdue invoice", "payment terms", "net 30", "net 15", "due on receipt"],
     steps: [
       "Open \"Follow-ups\". Turn on \"Estimate follow-ups\" (drafts 1, 3 and 5 days after an estimate is sent) and \"Invoice reminders\" (drafts after an invoice is past due).",
+      "Turn on \"Unopened estimate follow-up\" to list estimates sent more than 24 hours ago with no customer views. \"Send reminder\" texts or emails that customer. \"Automated unopened follow-up\" stays off until you turn it on.",
       "Each draft waits under \"Waiting for approval\". Edit the words if you like, then click \"Approve & send\", or \"Skip\" to drop it.",
       "On an invoice, pick the \"Payment terms\" (\"Due on receipt\", Net 7, 15 or 30). The due date follows the terms.",
     ],

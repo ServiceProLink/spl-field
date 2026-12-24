@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DEMO_MODE, api } from "@/lib/api";
 import { webPageAccess } from "@serviceprolink/shared";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 import { createContext, useContext, useRef } from "react";
 
 type AccessInput = Parameters<typeof webPageAccess>[1];
@@ -16,6 +17,7 @@ export function SettingsNav() {
   const [payDue, setPayDue] = useState(false);
   // Hide Settings menu entries for pages this role can't use (same rules as the page guard in the shell) (QA R20).
   const [access, setAccess] = useState<AccessInput | null>(null);
+  const companyFeatures = useCompanyFeatures();
   useEffect(() => {
     api<{ user?: { role?: string }; features?: { feedbackInbox?: boolean; office?: boolean; finance?: boolean; platformAdmin?: boolean }; payments?: { show?: boolean } | null; permissions?: AccessInput["permissions"] }>("/auth/me").then((me) => { setInbox(Boolean(me.features?.feedbackInbox)); setPayDue(Boolean(me.payments?.show)); setAccess({ role: me.user?.role, features: me.features, permissions: me.permissions }); }).catch(() => setInbox(false));
   }, []);
@@ -44,6 +46,7 @@ export function SettingsNav() {
       <Group title="Your business" />
       <Item href="/settings" path={path}>Company info, logo, terms</Item>
       <Item href="/price-book" path={path}>Price book</Item>
+      {companyFeatureOn(companyFeatures, "aiFloorVisualizer") ? <Item href="/settings/floor-swatches" path={path}>Floor swatches</Item> : null}
       <Item href="/settings/lead-sources" path={path}>Lead sources</Item>
       <Item href="/settings/features" path={path}>Features</Item>
       <Item href="/settings/job-fields" path={path}>Job fields</Item>
@@ -82,6 +85,7 @@ export function SettingsNav() {
       <Group title="Your business" />
       <Item href="/settings" path={path}>Company info, logo, terms</Item>
       <Item href="/price-book" path={path}>Price book</Item>
+      {companyFeatureOn(companyFeatures, "aiFloorVisualizer") ? <Item href="/settings/floor-swatches" path={path}>Floor swatches</Item> : null}
       <Item href="/settings/lead-sources" path={path}>Lead sources</Item>
       <Item href="/settings/features" path={path}>Features</Item>
       <Item href="/settings/job-fields" path={path}>Job fields</Item>

@@ -45,7 +45,7 @@ import { Hono } from "hono";
 import { registerFeatureGate, registerParityPublic, registerParityRoutes, registerRound2Public, registerRound2Routes } from "./parityRoutes";
 import { userLanguage } from "./services/round2";
 import { autoInvoiceOnFinish } from "./services/work";
-import { companyFeatures } from "./services/features";
+import { companyFeatures, featureOn } from "./services/features";
 import { cors } from "hono/cors";
 import { many, one, run } from "./db";
 import { loadUser, loadUserByEmail, requireDispatch } from "./services/access";
@@ -63,6 +63,7 @@ import {
   markEnRoute,
   readPhoto,
   replaceJobLines,
+  retagPhoto,
   savePhoto,
   saveSignature,
   startJob,
@@ -70,6 +71,7 @@ import {
   updateJobPlan,
   editNote,
 } from "./services/jobs";
+import { buildJobCollage, generateDraftsAfterComplete, generateJobMarketingDrafts, jobMarketingOverview, previewJobReviewRequest, readJobCollage, readPublicAfterPhoto, sendJobReviewRequest, setJobPhotoMarketingConsent } from "./services/jobMarketing";
 import { listInbox, listTemplates, markInboxRead, sendJobMessage } from "./services/messages";
 import { hashPassword, verifyPassword } from "./password";
 import { renderSharePage, sharePhoto } from "./publicPage";
@@ -84,8 +86,21 @@ import { readToken, signToken } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ask, askSuggestions } from "./services/ai/ask";
 import { listEstimatePhotos, listPhotoIssues, readEstimatePhoto, resolvePhotoIssue, saveEstimatePhoto } from "./services/photos";
+import {
+  attachVisualization,
+  createFloorSwatch,
+  detachVisualization,
+  generateFloorPreview,
+  getVisualization,
+  listFloorSwatches,
+  listVisualizations,
+  readPublicVisualizationImage,
+  readVisualizationImage,
+  updateFloorSwatch,
+} from "./services/floorVisualizer";
 import { createPhotoIssue, getPhotoIssue, listPhotoIssueRecords, readPhotoIssueImage, resolvePhotoIssueRecord } from "./services/photoIssues";
 import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
+import { applyWalkAndTalk, assertCanWalkAndTalk, parseWalkAndTalk, readWalkAndTalkAudio, walkAndTalkAudioStatus } from "./services/walkAndTalk";
 import { askMode, satelliteMeasureOn } from "./services/capabilities";
 import { adminFeedbackScreenshot, adminListFeedback, feedbackScreenshotForUser, checkAdminFeedbackToken, createFeedback, listFeedback, updateFeedback } from "./services/feedback";
 import { checkFeedbackKey, createDemoFeedback, deleteDemoFeedback, demoFeedbackCsv, listDemoFeedback } from "./services/demoFeedback";
@@ -137,6 +152,9 @@ import { draftMissingInfo, getWebFormSettings, ingestWebForm, pushLeadReadyIfFli
 import { scheduledMessagePreview } from "./services/messages";
 import { geocodeAddress } from "./services/geocode";
 import { parseRouteNote, routeBook, routeDay, routeSuggestions } from "./services/routing";
+import { applyDispatchRoute, previewDispatchRoute } from "./services/routeDispatch";
+import { publicTracking, setTrackingStatus, startTracking, trackingStatus, updateTracking, type TrackStatus } from "./services/liveTrack";
+import { recordEstimateView, sendUnopenedFollowUp, unopenedQueue, unopenedSettings, updateUnopenedSettings } from "./services/unopenedEstimates";
 import { disconnectGhl, ghlFor, presentGhlConnection, rotateWebhookSecret, saveGhlConnection, testGhlConnection } from "./services/ghlConnect";
 import {
   acceptInvite,
@@ -380,6 +398,55 @@ export function createApp(deps: AppDeps) {
     return c.body(bytes, 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
   });
 
+  app.get("/visualizer/:id/:side/content", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    if (!featureOn(deps.db, user.companyId, "aiFloorVisualizer")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
+    const image = readVisualizationImage(deps.db, user, c.req.param("id"), c.req.param("side"));
+    return c.body(new Uint8Array(readFileSync(image.path)), 200, { "Content-Type": image.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
+  app.get("/public/after-photos/:token", (c) => {
+    const photo = readPublicAfterPhoto(deps.db, c.req.param("token"));
+    if (!photo) return c.text("Not found", 404);
+    if (!featureOn(deps.db, photo.companyId, "beforeAfterMarketing")) return c.text("Not found", 404);
+    const bytes = new Uint8Array(readFileSync(photo.path));
+    const download = c.req.query("download") === "1";
+    return c.body(bytes, 200, {
+      "Content-Type": photo.contentType,
+      "Cache-Control": "private, max-age=3600",
+      "X-Robots-Tag": "noindex",
+      ...(download ? { "Content-Disposition": `attachment; filename="finished-floor.${photo.contentType.includes("png") ? "png" : "jpg"}"` } : {}),
+    });
+  });
+
+  app.get("/jobs/:id/marketing/after-photo/content", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    if (!featureOn(deps.db, user.companyId, "beforeAfterMarketing")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
+    const marketing = jobMarketingOverview(deps, user, c.req.param("id"));
+    if (!marketing.afterPhoto) return c.json({ error: { code: "NOT_FOUND", message: "No clean After photo is available for this job." } }, 404);
+    const photo = readPhoto(deps.db, user, marketing.afterPhoto.id);
+    return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
+  app.get("/jobs/:id/marketing/collage/:collageId/content", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    if (!featureOn(deps.db, user.companyId, "beforeAfterMarketing")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
+    const file = readJobCollage(deps, user, c.req.param("id"), c.req.param("collageId"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
   // Customer links (estimates, invoices, job share pages, terms) stop working once a company is closed.
   app.use("/public/*", async (c, next) => {
     const match = c.req.path.match(/^\/public\/(estimates|invoices|jobs|companies)\/([^/]+)/);
@@ -595,7 +662,10 @@ export function createApp(deps: AppDeps) {
     }
   });
 
-  app.get("/public/estimates/:token/page", (c) => c.html(renderEstimatePage(deps, c.req.param("token"), c.req.query("layout") || "simple", { embed: c.req.query("embed") === "1" })));
+  app.get("/public/estimates/:token/page", (c) => {
+    if (c.req.query("embed") !== "1") recordEstimateView(deps, c.req.param("token"));
+    return c.html(renderEstimatePage(deps, c.req.param("token"), c.req.query("layout") || "simple", { embed: c.req.query("embed") === "1" }));
+  });
 
   app.get("/public/estimates/:token/document.pdf", (c) => {
     const pdf = renderEstimatePdf(deps, c.req.param("token"));
@@ -617,7 +687,23 @@ export function createApp(deps: AppDeps) {
     return c.body(new Uint8Array(readFileSync(photo.storage_path)), 200, { "Content-Type": photo.content_type, "Cache-Control": "public, max-age=600" });
   });
 
-  app.get("/public/estimates/:token", (c) => c.json(publicEstimate(deps.db, c.req.param("token"))));
+  app.get("/public/estimates/:token/visualizations/:id/:side", (c) => {
+    const estimate = one<{ company_id: string }>(deps.db, `SELECT company_id FROM estimates WHERE public_token = ?`, c.req.param("token"));
+    if (!estimate || !featureOn(deps.db, estimate.company_id, "aiFloorVisualizer")) throw new ApiError(404, "NOT_FOUND", "Floor preview not found.");
+    const image = readPublicVisualizationImage(deps.db, c.req.param("token"), c.req.param("id"), c.req.param("side"));
+    return c.body(new Uint8Array(image.bytes), 200, { "Content-Type": image.contentType, "Cache-Control": "public, max-age=600" });
+  });
+
+  app.get("/public/estimates/:token", (c) => {
+    recordEstimateView(deps, c.req.param("token"));
+    return c.json(publicEstimate(deps.db, c.req.param("token")));
+  });
+
+  app.get("/public/track/:token", (c) => {
+    const session = one<{ company_id: string }>(deps.db, `SELECT company_id FROM tracking_sessions WHERE token = ?`, c.req.param("token"));
+    if (session && !featureOn(deps.db, session.company_id, "routeDispatchTracker")) throw new ApiError(404, "NOT_FOUND", "This tracking link isn't valid.");
+    return c.json(publicTracking(deps, c.req.param("token")), 200, { "Cache-Control": "no-store" });
+  });
 
   app.post("/public/estimates/:token/approve", async (c) => {
     // Fly-Client-IP is set by the edge and can't be spoofed by the browser; X-Forwarded-For is a fallback for local runs.
@@ -1154,7 +1240,8 @@ export function createApp(deps: AppDeps) {
     queueAiReviewRequests(deps, c.get("user").companyId);
     // Features > "Send invoice when job is finished" (off by default). Never blocks finishing the job.
     const autoInvoice = await autoInvoiceOnFinish(deps, c.get("user").companyId, c.req.param("id")).catch(() => null);
-    return c.json({ ...result, autoInvoice });
+    generateDraftsAfterComplete(deps, c.get("user"), c.req.param("id"));
+    return c.json({ ...result, autoInvoice, marketing: jobMarketingOverview(deps, c.get("user"), c.req.param("id")) });
   });
 
   authed.post("/jobs/:id/sync", async (c) => {
@@ -1186,6 +1273,28 @@ export function createApp(deps: AppDeps) {
       caption: typeof body.caption === "string" ? body.caption : null,
     });
     return c.json({ photo }, 201);
+  });
+
+  authed.patch("/photos/:id", async (c) => {
+    const body = await readJson(c);
+    return c.json(retagPhoto(deps, c.get("user"), c.req.param("id"), body.category));
+  });
+
+  authed.get("/jobs/:id/marketing", (c) => c.json(jobMarketingOverview(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/marketing/posts", (c) => c.json(generateJobMarketingDrafts(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/marketing/collage", async (c) => c.json(buildJobCollage(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
+  authed.get("/jobs/:id/marketing/collage/:collageId", (c) => {
+    const file = readJobCollage(deps, c.get("user"), c.req.param("id"), c.req.param("collageId"));
+    return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType, "Cache-Control": "private, max-age=3600", "Content-Disposition": `attachment; filename="before-after.${file.contentType.includes("svg") ? "svg" : "png"}"` });
+  });
+  authed.get("/jobs/:id/review-request", (c) => c.json(previewJobReviewRequest(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/review-request", async (c) => c.json(await sendJobReviewRequest(deps, c.get("user"), c.req.param("id"))));
+  authed.patch("/jobs/:id/marketing/consent", async (c) => c.json(setJobPhotoMarketingConsent(deps, c.get("user"), c.req.param("id"), (await readJson(c)).consent)));
+  authed.get("/jobs/:id/marketing/after-photo", (c) => {
+    const marketing = jobMarketingOverview(deps, c.get("user"), c.req.param("id"));
+    if (!marketing.afterPhoto) throw new ApiError(404, "NOT_FOUND", "No clean After photo is available for this job.");
+    const photo = readPhoto(deps.db, c.get("user"), marketing.afterPhoto.id);
+    return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600", "Content-Disposition": `attachment; filename="finished-floor.${photo.contentType.includes("png") ? "png" : "jpg"}"` });
   });
 
   authed.post("/jobs/:id/notes", async (c) => {
@@ -1925,7 +2034,7 @@ export function createApp(deps: AppDeps) {
     return c.json({ suggestions: await suggestAddresses(query, known, geoFetch(user), { session }) });
   });
 
-  authed.get("/leads", (c) => c.json({ leads: listLeads(deps.db, c.get("user")), stages: LEAD_STAGES }));
+  authed.get("/leads", (c) => c.json({ leads: listLeads(deps.db, c.get("user"), deps.now().getTime()), stages: LEAD_STAGES }));
 
   authed.post("/leads", async (c) => c.json({ lead: createLead(deps, c.get("user"), await readJson(c)) }, 201));
 
@@ -1985,7 +2094,7 @@ export function createApp(deps: AppDeps) {
   authed.get("/pipeline", (c) => {
     const user = c.get("user");
     const page = pageParams(c.req.query("limit"), c.req.query("offset"));
-    const leads = pageOf(listLeads(deps.db, user), page);
+    const leads = pageOf(listLeads(deps.db, user, deps.now().getTime()), page);
     const estimates = pageOf(listEstimates(deps.db, user), page);
     const jobs = pageOf(listJobs(deps.db, user, {}), page);
     return c.json({
@@ -2189,6 +2298,28 @@ export function createApp(deps: AppDeps) {
   authed.post("/approval-drafts/:id/approve", async (c) => c.json(await approveDraft(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/approval-drafts/:id/skip", (c) => c.json(skipDraft(deps, c.get("user"), c.req.param("id"))));
 
+  authed.get("/dispatch/route", async (c) => c.json(await previewDispatchRoute(deps, c.get("user"), { date: c.req.query("date") ?? undefined, userId: c.req.query("userId") ?? undefined })));
+  authed.post("/dispatch/route/apply", async (c) => c.json(await applyDispatchRoute(deps, c.get("user"), await readJson(c))));
+
+  authed.get("/jobs/:id/tracking", (c) => c.json(trackingStatus(deps, c.get("user"), "job", c.req.param("id"))));
+  authed.post("/jobs/:id/tracking/start", async (c) => c.json(startTracking(deps, c.get("user"), "job", c.req.param("id"), await readJson(c))));
+  authed.post("/jobs/:id/tracking/location", async (c) => c.json(updateTracking(deps, c.get("user"), "job", c.req.param("id"), await readJson(c))));
+  authed.post("/jobs/:id/tracking/status", async (c) => {
+    const body = await readJson(c);
+    return c.json(setTrackingStatus(deps, c.get("user"), "job", c.req.param("id"), String(body.status ?? "") as TrackStatus));
+  });
+  authed.get("/estimates/:id/tracking", (c) => c.json(trackingStatus(deps, c.get("user"), "estimate", c.req.param("id"))));
+  authed.post("/estimates/:id/tracking/start", async (c) => c.json(startTracking(deps, c.get("user"), "estimate", c.req.param("id"), await readJson(c))));
+  authed.post("/estimates/:id/tracking/location", async (c) => c.json(updateTracking(deps, c.get("user"), "estimate", c.req.param("id"), await readJson(c))));
+  authed.post("/estimates/:id/tracking/status", async (c) => {
+    const body = await readJson(c);
+    return c.json(setTrackingStatus(deps, c.get("user"), "estimate", c.req.param("id"), String(body.status ?? "") as TrackStatus));
+  });
+  authed.get("/estimates/unopened", (c) => c.json(unopenedQueue(deps, c.get("user"))));
+  authed.get("/settings/unopened-estimates", (c) => c.json({ settings: unopenedSettings(deps.db, c.get("user").companyId) }));
+  authed.patch("/settings/unopened-estimates", async (c) => c.json({ settings: updateUnopenedSettings(deps.db, c.get("user"), await readJson(c)) }));
+  authed.post("/estimates/:id/unopened-follow-up", async (c) => c.json(await sendUnopenedFollowUp(deps, c.get("user"), c.req.param("id"))));
+
   authed.get("/calendar", (c) => c.json(calendarPayload(deps.db, c.get("user"), deps.now())));
 
   authed.patch("/calendar/settings", async (c) => c.json({ settings: updateCalendarSettings(deps.db, c.get("user"), await readJson(c)) }));
@@ -2213,6 +2344,18 @@ export function createApp(deps: AppDeps) {
     assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
     return c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201);
   });
+
+  // AI Floor / Job Visualizer. Photos stay on this company. Tests and DEMO_MODE use the local mock preview.
+  authed.get("/visualizer/swatches", (c) => c.json(listFloorSwatches(deps.db, c.get("user"), c.req.query("archived") === "1")));
+  authed.post("/visualizer/swatches", async (c) => c.json(createFloorSwatch(deps, c.get("user"), await readJson(c)), 201));
+  authed.patch("/visualizer/swatches/:id", async (c) => c.json(updateFloorSwatch(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/visualizer/generate", async (c) => c.json(await generateFloorPreview(deps, c.get("user"), await readJson(c)), 201));
+  authed.get("/visualizer/:id", (c) => c.json(getVisualization(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/visualizer/:id/attach", async (c) => c.json(attachVisualization(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/visualizer/:id/detach", (c) => c.json(detachVisualization(deps, c.get("user"), c.req.param("id"))));
+  authed.get("/estimates/:id/visualizations", (c) => c.json(listVisualizations(deps.db, c.get("user"), { estimateId: c.req.param("id") })));
+  authed.get("/leads/:id/visualizations", (c) => c.json(listVisualizations(deps.db, c.get("user"), { leadId: c.req.param("id") })));
+  authed.get("/jobs/:id/visualizations", (c) => c.json(listVisualizations(deps.db, c.get("user"), { jobId: c.req.param("id") })));
 
   // Estimate photos (site / measurement / issue) and the office's issue list. Nothing here texts or emails anyone.
   authed.get("/estimates/:id/photos", (c) => c.json({ photos: listEstimatePhotos(deps.db, c.get("user"), c.req.param("id")) }));
@@ -2265,6 +2408,15 @@ export function createApp(deps: AppDeps) {
   // "Draft with AI": a proposal only (nothing saved or sent), then a save that creates an unsent estimate from the reviewed lines.
   authed.post("/estimates/ai-draft", async (c) => c.json({ proposal: await draftEstimateProposal(deps, c.get("user"), (await readJson(c)) as Parameters<typeof draftEstimateProposal>[2]) }));
   authed.post("/estimates/ai-draft/save", async (c) => c.json(saveEstimateProposal(deps, c.get("user"), (await readJson(c)) as Parameters<typeof saveEstimateProposal>[2]), 201));
+
+  // Walk & Talk: record or paste a walkthrough, match this company's price book, then populate after review.
+  authed.get("/estimates/walk-and-talk", (c) => {
+    assertCanWalkAndTalk(deps, c.get("user"));
+    return c.json({ audio: walkAndTalkAudioStatus(), canUse: true });
+  });
+  authed.post("/estimates/walk-and-talk/parse", async (c) => c.json({ proposal: await parseWalkAndTalk(deps, c.get("user"), await readJson(c)) }));
+  authed.post("/estimates/walk-and-talk/audio", async (c) => c.json({ proposal: await parseWalkAndTalk(deps, c.get("user"), await readWalkAndTalkAudio(c)) }));
+  authed.post("/estimates/walk-and-talk/apply", async (c) => c.json(await applyWalkAndTalk(deps, c.get("user"), await readJson(c))));
 
   authed.get("/estimates/:id", (c) => {
     const estimate = getEstimate(deps.db, c.get("user"), c.req.param("id"));
@@ -2577,7 +2729,7 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<R
 
 /** Ordinary text fields are capped; file/image payload fields (CSV text, receipts, signatures, logos) are not. */
 const MAX_TEXT = 20_000;
-const LONG_OK = new Set(["signature", "text", "csv", "content", "receipt", "signatureData", "logoDataUrl", "dataBase64", "dataUrl", "data", "image", "photo", "files"]);
+const LONG_OK = new Set(["signature", "text", "csv", "content", "receipt", "signatureData", "logoDataUrl", "dataBase64", "dataUrl", "data", "image", "photo", "files", "audioBase64", "audio", "transcript"]);
 function findOverlong(value: unknown, key: string, depth = 0): string | null {
   if (LONG_OK.has(key) || depth > 8) return null;
   if (typeof value === "string") return value.length > MAX_TEXT ? key || "text" : null;

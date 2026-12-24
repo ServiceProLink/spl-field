@@ -13,6 +13,8 @@ export function EstimatePackagesPanel({
   options,
   canEdit,
   onSaved,
+  showPackages = true,
+  showFlakePicker = true,
 }: {
   estimateId: string;
   packageMode?: string;
@@ -20,6 +22,8 @@ export function EstimatePackagesPanel({
   options: Option[];
   canEdit: boolean;
   onSaved: () => void;
+  showPackages?: boolean;
+  showFlakePicker?: boolean;
 }) {
   const current = options.find((option) => option.recommended) ?? options[0];
   const [highlights, setHighlights] = useState((current?.highlights ?? []).join("\n"));
@@ -48,22 +52,26 @@ export function EstimatePackagesPanel({
       </div>
       {canEdit ? (
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button type="button" size="sm" disabled={busy} data-testid="enable-tiers" onClick={() => void patch({ enableTiers: true }, "Good / Better / Best packages are on. Edit each package's lines and prices.")}>
-            {packageMode === "tiers" ? "Reset Good / Better / Best" : "Offer Good / Better / Best"}
-          </Button>
-          <label className="flex items-center gap-2 text-[12px]">
-            <input
-              type="checkbox"
-              data-testid="offer-flake-picker"
-              checked={Boolean(offerFlakePicker)}
-              disabled={busy}
-              onChange={(event) => void patch({ offerFlakePicker: event.target.checked }, event.target.checked ? "The customer will pick a flake color before approving." : "Flake color picker is off.")}
-            />
-            Let the homeowner pick a flake color
-          </label>
+          {showPackages ? (
+            <Button type="button" size="sm" disabled={busy} data-testid="enable-tiers" onClick={() => void patch({ enableTiers: true }, "Good / Better / Best packages are on. Edit each package's lines and prices.")}>
+              {packageMode === "tiers" ? "Reset Good / Better / Best" : "Offer Good / Better / Best"}
+            </Button>
+          ) : null}
+          {showFlakePicker ? (
+            <label className="flex items-center gap-2 text-[12px]">
+              <input
+                type="checkbox"
+                data-testid="offer-flake-picker"
+                checked={Boolean(offerFlakePicker)}
+                disabled={busy}
+                onChange={(event) => void patch({ offerFlakePicker: event.target.checked }, event.target.checked ? "The customer will pick a flake color before approving." : "Flake color picker is off.")}
+              />
+              Let the homeowner pick a flake color
+            </label>
+          ) : null}
         </div>
       ) : null}
-      {options.length > 1 ? (
+      {showPackages && options.length > 1 ? (
         <div className="mt-3 grid gap-2">
           <p className="text-[11px] font-medium">Recommended package</p>
           <div className="flex flex-wrap gap-2">

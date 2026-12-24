@@ -11,14 +11,15 @@ export type AreaType = "garage" | "patio" | "pool_deck" | "other";
 
 export type WorkType = "install" | "repair";
 
-export type PhotoCategory = "before" | "during" | "after" | "issue";
+export type PhotoCategory = "before" | "prep" | "during" | "after" | "issue";
 export type EstimatePhotoCategory = "site" | "measurement" | "issue";
 
-/** Photo buttons shown on a job ("after" is shown as Completed) and on an estimate. */
+/** Photo buttons shown on a job and on an estimate. */
 export const JOB_PHOTO_CATEGORIES: { key: PhotoCategory; label: string }[] = [
   { key: "before", label: "Before" },
+  { key: "prep", label: "Prep / Moisture Check" },
   { key: "during", label: "During" },
-  { key: "after", label: "Completed" },
+  { key: "after", label: "After" },
   { key: "issue", label: "Issue" },
 ];
 export const ESTIMATE_PHOTO_CATEGORIES: { key: EstimatePhotoCategory; label: string }[] = [
@@ -26,7 +27,8 @@ export const ESTIMATE_PHOTO_CATEGORIES: { key: EstimatePhotoCategory; label: str
   { key: "measurement", label: "Measurement" },
   { key: "issue", label: "Issue" },
 ];
-export const PHOTO_CATEGORY_LABEL: Record<string, string> = { before: "Before", during: "During", after: "Completed", issue: "Issue", site: "Site", measurement: "Measurement" };
+export const PHOTO_CATEGORY_LABEL: Record<string, string> = { before: "Before", prep: "Prep / Moisture Check", during: "During", after: "After", issue: "Issue", site: "Site", measurement: "Measurement" };
+export const JOB_PHOTO_CATEGORY_KEYS = JOB_PHOTO_CATEGORIES.map((item) => item.key);
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   scheduled: "Scheduled",

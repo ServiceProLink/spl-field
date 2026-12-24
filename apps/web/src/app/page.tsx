@@ -10,9 +10,10 @@ export default function HomePage() {
   const [model, setModel] = useState(homePageModel(EMPTY_HOME_SUMMARY));
   const [name, setName] = useState("there");
   const [reports, setReports] = useState(false);
+  const [unopened, setUnopened] = useState<HomeSummary["unopenedEstimates"]>();
 
   useEffect(() => {
-    api<HomeSummary>("/home").then((home) => setModel(homePageModel(home))).catch(() => setModel(homePageModel(EMPTY_HOME_SUMMARY)));
+    api<HomeSummary>("/home").then((home) => { setModel(homePageModel(home)); setUnopened(home.unopenedEstimates); }).catch(() => setModel(homePageModel(EMPTY_HOME_SUMMARY)));
     api<Session>("/auth/me").then((me) => { setName(me.user.name.split(" ")[0] || me.user.name); setReports(Boolean(me.features?.phase2 ?? me.features?.ai) && Boolean(me.features?.office)); }).catch(() => undefined);
   }, []);
 
@@ -36,6 +37,23 @@ export default function HomePage() {
           ))}
         </div>
       </section>
+      {unopened?.settings.enabled ? (
+        <section className="mt-4 rounded-lg border border-line bg-white p-4" data-testid="unopened-queue">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-medium">Unopened estimates (24h+)</h2>
+            <Link href="/follow-ups" className="text-xs font-semibold text-accent">Follow-ups</Link>
+          </div>
+          {unopened.estimates.length === 0 ? <p className="mt-3 text-xs text-muted">No estimates waiting unopened past 24 hours.</p> : null}
+          <ul className="mt-3 divide-y divide-line">
+            {unopened.estimates.map((estimate) => (
+              <li key={estimate.id} className="flex items-center justify-between py-2 text-xs">
+                <span>{estimate.customerName} · {estimate.number}</span>
+                <Link href={`/estimates/${estimate.id}`} className="font-semibold text-accent">Open</Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <section className="mt-4 rounded-lg border border-line bg-white p-4">
         <h2 className="text-sm font-medium">Employee status</h2>
         {model.employeeStatus.length === 0 ? <p className="mt-3 text-xs text-muted">Nothing on today's schedule.</p> : null}

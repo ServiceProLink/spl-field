@@ -11,6 +11,7 @@ import { SettingsNav } from "@/components/settings-nav";
 import { Toast } from "@/components/toast";
 import { TradeSettingsCard } from "@/components/trade-settings";
 import { MeasureSettingsCard } from "@/components/measure-settings";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 type DiscountType = {
   id?: string;
@@ -45,11 +46,14 @@ type Company = {
   logoDataUrl: string | null;
   slug: string;
   termsUrl: string;
+  reviewUrl: string | null;
+  estimatePhotoRelease?: boolean;
 };
 
 const blankType = (): DiscountType => ({ name: "", kind: "percent", value: "", cap: "", enabled: true });
 
 export default function CompanySettingsPage() {
+  const companyFeatures = useCompanyFeatures();
   const [company, setCompany] = useState<Company | null>(null);
   const [discountTypes, setDiscountTypes] = useState<DiscountType[]>([]);
   const [versions, setVersions] = useState<{ version: number; savedAt: string; savedBy: string | null; body: string }[]>([]);
@@ -99,7 +103,7 @@ export default function CompanySettingsPage() {
               cap: type.kind === "percent" && type.cap !== "" ? type.cap : null,
               enabled: type.enabled,
             }));
-          void api("/settings/company", { method: "PATCH", body: JSON.stringify({ ...body, discountTypes: types, autoJobOnApproval: form.get("autoJobOnApproval") === "true", logoDataUrl: company.logoDataUrl, terms: company.terms, footerMessage: company.footerMessage }) })
+          void api("/settings/company", { method: "PATCH", body: JSON.stringify({ ...body, discountTypes: types, autoJobOnApproval: form.get("autoJobOnApproval") === "true", logoDataUrl: company.logoDataUrl, terms: company.terms, footerMessage: company.footerMessage, reviewUrl: String(form.get("reviewUrl") ?? ""), estimatePhotoRelease: form.get("estimatePhotoRelease") === "true" }) })
             .then(async () => {
               const data = await api<{ company: Company }>("/settings/company");
               setCompany(data.company);
@@ -144,6 +148,19 @@ export default function CompanySettingsPage() {
           <Field name="phone" label="Phone" value={company.phone} />
           <Field name="email" label="Email" value={company.email} />
           <Field name="website" label="Website" value={company.website} />
+          {companyFeatureOn(companyFeatures, "beforeAfterMarketing") ? (
+          <>
+          <div className="sm:col-span-2">
+            <Label htmlFor="reviewUrl">Google Review URL</Label>
+            <Input id="reviewUrl" name="reviewUrl" data-testid="google-review-url" defaultValue={company.reviewUrl ?? ""} placeholder="https://g.page/r/..." />
+            <p className="mt-1 text-[10px] text-muted">Used on review requests after a job is finished. Must start with https://.</p>
+          </div>
+          <label className="flex items-start gap-2 text-[12px] sm:col-span-2" data-testid="estimate-photo-release">
+            <input type="checkbox" name="estimatePhotoRelease" value="true" defaultChecked={Boolean(company.estimatePhotoRelease)} className="mt-0.5" />
+            <span><span className="font-semibold">Estimate photo release</span><br /><span className="text-muted">New jobs start with permission to use finished-floor photos in review requests and marketing. Each job can turn this off.</span></span>
+          </label>
+          </>
+          ) : null}
           <Field name="licenseNumber" label="License number (optional)" value={company.licenseNumber} />
           <Field name="legalName" label="Legal business name (if different)" value={company.legalName} />
           <Field name="address1" label="Address" value={company.address1} />
@@ -235,7 +252,7 @@ export default function CompanySettingsPage() {
         </fieldset>
       </form>
       <TradeSettingsCard canEdit={canEdit} />
-      <MeasureSettingsCard canEdit={canEdit} />
+      {companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? <MeasureSettingsCard canEdit={canEdit} /> : null}
       </div>
     </div>
   );

@@ -15,7 +15,7 @@ export type OfflineAction =
       kind: "photo";
       jobId: string;
       checklistItemId?: string | null;
-      category: "before" | "during" | "after" | "issue";
+      category: "before" | "prep" | "during" | "after" | "issue";
       caption?: string | null;
       contentType: string;
       dataBase64: string;

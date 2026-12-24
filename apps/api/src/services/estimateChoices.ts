@@ -16,6 +16,7 @@ import {
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { priceOption, ruleFromRow, selectedAddonIds } from "./estimatePricing";
+import { featureOn } from "./features";
 
 export type FinancingOffer = {
   enabled: boolean;
@@ -38,7 +39,7 @@ export function companyFinancing(db: DB, companyId: string): FinancingOffer {
   const apr = row.financing_apr == null || !Number.isFinite(Number(row.financing_apr)) ? DEFAULT_FINANCING.apr : Number(row.financing_apr);
   const termMonths = row.financing_term_months == null || !Number.isFinite(Number(row.financing_term_months)) ? DEFAULT_FINANCING.termMonths : Math.round(Number(row.financing_term_months));
   return {
-    enabled: row.financing_enabled == null ? DEFAULT_FINANCING.enabled : Boolean(row.financing_enabled),
+    enabled: featureOn(db, companyId, "financingCalculator") && (row.financing_enabled == null ? DEFAULT_FINANCING.enabled : Boolean(row.financing_enabled)),
     apr,
     termMonths: Math.min(Math.max(termMonths, 1), 120),
     applyUrl: row.financing_apply_url?.trim() || null,

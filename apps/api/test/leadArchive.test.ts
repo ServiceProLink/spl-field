@@ -6,7 +6,7 @@ import { auth, createContext, login } from "./helpers";
 type Lead = { id: string; status: string; archived: boolean; archivedReason: string | null; lastActivityAt: string };
 
 function addLead(ctx: ReturnType<typeof createContext>, id: string, status: string, daysAgo: number) {
-  const at = new Date(Date.now() - daysAgo * 86_400_000).toISOString();
+  const at = new Date(ctx.now.value.getTime() - daysAgo * 86_400_000).toISOString();
   run(
     ctx.db,
     `INSERT INTO leads (id, company_id, number, first_name, last_name, status, value, archived, created_at, updated_at, last_activity_at)

@@ -20,9 +20,13 @@ import { MeasureHistory } from "@/components/measure-history";
 import { ColorTypeahead } from "@/components/color-typeahead";
 import { JobTypePicker } from "@/components/job-type-picker";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
+import { LiveTrackPanel } from "@/components/live-track";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
 import { EstimatePackagesPanel } from "@/components/estimate-packages";
+import { FloorVisualizer } from "@/components/floor-visualizer";
+import { WalkAndTalkButton } from "@/components/walk-and-talk";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null; notes?: string | null; optional?: boolean; optionalDefault?: boolean };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -64,6 +68,8 @@ type Estimate = {
   pipelineStage?: string | null;
   canUndoWon?: boolean;
   publicToken: string;
+  firstViewedAt?: string | null;
+  viewCount?: number;
   scheduledStart?: string | null;
   bookingHold?: string | null;
   route?: RouteNote;
@@ -158,6 +164,7 @@ export default function EstimateDetailPage() {
   const [satellite, setSatellite] = useState(process.env.NEXT_PUBLIC_DEMO_MODE === "1");
   // Team-page switches (Dec 10 2026): hide estimate edit controls when "Add and edit jobs" is off, Delete when "Delete and cancel jobs" is off.
   const myAccess = useMyAccess();
+  const companyFeatures = useCompanyFeatures();
   const canEditJobs = office && (myAccess?.canEditEstimates ?? true);
   const canDeleteJobs = office && (myAccess?.canDeleteJobs ?? true);
   const [movingBack, setMovingBack] = useState(false);
@@ -399,6 +406,7 @@ export default function EstimateDetailPage() {
         <h1 className="text-2xl font-medium">Estimate</h1>
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-muted">Status {estimate.status.replaceAll("_", " ")}</span>
+          {companyFeatureOn(companyFeatures, "aiFloorVisualizer") ? <FloorVisualizer estimateId={estimate.id} onAttached={load} /> : null}
           <Link className="rounded-full border border-accent px-3 py-1 text-[11px] text-accent" href={`/estimates/${estimate.id}/present`}>Review & send</Link>
           {office && !estimate.jobId ? <MarkWonButton estimate={{ id: estimate.id, number: estimate.number, customerName: customer ? `${customer.firstName} ${customer.lastName}` : undefined, total: estimate.total }} onChanged={load} /> : null}
           {canDeleteJobs ? <DeleteButton kind="estimate" id={estimate.id} noun="estimate" onDeleted={() => router.push("/estimates")} /> : null}
@@ -412,10 +420,12 @@ export default function EstimateDetailPage() {
           {office && estimate.canUndoWon ? <button type="button" className="ml-auto rounded-full border border-[#2e7d32] bg-white px-2 py-0.5 text-[11px]" onClick={() => setMovingBack(true)}>Move back (undo won)</button> : null}
         </div>
       ) : null}
+      {companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? (
       <div className="mt-3">
         <MeasureHistory path={`/estimates/${estimate.id}/measurements`} />
       </div>
-      {measuring ? (
+      ) : null}
+      {measuring && companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? (
         <SatelliteMeasure
           estimateId={estimate.id}
           optionId={optionId}
@@ -507,6 +517,8 @@ export default function EstimateDetailPage() {
               </div>
             ) : omwStatus.info?.lastSentAt ? <p className="mt-2 text-[11px] text-muted" data-testid="estimate-omw-status">{sentLabel(omwStatus.info)}</p> : null}
             {omwOpen ? <OnMyWayDialog kind="estimate" id={estimate.id} onClose={(didSend) => { setOmwOpen(false); if (didSend) { omwStatus.reload(); load(); } }} /> : null}
+            {companyFeatureOn(companyFeatures, "routeDispatchTracker") && scheduled && !sent ? <div className="mt-2"><LiveTrackPanel kind="estimate" id={estimate.id} disabled={estimate.status === "finished"} /></div> : null}
+            {estimate.viewCount !== undefined ? <p className="mt-2 text-[11px] text-muted">Customer views: {estimate.viewCount}{estimate.firstViewedAt ? ` · first opened ${prettyDate(estimate.firstViewedAt)}` : " · not opened yet"}</p> : null}
             {scheduleOpen ? (
               <form className="mt-3 grid gap-2 rounded border border-line bg-paper p-3 text-[12px] sm:grid-cols-4" onSubmit={(event) => { event.preventDefault(); void saveVisit(); }}>
                 <p className="sm:col-span-4 font-medium">Schedule the visit. Nothing is texted.</p>
@@ -564,6 +576,7 @@ export default function EstimateDetailPage() {
               ))}
             </div> : null}
             <p className="mt-3 text-[12px]">{estimate.summary}</p>
+            {companyFeatureOn(companyFeatures, "goodBetterBest") || companyFeatureOn(companyFeatures, "flakeColorPicker") ? (
             <EstimatePackagesPanel
               estimateId={estimate.id}
               packageMode={estimate.packageMode}
@@ -571,8 +584,11 @@ export default function EstimateDetailPage() {
               options={estimate.options}
               canEdit={canEditJobs && !approved}
               onSaved={load}
+              showPackages={companyFeatureOn(companyFeatures, "goodBetterBest")}
+              showFlakePicker={companyFeatureOn(companyFeatures, "flakeColorPicker")}
             />
-            {estimate.selectedFlakeColor ? <p className="mt-2 text-[12px]" data-testid="locked-flake">Customer flake color: <strong>{estimate.selectedFlakeColor}</strong></p> : null}
+            ) : null}
+            {companyFeatureOn(companyFeatures, "flakeColorPicker") && estimate.selectedFlakeColor ? <p className="mt-2 text-[12px]" data-testid="locked-flake">Customer flake color: <strong>{estimate.selectedFlakeColor}</strong></p> : null}
             <div className="mt-3" data-testid="job-type-section">
               <JobTypePicker
                 types={jobTypes}
@@ -586,7 +602,8 @@ export default function EstimateDetailPage() {
               <p className="text-sm font-medium">Line items</p>
               <div className="flex items-center gap-2">
                 {/* Keyless Esri imagery is demo-only; live hides this until an ArcGIS token is set up (release checklist 10a). */}
-                {satellite ? <Button type="button" size="sm" variant="outline" onClick={() => setMeasuring(true)} data-testid="open-satellite-measure">Measure from satellite</Button> : null}
+                {satellite && companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? <Button type="button" size="sm" variant="outline" onClick={() => setMeasuring(true)} data-testid="open-satellite-measure">Measure from satellite</Button> : null}
+                {canEditJobs && companyFeatureOn(companyFeatures, "voiceToEstimate") ? <WalkAndTalkButton estimateId={estimate.id} onApplied={() => { linesDirty.current = false; load(); setMessage("Walk & Talk lines and notes are on this estimate. Nothing was sent."); }} /> : null}
                 <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
               </div>
             </div>
@@ -645,6 +662,7 @@ export default function EstimateDetailPage() {
                   <tr key={`${line.name}-${index}`} className="border-t border-line">
                     <td className="py-1">
                       <div>{line.name}</div>
+                      {companyFeatureOn(companyFeatures, "goodBetterBest") ? (
                       <label className="mt-1 flex items-center gap-1 text-[11px] text-muted">
                         <input
                           type="checkbox"
@@ -655,6 +673,7 @@ export default function EstimateDetailPage() {
                         />
                         Optional add-on
                       </label>
+                      ) : null}
                     </td>
                     <td><input aria-label={`Description for ${line.name}`} className="h-8 w-40 rounded border border-line px-2" value={line.description ?? ""} onChange={(event) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.target.value } : item))} /></td>
                     <td><ColorTypeahead ariaLabel={`Color for ${line.name}`} className="min-w-[10rem]" value={line.color ?? ""} options={book.services.concat(book.materials).find((item) => item.id === line.itemId)?.options ?? []} onChange={(color) => editLines(lines.map((item, itemIndex) => itemIndex === index ? { ...item, color } : item))} /></td>

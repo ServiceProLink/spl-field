@@ -5,6 +5,7 @@ import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
+import { featureOn } from "../features";
 
 /**
  * Company settings on the phone (step 5), for people with "Update company settings" (dispatchers by default).
@@ -42,6 +43,8 @@ type Company = {
   defaultPaymentTermsDays?: number | null;
   businessHours?: Hours;
   serviceArea?: string[];
+  reviewUrl?: string | null;
+  estimatePhotoRelease?: boolean;
 };
 function termsLabel(days: number | null | undefined): string {
   const value = days ?? 14;
@@ -106,6 +109,8 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
     if ((form.defaultPaymentTermsDays ?? null) !== (saved!.defaultPaymentTermsDays ?? null)) changes.push(`Invoice payment terms: ${termsLabel(form.defaultPaymentTermsDays)}`);
     if (JSON.stringify(form.businessHours) !== JSON.stringify(saved!.businessHours)) changes.push("Business hours");
     if (JSON.stringify(parsedArea) !== JSON.stringify(saved!.serviceArea ?? [])) changes.push("Service area");
+    if ((form.reviewUrl ?? "") !== (saved!.reviewUrl ?? "")) changes.push("Google Review URL");
+    if (Boolean(form.estimatePhotoRelease) !== Boolean(saved!.estimatePhotoRelease)) changes.push("Estimate photo release");
     if (!(await confirmAction("Save company settings?", `${changes.join("\n")}\n\nThis changes every new estimate and invoice for the company.`, "Save"))) return;
     setBusy(true);
     setError("");
@@ -120,6 +125,8 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
       body.defaultPaymentTermsDays = form.defaultPaymentTermsDays ?? null;
       if (form.businessHours) body.businessHours = form.businessHours;
       body.serviceArea = parsedArea;
+      body.reviewUrl = form.reviewUrl ?? "";
+      body.estimatePhotoRelease = Boolean(form.estimatePhotoRelease);
       const data = await api<{ company: Company }>("/settings/company", { method: "PATCH", body: JSON.stringify(body) });
       setSaved(data.company);
       setForm(data.company);
@@ -146,6 +153,18 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
         </View>
       ))}
       <Text style={ui.hint}>Time zone: {form.timezone} (change on the web).</Text>
+      {featureOn("beforeAfterMarketing") ? (
+        <>
+      <Text style={ui.label}>Google Review URL</Text>
+      <TextInput testID="co-reviewUrl" style={ui.input} keyboardType="url" autoCapitalize="none" value={form.reviewUrl ?? ""} onChangeText={(text) => setForm({ ...form, reviewUrl: text })} placeholder="https://" />
+      <Text style={ui.hint}>Used when you ask a customer for a review. Must start with https://.</Text>
+      <View style={ui.between}>
+        <Text style={ui.label}>Estimate photo release</Text>
+        <Switch value={Boolean(form.estimatePhotoRelease)} onValueChange={(value) => setForm({ ...form, estimatePhotoRelease: value })} testID="co-estimatePhotoRelease" />
+      </View>
+      <Text style={ui.hint}>New jobs start with permission to use finished-floor photos in review requests and marketing.</Text>
+        </>
+      ) : null}
 
       <Text style={ui.section}>Business hours</Text>
       <Text style={ui.hint}>When the office is open. The schedule can hide hours outside this window.</Text>

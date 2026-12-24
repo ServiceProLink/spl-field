@@ -47,6 +47,8 @@ export function migrate(db: DB): void {
   ensureColumn(db, "companies", "auto_job_on_approval", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "companies", "default_tax_rate", "REAL");
   ensureColumn(db, "companies", "review_url", "TEXT");
+  // Estimate photo-release: company default for using job photos in marketing and review requests. Off until the office turns it on.
+  ensureColumn(db, "companies", "estimate_photo_release", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "companies", "service_area_json", "TEXT");
   ensureColumn(db, "companies", "estimate_discount_enabled", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "companies", "estimate_discount_label", "TEXT");
@@ -174,6 +176,9 @@ export function migrate(db: DB): void {
   ensureColumn(db, "ai_messages", "approved_by", "TEXT");
   ensureColumn(db, "ai_messages", "approved_at", "TEXT");
   ensureColumn(db, "jobs", "review_requested_at", "TEXT");
+  // Null = inherit the company's estimate photo-release setting. 1/0 overrides it for this job.
+  ensureColumn(db, "jobs", "photo_marketing_consent", "INTEGER");
+  ensureColumn(db, "jobs", "after_photo_share_token", "TEXT");
   ensureColumn(db, "estimates", "booking_hold", "TEXT");
   ensureColumn(db, "estimates", "route_note", "TEXT");
   // Satellite pin: the spot the estimator confirmed or dragged for this estimate (used instead of the address lookup).
@@ -733,8 +738,114 @@ function migrateHcpGaps(db: DB): void {
   ensureColumn(db, "feedback", "source", "TEXT");
   ensureColumn(db, "feedback", "screenshot_path", "TEXT");
   ensureColumn(db, "feedback", "screenshot_type", "TEXT");
+  // AI Floor / Job Visualizer: company flake swatches and before/after generations. Additive only.
+  db.exec(`CREATE TABLE IF NOT EXISTS floor_swatches (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    name TEXT NOT NULL,
+    colors_json TEXT NOT NULL,
+    archived INTEGER NOT NULL DEFAULT 0,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS floor_swatches_company ON floor_swatches(company_id, archived, position)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS floor_visualizations (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    estimate_id TEXT,
+    lead_id TEXT,
+    job_id TEXT,
+    surface_type TEXT NOT NULL,
+    swatch_id TEXT NOT NULL,
+    swatch_name TEXT NOT NULL,
+    before_path TEXT NOT NULL,
+    after_path TEXT NOT NULL,
+    before_type TEXT NOT NULL,
+    after_type TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    attached INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS floor_visualizations_estimate ON floor_visualizations(company_id, estimate_id, attached)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS floor_visualizations_lead ON floor_visualizations(company_id, lead_id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS floor_visualizations_job ON floor_visualizations(company_id, job_id)`);
+  // Before/After marketing: branded collages and ready-to-copy Google / Facebook drafts, isolated by company.
+  db.exec(`CREATE TABLE IF NOT EXISTS job_marketing_assets (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    kind TEXT NOT NULL,
+    before_photo_id TEXT,
+    after_photo_id TEXT,
+    storage_path TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    created_by TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS job_marketing_assets_job ON job_marketing_assets(company_id, job_id, created_at)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS job_marketing_posts (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    job_id TEXT NOT NULL REFERENCES jobs(id),
+    channel TEXT NOT NULL,
+    body TEXT NOT NULL,
+    collage_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS job_marketing_posts_once ON job_marketing_posts(company_id, job_id, channel)`);
   migrateParity(db);
   migrateDealSteward(db);
+  migrateDispatchTracking(db);
+}
+
+/** Additive tables and columns for route order, live tracking, and unopened-estimate follow-up. */
+function migrateDispatchTracking(db: DB): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS dispatch_route_orders (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    assignee_user_id TEXT NOT NULL,
+    date_key TEXT NOT NULL,
+    stops_json TEXT NOT NULL,
+    total_miles REAL,
+    total_minutes INTEGER,
+    engine TEXT,
+    applied_by TEXT,
+    applied_at TEXT,
+    UNIQUE(company_id, assignee_user_id, date_key)
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS dispatch_route_orders_company ON dispatch_route_orders(company_id, date_key)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS tracking_sessions (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    tech_user_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    eta_minutes INTEGER,
+    eta_at TEXT,
+    lat REAL,
+    lng REAL,
+    location_at TEXT,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoke_reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS tracking_sessions_ref ON tracking_sessions(company_id, kind, ref_id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS tracking_sessions_token ON tracking_sessions(token)`);
+  ensureColumn(db, "jobs", "dispatch_seq", "INTEGER");
+  ensureColumn(db, "estimates", "dispatch_seq", "INTEGER");
+  ensureColumn(db, "estimates", "first_viewed_at", "TEXT");
+  ensureColumn(db, "estimates", "last_viewed_at", "TEXT");
+  ensureColumn(db, "estimates", "view_count", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "estimates", "unopened_followup_at", "TEXT");
+  ensureColumn(db, "companies", "unopened_estimate_followup", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "unopened_estimate_auto", "INTEGER NOT NULL DEFAULT 0");
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {
