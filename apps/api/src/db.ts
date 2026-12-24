@@ -771,6 +771,27 @@ function migrateHcpGaps(db: DB): void {
   db.exec(`CREATE INDEX IF NOT EXISTS floor_visualizations_estimate ON floor_visualizations(company_id, estimate_id, attached)`);
   db.exec(`CREATE INDEX IF NOT EXISTS floor_visualizations_lead ON floor_visualizations(company_id, lead_id)`);
   db.exec(`CREATE INDEX IF NOT EXISTS floor_visualizations_job ON floor_visualizations(company_id, job_id)`);
+  // Public white-label floor visualizer: optional custom host and saved homeowner designs.
+  ensureColumn(db, "companies", "visualizer_host", "TEXT");
+  ensureColumn(db, "floor_swatches", "system", "TEXT NOT NULL DEFAULT 'flake'");
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS companies_visualizer_host ON companies(visualizer_host) WHERE visualizer_host IS NOT NULL AND visualizer_host <> ''`);
+  db.exec(`CREATE TABLE IF NOT EXISTS public_visualizer_designs (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    lead_id TEXT NOT NULL REFERENCES leads(id),
+    room_id TEXT,
+    room_label TEXT,
+    floor_system TEXT NOT NULL,
+    blend_id TEXT,
+    blend_name TEXT NOT NULL,
+    custom_recipe_json TEXT,
+    share_photo INTEGER NOT NULL DEFAULT 0,
+    photo_path TEXT,
+    preview_path TEXT,
+    preview_type TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS public_visualizer_designs_lead ON public_visualizer_designs(company_id, lead_id)`);
   // Before/After marketing: branded collages and ready-to-copy Google / Facebook drafts, isolated by company.
   db.exec(`CREATE TABLE IF NOT EXISTS job_marketing_assets (
     id TEXT PRIMARY KEY,

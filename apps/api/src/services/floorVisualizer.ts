@@ -42,7 +42,7 @@ export const PRESET_SWATCHES = [
 const MAX_BYTES = 8_000_000;
 const ILLUSTRATIVE_CAPTION = "Illustrative preview";
 
-type SwatchRow = { id: string; company_id: string; name: string; colors_json: string; archived: number; position: number; created_at: string; updated_at: string };
+type SwatchRow = { id: string; company_id: string; name: string; colors_json: string; archived: number; position: number; created_at: string; updated_at: string; system?: string | null };
 type VizRow = {
   id: string;
   company_id: string;
@@ -62,7 +62,7 @@ type VizRow = {
   created_at: string;
 };
 
-export type FloorSwatch = { id: string; name: string; colors: string[]; preset: boolean; archived: boolean };
+export type FloorSwatch = { id: string; name: string; colors: string[]; preset: boolean; archived: boolean; system: string };
 
 function parseColors(value: unknown): string[] {
   const raw = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
@@ -94,7 +94,7 @@ function presentSwatch(row: SwatchRow): FloorSwatch {
   } catch {
     colors = ["#888888", "#CCCCCC"];
   }
-  return { id: row.id, name: row.name, colors, preset: false, archived: row.archived === 1 };
+  return { id: row.id, name: row.name, colors, preset: false, archived: row.archived === 1, system: row.system || "flake" };
 }
 
 export function listFloorSwatches(db: DB, user: SessionUser, includeArchived = false): { swatches: FloorSwatch[]; surfaces: typeof FLOOR_SURFACES; mode: "openai" | "mock"; maxBytes: number } {
@@ -104,7 +104,7 @@ export function listFloorSwatches(db: DB, user: SessionUser, includeArchived = f
     user.companyId,
   ).map(presentSwatch);
   return {
-    swatches: [...PRESET_SWATCHES.map((item) => ({ id: item.id, name: item.name, colors: [...item.colors], preset: true, archived: false })), ...custom],
+    swatches: [...PRESET_SWATCHES.map((item) => ({ id: item.id, name: item.name, colors: [...item.colors], preset: true, archived: false, system: "flake" })), ...custom],
     surfaces: FLOOR_SURFACES,
     mode: visualizerLiveEnabled() ? "openai" : "mock",
     maxBytes: MAX_BYTES,
@@ -122,7 +122,8 @@ export function createFloorSwatch(deps: AppDeps, user: SessionUser, input: Recor
   const now = deps.now().toISOString();
   const swatchId = id("fswatch");
   const position = (one<{ n: number }>(deps.db, `SELECT COALESCE(MAX(position), 0) AS n FROM floor_swatches WHERE company_id = ?`, user.companyId)?.n ?? 0) + 1;
-  run(deps.db, `INSERT INTO floor_swatches (id, company_id, name, colors_json, archived, position, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)`, swatchId, user.companyId, name, JSON.stringify(colors), position, now, now);
+  const system = ["flake", "quartz", "metallic", "solid", "stain"].includes(String(input.system ?? "flake")) ? String(input.system ?? "flake") : "flake";
+  run(deps.db, `INSERT INTO floor_swatches (id, company_id, name, colors_json, archived, position, created_at, updated_at, system) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)`, swatchId, user.companyId, name, JSON.stringify(colors), position, now, now, system);
   return { swatch: presentSwatch(one<SwatchRow>(deps.db, `SELECT * FROM floor_swatches WHERE id = ? AND company_id = ?`, swatchId, user.companyId)!) };
 }
 
@@ -141,7 +142,7 @@ export function updateFloorSwatch(deps: AppDeps, user: SessionUser, swatchId: st
 
 function resolveSwatch(db: DB, companyId: string, swatchId: string): FloorSwatch {
   const preset = PRESET_SWATCHES.find((item) => item.id === swatchId);
-  if (preset) return { id: preset.id, name: preset.name, colors: [...preset.colors], preset: true, archived: false };
+  if (preset) return { id: preset.id, name: preset.name, colors: [...preset.colors], preset: true, archived: false, system: "flake" };
   const row = one<SwatchRow>(db, `SELECT * FROM floor_swatches WHERE id = ? AND company_id = ? AND archived = 0`, swatchId, companyId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Swatch not found.");
   return presentSwatch(row);

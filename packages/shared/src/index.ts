@@ -35,3 +35,4 @@ export * from "./dealstewardAutopilot";
 export * from "./dealstewardDashboard";
 export * from "./legal";
 export * from "./jobMarketing";
+export * from "./publicVisualizer";

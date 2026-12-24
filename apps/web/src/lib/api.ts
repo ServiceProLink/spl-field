@@ -168,7 +168,8 @@ export function isPublicPath(path: string): boolean {
     path.startsWith("/portal/") ||
     path.startsWith("/pay/") ||
     path.startsWith("/track/") ||
-    path.startsWith("/terms/")
+    path.startsWith("/terms/") ||
+    path.startsWith("/v/")
   );
 }
 

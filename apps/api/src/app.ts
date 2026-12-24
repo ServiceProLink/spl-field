@@ -98,6 +98,16 @@ import {
   readVisualizationImage,
   updateFloorSwatch,
 } from "./services/floorVisualizer";
+import {
+  leadVisualizerDesign,
+  publicVisualizerConfig,
+  publicVisualizerPreview,
+  readLeadVisualizerPreview,
+  resolvePublicVisualizerHost,
+  submitPublicVisualizerLead,
+  updateVisualizerSettings,
+  visualizerSettings,
+} from "./services/publicVisualizer";
 import { createPhotoIssue, getPhotoIssue, listPhotoIssueRecords, readPhotoIssueImage, resolvePhotoIssueRecord } from "./services/photoIssues";
 import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
 import { applyWalkAndTalk, assertCanWalkAndTalk, parseWalkAndTalk, readWalkAndTalkAudio, walkAndTalkAudioStatus } from "./services/walkAndTalk";
@@ -325,6 +335,8 @@ export function createApp(deps: AppDeps) {
   const corsOrigin = allowList.length > 0 ? allowList : "*";
   // Website forms post from the contractor's own site (any origin). The company token, not the origin, is the check.
   app.use("/webhooks/web-form/*", cors({ origin: "*", allowMethods: ["POST", "OPTIONS"], allowHeaders: ["Content-Type", "X-Form-Token"] }));
+  // Public visualizer pages (including custom hostnames and website embeds) call these routes from any origin.
+  app.use("/public/visualizer/*", cors({ origin: "*", allowMethods: ["GET", "POST", "OPTIONS"], allowHeaders: ["Content-Type"] }));
   app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature", "X-Feedback-Key"], exposeHeaders: ["Content-Disposition"] }));
   app.onError((error, c) => {
     if (error instanceof ApiError) {
@@ -398,6 +410,16 @@ export function createApp(deps: AppDeps) {
     return c.body(bytes, 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
   });
 
+  app.get("/lead-attachments/:id/content", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const photo = readLeadAttachment(deps.db, user, c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
   app.get("/visualizer/:id/:side/content", (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
@@ -449,9 +471,13 @@ export function createApp(deps: AppDeps) {
 
   // Customer links (estimates, invoices, job share pages, terms) stop working once a company is closed.
   app.use("/public/*", async (c, next) => {
-    const match = c.req.path.match(/^\/public\/(estimates|invoices|jobs|companies)\/([^/]+)/);
+    const match = c.req.path.match(/^\/public\/(estimates|invoices|jobs|companies|visualizer)\/([^/]+)/);
     if (match) {
       const [, kind, key] = match;
+      if (kind === "visualizer" && key === "resolve") {
+        await next();
+        return;
+      }
       const sql =
         kind === "estimates" ? `SELECT company_id AS id FROM estimates WHERE public_token = ?`
         : kind === "invoices" ? `SELECT company_id AS id FROM invoices WHERE public_token = ?`
@@ -671,6 +697,17 @@ export function createApp(deps: AppDeps) {
     const pdf = renderEstimatePdf(deps, c.req.param("token"));
     const number = one<{ number: string }>(deps.db, `SELECT number FROM estimates WHERE public_token = ?`, c.req.param("token"))?.number ?? "estimate";
     return c.body(Buffer.from(pdf), 200, { "content-type": "application/pdf", "content-disposition": `inline; filename="${number.replace(/[^A-Za-z0-9_-]/g, "")}.pdf"` });
+  });
+
+  app.get("/public/visualizer/resolve", (c) => c.json(resolvePublicVisualizerHost(deps, c.req.query("host") ?? "")));
+  app.get("/public/visualizer/:slug", (c) => c.json(publicVisualizerConfig(deps, c.req.param("slug"))));
+  app.post("/public/visualizer/:slug/preview", async (c) => {
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
+    return c.json(await publicVisualizerPreview(deps, c.req.param("slug"), await readJson(c), ip));
+  });
+  app.post("/public/visualizer/:slug/leads", async (c) => {
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
+    return c.json(submitPublicVisualizerLead(deps, c.req.param("slug"), await readJson(c), ip), 201);
   });
 
   app.get("/public/companies/:slug/logo", (c) => {
@@ -2346,6 +2383,14 @@ export function createApp(deps: AppDeps) {
   });
 
   // AI Floor / Job Visualizer. Photos stay on this company. Tests and DEMO_MODE use the local mock preview.
+  authed.get("/settings/visualizer", (c) => c.json(visualizerSettings(deps.db, c.get("user"), publicWebUrl(deps))));
+  authed.patch("/settings/visualizer", async (c) => c.json(updateVisualizerSettings(deps, c.get("user"), await readJson(c))));
+  authed.get("/leads/:id/visualizer-design", (c) => c.json(leadVisualizerDesign(deps.db, c.get("user"), c.req.param("id"))));
+  authed.get("/leads/:id/visualizer-design/preview", (c) => {
+    const image = readLeadVisualizerPreview(deps.db, c.get("user"), c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(image.path)), 200, { "Content-Type": image.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
   authed.get("/visualizer/swatches", (c) => c.json(listFloorSwatches(deps.db, c.get("user"), c.req.query("archived") === "1")));
   authed.post("/visualizer/swatches", async (c) => c.json(createFloorSwatch(deps, c.get("user"), await readJson(c)), 201));
   authed.patch("/visualizer/swatches/:id", async (c) => c.json(updateFloorSwatch(deps, c.get("user"), c.req.param("id"), await readJson(c))));
@@ -2729,7 +2774,7 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<R
 
 /** Ordinary text fields are capped; file/image payload fields (CSV text, receipts, signatures, logos) are not. */
 const MAX_TEXT = 20_000;
-const LONG_OK = new Set(["signature", "text", "csv", "content", "receipt", "signatureData", "logoDataUrl", "dataBase64", "dataUrl", "data", "image", "photo", "files", "audioBase64", "audio", "transcript"]);
+const LONG_OK = new Set(["signature", "text", "csv", "content", "receipt", "signatureData", "logoDataUrl", "dataBase64", "dataUrl", "data", "image", "photo", "files", "audioBase64", "audio", "transcript", "photoBase64", "previewBase64"]);
 function findOverlong(value: unknown, key: string, depth = 0): string | null {
   if (LONG_OK.has(key) || depth > 8) return null;
   if (typeof value === "string") return value.length > MAX_TEXT ? key || "text" : null;

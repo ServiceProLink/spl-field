@@ -71,6 +71,7 @@ export function LeadDetailDrawer({
   const [busy, setBusy] = useState(false);
   const [measuring, setMeasuring] = useState(false);
   const [satellite, setSatellite] = useState(process.env.NEXT_PUBLIC_DEMO_MODE === "1");
+  const [design, setDesign] = useState<{ roomLabel: string | null; blendName: string; floorSystem: string; previewUrl: string | null } | null>(null);
   const companyFeatures = useCompanyFeatures();
   useEffect(() => {
     api<{ features?: { satellite?: boolean } }>("/auth/me").then((me) => { if (me.features?.satellite) setSatellite(true); }).catch(() => undefined);
@@ -93,6 +94,9 @@ export function LeadDetailDrawer({
     api<{ emails: InboundEmail[] }>(`/leads/${leadId}/inbound-emails`)
       .then((data) => { if (live) setEmails(data.emails); })
       .catch(() => { if (live) setEmails([]); });
+    api<{ design: { roomLabel: string | null; blendName: string; floorSystem: string; previewUrl: string | null } | null }>(`/leads/${leadId}/visualizer-design`)
+      .then((data) => { if (live) setDesign(data.design); })
+      .catch(() => { if (live) setDesign(null); });
     return () => { live = false; };
   }, [leadId, seed?.ai]);
 
@@ -251,6 +255,13 @@ export function LeadDetailDrawer({
                 <p className="text-[10px] font-semibold uppercase text-muted">Notes / project description</p>
                 <p className="mt-1 whitespace-pre-wrap" data-testid="lead-detail-notes">{lead.notes || <span className="text-muted">No notes yet.</span>}</p>
               </div>
+              {design ? (
+                <div data-testid="lead-visualizer-design">
+                  <p className="text-[10px] font-semibold uppercase text-muted">Public Floor Visualizer design</p>
+                  <p className="mt-1 text-[12px]">{design.roomLabel || "Room"} · {design.blendName}</p>
+                  <p className="mt-1 text-[11px] text-muted">The preview is saved with the lead photos. Use To estimate to turn this design into an estimate.</p>
+                </div>
+              ) : null}
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[10px] font-semibold uppercase text-muted">Measurements</p>

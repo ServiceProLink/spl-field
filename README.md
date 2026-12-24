@@ -179,6 +179,10 @@ Office users can open **Walk & Talk Voice Estimate** on a new estimate, an estim
 - `POST /estimates/walk-and-talk/apply` writes the reviewed lines. Price-book prices are re-read on the server. Unmatched items stay as editable custom lines.
 - With `OPENAI_API_KEY` unset, transcription is skipped and the local parser runs, so tests and demo mode do not need a live key.
 
+## Public Floor Visualizer
+
+Each company can share a white-label homeowner visualizer at `/v/<company-slug>` when Settings > Features > Public Floor Visualizer is on. The page uses that company's logo, name, and phone, the flake catalog, and sample rooms. Homeowners can upload a floor photo, compare before and after, build a custom flake mix, and submit Save Design & Get Free Estimate. That creates a Lead tagged Public Floor Visualizer for that company only. Settings > Features shows the public URL, website embed snippet, and an optional custom hostname. Turning the feature off hides the setup card and makes the public page unavailable. A Visualizer Only company can leave this on and turn the other optional tools off.
+
 ## Price book and payments (GB-3, GB-6)
 
 - Price book: Settings > Price book (`/price-book`). Each company has its own services and materials with category, unit (sq ft, linear ft, each, hour), customer price, owner-only unit cost, and optional color/flake options. Items can be added, edited, archived, and reordered, and they show up in the estimate "Add from price book" picker. Line prices stay editable on the estimate. Unit cost is returned only to roles with `see_margins`.

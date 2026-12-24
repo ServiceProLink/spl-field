@@ -19,7 +19,7 @@ test("optional field tools default on, unopened follow-up defaults off, crew can
   const adam = await login(ctx.app, ADAM);
   const page = await json<{ canEdit: boolean; features: Record<string, boolean> }>(await send(ctx, "GET", "/settings/features", owner.token));
   assert.equal(page.canEdit, true);
-  for (const key of ["goodBetterBest", "flakeColorPicker", "financingCalculator", "aiFloorVisualizer", "satelliteArMeasuring", "voiceToEstimate", "beforeAfterMarketing", "routeDispatchTracker"]) {
+  for (const key of ["goodBetterBest", "flakeColorPicker", "financingCalculator", "aiFloorVisualizer", "satelliteArMeasuring", "voiceToEstimate", "beforeAfterMarketing", "routeDispatchTracker", "publicFloorVisualizer"]) {
     assert.equal(page.features[key], true, key);
   }
   assert.equal(page.features.unopenedEstimateFollowUp, false);

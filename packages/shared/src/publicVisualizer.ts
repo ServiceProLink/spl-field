@@ -1,0 +1,369 @@
+/**
+ * Public white-label floor visualizer catalog and custom-blend rules.
+ * Shared by the API (public config + lead validation) and the homeowner page.
+ */
+
+export const PUBLIC_VISUALIZER_SOURCE = "Public Floor Visualizer";
+
+export const FLOOR_SYSTEMS = [
+  { id: "flake", label: "Flake Blends" },
+  { id: "quartz", label: "Quartz" },
+  { id: "metallic", label: "Metallic" },
+  { id: "solid", label: "Solid Color" },
+  { id: "stain", label: "Concrete Stain" },
+] as const;
+
+export type FloorSystemId = (typeof FLOOR_SYSTEMS)[number]["id"];
+
+export const COLOR_FILTERS = ["Black", "Blue", "Bright", "Brown", "Dark", "Grey", "Light", "Neutral", "White"] as const;
+export type ColorFilter = (typeof COLOR_FILTERS)[number];
+
+export const FLAKE_CHIP_SIZES = ['1/16"', '1/8"', '1/4"'] as const;
+export type FlakeChipSize = (typeof FLAKE_CHIP_SIZES)[number];
+
+export type FloorBlend = {
+  id: string;
+  name: string;
+  system: FloorSystemId;
+  colors: string[];
+  filters: ColorFilter[];
+  image?: string;
+  preset: boolean;
+};
+
+export type SampleRoom = {
+  id: string;
+  label: string;
+  surface: string;
+  image: string;
+  /** Normalized 0–1 floor polygon. */
+  mask: [number, number][];
+  /** Optional holes (pool water, columns) cut out of the floor mask. */
+  holes?: [number, number][][];
+};
+
+export type CustomBlendChip = { name: string; hex: string; percent: number };
+export type CustomBlendRecipe = { chipSize: FlakeChipSize; chips: CustomBlendChip[] };
+
+export const SAMPLE_ROOMS: SampleRoom[] = [
+  {
+    id: "garage-2",
+    label: "2-Car Garage",
+    surface: "garage",
+    image: "/visualizer/rooms/2car-garage.jpg",
+    mask: [
+      [0.0, 1.0],
+      [1.0, 1.0],
+      [1.0, 0.718],
+      [0.93, 0.638],
+      [0.82, 0.552],
+      [0.76, 0.514],
+      [0.30, 0.506],
+      [0.22, 0.526],
+      [0.10, 0.582],
+      [0.0, 0.638],
+    ],
+  },
+  {
+    id: "garage-3",
+    label: "3-Car Garage",
+    surface: "garage",
+    image: "/visualizer/rooms/3car-garage.jpg",
+    mask: [
+      [0.0, 1.0],
+      [1.0, 1.0],
+      [1.0, 0.648],
+      [0.91, 0.592],
+      [0.80, 0.554],
+      [0.22, 0.552],
+      [0.09, 0.588],
+      [0.0, 0.638],
+    ],
+  },
+  {
+    id: "patio",
+    label: "Patio",
+    surface: "patio",
+    image: "/visualizer/rooms/patio.jpg",
+    mask: [
+      [0.0, 1.0],
+      [1.0, 1.0],
+      [1.0, 0.548],
+      [0.86, 0.528],
+      [0.70, 0.518],
+      [0.52, 0.502],
+      [0.38, 0.518],
+      [0.22, 0.548],
+      [0.06, 0.568],
+      [0.0, 0.578],
+    ],
+  },
+  {
+    id: "pool-deck",
+    label: "Pool Deck",
+    surface: "pool_deck",
+    image: "/visualizer/rooms/pool-deck.jpg",
+    mask: [
+      [0.0, 1.0],
+      [1.0, 1.0],
+      [1.0, 0.355],
+      [0.90, 0.328],
+      [0.62, 0.312],
+      [0.38, 0.328],
+      [0.22, 0.392],
+      [0.10, 0.438],
+      [0.0, 0.478],
+    ],
+    holes: [
+      [
+        [0.268, 0.378],
+        [0.33, 0.338],
+        [0.46, 0.308],
+        [0.66, 0.302],
+        [0.86, 0.318],
+        [0.995, 0.348],
+        [0.995, 0.532],
+        [0.86, 0.542],
+        [0.68, 0.532],
+        [0.50, 0.512],
+        [0.36, 0.472],
+        [0.285, 0.428],
+      ],
+    ],
+  },
+  {
+    id: "front-porch",
+    label: "Front Porch",
+    surface: "porch",
+    image: "/visualizer/rooms/front-porch.jpg",
+    mask: [
+      [0.015, 0.995],
+      [0.955, 0.995],
+      [0.968, 0.86],
+      [0.955, 0.78],
+      [0.90, 0.655],
+      [0.78, 0.628],
+      [0.28, 0.628],
+      [0.18, 0.655],
+      [0.12, 0.745],
+      [0.04, 0.82],
+      [0.015, 0.90],
+    ],
+    holes: [
+      [
+        [0.155, 0.628],
+        [0.255, 0.628],
+        [0.268, 0.792],
+        [0.142, 0.792],
+      ],
+      [
+        [0.805, 0.628],
+        [0.905, 0.628],
+        [0.922, 0.835],
+        [0.788, 0.835],
+      ],
+    ],
+  },
+  {
+    id: "basement",
+    label: "Basement",
+    surface: "basement",
+    image: "/visualizer/rooms/basement.jpg",
+    mask: [
+      [0.0, 1.0],
+      [1.0, 1.0],
+      [1.0, 0.648],
+      [0.91, 0.578],
+      [0.80, 0.545],
+      [0.22, 0.538],
+      [0.12, 0.555],
+      [0.0, 0.588],
+    ],
+    holes: [
+      [
+        [0.0, 0.42],
+        [0.125, 0.42],
+        [0.132, 0.625],
+        [0.0, 0.588],
+      ],
+    ],
+  },
+];
+
+const FLAKE_IMAGE: Record<string, string> = {
+  Basil: "/flake/basil.jpg",
+  Bluejay: "/flake/bluejay.jpg",
+  "Cabin Fever": "/flake/cabin-fever.jpg",
+  Cardinal: "/flake/cardinal.jpg",
+  Chestnut: "/flake/chestnut.jpg",
+  Cinnamon: "/flake/cinnamon.jpg",
+  "Coffee Bean": "/flake/coffee-bean.jpg",
+  Cyberspace: "/flake/cyberspace.jpg",
+  Domino: "/flake/domino.jpg",
+  Driftwood: "/flake/driftwood.jpg",
+  Fog: "/flake/fog.jpg",
+  Fortress: "/flake/fortress.jpg",
+  Granite: "/flake/granite.jpg",
+  Graphite: "/flake/graphite.jpg",
+  Hog: "/flake/hog.jpg",
+  Latte: "/flake/latte.jpg",
+  Madras: "/flake/madras.jpg",
+  "Madras Without White": "/flake/madras.jpg",
+  Nightfall: "/flake/nightfall.jpg",
+  Nutmeg: "/flake/nutmeg.jpg",
+  "Olive Grove": "/flake/olive-grove.jpg",
+  "Pebble Beach": "/flake/pebble-beach.jpg",
+  Pecan: "/flake/pecan.jpg",
+  "River Rock": "/flake/river-rock.jpg",
+  Sandstone: "/flake/sandstone.jpg",
+  "Sea Serpent": "/flake/sea-serpent.jpg",
+  Slatestone: "/flake/slatestone.jpg",
+  Smoke: "/flake/smoke.jpg",
+  Stone: "/flake/stone.jpg",
+  "Tidal Wave": "/flake/tidal-wave.jpg",
+  Twilight: "/flake/twilight.jpg",
+};
+
+const FLAKE_META: Record<string, { colors: string[]; filters: ColorFilter[] }> = {
+  Basil: { colors: ["#6b7a4a", "#c5c8a8", "#3f4a2c", "#8d9a62"], filters: ["Neutral", "Light"] },
+  Bluejay: { colors: ["#3d6f9c", "#d7e4ee", "#1f3f5c", "#7aa0b8"], filters: ["Blue", "Light"] },
+  "Cabin Fever": { colors: ["#6b3a2a", "#c4a484", "#3e241c", "#8d5a42"], filters: ["Brown", "Dark"] },
+  Cardinal: { colors: ["#8b2e2e", "#d8c4b0", "#4a1818", "#b85a4a"], filters: ["Bright", "Brown"] },
+  Chestnut: { colors: ["#6a4330", "#c4a07a", "#3d261c", "#8d6244"], filters: ["Brown"] },
+  Cinnamon: { colors: ["#8a4e32", "#d2b08a", "#5a2e1c", "#b06a48"], filters: ["Brown", "Bright"] },
+  "Coffee Bean": { colors: ["#3a2a22", "#8a7060", "#1c1410", "#5a4438"], filters: ["Brown", "Dark", "Black"] },
+  Cyberspace: { colors: ["#3a4a5c", "#c5d0d8", "#1c2834", "#6a7c8c"], filters: ["Blue", "Grey", "Dark"] },
+  Domino: { colors: ["#1a1a1a", "#f2f2f2", "#8a8a8a", "#4a4a4a"], filters: ["Black", "White", "Grey"] },
+  Driftwood: { colors: ["#8a7a68", "#d8cfc2", "#5a4e42", "#b0a090"], filters: ["Brown", "Neutral", "Light"] },
+  Fog: { colors: ["#b8bcc0", "#eceeef", "#8a9096", "#d4d8db"], filters: ["Grey", "Light", "White"] },
+  Fortress: { colors: ["#4a4e52", "#c8c4bc", "#2a2e32", "#7a7e82"], filters: ["Grey", "Dark"] },
+  Granite: { colors: ["#4a4e52", "#d8d6d1", "#2b2e31", "#9aa0a6"], filters: ["Grey"] },
+  Graphite: { colors: ["#3a3e42", "#9aa0a4", "#1c1e20", "#6a7074"], filters: ["Grey", "Dark", "Black"] },
+  Hog: { colors: ["#7a5a42", "#c8b09a", "#4a3426", "#9a7458"], filters: ["Brown", "Neutral"] },
+  Latte: { colors: ["#c4a888", "#efe4d4", "#8a7058", "#d8c4a8"], filters: ["Brown", "Light", "Neutral"] },
+  Madras: { colors: ["#8a5a3a", "#d8c4a0", "#3a2a22", "#b07a52"], filters: ["Brown", "Neutral"] },
+  "Madras Without White": { colors: ["#7a4e32", "#c4a078", "#3a281c", "#a06a48"], filters: ["Brown"] },
+  Nightfall: { colors: ["#1f2328", "#5a616a", "#0e1114", "#3a4048"], filters: ["Black", "Dark", "Grey"] },
+  Nutmeg: { colors: ["#7a5238", "#c8a888", "#4a3020", "#9a6a48"], filters: ["Brown"] },
+  "Olive Grove": { colors: ["#5a6238", "#c4c8a0", "#343820", "#7a8450"], filters: ["Neutral", "Dark"] },
+  "Pebble Beach": { colors: ["#8a8478", "#e4ddd2", "#5a564c", "#b8b0a4"], filters: ["Neutral", "Light", "Grey"] },
+  Pecan: { colors: ["#8a5e3c", "#d8b898", "#5a3a24", "#b07a52"], filters: ["Brown", "Light"] },
+  "River Rock": { colors: ["#6a6660", "#c8c2b8", "#3a3834", "#8a847c"], filters: ["Grey", "Neutral"] },
+  Sandstone: { colors: ["#c4a878", "#efe4cc", "#8a7048", "#d8c4a0"], filters: ["Brown", "Light", "Neutral"] },
+  "Sea Serpent": { colors: ["#2f6f6a", "#d0e4e0", "#1a3f3c", "#5a9a94"], filters: ["Blue", "Bright"] },
+  Slatestone: { colors: ["#5a646c", "#d0d4d6", "#2e3438", "#8a949c"], filters: ["Grey", "Blue"] },
+  Smoke: { colors: ["#6a6e72", "#d4d6d8", "#3a3e42", "#9aa0a4"], filters: ["Grey"] },
+  Stone: { colors: ["#8a8680", "#e0dcd6", "#5a5650", "#b0aaa4"], filters: ["Grey", "Neutral", "Light"] },
+  "Tidal Wave": { colors: ["#2a5a78", "#d4e4ec", "#163448", "#5a8aa0"], filters: ["Blue"] },
+  Twilight: { colors: ["#3a3450", "#c8c4d4", "#1c1830", "#6a6480"], filters: ["Dark", "Blue", "Grey"] },
+};
+
+export const CHIP_COLORS: { name: string; hex: string; filters: ColorFilter[] }[] = [
+  { name: "Black", hex: "#1A1A1A", filters: ["Black", "Dark"] },
+  { name: "Charcoal", hex: "#3A3E42", filters: ["Black", "Dark", "Grey"] },
+  { name: "White", hex: "#F4F1EA", filters: ["White", "Light"] },
+  { name: "Light Grey", hex: "#C8CCD0", filters: ["Grey", "Light"] },
+  { name: "Grey", hex: "#8A9096", filters: ["Grey"] },
+  { name: "Tan", hex: "#C4A574", filters: ["Brown", "Light", "Neutral"] },
+  { name: "Brown", hex: "#6F4E37", filters: ["Brown"] },
+  { name: "Dark Brown", hex: "#3E2A1F", filters: ["Brown", "Dark"] },
+  { name: "Blue", hex: "#3D6F8C", filters: ["Blue"] },
+  { name: "Light Blue", hex: "#7AA0B5", filters: ["Blue", "Light"] },
+  { name: "Red", hex: "#A33B32", filters: ["Bright"] },
+  { name: "Orange", hex: "#C46A2A", filters: ["Bright", "Brown"] },
+  { name: "Green", hex: "#4F6B3A", filters: ["Neutral"] },
+  { name: "Cream", hex: "#E6D3B0", filters: ["Light", "Neutral", "White"] },
+];
+
+const PRESET_FLAKE: FloorBlend[] = [
+  { id: "preset_saddle_tan", name: "Saddle Tan", system: "flake", colors: ["#c4a574", "#8d6b45", "#e6d3b0", "#5c4632", "#d9c4a0"], filters: ["Brown", "Light", "Neutral"], preset: true },
+  { id: "preset_cappuccino", name: "Cappuccino", system: "flake", colors: ["#6f4e37", "#c4a484", "#3e2a1f", "#a67c52", "#e8d5c4"], filters: ["Brown"], preset: true },
+  { id: "preset_gravel_gray", name: "Gravel/Gray", system: "flake", colors: ["#8b8f93", "#5c6166", "#c5c8cb", "#3f4347", "#a7adb2"], filters: ["Grey"], preset: true },
+  { id: "preset_granite", name: "Granite", system: "flake", colors: ["#4a4e52", "#d8d6d1", "#2b2e31", "#9aa0a6", "#6d7278"], filters: ["Grey"], image: "/flake/granite.jpg", preset: true },
+  { id: "preset_midnight", name: "Midnight/Charcoal", system: "flake", colors: ["#1f2328", "#3a4048", "#0e1114", "#5a616a", "#2c3138"], filters: ["Black", "Dark", "Grey"], preset: true },
+  { id: "preset_coastal_blue", name: "Coastal Blue", system: "flake", colors: ["#3d6f8c", "#d7e4ea", "#1f3f54", "#7aa0b5", "#eef4f6"], filters: ["Blue", "Light"], preset: true },
+];
+
+const STOCK_FLAKE: FloorBlend[] = Object.entries(FLAKE_META).map(([name, meta]) => ({
+  id: `stock_${name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+  name,
+  system: "flake" as const,
+  colors: meta.colors,
+  filters: meta.filters,
+  image: FLAKE_IMAGE[name],
+  preset: true,
+}));
+
+const OTHER_SYSTEMS: FloorBlend[] = [
+  { id: "quartz_shoreline", name: "Shoreline Quartz", system: "quartz", colors: ["#d8cfc0", "#8a8478", "#f2eee6", "#5a564c"], filters: ["Neutral", "Light"], preset: true },
+  { id: "quartz_graphite", name: "Graphite Quartz", system: "quartz", colors: ["#4a4e52", "#c8c4bc", "#2a2e32", "#8a8680"], filters: ["Grey", "Dark"], preset: true },
+  { id: "quartz_sand", name: "Sand Dune Quartz", system: "quartz", colors: ["#d8c4a0", "#a88860", "#efe4cc", "#6a5438"], filters: ["Brown", "Light"], preset: true },
+  { id: "quartz_slate", name: "Slate Quartz", system: "quartz", colors: ["#5a646c", "#d0d4d6", "#2e3438", "#8a949c"], filters: ["Grey", "Blue"], preset: true },
+  { id: "metallic_pewter", name: "Pewter Metallic", system: "metallic", colors: ["#8a9096", "#d8dce0", "#4a5056", "#b8c0c6"], filters: ["Grey", "Light"], preset: true },
+  { id: "metallic_copper", name: "Copper Metallic", system: "metallic", colors: ["#8a4e32", "#d2a078", "#5a2e1c", "#c47850"], filters: ["Brown", "Bright"], preset: true },
+  { id: "metallic_ocean", name: "Ocean Metallic", system: "metallic", colors: ["#2a5a78", "#7ab0c4", "#163448", "#d4e4ec"], filters: ["Blue"], preset: true },
+  { id: "metallic_onyx", name: "Onyx Metallic", system: "metallic", colors: ["#1f2328", "#6a7078", "#0e1114", "#3a4048"], filters: ["Black", "Dark"], preset: true },
+  { id: "solid_light_gray", name: "Light Gray", system: "solid", colors: ["#c5c8cb", "#d8dbde"], filters: ["Grey", "Light"], preset: true },
+  { id: "solid_medium_gray", name: "Medium Gray", system: "solid", colors: ["#8b8f93", "#6a6e72"], filters: ["Grey"], preset: true },
+  { id: "solid_charcoal", name: "Charcoal", system: "solid", colors: ["#3a4048", "#2c3138"], filters: ["Dark", "Grey", "Black"], preset: true },
+  { id: "solid_tan", name: "Tan", system: "solid", colors: ["#c4a574", "#a88860"], filters: ["Brown", "Light", "Neutral"], preset: true },
+  { id: "solid_white", name: "White", system: "solid", colors: ["#f2f0ea", "#e4e0d8"], filters: ["White", "Light"], preset: true },
+  { id: "solid_black", name: "Black", system: "solid", colors: ["#1a1a1a", "#2a2a2a"], filters: ["Black", "Dark"], preset: true },
+  { id: "stain_amber", name: "Amber Stain", system: "stain", colors: ["#b07a3a", "#8a5a28"], filters: ["Brown", "Bright"], preset: true },
+  { id: "stain_walnut", name: "Walnut Stain", system: "stain", colors: ["#6a4330", "#4a2e20"], filters: ["Brown", "Dark"], preset: true },
+  { id: "stain_slate", name: "Slate Stain", system: "stain", colors: ["#5a646c", "#3a444c"], filters: ["Grey", "Blue"], preset: true },
+  { id: "stain_ebony", name: "Ebony Stain", system: "stain", colors: ["#2a2420", "#1a1614"], filters: ["Black", "Dark", "Brown"], preset: true },
+];
+
+export function defaultFloorCatalog(): FloorBlend[] {
+  return [...PRESET_FLAKE, ...STOCK_FLAKE, ...OTHER_SYSTEMS];
+}
+
+export function isFloorSystemId(value: unknown): value is FloorSystemId {
+  return typeof value === "string" && FLOOR_SYSTEMS.some((item) => item.id === value);
+}
+
+export function isFlakeChipSize(value: unknown): value is FlakeChipSize {
+  return typeof value === "string" && (FLAKE_CHIP_SIZES as readonly string[]).includes(value);
+}
+
+export function normalizeHex(value: unknown): string | null {
+  const raw = String(value ?? "").trim();
+  const hex = raw.startsWith("#") ? raw : `#${raw}`;
+  return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex.toUpperCase() : null;
+}
+
+/** Keep chip shares totaling 100. Empty or invalid mixes return null. */
+export function normalizeCustomBlend(input: unknown): CustomBlendRecipe | null {
+  if (!input || typeof input !== "object") return null;
+  const raw = input as { chipSize?: unknown; chips?: unknown };
+  if (!isFlakeChipSize(raw.chipSize)) return null;
+  if (!Array.isArray(raw.chips) || raw.chips.length < 1 || raw.chips.length > 8) return null;
+  const chips: CustomBlendChip[] = [];
+  for (const item of raw.chips) {
+    if (!item || typeof item !== "object") return null;
+    const chip = item as { name?: unknown; hex?: unknown; percent?: unknown };
+    const hex = normalizeHex(chip.hex);
+    const name = String(chip.name ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    const percent = Number(chip.percent);
+    if (!hex || !name || !Number.isFinite(percent) || percent < 0) return null;
+    chips.push({ name, hex, percent });
+  }
+  const total = chips.reduce((sum, chip) => sum + chip.percent, 0);
+  if (total <= 0) return null;
+  const scaled = chips.map((chip) => ({ ...chip, percent: Math.round((chip.percent / total) * 1000) / 10 }));
+  const drift = Math.round((100 - scaled.reduce((sum, chip) => sum + chip.percent, 0)) * 10) / 10;
+  scaled[scaled.length - 1]!.percent = Math.round((scaled[scaled.length - 1]!.percent + drift) * 10) / 10;
+  return { chipSize: raw.chipSize, chips: scaled };
+}
+
+export function blendMatchesQuery(blend: FloorBlend, query: string, filter: string | null): boolean {
+  if (filter && !blend.filters.includes(filter as ColorFilter)) return false;
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return blend.name.toLowerCase().includes(needle);
+}
+
+export function customBlendLabel(recipe: CustomBlendRecipe): string {
+  return `Custom ${recipe.chipSize} · ${recipe.chips.map((chip) => `${chip.name} ${chip.percent}%`).join(", ")}`;
+}
