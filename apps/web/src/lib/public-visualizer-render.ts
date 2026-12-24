@@ -234,29 +234,66 @@ function sampleBilinear(flake: { width: number; height: number; data: Uint8Clamp
   }) as [number, number, number];
 }
 
-function sampleFiltered(
-  flake: { width: number; height: number; data: Uint8ClampedArray },
-  u: number,
-  v: number,
-  footprint: number,
-): [number, number, number] {
-  if (footprint <= 1.45) return sampleBilinear(flake, u, v);
-  const radius = Math.min(2.2, footprint * 0.28);
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  let w = 0;
-  for (let oy = -1; oy <= 1; oy += 1) {
-    for (let ox = -1; ox <= 1; ox += 1) {
-      const sample = sampleBilinear(flake, u + ox * radius, v + oy * radius);
-      const weight = ox === 0 && oy === 0 ? 2 : 1;
-      r += sample[0] * weight;
-      g += sample[1] * weight;
-      b += sample[2] * weight;
-      w += weight;
+type FlakeLevel = { width: number; height: number; data: Uint8ClampedArray };
+
+const mipCache = new Map<string, FlakeLevel[]>();
+
+/** Half-resolution box mips so perspective minification stays smooth instead of beating against the flake. */
+function generateMipmaps(base: FlakeLevel): FlakeLevel[] {
+  const levels: FlakeLevel[] = [base];
+  let current = base;
+  while (current.width > 1 || current.height > 1) {
+    const width = Math.max(1, current.width >> 1);
+    const height = Math.max(1, current.height >> 1);
+    const data = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y += 1) {
+      const y0 = Math.min(current.height - 1, y * 2);
+      const y1 = Math.min(current.height - 1, y0 + 1);
+      for (let x = 0; x < width; x += 1) {
+        const x0 = Math.min(current.width - 1, x * 2);
+        const x1 = Math.min(current.width - 1, x0 + 1);
+        const i00 = (y0 * current.width + x0) * 4;
+        const i10 = (y0 * current.width + x1) * 4;
+        const i01 = (y1 * current.width + x0) * 4;
+        const i11 = (y1 * current.width + x1) * 4;
+        const o = (y * width + x) * 4;
+        for (let c = 0; c < 4; c += 1) {
+          data[o + c] = (current.data[i00 + c]! + current.data[i10 + c]! + current.data[i01 + c]! + current.data[i11 + c]!) >> 2;
+        }
+      }
     }
+    current = { width, height, data };
+    levels.push(current);
   }
-  return [r / w, g / w, b / w];
+  return levels;
+}
+
+function flakeMips(image: HTMLImageElement, src: string): FlakeLevel[] | null {
+  const cached = mipCache.get(src);
+  if (cached) return cached;
+  const pixels = flakePixels(image);
+  if (!pixels) return null;
+  const mips = generateMipmaps(pixels);
+  mipCache.set(src, mips);
+  return mips;
+}
+
+function sampleLevel(level: FlakeLevel, u: number, v: number, baseWidth: number, baseHeight: number): [number, number, number] {
+  return sampleBilinear(level, u * (level.width / baseWidth), v * (level.height / baseHeight));
+}
+
+/** Trilinear mip sampling. A 3x3 box with a sliding radius was interfering with the flake grid and drawing waves. */
+function sampleMipmappedTrilinear(mips: FlakeLevel[], u: number, v: number, footprint: number): [number, number, number] {
+  const base = mips[0]!;
+  const maxLevel = mips.length - 1;
+  const lod = Math.max(0, Math.min(maxLevel, Math.log2(Math.max(1, footprint))));
+  const level0 = Math.floor(lod);
+  const level1 = Math.min(maxLevel, level0 + 1);
+  const blend = lod - level0;
+  const a = sampleLevel(mips[level0]!, u, v, base.width, base.height);
+  if (level1 === level0 || blend <= 0) return a;
+  const b = sampleLevel(mips[level1]!, u, v, base.width, base.height);
+  return [a[0] + (b[0] - a[0]) * blend, a[1] + (b[1] - a[1]) * blend, a[2] + (b[2] - a[2]) * blend];
 }
 
 function nearestChip(x: number, y: number, cell: number, seed: number): { id: number; edge: number } {
@@ -294,15 +331,100 @@ function floorHorizon(mask: Float32Array, width: number, height: number): number
   return height * 0.55;
 }
 
+/** Low-frequency luminance so broom-mark waves in the slab do not print through the coating. */
+function blurredLuminance(original: ImageData, width: number, height: number, radius: number): Float32Array {
+  const src = new Float32Array(width * height);
+  for (let p = 0, i = 0; p < src.length; p += 1, i += 4) {
+    src[p] = luminance(original.data[i]!, original.data[i + 1]!, original.data[i + 2]!);
+  }
+  const tmp = new Float32Array(src.length);
+  const out = new Float32Array(src.length);
+  const span = radius * 2 + 1;
+  for (let y = 0; y < height; y += 1) {
+    let sum = 0;
+    for (let x = -radius; x <= radius; x += 1) sum += src[y * width + Math.max(0, Math.min(width - 1, x))]!;
+    for (let x = 0; x < width; x += 1) {
+      tmp[y * width + x] = sum / span;
+      const leave = Math.max(0, Math.min(width - 1, x - radius));
+      const enter = Math.max(0, Math.min(width - 1, x + radius + 1));
+      sum += src[y * width + enter]! - src[y * width + leave]!;
+    }
+  }
+  for (let x = 0; x < width; x += 1) {
+    let sum = 0;
+    for (let y = -radius; y <= radius; y += 1) sum += tmp[Math.max(0, Math.min(height - 1, y)) * width + x]!;
+    for (let y = 0; y < height; y += 1) {
+      out[y * width + x] = sum / span;
+      const leave = Math.max(0, Math.min(height - 1, y - radius));
+      const enter = Math.max(0, Math.min(height - 1, y + radius + 1));
+      sum += tmp[enter * width + x]! - tmp[leave * width + x]!;
+    }
+  }
+  return out;
+}
+
+function projectFloor(x: number, y: number, horizon: number, cx: number, focal: number, uvScale: number): { u: number; v: number } {
+  const depth = Math.max(14, y - horizon + 18);
+  const worldZ = focal / depth;
+  const worldX = ((x - cx) * worldZ) / focal;
+  return { u: worldX * uvScale, v: worldZ * uvScale };
+}
+
+/**
+ * Anisotropic samples along the compressed depth axis.
+ * Isotropic mips either smear chips into streaks or leave a moire beat that reads as waves.
+ */
+function sampleFloorAniso(
+  mips: FlakeLevel[],
+  x: number,
+  y: number,
+  horizon: number,
+  cx: number,
+  focal: number,
+  uvScale: number,
+): [number, number, number] {
+  const c = projectFloor(x, y, horizon, cx, focal, uvScale);
+  const px = projectFloor(x + 1, y, horizon, cx, focal, uvScale);
+  const py = projectFloor(x, y + 1, horizon, cx, focal, uvScale);
+  const dux = px.u - c.u;
+  const dvx = px.v - c.v;
+  const duy = py.u - c.u;
+  const dvy = py.v - c.v;
+  const lenX = Math.hypot(dux, dvx);
+  const lenY = Math.hypot(duy, dvy);
+  const majorX = lenY >= lenX;
+  const major = Math.max(lenX, lenY);
+  const minor = Math.max(0.75, Math.min(lenX, lenY));
+  const steps = Math.max(1, Math.min(6, Math.ceil(major / minor)));
+  const ax = majorX ? duy : dux;
+  const ay = majorX ? dvy : dvx;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (let i = 0; i < steps; i += 1) {
+    const t = (i + 0.5) / steps - 0.5;
+    const sample = sampleMipmappedTrilinear(mips, c.u + ax * t, c.v + ay * t, minor);
+    r += sample[0];
+    g += sample[1];
+    b += sample[2];
+  }
+  return [r / steps, g / steps, b / steps];
+}
+
 function jointDarkness(original: ImageData, width: number, height: number, x: number, y: number, lum: number): number {
-  if (x < 2 || y < 2 || x >= width - 2 || y >= height - 2) return 0;
+  if (x < 4 || y < 4 || x >= width - 4 || y >= height - 4) return 0;
   const at = (sx: number, sy: number) => {
     const i = (sy * width + sx) * 4;
     return luminance(original.data[i]!, original.data[i + 1]!, original.data[i + 2]!);
   };
-  const neighborhood = (at(x - 2, y) + at(x + 2, y) + at(x, y - 2) + at(x, y + 2)) / 4;
-  const drop = neighborhood - lum;
-  return drop > 0.08 && lum < 0.55 ? Math.min(0.42, drop * 1.6) : 0;
+  // Only thin control joints. Broad broom-mark mottling used to print through as waves.
+  const acrossX = Math.min(at(x - 3, y), at(x + 3, y)) - lum;
+  const acrossY = Math.min(at(x, y - 3), at(x, y + 3)) - lum;
+  const thin = Math.max(acrossX, acrossY);
+  if (thin < 0.07 || lum > 0.52) return 0;
+  const recovered = Math.max(at(x - 4, y), at(x + 4, y), at(x, y - 4), at(x, y + 4));
+  if (recovered - lum < 0.06) return 0;
+  return Math.min(0.38, thin * 1.45);
 }
 
 /** Instant client-side floor coat that keeps the photo's lighting, shadows, and perspective. */
@@ -320,20 +442,22 @@ export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: 
   out.data.set(original.data);
   const mask = target.room?.mask.length ? polygonMask(target.room, width, height) : uploadedFloorMask(original, width, height);
   const seed = [...(target.recipe ? target.recipe.chips.map((chip) => chip.hex).join("") : target.blend.id)].reduce((sum, ch) => (sum * 33 + ch.charCodeAt(0)) >>> 0, 5381);
-  const flakeImage = !target.recipe && target.blend.image ? await loadFlake(target.blend.image) : null;
-  const flake = flakeImage ? flakePixels(flakeImage) : null;
+  const flakeSrc = !target.recipe && target.blend.image ? target.blend.image : null;
+  const flakeImage = flakeSrc ? await loadFlake(flakeSrc) : null;
+  const mips = flakeImage && flakeSrc ? flakeMips(flakeImage, flakeSrc) : null;
   const size = chipWorld(target.recipe?.chipSize, target.system);
   const metallic = target.system === "metallic";
   const solid = target.system === "solid" || target.system === "stain";
   const horizon = floorHorizon(mask, width, height);
   const cx = width * 0.5;
   const focal = Math.max(height * 1.05, 420);
-  const tile = flake ? Math.max(flake.width, flake.height) * 0.085 : 1;
+  const tile = mips ? Math.max(mips[0]!.width, mips[0]!.height) * 0.085 : 1;
+  const uvScale = tile * 11.5;
+  const lighting = blurredLuminance(original, width, height, 22);
 
   for (let y = 0; y < height; y += 1) {
     const depth = Math.max(14, y - horizon + 18);
     const worldZ = focal / depth;
-    const footprint = flake ? Math.max(0.7, (tile * worldZ) / 38) : 1;
     for (let x = 0; x < width; x += 1) {
       const p = y * width + x;
       const coverage = mask[p]!;
@@ -342,8 +466,8 @@ export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: 
       const lum = luminance(original.data[i]!, original.data[i + 1]!, original.data[i + 2]!);
       const worldX = ((x - cx) * worldZ) / focal;
       let color: [number, number, number];
-      if (flake && !solid) {
-        color = sampleFiltered(flake, worldX * tile * 11.5, worldZ * tile * 11.5, footprint);
+      if (mips && !solid) {
+        color = sampleFloorAniso(mips, x, y, horizon, cx, focal, uvScale);
       } else if (solid) {
         color = parseHex(target.blend.colors[0] ?? "#888888");
       } else {
@@ -353,7 +477,8 @@ export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: 
           color = [color[0] * 0.8, color[1] * 0.8, color[2] * 0.8];
         }
       }
-      const shade = Math.max(0.38, Math.min(1.08, 0.62 + (lum - 0.48) * 0.92));
+      const light = lighting[p]!;
+      const shade = Math.max(0.42, Math.min(1.1, 0.58 + (light - 0.46) * 0.95));
       const joint = jointDarkness(original, width, height, x, y, lum);
       const gloss = metallic ? (lum > 0.62 ? 26 : 8) : lum > 0.8 ? 16 : lum > 0.68 ? 7 : 2;
       const coated: [number, number, number] = [
