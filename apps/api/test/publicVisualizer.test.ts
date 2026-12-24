@@ -121,6 +121,67 @@ test("custom blend validation and public lead land in the right company", async 
   assert.equal((await send(ctx, "GET", `/leads/${lead.id}`, other.token)).status, 404);
 });
 
+test("custom visualizer origins can read config, submit leads, and load the company logo", async () => {
+  const ctx = createContext({ corsOrigins: ["https://serviceprolink-web.fly.dev"] });
+  const origin = "https://visualizer.fortress-flooring.com";
+
+  const config = await ctx.app.request("/public/visualizer/fortress", { headers: { origin } });
+  assert.equal(config.status, 200);
+  assert.equal(config.headers.get("access-control-allow-origin"), "*");
+
+  const resolve = await ctx.app.request("/public/visualizer/resolve?host=visualizer.fortress-flooring.com", { headers: { origin } });
+  assert.equal(resolve.headers.get("access-control-allow-origin"), "*");
+
+  const preflight = await ctx.app.request("/public/visualizer/fortress", {
+    method: "OPTIONS",
+    headers: { origin, "access-control-request-method": "GET", "access-control-request-headers": "content-type" },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+  assert.match(preflight.headers.get("access-control-allow-methods") || "", /GET/);
+
+  const leadPreflight = await ctx.app.request("/public/visualizer/fortress/leads", {
+    method: "OPTIONS",
+    headers: { origin, "access-control-request-method": "POST", "access-control-request-headers": "content-type" },
+  });
+  assert.equal(leadPreflight.status, 204);
+  assert.equal(leadPreflight.headers.get("access-control-allow-origin"), "*");
+  assert.match(leadPreflight.headers.get("access-control-allow-methods") || "", /POST/);
+
+  const lead = await ctx.app.request("/public/visualizer/fortress/leads", {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify({ name: "Pat Home", phone: "8505550199", email: "pat-cors@example.com", blendId: "preset_saddle_tan", floorSystem: "flake" }),
+  });
+  assert.equal(lead.status, 201);
+  assert.equal(lead.headers.get("access-control-allow-origin"), "*");
+
+  const previewPreflight = await ctx.app.request("/public/visualizer/fortress/preview", {
+    method: "OPTIONS",
+    headers: { origin, "access-control-request-method": "POST", "access-control-request-headers": "content-type" },
+  });
+  assert.equal(previewPreflight.status, 204);
+  assert.equal(previewPreflight.headers.get("access-control-allow-origin"), "*");
+
+  const logo = await ctx.app.request("/public/companies/fortress/logo", { headers: { origin } });
+  assert.equal(logo.status, 200);
+  assert.equal(logo.headers.get("access-control-allow-origin"), "*");
+  const logoPreflight = await ctx.app.request("/public/companies/fortress/logo", {
+    method: "OPTIONS",
+    headers: { origin, "access-control-request-method": "GET" },
+  });
+  assert.equal(logoPreflight.status, 204);
+  assert.equal(logoPreflight.headers.get("access-control-allow-origin"), "*");
+
+  const signedIn = await ctx.app.request("/health", { headers: { origin } });
+  assert.notEqual(signedIn.headers.get("access-control-allow-origin"), origin);
+  assert.notEqual(signedIn.headers.get("access-control-allow-origin"), "*");
+  const allowed = await ctx.app.request("/health", { headers: { origin: "https://serviceprolink-web.fly.dev" } });
+  assert.equal(allowed.headers.get("access-control-allow-origin"), "https://serviceprolink-web.fly.dev");
+  const deal = await ctx.app.request("/health", { headers: { origin: "https://dealsteward.ai" } });
+  assert.equal(deal.headers.get("access-control-allow-origin"), "https://dealsteward.ai");
+});
+
 test("public preview falls back to the local mock coating", async () => {
   const ctx = createContext();
   const preview = await ctx.app.request("/public/visualizer/fortress/preview", {

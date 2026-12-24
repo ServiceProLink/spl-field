@@ -5,7 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { setCompanyTimeZone } from "@/lib/company-tz";
 import { JOB_STATUS_LABEL, mobileAccess, webPageAccess, type JobStatus } from "@serviceprolink/shared";
-import { API_URL, DEMO_MODE, PUBLIC_DEMO_SIGNUP_URL, api, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
+import { API_URL, DEMO_MODE, PUBLIC_DEMO_SIGNUP_URL, api, browserPublicHost, enterDemoCompany, fetchSignupOpen, getToken, isPublicPath, type Job, type Membership, type Session } from "@/lib/api";
+import { isCustomVisualizerHostname } from "@/lib/public-visualizer-host";
 import { initials } from "@/lib/palette";
 import { isDemoSignedOut, signOutToLogin } from "@/lib/demo-sign-out";
 
@@ -41,9 +42,11 @@ const CREATE = [
   { href: "/events/new", label: "Event" },
 ];
 
-export function Shell({ children }: { children: React.ReactNode }) {
+export function Shell({ children, host }: { children: React.ReactNode; host?: string | null }) {
   const path = usePathname();
   const router = useRouter();
+  const publicHost = host || browserPublicHost();
+  const publicPage = isPublicPath(path, publicHost) || isCustomVisualizerHostname(publicHost);
   const [session, setSession] = useState<Session | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -56,11 +59,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => setMenuOpen(false), [path]);
 
   useEffect(() => {
-    if (isPublicPath(path)) return;
+    if (publicPage) return;
     const root = document.documentElement;
     root.classList.add("spl-app-frame");
     return () => root.classList.remove("spl-app-frame");
-  }, [path]);
+  }, [path, publicPage]);
 
   useEffect(() => {
     const chrome = chromeRef.current;
@@ -78,7 +81,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   // If the token is gone by then, go to the sign-in page instead of showing the restored dashboard.
   useEffect(() => {
     const onShow = (event: PageTransitionEvent) => {
-      if (event.persisted && !isPublicPath(window.location.pathname) && !getToken()) {
+      if (event.persisted && !isPublicPath(window.location.pathname, window.location.hostname) && !isCustomVisualizerHostname(window.location.hostname) && !getToken()) {
         window.location.replace(isDemoSignedOut() ? "/login?signedout=1" : "/login");
       }
     };
@@ -87,7 +90,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (isPublicPath(path)) return;
+    if (publicPage) return;
     if (!getToken()) {
       router.replace(isDemoSignedOut() ? "/login?signedout=1" : "/login");
       return;
@@ -102,7 +105,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     api<{ jobs: Job[] }>("/jobs")
       .then((data) => setJobs(data.jobs))
       .catch(() => setJobs([]));
-  }, [path, router]);
+  }, [path, publicPage, router]);
 
   // The top bar is search + Ask in one: a question (or Enter / the Ask button) goes to Ask and gets answered.
   const looksLikeQuestion = /\?\s*$/.test(query.trim()) || /^(how|what|where|when|who|why|which|can|could|do|does|is|are|should|show|list|tell|help|feedback|suggestion|report|i )\b/i.test(query.trim()) || query.trim().split(/\s+/).length >= 4;
@@ -131,7 +134,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       .slice(0, 6);
   }, [jobs, query]);
 
-  if (isPublicPath(path)) return <>{children}</>;
+  if (publicPage) return <>{children}</>;
 
   const features = session?.features;
   const accessInput = { role: session?.user.role, features: session?.features, permissions: session?.permissions };
