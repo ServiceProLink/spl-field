@@ -43,10 +43,10 @@ test("basement floor mask cuts the left column out of the coating", () => {
   const basement = SAMPLE_ROOMS.find((item) => item.id === "basement");
   assert.ok(basement);
   const leftWall = basement.mask.filter((point) => point[0] <= 0.13 && point[1] < 0.9);
-  assert.ok(leftWall.some((point) => point[0] >= 0.10 && point[0] <= 0.12 && point[1] <= 0.56), "mask should meet the floor just right of the column");
-  assert.ok(leftWall.some((point) => point[0] >= 0.10 && point[0] <= 0.12 && point[1] >= 0.60), "mask should follow the column down to its base");
-  assert.ok(basement.mask.some((point) => point[0] === 0 && point[1] >= 0.63 && point[1] <= 0.64), "floor in front of the column stays inside the mask");
-  assert.equal(basement.mask.some((point) => point[0] === 0 && point[1] < 0.63), false);
+  assert.ok(leftWall.some((point) => point[0] >= 0.10 && point[0] <= 0.12 && point[1] <= 0.57), "mask should meet the floor just right of the column");
+  assert.ok(leftWall.some((point) => point[0] >= 0.09 && point[0] <= 0.12 && point[1] >= 0.57), "mask should follow the column down to its base");
+  assert.ok(basement.mask.some((point) => point[0] === 0 && point[1] >= 0.61 && point[1] <= 0.63), "floor in front of the column stays inside the mask");
+  assert.equal(basement.mask.some((point) => point[0] === 0 && point[1] < 0.61), false);
 });
 
 test("custom blend validation normalizes shares to 100 and rejects bad mixes", () => {

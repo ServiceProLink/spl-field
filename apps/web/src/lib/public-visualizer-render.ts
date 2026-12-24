@@ -268,12 +268,133 @@ function generateMipmaps(base: FlakeLevel): FlakeLevel[] {
   return levels;
 }
 
+/** Roll the flake so the old border sits in the center, then heal that cross from both sides of the seam. */
+function makeSeamless(base: FlakeLevel): FlakeLevel {
+  const { width, height, data } = base;
+  const shifted = new Uint8ClampedArray(data.length);
+  const ox = width >> 1;
+  const oy = height >> 1;
+  for (let y = 0; y < height; y += 1) {
+    const sy = (y + oy) % height;
+    for (let x = 0; x < width; x += 1) {
+      const sx = (x + ox) % width;
+      const si = (sy * width + sx) * 4;
+      const di = (y * width + x) * 4;
+      shifted[di] = data[si]!;
+      shifted[di + 1] = data[si + 1]!;
+      shifted[di + 2] = data[si + 2]!;
+      shifted[di + 3] = 255;
+    }
+  }
+  const blend = Math.max(48, Math.floor(Math.min(width, height) * 0.18));
+  const healed = crossfadeCenterSeams({ width, height, data: shifted }, blend);
+  return wrapEdgeBlend(healed, Math.max(16, Math.floor(Math.min(width, height) * 0.04)));
+}
+
+/** Cross-fade the wrapped borders so a repeated sample cannot print a hard tile edge. */
+function wrapEdgeBlend(level: FlakeLevel, blend: number): FlakeLevel {
+  const { width, height, data } = level;
+  const out = new Uint8ClampedArray(data);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const wx = x < blend ? 1 - x / blend : x >= width - blend ? 1 - (width - 1 - x) / blend : 0;
+      const wy = y < blend ? 1 - y / blend : y >= height - blend ? 1 - (height - 1 - y) / blend : 0;
+      const w = Math.max(wx, wy);
+      if (w <= 0) continue;
+      const i = (y * width + x) * 4;
+      const ox = (x + (width >> 1)) % width;
+      const oy = (y + (height >> 1)) % height;
+      const j = (oy * width + ox) * 4;
+      const heal = w * w * 0.55;
+      for (let c = 0; c < 3; c += 1) {
+        out[i + c] = Math.round(data[i + c]! * (1 - heal) + data[j + c]! * heal);
+      }
+    }
+  }
+  return { width, height, data: out };
+}
+
+/** Cross-fade the rolled center seam from both sides so the tile wraps without a mirror ridge. */
+function crossfadeCenterSeams(level: FlakeLevel, blend: number): FlakeLevel {
+  const { width, height, data } = level;
+  const out = new Uint8ClampedArray(data);
+  const cx = width >> 1;
+  const cy = height >> 1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const ax = Math.abs(dx);
+      const ay = Math.abs(dy);
+      if (ax >= blend && ay >= blend) continue;
+      const i = (y * width + x) * 4;
+      let heal = 0;
+      let sx = x;
+      let sy = y;
+      if (ax < blend) {
+        const t = 1 - ax / blend;
+        heal = Math.max(heal, t * t * (3 - 2 * t));
+        sx = wrap(x + (dx < 0 ? blend : -blend), width);
+      }
+      if (ay < blend) {
+        const t = 1 - ay / blend;
+        const hy = t * t * (3 - 2 * t);
+        if (hy > heal) {
+          heal = hy;
+          sx = x;
+          sy = wrap(y + (dy < 0 ? blend : -blend), height);
+        }
+      }
+      if (heal <= 0) continue;
+      const j = (sy * width + sx) * 4;
+      const mix = heal * 0.5;
+      for (let c = 0; c < 3; c += 1) {
+        out[i + c] = Math.round(data[i + c]! * (1 - mix) + data[j + c]! * mix);
+      }
+    }
+  }
+  return { width, height, data: out };
+}
+
+function upscale2x(base: FlakeLevel): FlakeLevel {
+  const width = base.width * 2;
+  const height = base.height * 2;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const sy = (y + 0.5) / 2 - 0.5;
+    const y0 = Math.max(0, Math.floor(sy));
+    const y1 = Math.min(base.height - 1, y0 + 1);
+    const ty = Math.max(0, Math.min(1, sy - y0));
+    for (let x = 0; x < width; x += 1) {
+      const sx = (x + 0.5) / 2 - 0.5;
+      const x0 = Math.max(0, Math.floor(sx));
+      const x1 = Math.min(base.width - 1, x0 + 1);
+      const tx = Math.max(0, Math.min(1, sx - x0));
+      const i00 = (y0 * base.width + x0) * 4;
+      const i10 = (y0 * base.width + x1) * 4;
+      const i01 = (y1 * base.width + x0) * 4;
+      const i11 = (y1 * base.width + x1) * 4;
+      const o = (y * width + x) * 4;
+      for (let c = 0; c < 3; c += 1) {
+        const top = base.data[i00 + c]! + (base.data[i10 + c]! - base.data[i00 + c]!) * tx;
+        const bot = base.data[i01 + c]! + (base.data[i11 + c]! - base.data[i01 + c]!) * tx;
+        data[o + c] = Math.round(top + (bot - top) * ty);
+      }
+      data[o + 3] = 255;
+    }
+  }
+  return { width, height, data };
+}
+
 function flakeMips(image: HTMLImageElement, src: string): FlakeLevel[] | null {
   const cached = mipCache.get(src);
   if (cached) return cached;
   const pixels = flakePixels(image);
   if (!pixels) return null;
-  const mips = generateMipmaps(pixels);
+  const seamless = makeSeamless(pixels);
+  let large = seamless;
+  while (large.width < 2048 && large.height < 2048) large = upscale2x(large);
+  const mips = generateMipmaps(large);
   mipCache.set(src, mips);
   return mips;
 }
@@ -286,7 +407,7 @@ function sampleLevel(level: FlakeLevel, u: number, v: number, baseWidth: number,
 function sampleMipmappedTrilinear(mips: FlakeLevel[], u: number, v: number, footprint: number): [number, number, number] {
   const base = mips[0]!;
   const maxLevel = mips.length - 1;
-  const lod = Math.max(0, Math.min(maxLevel, Math.log2(Math.max(1, footprint))));
+  const lod = Math.max(0, Math.min(maxLevel, Math.log2(Math.max(1, footprint)) + 1.12));
   const level0 = Math.floor(lod);
   const level1 = Math.min(maxLevel, level0 + 1);
   const blend = lod - level0;
@@ -294,6 +415,123 @@ function sampleMipmappedTrilinear(mips: FlakeLevel[], u: number, v: number, foot
   if (level1 === level0 || blend <= 0) return a;
   const b = sampleLevel(mips[level1]!, u, v, base.width, base.height);
   return [a[0] + (b[0] - a[0]) * blend, a[1] + (b[1] - a[1]) * blend, a[2] + (b[2] - a[2]) * blend];
+}
+
+function rotateUv(u: number, v: number, turns: number, size: number): [number, number] {
+  const wu = wrap(u, size);
+  const wv = wrap(v, size);
+  const t = turns & 3;
+  if (t === 1) return [size - wv, wu];
+  if (t === 2) return [size - wu, size - wv];
+  if (t === 3) return [wv, size - wu];
+  return [wu, wv];
+}
+
+function fade(t: number): number {
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function valueNoise(u: number, v: number, seed: number): number {
+  const x0 = Math.floor(u);
+  const y0 = Math.floor(v);
+  const tx = fade(u - x0);
+  const ty = fade(v - y0);
+  const n00 = (hash32(x0, y0, seed) & 1023) / 1023;
+  const n10 = (hash32(x0 + 1, y0, seed) & 1023) / 1023;
+  const n01 = (hash32(x0, y0 + 1, seed) & 1023) / 1023;
+  const n11 = (hash32(x0 + 1, y0 + 1, seed) & 1023) / 1023;
+  const nx0 = n00 + (n10 - n00) * tx;
+  const nx1 = n01 + (n11 - n01) * tx;
+  return nx0 + (nx1 - nx0) * ty;
+}
+
+/**
+ * Triangle-grid stochastic sampling. Each lattice vertex gets a hashed offset
+ * and quarter-turn, so the flake never lines up into a repeating tile grid.
+ */
+function sampleStochastic(mips: FlakeLevel[], u: number, v: number, footprint: number, seed: number): [number, number, number] {
+  const size = mips[0]!.width;
+  const cell = Math.max(168, size * 0.27);
+  const sx = u / cell;
+  const sy = v / cell;
+  const tx = sx - sy * 0.5;
+  const ty = sy;
+  const ix = Math.floor(tx);
+  const iy = Math.floor(ty);
+  const fx = tx - ix;
+  const fy = ty - iy;
+  const verts: [number, number, number][] =
+    fx + fy < 1
+      ? [
+          [ix, iy, 1 - fx - fy],
+          [ix + 1, iy, fx],
+          [ix, iy + 1, fy],
+        ]
+      : [
+          [ix + 1, iy, 1 - fy],
+          [ix, iy + 1, 1 - fx],
+          [ix + 1, iy + 1, fx + fy - 1],
+        ];
+  let w0 = fade(verts[0]![2]);
+  let w1 = fade(verts[1]![2]);
+  let w2 = fade(verts[2]![2]);
+  w0 *= w0;
+  w1 *= w1;
+  w2 *= w2;
+  const wsum = w0 + w1 + w2 || 1;
+  w0 /= wsum;
+  w1 /= wsum;
+  w2 /= wsum;
+  const weights = [w0, w1, w2];
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let bestW = -1;
+  let pr = 0;
+  let pg = 0;
+  let pb = 0;
+  for (let i = 0; i < 3; i += 1) {
+    const h = hash32(verts[i]![0], verts[i]![1], seed);
+    const ou = ((h & 1023) / 1023) * size;
+    const ov = (((h >>> 10) & 1023) / 1023) * size;
+    const turns = (h >>> 20) & 3;
+    const rotated = rotateUv(u + ou, v + ov, turns, size);
+    const sample = sampleMipmappedTrilinear(mips, rotated[0], rotated[1], footprint);
+    const w = weights[i]!;
+    r += sample[0] * w;
+    g += sample[1] * w;
+    b += sample[2] * w;
+    if (w > bestW) {
+      bestW = w;
+      pr = sample[0];
+      pg = sample[1];
+      pb = sample[2];
+    }
+  }
+  const restore = 0.22;
+  return [r + (pr - r) * restore, g + (pg - g) * restore, b + (pb - b) * restore];
+}
+
+/** Slow domain warp so lattice cells cannot line up into perspective stripes. */
+function warpUv(u: number, v: number, seed: number): [number, number] {
+  const wu = u + (valueNoise(u / 126, v / 126, seed ^ 0x27d4eb2d) - 0.5) * 46;
+  const wv = v + (valueNoise(u / 126 + 17.3, v / 126 - 9.1, seed ^ 0x165667b1) - 0.5) * 46;
+  return [wu, wv];
+}
+
+/** Two stochastic scales at a non-harmonic ratio, mixed by slow noise so no tile beat survives perspective. */
+function sampleStochasticDual(mips: FlakeLevel[], u: number, v: number, footprint: number, seed: number): [number, number, number] {
+  const warped = warpUv(u, v, seed);
+  const a = sampleStochastic(mips, warped[0], warped[1], footprint, seed);
+  const scale = 1.6180339887;
+  const b = sampleStochastic(mips, warped[0] * scale + 41.7, warped[1] * scale - 19.3, footprint * scale, seed ^ 0x9e3779b9);
+  const mix = 0.28 + 0.16 * valueNoise(warped[0] / 210, warped[1] / 210, seed ^ 0x85ebca6b);
+  const mr = a[0] + (b[0] - a[0]) * mix;
+  const mg = a[1] + (b[1] - a[1]) * mix;
+  const mb = a[2] + (b[2] - a[2]) * mix;
+  const primary = mix < 0.36 ? a : b;
+  const restore = 0.16;
+  return [mr + (primary[0] - mr) * restore, mg + (primary[1] - mg) * restore, mb + (primary[2] - mb) * restore];
 }
 
 function nearestChip(x: number, y: number, cell: number, seed: number): { id: number; edge: number } {
@@ -331,12 +569,51 @@ function floorHorizon(mask: Float32Array, width: number, height: number): number
   return height * 0.55;
 }
 
-/** Low-frequency luminance so broom-mark waves in the slab do not print through the coating. */
-function blurredLuminance(original: ImageData, width: number, height: number, radius: number): Float32Array {
-  const src = new Float32Array(width * height);
-  for (let p = 0, i = 0; p < src.length; p += 1, i += 4) {
-    src[p] = luminance(original.data[i]!, original.data[i + 1]!, original.data[i + 2]!);
+/** Carry floor luminance into walls so the edge blur cannot pull dark siding onto the coat. */
+function floorLighting(original: ImageData, mask: Float32Array, width: number, height: number): Float32Array {
+  const lum = new Float32Array(width * height);
+  for (let p = 0, i = 0; p < lum.length; p += 1, i += 4) {
+    lum[p] = luminance(original.data[i]!, original.data[i + 1]!, original.data[i + 2]!);
   }
+  const filled = new Float32Array(lum);
+  for (let x = 0; x < width; x += 1) {
+    let carry = -1;
+    for (let y = height - 1; y >= 0; y -= 1) {
+      const p = y * width + x;
+      if (mask[p]! > 0.55) carry = lum[p]!;
+      else if (carry >= 0) filled[p] = carry;
+    }
+  }
+  for (let y = 0; y < height; y += 1) {
+    let carry = -1;
+    for (let x = 0; x < width; x += 1) {
+      const p = y * width + x;
+      if (mask[p]! > 0.55) carry = filled[p]!;
+      else if (carry >= 0) filled[p] = carry;
+    }
+    carry = -1;
+    for (let x = width - 1; x >= 0; x -= 1) {
+      const p = y * width + x;
+      if (mask[p]! > 0.55) carry = filled[p]!;
+      else if (carry >= 0) filled[p] = carry;
+    }
+  }
+  const soft = blurScalar(blurScalar(blurScalar(blurScalar(filled, width, height, 64), width, height, 42), width, height, 28), width, height, 16);
+  return suppressSlabSeams(soft, width, height);
+}
+
+/** Lift thin dark concrete joints so they cannot print through the flake as repeating seams. */
+function suppressSlabSeams(lighting: Float32Array, width: number, height: number): Float32Array {
+  const local = blurScalar(blurScalar(lighting, width, height, 16), width, height, 9);
+  const lifted = new Float32Array(lighting.length);
+  for (let p = 0; p < lighting.length; p += 1) {
+    const delta = local[p]! - lighting[p]!;
+    lifted[p] = delta > 0.008 ? lighting[p]! + delta * 0.98 : lighting[p]!;
+  }
+  return blurScalar(blurScalar(blurScalar(lifted, width, height, 14), width, height, 8), width, height, 5);
+}
+
+function blurScalar(src: Float32Array, width: number, height: number, radius: number): Float32Array {
   const tmp = new Float32Array(src.length);
   const out = new Float32Array(src.length);
   const span = radius * 2 + 1;
@@ -382,6 +659,7 @@ function sampleFloorAniso(
   cx: number,
   focal: number,
   uvScale: number,
+  seed: number,
 ): [number, number, number] {
   const c = projectFloor(x, y, horizon, cx, focal, uvScale);
   const px = projectFloor(x + 1, y, horizon, cx, focal, uvScale);
@@ -395,7 +673,7 @@ function sampleFloorAniso(
   const majorX = lenY >= lenX;
   const major = Math.max(lenX, lenY);
   const minor = Math.max(0.75, Math.min(lenX, lenY));
-  const steps = Math.max(1, Math.min(6, Math.ceil(major / minor)));
+  const steps = Math.max(1, Math.min(10, Math.ceil(major / minor)));
   const ax = majorX ? duy : dux;
   const ay = majorX ? dvy : dvx;
   let r = 0;
@@ -403,28 +681,12 @@ function sampleFloorAniso(
   let b = 0;
   for (let i = 0; i < steps; i += 1) {
     const t = (i + 0.5) / steps - 0.5;
-    const sample = sampleMipmappedTrilinear(mips, c.u + ax * t, c.v + ay * t, minor);
+    const sample = sampleStochasticDual(mips, c.u + ax * t, c.v + ay * t, minor, seed);
     r += sample[0];
     g += sample[1];
     b += sample[2];
   }
   return [r / steps, g / steps, b / steps];
-}
-
-function jointDarkness(original: ImageData, width: number, height: number, x: number, y: number, lum: number): number {
-  if (x < 4 || y < 4 || x >= width - 4 || y >= height - 4) return 0;
-  const at = (sx: number, sy: number) => {
-    const i = (sy * width + sx) * 4;
-    return luminance(original.data[i]!, original.data[i + 1]!, original.data[i + 2]!);
-  };
-  // Only thin control joints. Broad broom-mark mottling used to print through as waves.
-  const acrossX = Math.min(at(x - 3, y), at(x + 3, y)) - lum;
-  const acrossY = Math.min(at(x, y - 3), at(x, y + 3)) - lum;
-  const thin = Math.max(acrossX, acrossY);
-  if (thin < 0.07 || lum > 0.52) return 0;
-  const recovered = Math.max(at(x - 4, y), at(x + 4, y), at(x, y - 4), at(x, y + 4));
-  if (recovered - lum < 0.06) return 0;
-  return Math.min(0.38, thin * 1.45);
 }
 
 /** Instant client-side floor coat that keeps the photo's lighting, shadows, and perspective. */
@@ -453,7 +715,7 @@ export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: 
   const focal = Math.max(height * 1.05, 420);
   const tile = mips ? Math.max(mips[0]!.width, mips[0]!.height) * 0.085 : 1;
   const uvScale = tile * 11.5;
-  const lighting = blurredLuminance(original, width, height, 22);
+  const lighting = floorLighting(original, mask, width, height);
 
   for (let y = 0; y < height; y += 1) {
     const depth = Math.max(14, y - horizon + 18);
@@ -463,11 +725,10 @@ export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: 
       const coverage = mask[p]!;
       if (coverage <= 0.01) continue;
       const i = p * 4;
-      const lum = luminance(original.data[i]!, original.data[i + 1]!, original.data[i + 2]!);
       const worldX = ((x - cx) * worldZ) / focal;
       let color: [number, number, number];
       if (mips && !solid) {
-        color = sampleFloorAniso(mips, x, y, horizon, cx, focal, uvScale);
+        color = sampleFloorAniso(mips, x, y, horizon, cx, focal, uvScale, seed);
       } else if (solid) {
         color = parseHex(target.blend.colors[0] ?? "#888888");
       } else {
@@ -478,13 +739,13 @@ export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: 
         }
       }
       const light = lighting[p]!;
-      const shade = Math.max(0.42, Math.min(1.1, 0.58 + (light - 0.46) * 0.95));
-      const joint = jointDarkness(original, width, height, x, y, lum);
-      const gloss = metallic ? (lum > 0.62 ? 26 : 8) : lum > 0.8 ? 16 : lum > 0.68 ? 7 : 2;
+      const shade = Math.max(0.5, Math.min(1.06, 0.62 + (light - 0.46) * 0.7));
+      const glossSrc = light;
+      const gloss = metallic ? (glossSrc > 0.62 ? 26 : 8) : glossSrc > 0.8 ? 16 : glossSrc > 0.68 ? 7 : 2;
       const coated: [number, number, number] = [
-        Math.max(0, Math.min(255, color[0] * shade * (1 - joint) + gloss)),
-        Math.max(0, Math.min(255, color[1] * shade * (1 - joint) + gloss)),
-        Math.max(0, Math.min(255, color[2] * shade * (1 - joint) + gloss)),
+        Math.max(0, Math.min(255, color[0] * shade + gloss)),
+        Math.max(0, Math.min(255, color[1] * shade + gloss)),
+        Math.max(0, Math.min(255, color[2] * shade + gloss)),
       ];
       out.data[i] = Math.round(original.data[i]! * (1 - coverage) + coated[0] * coverage);
       out.data[i + 1] = Math.round(original.data[i + 1]! * (1 - coverage) + coated[1] * coverage);
