@@ -1,0 +1,481 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CHIP_COLORS,
+  COLOR_FILTERS,
+  FLAKE_CHIP_SIZES,
+  blendMatchesQuery,
+  customBlendLabel,
+  normalizeCustomBlend,
+  type CustomBlendChip,
+  type CustomBlendRecipe,
+  type FloorBlend,
+  type FloorSystemId,
+  type SampleRoom,
+} from "@serviceprolink/shared";
+import { API_URL } from "@/lib/api";
+import { canvasToPng, renderVisualizerCanvas } from "@/lib/public-visualizer-render";
+
+type Config = {
+  company: { name: string; slug: string; phone: string | null; logoUrl: string | null; accent: string };
+  systems: { id: FloorSystemId; label: string }[];
+  blends: FloorBlend[];
+  rooms: SampleRoom[];
+  mode: "openai" | "mock";
+};
+
+type Tab = "blends" | "customize";
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("That photo couldn't be loaded."));
+    image.src = src;
+  });
+}
+
+export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: boolean }) {
+  const [config, setConfig] = useState<Config | null>(null);
+  const [error, setError] = useState("");
+  const [roomOpen, setRoomOpen] = useState(true);
+  const [room, setRoom] = useState<SampleRoom | null>(null);
+  const [uploadSrc, setUploadSrc] = useState<string | null>(null);
+  const [uploadFile, setUploadFile] = useState<string | null>(null);
+  const [aiAfterSrc, setAiAfterSrc] = useState<string | null>(null);
+  const [system, setSystem] = useState<FloorSystemId>("flake");
+  const [blendId, setBlendId] = useState("");
+  const [tab, setTab] = useState<Tab>("blends");
+  const [filter, setFilter] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [chipSize, setChipSize] = useState<(typeof FLAKE_CHIP_SIZES)[number]>('1/8"');
+  const [chips, setChips] = useState<CustomBlendChip[]>([
+    { name: "Black", hex: "#1A1A1A", percent: 25 },
+    { name: "White", hex: "#F4F1EA", percent: 25 },
+    { name: "Grey", hex: "#8A9096", percent: 50 },
+  ]);
+  const [split, setSplit] = useState(0);
+  const [drawer, setDrawer] = useState(false);
+  const [leadOpen, setLeadOpen] = useState(false);
+  const [done, setDone] = useState<{ leadNumber: string; blendName: string; roomLabel: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [imageBox, setImageBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
+  const beforeRef = useRef<HTMLCanvasElement>(null);
+  const afterRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement | null>(null);
+  const dragRef = useRef(false);
+
+  const recipe = useMemo(() => (tab === "customize" ? normalizeCustomBlend({ chipSize, chips }) : null), [tab, chipSize, chips]);
+  const blends = useMemo(() => (config?.blends ?? []).filter((item) => item.system === system && blendMatchesQuery(item, query, filter)), [config, system, query, filter]);
+  const selected = useMemo(() => {
+    if (tab === "customize" && recipe) {
+      return { id: "custom", name: customBlendLabel(recipe), system: "flake" as const, colors: recipe.chips.map((chip) => chip.hex), filters: ["Neutral" as const], preset: false };
+    }
+    return blends.find((item) => item.id === blendId) ?? blends[0] ?? config?.blends.find((item) => item.system === system) ?? null;
+  }, [tab, recipe, blends, blendId, config, system]);
+
+  useEffect(() => {
+    if (config?.company.name) document.title = `${config.company.name} Floor Visualizer`;
+  }, [config]);
+
+  useEffect(() => {
+    fetch(`${API_URL}/public/visualizer/${encodeURIComponent(slug)}`)
+      .then(async (response) => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error?.message || "This visualizer isn't available.");
+        setConfig(data as Config);
+        const first = (data as Config).blends.find((item) => item.system === "flake");
+        if (first) setBlendId(first.id);
+      })
+      .catch((err: Error) => setError(err.message));
+  }, [slug]);
+
+  async function paint() {
+    const src = uploadFile || room?.image;
+    if (!src || !selected) return;
+    const image = await loadImage(src);
+    imageRef.current = image;
+    if (beforeRef.current) {
+      beforeRef.current.width = image.naturalWidth;
+      beforeRef.current.height = image.naturalHeight;
+      beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
+    }
+    if (afterRef.current) {
+      if (aiAfterSrc) {
+        const after = await loadImage(aiAfterSrc);
+        afterRef.current.width = after.naturalWidth;
+        afterRef.current.height = after.naturalHeight;
+        afterRef.current.getContext("2d")?.drawImage(after, 0, 0);
+      } else {
+        await renderVisualizerCanvas(afterRef.current, { image, room: uploadFile ? null : room, blend: selected, recipe, system: tab === "customize" ? "flake" : system });
+      }
+    }
+    measureStage();
+  }
+
+  function measureStage() {
+    const stage = stageRef.current;
+    const canvas = afterRef.current;
+    if (!stage || !canvas?.width || !canvas.height) return;
+    const rect = stage.getBoundingClientRect();
+    const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+    const width = canvas.width * scale;
+    const height = canvas.height * scale;
+    setImageBox({ left: (rect.width - width) / 2, top: (rect.height - height) / 2, width, height });
+  }
+
+  useEffect(() => {
+    void paint().catch((err: Error) => setNotice(err.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room, uploadFile, aiAfterSrc, selected, recipe, system, tab]);
+
+  useEffect(() => {
+    measureStage();
+    window.addEventListener("resize", measureStage);
+    return () => window.removeEventListener("resize", measureStage);
+  }, [room, uploadFile, aiAfterSrc, selected, recipe, system, tab]);
+
+  function splitFromClientX(clientX: number) {
+    const stage = stageRef.current;
+    if (!stage || !imageBox.width) return;
+    const rect = stage.getBoundingClientRect();
+    const x = clientX - rect.left - imageBox.left;
+    setSplit(Math.max(0, Math.min(100, (x / imageBox.width) * 100)));
+  }
+
+  async function onUpload(fileList: FileList | null) {
+    const file = fileList?.[0];
+    if (!file) return;
+    if (file.size > 8_000_000) {
+      setNotice("Photos need to be under 8 MB.");
+      return;
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(new Error("That photo couldn't be read."));
+      reader.readAsDataURL(file);
+    });
+    setUploadFile(dataUrl);
+    setUploadSrc(dataUrl);
+    setAiAfterSrc(null);
+    setRoom(null);
+    setRoomOpen(false);
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch(`${API_URL}/public/visualizer/${encodeURIComponent(slug)}/preview`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          dataBase64: dataUrl,
+          blendId: selected?.id,
+          customBlend: recipe,
+          floorSystem: system,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.dataBase64 && data.mode === "openai") {
+        setAiAfterSrc(`data:image/png;base64,${data.dataBase64}`);
+        setNotice("Preview ready.");
+      } else {
+        setNotice("Showing an instant coating preview of your photo.");
+      }
+    } catch {
+      setNotice("Showing an instant coating preview of your photo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function download() {
+    const canvas = afterRef.current;
+    if (!canvas) return;
+    const link = document.createElement("a");
+    link.href = canvasToPng(canvas);
+    link.download = `${config?.company.slug ?? "floor"}-preview.png`;
+    link.click();
+  }
+
+  function rebalance(next: CustomBlendChip[]) {
+    const total = next.reduce((sum, chip) => sum + chip.percent, 0) || 1;
+    setChips(next.map((chip) => ({ ...chip, percent: Math.round((chip.percent / total) * 1000) / 10 })));
+  }
+
+  const accent = config?.company.accent || "#ff7a1a";
+  const roomLabel = room?.label ?? (uploadSrc ? "Your floor" : "Choose a room");
+
+  if (error) {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#f4f5f7] p-6 text-center">
+        <div>
+          <h1 className="font-display text-2xl font-bold">Visualizer unavailable</h1>
+          <p className="mt-2 text-sm text-muted">{error}</p>
+        </div>
+      </main>
+    );
+  }
+  if (!config) return <main className="grid min-h-screen place-items-center text-sm text-muted">Loading visualizer…</main>;
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-[#eef1f4] text-ink" data-testid="public-visualizer">
+      <header className="flex items-center justify-between gap-3 border-b border-line bg-white px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {config.company.logoUrl ? <img alt="" src={config.company.logoUrl} className="h-9 w-9 rounded object-contain" /> : <div className="grid h-9 w-9 place-items-center rounded bg-ink text-[11px] font-bold text-white">{config.company.name.slice(0, 2)}</div>}
+          <div className="min-w-0">
+            <p className="truncate font-display text-base font-bold">{config.company.name}</p>
+            {config.company.phone ? <a className="text-[11px] text-muted" href={`tel:${config.company.phone}`}>{config.company.phone}</a> : <p className="text-[11px] text-muted">Floor visualizer</p>}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold" data-testid="change-room" onClick={() => setRoomOpen(true)}>Change Room</button>
+          <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold" data-testid="download-snapshot" onClick={download}>Download snapshot</button>
+          <button type="button" className="rounded-lg px-3 py-1.5 text-[12px] font-bold text-white" style={{ background: accent }} data-testid="save-design" onClick={() => setLeadOpen(true)}>Save Design & Get Free Estimate</button>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <section className="relative min-h-0 flex-1 bg-[#2b3138]">
+          <div
+            ref={stageRef}
+            className="absolute inset-0 touch-none"
+            onPointerDown={(event) => {
+              dragRef.current = true;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              splitFromClientX(event.clientX);
+            }}
+            onPointerMove={(event) => {
+              if (dragRef.current) splitFromClientX(event.clientX);
+            }}
+            onPointerUp={() => {
+              dragRef.current = false;
+            }}
+          >
+            <div className="absolute overflow-hidden" style={{ left: imageBox.left, top: imageBox.top, width: imageBox.width || "100%", height: imageBox.height || "100%" }}>
+              <canvas ref={afterRef} className="h-full w-full" data-testid="after-canvas" />
+              <div className="absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
+                <canvas ref={beforeRef} className="h-full w-full" />
+              </div>
+              <div className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white shadow" style={{ left: `${split}%` }} data-testid="before-after-handle">
+                <span className="absolute left-1/2 top-1/2 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white bg-white/95 text-[11px] font-bold text-ink shadow">↔</span>
+              </div>
+            </div>
+            <input aria-label="Compare before and after" className="absolute inset-x-6 bottom-4 z-10" type="range" min={0} max={100} value={split} onChange={(event) => setSplit(Number(event.target.value))} data-testid="before-after-range" />
+            <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">Before</span>
+            <span className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
+          </div>
+          <button type="button" className="absolute bottom-14 left-1/2 z-20 -translate-x-1/2 rounded-full bg-white px-4 py-2 text-[12px] font-bold shadow lg:hidden" onClick={() => setDrawer(true)}>Browse floors</button>
+          {busy ? <p className="absolute left-3 bottom-3 rounded bg-white/90 px-2 py-1 text-[11px]">Updating preview…</p> : null}
+          {notice ? <p className="absolute left-3 top-10 rounded bg-white/90 px-2 py-1 text-[11px]">{notice}</p> : null}
+        </section>
+
+        <aside className={`${drawer ? "fixed inset-x-0 bottom-0 z-30 max-h-[78vh] overflow-y-auto rounded-t-2xl" : "hidden"} w-full border-l border-line bg-white lg:static lg:block lg:h-full lg:w-[360px] lg:overflow-y-auto`} data-testid="visualizer-sidebar">
+          <div className="flex items-center justify-between border-b border-line px-3 py-2 lg:hidden">
+            <p className="text-sm font-bold">Floors</p>
+            <button type="button" onClick={() => setDrawer(false)}>Close</button>
+          </div>
+          <div className="grid gap-3 p-3">
+            <label className="grid gap-1 text-[12px] font-semibold">
+              Floor type
+              <select className="h-9 rounded-lg border border-line px-2" value={system} onChange={(event) => { setSystem(event.target.value as FloorSystemId); setTab("blends"); }} data-testid="floor-system">
+                {config.systems.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+            </label>
+            <div className="flex flex-wrap gap-1">
+              {COLOR_FILTERS.map((item) => (
+                <button key={item} type="button" className={`rounded-full border px-2 py-0.5 text-[11px] ${filter === item ? "border-ink bg-ink text-white" : "border-line"}`} onClick={() => setFilter(filter === item ? null : item)}>{item}</button>
+              ))}
+            </div>
+            <input className="h-9 rounded-lg border border-line px-2 text-sm" placeholder="Search blends" value={query} onChange={(event) => setQuery(event.target.value)} data-testid="blend-search" />
+            <div className="flex gap-2">
+              <button type="button" className={`flex-1 rounded-lg border px-2 py-1.5 text-[12px] font-bold ${tab === "blends" ? "border-ink" : "border-line"}`} onClick={() => setTab("blends")}>Blends</button>
+              <button type="button" className={`flex-1 rounded-lg border px-2 py-1.5 text-[12px] font-bold ${tab === "customize" ? "border-ink" : "border-line"}`} data-testid="customize-tab" onClick={() => { setSystem("flake"); setTab("customize"); }}>Customize</button>
+            </div>
+            {tab === "blends" ? (
+              <>
+                {selected ? (
+                  <div className="overflow-hidden rounded-xl border border-line" data-testid="active-blend">
+                    {selected.image ? <img alt="" src={selected.image} className="h-28 w-full object-cover" /> : <div className="flex h-28">{selected.colors.map((color) => <span key={color} className="flex-1" style={{ background: color }} />)}</div>}
+                    <p className="px-3 py-2 text-sm font-bold">{selected.name}</p>
+                  </div>
+                ) : null}
+                <div className="grid grid-cols-2 gap-2">
+                  {blends.map((blend) => (
+                    <button key={blend.id} type="button" className={`rounded-lg border p-1.5 text-left ${blend.id === selected?.id ? "border-ink ring-2 ring-ink/15" : "border-line"}`} data-testid={`blend-${blend.id}`} onClick={() => setBlendId(blend.id)}>
+                      {blend.image ? <img alt="" src={blend.image} className="h-16 w-full rounded object-cover" /> : <span className="flex h-16 overflow-hidden rounded">{blend.colors.map((color) => <span key={color} className="flex-1" style={{ background: color }} />)}</span>}
+                      <span className="mt-1 block text-[11px] font-semibold">{blend.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="grid gap-3" data-testid="custom-blend-builder">
+                <button type="button" className="rounded-lg border border-line px-3 py-2 text-[12px] font-bold" data-testid="add-chip-color" onClick={() => setChips((current) => [...current, { name: "Tan", hex: "#C4A574", percent: 10 }])}>+ Add Color</button>
+                <label className="grid gap-1 text-[12px] font-semibold">
+                  Chip size
+                  <select className="h-9 rounded-lg border border-line px-2" value={chipSize} onChange={(event) => setChipSize(event.target.value as typeof chipSize)} data-testid="chip-size">
+                    {FLAKE_CHIP_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
+                  </select>
+                </label>
+                {chips.map((chip, index) => (
+                  <div key={`${chip.name}-${index}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
+                    <input type="color" value={chip.hex} onChange={(event) => setChips((current) => current.map((item, i) => i === index ? { ...item, hex: event.target.value.toUpperCase() } : item))} />
+                    <div>
+                      <select className="mb-1 h-8 w-full rounded border border-line px-1 text-[12px]" value={chip.name} onChange={(event) => {
+                        const picked = CHIP_COLORS.find((item) => item.name === event.target.value);
+                        setChips((current) => current.map((item, i) => i === index ? { ...item, name: event.target.value, hex: picked?.hex ?? item.hex } : item));
+                      }}>
+                        {CHIP_COLORS.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
+                      </select>
+                      <input type="range" min={1} max={100} value={chip.percent} onChange={(event) => {
+                        const percent = Number(event.target.value);
+                        const next = chips.map((item, i) => i === index ? { ...item, percent } : item);
+                        rebalance(next);
+                      }} />
+                      <p className="text-[11px] text-muted">{chip.percent}%</p>
+                    </div>
+                    <button type="button" className="text-[12px] text-attention" onClick={() => rebalance(chips.filter((_, i) => i !== index))}>Delete</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {roomOpen ? (
+        <div className="fixed inset-0 z-40 grid place-items-center bg-black/45 p-4" role="dialog" aria-modal="true" data-testid="room-picker">
+          <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-xl font-bold">Choose a Room</h2>
+              {room || uploadSrc ? <button type="button" onClick={() => setRoomOpen(false)}>Close</button> : null}
+            </div>
+            <p className="mt-1 text-sm text-muted">Try a sample room for an instant floor swap, or upload a photo of your own concrete.</p>
+            <h3 className="mt-4 text-sm font-bold">Try a Sample Room</h3>
+            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {config.rooms.map((item) => (
+                <button key={item.id} type="button" className="overflow-hidden rounded-xl border border-line text-left" data-testid={`room-${item.id}`} onClick={() => { setRoom(item); setUploadSrc(null); setUploadFile(null); setAiAfterSrc(null); setRoomOpen(false); }}>
+                  <img alt="" src={item.image} className="h-24 w-full object-cover" />
+                  <span className="block px-2 py-1.5 text-[12px] font-semibold">{item.label}</span>
+                </button>
+              ))}
+            </div>
+            <h3 className="mt-4 text-sm font-bold">Upload Your Floor</h3>
+            <label className="mt-2 flex cursor-pointer items-center justify-center rounded-xl border border-dashed border-line px-3 py-6 text-sm">
+              Upload a garage, patio, or concrete photo
+              <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" data-testid="upload-floor" onChange={(event) => void onUpload(event.target.files)} />
+            </label>
+          </div>
+        </div>
+      ) : null}
+
+      {leadOpen ? (
+        <LeadModal
+          accent={accent}
+          preview={afterRef.current ? canvasToPng(afterRef.current) : ""}
+          blendName={selected?.name ?? "Floor"}
+          roomLabel={roomLabel}
+          onClose={() => setLeadOpen(false)}
+          onSaved={(result) => { setLeadOpen(false); setDone(result); }}
+          slug={slug}
+          payload={{
+            roomId: room?.id ?? null,
+            roomLabel,
+            roomType: roomLabel,
+            floorSystem: tab === "customize" ? "flake" : system,
+            blendId: tab === "customize" ? undefined : selected?.id,
+            customBlend: recipe,
+            previewBase64: afterRef.current ? canvasToPng(afterRef.current) : undefined,
+            photoBase64: uploadFile,
+          }}
+        />
+      ) : null}
+
+      {done ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" data-testid="lead-confirmation">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5">
+            <h2 className="font-display text-xl font-bold">Design saved</h2>
+            <p className="mt-2 text-sm">{config.company.name} received your request as lead {done.leadNumber}.</p>
+            <p className="mt-2 text-sm text-muted">{done.roomLabel} · {done.blendName}</p>
+            <div className="mt-4 flex gap-2">
+              <button type="button" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold" onClick={download}>Download Design</button>
+              <button type="button" className="rounded-lg px-3 py-2 text-sm font-bold text-white" style={{ background: accent }} onClick={() => setDone(null)}>Close</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {embed ? <p className="sr-only">Embedded floor visualizer</p> : null}
+    </div>
+  );
+}
+
+function LeadModal({
+  accent, preview, blendName, roomLabel, onClose, onSaved, slug, payload,
+}: {
+  accent: string;
+  preview: string;
+  blendName: string;
+  roomLabel: string;
+  slug: string;
+  payload: Record<string, unknown>;
+  onClose: () => void;
+  onSaved: (result: { leadNumber: string; blendName: string; roomLabel: string }) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" data-testid="lead-modal">
+      <form
+        className="w-full max-w-lg rounded-2xl bg-white p-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          setBusy(true);
+          setError("");
+          void fetch(`${API_URL}/public/visualizer/${encodeURIComponent(slug)}/leads`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              ...payload,
+              name: form.get("name"),
+              phone: form.get("phone"),
+              email: form.get("email"),
+              address1: form.get("address1"),
+              city: form.get("city"),
+              squareFeet: form.get("squareFeet"),
+              roomType: form.get("roomType"),
+              sharePhoto: form.get("sharePhoto") === "on",
+            }),
+          }).then(async (response) => {
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error?.message || "The request didn't send.");
+            onSaved({ leadNumber: data.leadNumber, blendName, roomLabel });
+          }).catch((err: Error) => setError(err.message)).finally(() => setBusy(false));
+        }}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="font-display text-xl font-bold">Save Design & Get Free Estimate</h2>
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+        {preview ? <img alt="Your floor preview" src={preview} className="mt-3 h-36 w-full rounded-lg object-cover" /> : null}
+        <p className="mt-2 text-sm text-muted">{roomLabel} · {blendName}</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <label className="grid gap-1 text-[12px] font-semibold sm:col-span-2">Name<input required name="name" className="h-9 rounded-lg border border-line px-2" data-testid="lead-name" /></label>
+          <label className="grid gap-1 text-[12px] font-semibold">Phone<input required name="phone" className="h-9 rounded-lg border border-line px-2" data-testid="lead-phone" /></label>
+          <label className="grid gap-1 text-[12px] font-semibold">Email<input required type="email" name="email" className="h-9 rounded-lg border border-line px-2" data-testid="lead-email" /></label>
+          <label className="grid gap-1 text-[12px] font-semibold sm:col-span-2">Property address / city<input name="address1" className="h-9 rounded-lg border border-line px-2" /></label>
+          <label className="grid gap-1 text-[12px] font-semibold">City<input name="city" className="h-9 rounded-lg border border-line px-2" /></label>
+          <label className="grid gap-1 text-[12px] font-semibold">Approximate sq ft<input name="squareFeet" inputMode="decimal" className="h-9 rounded-lg border border-line px-2" /></label>
+          <label className="grid gap-1 text-[12px] font-semibold sm:col-span-2">Room type<input name="roomType" defaultValue={roomLabel} className="h-9 rounded-lg border border-line px-2" /></label>
+        </div>
+        <label className="mt-3 flex items-start gap-2 text-[12px]"><input type="checkbox" name="sharePhoto" className="mt-0.5" /> Share my floor photo with the contractor for estimate prep</label>
+        {error ? <p className="mt-2 text-sm text-attention">{error}</p> : null}
+        <button type="submit" disabled={busy} className="mt-4 w-full rounded-lg py-2 text-sm font-bold text-white" style={{ background: accent }} data-testid="submit-lead">{busy ? "Sending…" : "Get my free estimate"}</button>
+      </form>
+    </div>
+  );
+}

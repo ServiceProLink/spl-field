@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { SettingsNav } from "@/components/settings-nav";
 import { ApiError, api } from "@/lib/api";
 import { resetCompanyFeaturesCache } from "@/lib/company-features";
+import { PublicVisualizerSettingsCard } from "@/components/public-visualizer-settings";
 
 type Item = { key: string; label: string; description: string; on: boolean; defaultOn: boolean };
 type Data = { canEdit: boolean; groups: { group: string; items: Item[] }[] };
@@ -43,6 +44,9 @@ export default function FeaturesPage() {
         {message ? <p className="mb-2 rounded-lg bg-tint px-3 py-2 text-sm" role="status">{message}</p> : null}
         {error ? <p className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p> : null}
         {!data && !error ? <p className="text-sm text-muted">Loading…</p> : null}
+        <div className="mb-4">
+          <PublicVisualizerSettingsCard />
+        </div>
         {data?.groups.map((group) => (
           <section key={group.group} className="mb-4 rounded-xl border border-line bg-white">
             <h2 className="border-b border-line px-4 py-2 font-display text-base font-bold">{group.group}</h2>

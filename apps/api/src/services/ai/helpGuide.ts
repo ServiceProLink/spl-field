@@ -334,8 +334,8 @@ const BASE_ARTICLES: HelpArticle[] = [
     href: "/settings/features",
     audience: "office",
     keywords: ["features", "turn on", "turn off", "enable", "disable", "save card", "card on file", "finger signature", "sign with finger", "tips", "tap to pay", "team chat", "tasks", "service plans", "customer portal", "calendar sync", "gps stamp", "arrival window", "recurring jobs", "auto invoice", "good better best", "flake picker", "financing", "visualizer", "satellite", "walk and talk", "before after", "route dispatch", "unopened"],
-    steps: ["Go to Settings > \"Features\". On the phone it's More > \"Features\".", "Flip the switch next to a feature. It changes for everyone in your company on the web and in the phone app.", "Only the owner can change switches. Everyone else sees which ones are on.", "Optional tools such as Good / Better / Best, Visualize Floor, Walk & Talk, and route tracking hide completely when they are off."],
-    notes: ["Payment and automation features start off. Core features like recurring jobs, tasks and team chat start on.", "Unopened estimate follow-up starts off. Other optional field tools start on.", "Tap to Pay needs Stripe Terminal before it can take real cards."],
+    steps: ["Go to Settings > \"Features\". On the phone it's More > \"Features\".", "Flip the switch next to a feature. It changes for everyone in your company on the web and in the phone app.", "Only the owner can change switches. Everyone else sees which ones are on.", "Optional tools such as Good / Better / Best, Visualize Floor, Walk & Talk, and route tracking hide completely when they are off.", "When \"Public Floor Visualizer\" is on, Settings also shows \"Public visualizer\" with the public URL, embed snippet, and optional custom subdomain."],
+    notes: ["Payment and automation features start off. Core features like recurring jobs, tasks and team chat start on.", "Unopened estimate follow-up starts off. Other optional field tools start on.", "Tap to Pay needs Stripe Terminal before it can take real cards.", "A Visualizer Only setup leaves Public Floor Visualizer on and turns the other optional CRM and estimating tools off."],
   },
   {
     id: "job-fields",
@@ -535,7 +535,7 @@ const BASE_ARTICLES: HelpArticle[] = [
 export const HELP_ARTICLES: HelpArticle[] = [...FEATURE_ARTICLES, ...BASE_ARTICLES];
 
 /** Screens that aren't staff features (public or customer pages) and need no article. */
-export const NON_HELP_ROUTES = ["/", "/e/[token]", "/pay/[token]", "/track/[token]", "/privacy", "/privacy/california", "/terms", "/terms/[slug]", "/terms/[slug]/v/[version]", "/signup", "/delete-account", "/feedback", "/demo"];
+export const NON_HELP_ROUTES = ["/", "/e/[token]", "/pay/[token]", "/track/[token]", "/v/[slug]", "/privacy", "/privacy/california", "/terms", "/terms/[slug]", "/terms/[slug]/v/[version]", "/signup", "/delete-account", "/feedback", "/demo"];
 
 /** Common asks that aren't in the app, so Ask says so instead of inventing steps. */
 export const NOT_IN_APP: { keywords: string[]; answer: string }[] = [
