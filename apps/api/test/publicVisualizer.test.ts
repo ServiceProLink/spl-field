@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { one } from "../src/db";
 import { IDS } from "../src/seed";
+import { publicFloorCoatPrompt } from "../src/services/publicVisualizer";
 import { auth, createContext, login } from "./helpers";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -193,4 +194,52 @@ test("public preview falls back to the local mock coating", async () => {
   assert.equal(preview.status, 200, JSON.stringify(body));
   assert.equal(body.mode, "mock");
   assert.ok(String(body.dataBase64).length > 20);
+});
+
+test("public preview accepts omitted or null customBlend with a standard blend", async () => {
+  const ctx = createContext();
+  for (const customBlend of [undefined, null]) {
+    const preview = await ctx.app.request("/public/visualizer/fortress/preview", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        dataBase64: PNG,
+        blendId: "preset_granite",
+        floorSystem: "flake",
+        ...(customBlend === undefined ? {} : { customBlend }),
+      }),
+    });
+    const body = await json(preview);
+    assert.equal(preview.status, 200, JSON.stringify(body));
+    assert.notEqual(body.error?.code, "BAD_BLEND");
+    assert.equal(body.blendName, "Granite");
+    assert.ok(String(body.dataBase64).length > 20);
+  }
+});
+
+test("public preview rejects oversized and non-image uploads", async () => {
+  const ctx = createContext();
+  const huge = Buffer.alloc(8_000_001, 0xff).toString("base64");
+  const tooBig = await ctx.app.request("/public/visualizer/fortress/preview", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ dataBase64: huge, blendId: "preset_granite", floorSystem: "flake" }),
+  });
+  assert.equal(tooBig.status, 413);
+  const bad = await ctx.app.request("/public/visualizer/fortress/preview", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ dataBase64: Buffer.from("not-an-image").toString("base64"), blendId: "preset_granite", floorSystem: "flake" }),
+  });
+  assert.equal(bad.status, 400);
+});
+
+test("public catalog lists Granite once and the coat prompt stays on the floor slab", async () => {
+  const ctx = createContext();
+  const page = await json(await ctx.app.request("/public/visualizer/fortress"));
+  const granite = page.blends.filter((item: { name: string; system: string }) => item.system === "flake" && item.name === "Granite");
+  assert.equal(granite.length, 1);
+  const prompt = publicFloorCoatPrompt({ name: "Granite", colors: ["#4a4e52"] });
+  assert.match(prompt, /concrete floor slab/i);
+  assert.match(prompt, /Never paint walls, garage doors, baseboards/i);
 });

@@ -80,7 +80,14 @@ function floorMask(room: SampleRoom | null | undefined, width: number, height: n
     }
     ctx.fill("evenodd");
   } else {
-    ctx.fillRect(0, height * 0.46, width, height * 0.54);
+    // Uploaded photos have no room polygon. Keep the instant coat on the lower
+    // foreground floor trapezoid so walls and garage doors stay unpainted.
+    ctx.moveTo(0, height);
+    ctx.lineTo(width, height);
+    ctx.lineTo(width * 0.94, height * 0.64);
+    ctx.lineTo(width * 0.06, height * 0.64);
+    ctx.closePath();
+    ctx.fill();
   }
   const data = ctx.getImageData(0, 0, width, height).data;
   for (let i = 0, p = 0; i < data.length; i += 4, p += 1) mask[p] = data[i]! > 128 ? 1 : 0;
@@ -146,7 +153,7 @@ function nearestChip(x: number, y: number, cell: number, seed: number): number {
 }
 
 function floorHorizon(room: SampleRoom | null | undefined, height: number): number {
-  if (!room?.mask.length) return height * 0.46;
+  if (!room?.mask.length) return height * 0.64;
   return Math.min(...room.mask.map((point) => point[1])) * height;
 }
 

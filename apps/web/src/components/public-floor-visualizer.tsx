@@ -16,6 +16,7 @@ import {
 } from "@serviceprolink/shared";
 import { API_URL } from "@/lib/api";
 import { canvasToPng, renderVisualizerCanvas } from "@/lib/public-visualizer-render";
+import { publicPreviewRequestBody, validateVisualizerPhoto } from "@/lib/public-visualizer-upload";
 
 type Config = {
   company: { name: string; slug: string; phone: string | null; logoUrl: string | null; accent: string };
@@ -62,6 +63,9 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [done, setDone] = useState<{ leadNumber: string; blendName: string; roomLabel: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [uploadError, setUploadError] = useState("");
+  const [photoSize, setPhotoSize] = useState({ width: 0, height: 0 });
+  const [compactStage, setCompactStage] = useState(false);
   const [imageBox, setImageBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
   const beforeRef = useRef<HTMLCanvasElement>(null);
   const afterRef = useRef<HTMLCanvasElement>(null);
@@ -99,6 +103,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     if (!src || !selected) return;
     const image = await loadImage(src);
     imageRef.current = image;
+    setPhotoSize({ width: image.naturalWidth, height: image.naturalHeight });
     if (beforeRef.current) {
       beforeRef.current.width = image.naturalWidth;
       beforeRef.current.height = image.naturalHeight;
@@ -134,10 +139,20 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   }, [room, uploadFile, aiAfterSrc, selected, recipe, system, tab]);
 
   useEffect(() => {
-    measureStage();
-    window.addEventListener("resize", measureStage);
-    return () => window.removeEventListener("resize", measureStage);
-  }, [room, uploadFile, aiAfterSrc, selected, recipe, system, tab]);
+    const update = () => {
+      setCompactStage(window.innerWidth < 1024);
+      measureStage();
+    };
+    update();
+    window.addEventListener("resize", update);
+    const stage = stageRef.current;
+    const observer = stage ? new ResizeObserver(() => measureStage()) : null;
+    if (stage && observer) observer.observe(stage);
+    return () => {
+      window.removeEventListener("resize", update);
+      observer?.disconnect();
+    };
+  }, [room, uploadFile, aiAfterSrc, selected, recipe, system, tab, compactStage, photoSize.width, photoSize.height, config]);
 
   function splitFromClientX(clientX: number) {
     const stage = stageRef.current;
@@ -147,13 +162,47 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     setSplit(Math.max(0, Math.min(100, (x / imageBox.width) * 100)));
   }
 
-  async function onUpload(fileList: FileList | null) {
+  async function requestAiPreview(dataUrl: string) {
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch(`${API_URL}/public/visualizer/${encodeURIComponent(slug)}/preview`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(publicPreviewRequestBody({
+          dataBase64: dataUrl,
+          blendId: selected?.id,
+          floorSystem: tab === "customize" ? "flake" : system,
+          customBlend: recipe,
+        })),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.dataBase64 && data.mode === "openai") {
+        setAiAfterSrc(`data:image/png;base64,${data.dataBase64}`);
+        setNotice("Preview ready.");
+      } else {
+        setAiAfterSrc(null);
+        setNotice("Showing an instant coating preview of your photo.");
+      }
+    } catch {
+      setAiAfterSrc(null);
+      setNotice("Showing an instant coating preview of your photo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onUpload(fileList: FileList | null, input?: HTMLInputElement | null) {
     const file = fileList?.[0];
+    if (input) input.value = "";
     if (!file) return;
-    if (file.size > 8_000_000) {
-      setNotice("Photos need to be under 8 MB.");
+    const problem = validateVisualizerPhoto(file);
+    if (problem) {
+      setUploadError(problem);
+      setNotice("");
       return;
     }
+    setUploadError("");
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result ?? ""));
@@ -165,32 +214,14 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     setAiAfterSrc(null);
     setRoom(null);
     setRoomOpen(false);
-    setBusy(true);
-    setNotice("");
-    try {
-      const response = await fetch(`${API_URL}/public/visualizer/${encodeURIComponent(slug)}/preview`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          dataBase64: dataUrl,
-          blendId: selected?.id,
-          customBlend: recipe,
-          floorSystem: system,
-        }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data.dataBase64 && data.mode === "openai") {
-        setAiAfterSrc(`data:image/png;base64,${data.dataBase64}`);
-        setNotice("Preview ready.");
-      } else {
-        setNotice("Showing an instant coating preview of your photo.");
-      }
-    } catch {
-      setNotice("Showing an instant coating preview of your photo.");
-    } finally {
-      setBusy(false);
-    }
   }
+
+  useEffect(() => {
+    if (!uploadFile || !selected) return;
+    void requestAiPreview(uploadFile);
+    // Re-render the uploaded photo whenever the chosen floor changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uploadFile, selected?.id, recipe, system, tab, slug]);
 
   function download() {
     const canvas = afterRef.current;
@@ -223,23 +254,34 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-[#eef1f4] text-ink" data-testid="public-visualizer">
-      <header className="flex items-center justify-between gap-3 border-b border-line bg-white px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          {config.company.logoUrl ? <img alt="" src={config.company.logoUrl} className="h-9 w-9 rounded object-contain" /> : <div className="grid h-9 w-9 place-items-center rounded bg-ink text-[11px] font-bold text-white">{config.company.name.slice(0, 2)}</div>}
-          <div className="min-w-0">
-            <p className="truncate font-display text-base font-bold">{config.company.name}</p>
-            {config.company.phone ? <a className="text-[11px] text-muted" href={`tel:${config.company.phone}`}>{config.company.phone}</a> : <p className="text-[11px] text-muted">Floor visualizer</p>}
+      <header className="border-b border-line bg-white px-3 py-2">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-start gap-2 lg:items-center">
+            {config.company.logoUrl ? <img alt="" src={config.company.logoUrl} className="h-9 w-9 shrink-0 rounded object-contain" /> : <div className="grid h-9 w-9 shrink-0 place-items-center rounded bg-ink text-[11px] font-bold text-white">{config.company.name.slice(0, 2)}</div>}
+            <div className="min-w-0">
+              <p className="font-display text-base font-bold leading-snug break-words">{config.company.name}</p>
+              {config.company.phone ? <a className="text-[11px] text-muted" href={`tel:${config.company.phone}`}>{config.company.phone}</a> : <p className="text-[11px] text-muted">Floor visualizer</p>}
+            </div>
           </div>
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold" data-testid="change-room" onClick={() => setRoomOpen(true)}>Change Room</button>
-          <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold" data-testid="download-snapshot" onClick={download}>Download snapshot</button>
-          <button type="button" className="rounded-lg px-3 py-1.5 text-[12px] font-bold text-white" style={{ background: accent }} data-testid="save-design" onClick={() => setLeadOpen(true)}>Save Design & Get Free Estimate</button>
+          <div className="flex items-center gap-2">
+            <button type="button" className="min-h-11 flex-1 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold lg:flex-none lg:px-3" data-testid="change-room" onClick={() => setRoomOpen(true)}>Change Room</button>
+            <button type="button" className="min-h-11 flex-1 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold lg:flex-none lg:px-3" data-testid="download-snapshot" onClick={download}>
+              <span className="lg:hidden">Download</span>
+              <span className="hidden lg:inline">Download snapshot</span>
+            </button>
+            <button type="button" className="min-h-11 flex-1 rounded-lg px-2 py-2 text-[12px] font-bold text-white lg:flex-none lg:px-3" style={{ background: accent }} data-testid="save-design" onClick={() => setLeadOpen(true)}>
+              <span className="lg:hidden">Free Estimate</span>
+              <span className="hidden lg:inline">Save Design & Get Free Estimate</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <section className="relative min-h-0 flex-1 bg-[#2b3138]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
+        <section
+          className={`relative w-full bg-[#2b3138] ${compactStage ? "shrink-0" : "min-h-0 flex-1"}`}
+          style={compactStage && photoSize.width && photoSize.height ? { aspectRatio: `${photoSize.width} / ${photoSize.height}` } : compactStage ? { minHeight: "42vh" } : undefined}
+        >
           <div
             ref={stageRef}
             className="absolute inset-0 touch-none"
@@ -260,7 +302,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               <div className="absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
                 <canvas ref={beforeRef} className="h-full w-full" />
               </div>
-              <div className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white shadow" style={{ left: `${split}%` }} data-testid="before-after-handle">
+              <div className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white shadow" style={{ left: `clamp(1rem, ${split}%, calc(100% - 1rem))` }} data-testid="before-after-handle">
                 <span className="absolute left-1/2 top-1/2 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white bg-white/95 text-[11px] font-bold text-ink shadow">↔</span>
               </div>
             </div>
@@ -269,7 +311,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             <span className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
           </div>
           <button type="button" className="absolute bottom-14 left-1/2 z-20 -translate-x-1/2 rounded-full bg-white px-4 py-2 text-[12px] font-bold shadow lg:hidden" onClick={() => setDrawer(true)}>Browse floors</button>
-          {busy ? <p className="absolute left-3 bottom-3 rounded bg-white/90 px-2 py-1 text-[11px]">Updating preview…</p> : null}
+          {busy ? <p className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/95 px-4 py-2 text-[13px] font-semibold shadow" data-testid="rendering-floor">Rendering your floor…</p> : null}
           {notice ? <p className="absolute left-3 top-10 rounded bg-white/90 px-2 py-1 text-[11px]">{notice}</p> : null}
         </section>
 
@@ -303,14 +345,21 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
                     <p className="px-3 py-2 text-sm font-bold">{selected.name}</p>
                   </div>
                 ) : null}
-                <div className="grid grid-cols-2 gap-2">
-                  {blends.map((blend) => (
-                    <button key={blend.id} type="button" className={`rounded-lg border p-1.5 text-left ${blend.id === selected?.id ? "border-ink ring-2 ring-ink/15" : "border-line"}`} data-testid={`blend-${blend.id}`} onClick={() => setBlendId(blend.id)}>
-                      {blend.image ? <img alt="" src={blend.image} className="h-16 w-full rounded object-cover" /> : <span className="flex h-16 overflow-hidden rounded">{blend.colors.map((color) => <span key={color} className="flex-1" style={{ background: color }} />)}</span>}
-                      <span className="mt-1 block text-[11px] font-semibold">{blend.name}</span>
-                    </button>
-                  ))}
-                </div>
+                {blends.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-line px-3 py-6 text-center" data-testid="blend-search-empty">
+                    <p className="text-sm font-semibold">No matching floors found</p>
+                    <button type="button" className="mt-3 min-h-11 rounded-lg border border-line px-3 py-2 text-[12px] font-semibold" data-testid="clear-blend-search" onClick={() => { setQuery(""); setFilter(null); }}>Clear search</button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {blends.map((blend) => (
+                      <button key={blend.id} type="button" className={`rounded-lg border p-1.5 text-left ${blend.id === selected?.id ? "border-ink ring-2 ring-ink/15" : "border-line"}`} data-testid={`blend-${blend.id}`} onClick={() => setBlendId(blend.id)}>
+                        {blend.image ? <img alt="" src={blend.image} className="h-16 w-full rounded object-cover" /> : <span className="flex h-16 overflow-hidden rounded">{blend.colors.map((color) => <span key={color} className="flex-1" style={{ background: color }} />)}</span>}
+                        <span className="mt-1 block text-[11px] font-semibold">{blend.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </>
             ) : (
               <div className="grid gap-3" data-testid="custom-blend-builder">
@@ -365,9 +414,10 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               ))}
             </div>
             <h3 className="mt-4 text-sm font-bold">Upload Your Floor</h3>
-            <label className="mt-2 flex cursor-pointer items-center justify-center rounded-xl border border-dashed border-line px-3 py-6 text-sm">
+            {uploadError ? <p className="mt-2 rounded-lg bg-[#fff1f0] px-3 py-2 text-sm font-semibold text-attention" data-testid="upload-error" role="alert">{uploadError}</p> : null}
+            <label className="mt-2 flex min-h-11 cursor-pointer items-center justify-center rounded-xl border border-dashed border-line px-3 py-6 text-sm">
               Upload a garage, patio, or concrete photo
-              <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" data-testid="upload-floor" onChange={(event) => void onUpload(event.target.files)} />
+              <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" data-testid="upload-floor" onChange={(event) => void onUpload(event.target.files, event.target)} />
             </label>
           </div>
         </div>
@@ -388,7 +438,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             roomType: roomLabel,
             floorSystem: tab === "customize" ? "flake" : system,
             blendId: tab === "customize" ? undefined : selected?.id,
-            customBlend: recipe,
+            ...(recipe ? { customBlend: recipe } : {}),
             previewBase64: afterRef.current ? canvasToPng(afterRef.current) : undefined,
             photoBase64: uploadFile,
           }}
@@ -427,10 +477,18 @@ function LeadModal({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" data-testid="lead-modal">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-4" data-testid="lead-modal" onClick={onClose}>
       <form
-        className="w-full max-w-lg rounded-2xl bg-white p-4"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4"
+        onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => {
           event.preventDefault();
           const form = new FormData(event.currentTarget);
@@ -445,7 +503,6 @@ function LeadModal({
               phone: form.get("phone"),
               email: form.get("email"),
               address1: form.get("address1"),
-              city: form.get("city"),
               squareFeet: form.get("squareFeet"),
               roomType: form.get("roomType"),
               sharePhoto: form.get("sharePhoto") === "on",
@@ -459,7 +516,7 @@ function LeadModal({
       >
         <div className="flex items-start justify-between gap-2">
           <h2 className="font-display text-xl font-bold">Save Design & Get Free Estimate</h2>
-          <button type="button" onClick={onClose}>Close</button>
+          <button type="button" className="grid min-h-11 min-w-11 place-items-center rounded-lg px-3 text-sm font-semibold" onClick={onClose}>Close</button>
         </div>
         {preview ? <img alt="Your floor preview" src={preview} className="mt-3 h-36 w-full rounded-lg object-cover" /> : null}
         <p className="mt-2 text-sm text-muted">{roomLabel} · {blendName}</p>
@@ -467,12 +524,11 @@ function LeadModal({
           <label className="grid gap-1 text-[12px] font-semibold sm:col-span-2">Name<input required name="name" className="h-9 rounded-lg border border-line px-2" data-testid="lead-name" /></label>
           <label className="grid gap-1 text-[12px] font-semibold">Phone<input required name="phone" className="h-9 rounded-lg border border-line px-2" data-testid="lead-phone" /></label>
           <label className="grid gap-1 text-[12px] font-semibold">Email<input required type="email" name="email" className="h-9 rounded-lg border border-line px-2" data-testid="lead-email" /></label>
-          <label className="grid gap-1 text-[12px] font-semibold sm:col-span-2">Property address / city<input name="address1" className="h-9 rounded-lg border border-line px-2" /></label>
-          <label className="grid gap-1 text-[12px] font-semibold">City<input name="city" className="h-9 rounded-lg border border-line px-2" /></label>
-          <label className="grid gap-1 text-[12px] font-semibold">Approximate sq ft<input name="squareFeet" inputMode="decimal" className="h-9 rounded-lg border border-line px-2" /></label>
+          <label className="grid gap-1 text-[12px] font-semibold sm:col-span-2">Property address or city<input name="address1" className="h-11 rounded-lg border border-line px-2" /></label>
+          <label className="grid gap-1 text-[12px] font-semibold">Approximate sq ft<input name="squareFeet" inputMode="decimal" className="h-11 rounded-lg border border-line px-2" /></label>
           <label className="grid gap-1 text-[12px] font-semibold sm:col-span-2">Room type<input name="roomType" defaultValue={roomLabel} className="h-9 rounded-lg border border-line px-2" /></label>
         </div>
-        <label className="mt-3 flex items-start gap-2 text-[12px]"><input type="checkbox" name="sharePhoto" className="mt-0.5" /> Share my floor photo with the contractor for estimate prep</label>
+        <label className="mt-3 flex min-h-11 items-center gap-3 text-[12px] leading-snug"><input type="checkbox" name="sharePhoto" className="h-5 w-5 shrink-0" /> Share floor photo for estimate prep</label>
         {error ? <p className="mt-2 text-sm text-attention">{error}</p> : null}
         <button type="submit" disabled={busy} className="mt-4 w-full rounded-lg py-2 text-sm font-bold text-white" style={{ background: accent }} data-testid="submit-lead">{busy ? "Sending…" : "Get my free estimate"}</button>
       </form>
