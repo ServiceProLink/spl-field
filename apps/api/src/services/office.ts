@@ -1601,7 +1601,13 @@ export function publicEstimate(db: DB, token: string) {
   const publicView = toPublicEstimate(presentEstimate(db, row));
   // Settings > Features "Hide material lines from customers": one Materials line per option.
   publicView.options = publicView.options.map((option) => ({ ...option, lines: customerLines(db, row.company_id, option.lines, `materials-${option.id}`) }));
-  return { company, estimate: { ...withDeposit(db, row, publicView), terms: publicTerms(db, row), photos: customerPhotosForEstimate(db, row.id) }, payments: publicPaymentOptions(db, row.company_id) };
+  const visualizations = many<{ id: string; swatch_name: string; surface_type: string }>(db, `SELECT id, swatch_name, surface_type FROM floor_visualizations WHERE estimate_id = ? AND company_id = ? AND attached = 1 ORDER BY created_at`, row.id, row.company_id).map((item) => ({
+    id: item.id,
+    swatchName: item.swatch_name,
+    surfaceType: item.surface_type,
+    caption: "Illustrative preview",
+  }));
+  return { company, estimate: { ...withDeposit(db, row, publicView), terms: publicTerms(db, row), photos: customerPhotosForEstimate(db, row.id), visualizations, publicToken: row.public_token }, payments: publicPaymentOptions(db, row.company_id) };
 }
 
 export function approvePublicEstimate(deps: AppDeps, token: string, input: Record<string, unknown>, meta?: { ip?: string; userAgent?: string }) {
@@ -1700,7 +1706,7 @@ export function renderEstimatePage(deps: AppDeps, token: string, layout = "simpl
   if (!row) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
   const { company, estimate, links } = customerDocument(deps, row);
   const chosen = layout === "stacked" || estimate.layout === "stacked" ? "stacked" : layout === "side" || estimate.layout === "side" ? "side" : "simple";
-  return renderEstimateDocument(company, estimate, { ...links, termsHref: links.termsUrl }, { embed: options.embed, layout: chosen, now: deps.now() });
+  return renderEstimateDocument(company, estimate, { ...links, termsHref: links.termsUrl, visualizerBase: `${deps.publicApiUrl.replace(/\/$/, "")}/public/estimates/${row.public_token}/visualizations` }, { embed: options.embed, layout: chosen, now: deps.now() });
 }
 
 export function renderEstimatePdf(deps: AppDeps, token: string): Uint8Array {

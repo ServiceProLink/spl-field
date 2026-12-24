@@ -90,6 +90,7 @@ export type DocEstimate = {
   flakeSwatches?: { id: string; name: string; hex: string }[];
   selectedFlakeColor?: string | null;
   financing?: { enabled: boolean; apr: number; termMonths: number; applyUrl: string | null; disclosure: string } | null;
+  visualizations?: { id: string; swatchName: string; surfaceType: string; caption: string }[];
 };
 
 export type DocLinks = {
@@ -101,6 +102,8 @@ export type DocLinks = {
   pdfUrl: string;
   /** Absolute logo URL for email (many inboxes block data: images). */
   logoUrl?: string | null;
+  /** Public before/after image base for attached floor previews. */
+  visualizerBase?: string | null;
 };
 
 export type OptionTotals = OptionPricing & { monthly?: number | null };
@@ -235,6 +238,26 @@ function initials(name: string): string {
 
 function todayKey(now: Date, timezone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+function floorPreviewHtml(estimate: DocEstimate, visualizerBase?: string | null): string {
+  const items = estimate.visualizations ?? [];
+  if (!items.length || !visualizerBase) return "";
+  const cards = items
+    .map((item, index) => {
+      const before = `${visualizerBase}/${encodeURIComponent(item.id)}/before`;
+      const after = `${visualizerBase}/${encodeURIComponent(item.id)}/after`;
+      return `<div class="ba" data-ba="${index}">
+        <img class="after" alt="After: ${esc(item.swatchName)} coated floor" src="${esc(after)}" />
+        <div class="before-wrap"><img alt="Before: bare concrete" src="${esc(before)}" /></div>
+        <span class="ba-label b">Before</span><span class="ba-label a">After</span>
+        <input type="range" min="0" max="100" value="50" aria-label="Compare before and after floor preview" />
+        <script>(function(){var root=document.currentScript&&document.currentScript.parentElement;if(!root)return;var wrap=root.querySelector(".before-wrap");var img=wrap&&wrap.querySelector("img");var range=root.querySelector("input");function fit(){if(img)img.style.width=root.clientWidth+"px"}function set(v){if(wrap)wrap.style.width=v+"%"}fit();set(range?range.value:50);if(range)range.addEventListener("input",function(){set(range.value)});addEventListener("resize",fit);if(img)img.addEventListener("load",fit)})();</script>
+      </div>
+      <p class="fine" style="color:#344252;font-size:13px">${esc(item.caption || "Illustrative preview")} · ${esc(item.swatchName)}. Existing expansion and control joints stay visible. Colors can vary from the finished floor.</p>`;
+    })
+    .join("");
+  return `<section class="block" data-testid="floor-preview"><h3>Your floor preview</h3>${cards}</section>`;
 }
 
 export type DocState = "open" | "approved" | "declined" | "expired";
@@ -428,6 +451,13 @@ ${layout === "side" ? ".options .line .q,.options .line .p,.options .line.head .
 .block h3{margin:0 0 6px;font-size:14px;font-weight:700}
 .kv{border-collapse:collapse;font-variant-numeric:tabular-nums}.kv td{padding:2px 24px 2px 0}.kv td:last-child{font-weight:700}
 .note{margin:6px 0 0;color:#344252;font-size:13.5px}
+.ba{position:relative;overflow:hidden;border-radius:12px;border:1px solid var(--line);background:#111;aspect-ratio:4/3;margin-top:8px}
+.ba img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ba .after{z-index:1}.ba .before-wrap{position:absolute;inset:0 auto 0 0;width:50%;overflow:hidden;z-index:2;border-right:2px solid #fff}
+.ba .before-wrap img{width:100%;max-width:none;height:100%;object-fit:cover}
+.ba input{position:absolute;left:0;right:0;bottom:10px;z-index:3;width:calc(100% - 24px);margin:0 12px}
+.ba-label{position:absolute;top:10px;z-index:3;background:rgba(13,43,78,.72);color:#fff;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px}
+.ba-label.b{left:10px}.ba-label.a{right:10px}
 .cta{text-align:center;padding:22px 0 8px}
 .btn{display:inline-block;background:var(--accent);color:#fff;font-weight:700;font-size:16px;border-radius:999px;padding:14px 28px}
 .fine{font-size:12.5px;color:var(--muted);margin:10px 0 0}
@@ -467,6 +497,7 @@ ${layout === "side" ? ".options .line .q,.options .line .p,.options .line.head .
     </div>
     ${estimate.jobTypeLabel?.trim() ? `<section class="overview" data-testid="job-type"><div class="label">Project type</div><p><b>${esc(estimate.jobTypeLabel.trim())}</b></p></section>` : ""}
     ${estimate.summary?.trim() ? `<section class="overview"><div class="label">Project overview</div><p>${esc(estimate.summary.trim())}</p></section>` : ""}
+    ${floorPreviewHtml(estimate, links.visualizerBase)}
     ${multi && state === "open" ? `<p class="sub" style="margin:0 0 10px">Choose one option when you approve.</p>` : ""}
     <div class="options">${optionHtml}</div>
     ${flake}

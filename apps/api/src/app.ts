@@ -84,6 +84,18 @@ import { readToken, signToken } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ask, askSuggestions } from "./services/ai/ask";
 import { listEstimatePhotos, listPhotoIssues, readEstimatePhoto, resolvePhotoIssue, saveEstimatePhoto } from "./services/photos";
+import {
+  attachVisualization,
+  createFloorSwatch,
+  detachVisualization,
+  generateFloorPreview,
+  getVisualization,
+  listFloorSwatches,
+  listVisualizations,
+  readPublicVisualizationImage,
+  readVisualizationImage,
+  updateFloorSwatch,
+} from "./services/floorVisualizer";
 import { createPhotoIssue, getPhotoIssue, listPhotoIssueRecords, readPhotoIssueImage, resolvePhotoIssueRecord } from "./services/photoIssues";
 import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
 import { askMode, satelliteMeasureOn } from "./services/capabilities";
@@ -380,6 +392,16 @@ export function createApp(deps: AppDeps) {
     return c.body(bytes, 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
   });
 
+  app.get("/visualizer/:id/:side/content", (c) => {
+    const header = c.req.header("authorization") ?? "";
+    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    const image = readVisualizationImage(deps.db, user, c.req.param("id"), c.req.param("side"));
+    return c.body(new Uint8Array(readFileSync(image.path)), 200, { "Content-Type": image.contentType, "Cache-Control": "private, max-age=3600" });
+  });
+
   // Customer links (estimates, invoices, job share pages, terms) stop working once a company is closed.
   app.use("/public/*", async (c, next) => {
     const match = c.req.path.match(/^\/public\/(estimates|invoices|jobs|companies)\/([^/]+)/);
@@ -615,6 +637,11 @@ export function createApp(deps: AppDeps) {
     const photo = est ? one<{ storage_path: string; content_type: string }>(deps.db, `SELECT storage_path, content_type FROM estimate_photos WHERE id = ? AND estimate_id = ? AND show_customer = 1 AND category <> 'issue'`, c.req.param("photoId"), est.id) : undefined;
     if (!photo) throw new ApiError(404, "NOT_FOUND", "Photo not found.");
     return c.body(new Uint8Array(readFileSync(photo.storage_path)), 200, { "Content-Type": photo.content_type, "Cache-Control": "public, max-age=600" });
+  });
+
+  app.get("/public/estimates/:token/visualizations/:id/:side", (c) => {
+    const image = readPublicVisualizationImage(deps.db, c.req.param("token"), c.req.param("id"), c.req.param("side"));
+    return c.body(new Uint8Array(image.bytes), 200, { "Content-Type": image.contentType, "Cache-Control": "public, max-age=600" });
   });
 
   app.get("/public/estimates/:token", (c) => c.json(publicEstimate(deps.db, c.req.param("token"))));
@@ -2213,6 +2240,18 @@ export function createApp(deps: AppDeps) {
     assertUserPermission(c.get("user"), deps.db, "add_edit_jobs");
     return c.json({ estimate: createEstimate(deps, c.get("user"), await readJson(c)) }, 201);
   });
+
+  // AI Floor / Job Visualizer. Photos stay on this company. Tests and DEMO_MODE use the local mock preview.
+  authed.get("/visualizer/swatches", (c) => c.json(listFloorSwatches(deps.db, c.get("user"), c.req.query("archived") === "1")));
+  authed.post("/visualizer/swatches", async (c) => c.json(createFloorSwatch(deps, c.get("user"), await readJson(c)), 201));
+  authed.patch("/visualizer/swatches/:id", async (c) => c.json(updateFloorSwatch(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/visualizer/generate", async (c) => c.json(await generateFloorPreview(deps, c.get("user"), await readJson(c)), 201));
+  authed.get("/visualizer/:id", (c) => c.json(getVisualization(deps.db, c.get("user"), c.req.param("id"))));
+  authed.post("/visualizer/:id/attach", async (c) => c.json(attachVisualization(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/visualizer/:id/detach", (c) => c.json(detachVisualization(deps, c.get("user"), c.req.param("id"))));
+  authed.get("/estimates/:id/visualizations", (c) => c.json(listVisualizations(deps.db, c.get("user"), { estimateId: c.req.param("id") })));
+  authed.get("/leads/:id/visualizations", (c) => c.json(listVisualizations(deps.db, c.get("user"), { leadId: c.req.param("id") })));
+  authed.get("/jobs/:id/visualizations", (c) => c.json(listVisualizations(deps.db, c.get("user"), { jobId: c.req.param("id") })));
 
   // Estimate photos (site / measurement / issue) and the office's issue list. Nothing here texts or emails anyone.
   authed.get("/estimates/:id/photos", (c) => c.json({ photos: listEstimatePhotos(deps.db, c.get("user"), c.req.param("id")) }));

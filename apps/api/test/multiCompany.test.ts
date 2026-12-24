@@ -115,6 +115,8 @@ function fillPath(db: Ctx["db"], path: string, victim: string): string {
     [/^\/lead-sources\//, "lead_sources"],
     [/^\/automations\//, "pipeline_automations"],
     [/^\/price-book\/items\//, "price_book_items"],
+    [/^\/visualizer\/swatches\//, "floor_swatches"],
+    [/^\/visualizer\//, "floor_visualizations"],
     [/^\/checklist-templates\//, "checklist_templates"],
     [/^\/platform\/companies\//, "companies"],
   ];
