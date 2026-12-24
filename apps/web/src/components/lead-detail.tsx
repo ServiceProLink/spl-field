@@ -14,6 +14,7 @@ import { API_URL, api, getToken } from "@/lib/api";
 import { formatLeadAddress } from "@/lib/lead-address";
 import { money, prettyDate } from "@/lib/palette";
 import { WalkAndTalkButton } from "@/components/walk-and-talk";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 export type LeadDetailRecord = {
   id: string;
@@ -70,6 +71,7 @@ export function LeadDetailDrawer({
   const [busy, setBusy] = useState(false);
   const [measuring, setMeasuring] = useState(false);
   const [satellite, setSatellite] = useState(process.env.NEXT_PUBLIC_DEMO_MODE === "1");
+  const companyFeatures = useCompanyFeatures();
   useEffect(() => {
     api<{ features?: { satellite?: boolean } }>("/auth/me").then((me) => { if (me.features?.satellite) setSatellite(true); }).catch(() => undefined);
   }, []);
@@ -252,11 +254,13 @@ export function LeadDetailDrawer({
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-[10px] font-semibold uppercase text-muted">Measurements</p>
-                  {satellite ? <button type="button" className="text-[11px] font-semibold text-accent" data-testid="lead-satellite-measure" onClick={() => setMeasuring(true)}>Measure from satellite</button> : null}
+                  {satellite && companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? <button type="button" className="text-[11px] font-semibold text-accent" data-testid="lead-satellite-measure" onClick={() => setMeasuring(true)}>Measure from satellite</button> : null}
                 </div>
+                {companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? (
                 <div className="mt-1">
                   <MeasureHistory path={`/leads/${lead.id}/measurements`} title="Lead measurements" emptyText="No measurements on this lead yet." />
                 </div>
+                ) : null}
               </div>
               <div>
                 <p className="text-[10px] font-semibold uppercase text-muted">Photos</p>
@@ -294,15 +298,15 @@ export function LeadDetailDrawer({
         {lead && !editing ? (
           <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3">
             {canConvert ? <Button type="button" size="sm" variant="outline" data-testid="lead-detail-edit" onClick={() => setEditing(true)}>Edit</Button> : null}
-            {canConvert ? <FloorVisualizer leadId={lead.id} /> : null}
+            {canConvert && companyFeatureOn(companyFeatures, "aiFloorVisualizer") ? <FloorVisualizer leadId={lead.id} /> : null}
             {canConvert ? <Button type="button" size="sm" data-testid="lead-detail-estimate" disabled={busy} onClick={() => void convert("estimate")}>To estimate</Button> : null}
-            {canConvert ? <WalkAndTalkButton leadId={lead.id} onApplied={(estimateId) => { window.location.href = `/estimates/${estimateId}`; }} /> : null}
+            {canConvert && companyFeatureOn(companyFeatures, "voiceToEstimate") ? <WalkAndTalkButton leadId={lead.id} onApplied={(estimateId) => { window.location.href = `/estimates/${estimateId}`; }} /> : null}
             {canConvert ? <Button type="button" size="sm" variant="outline" data-testid="lead-detail-job" disabled={busy} onClick={() => void convert("job")}>To job</Button> : null}
             {canConvert ? <DeleteButton kind="lead" id={lead.id} noun="lead" variant="ghost" className="h-8 px-2 text-[12px] text-attention" onDeleted={() => { onDeleted?.(); onClose(); }} /> : null}
           </div>
         ) : null}
       </aside>
-      {measuring && lead ? (
+      {measuring && lead && companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? (
         <SatelliteMeasure
           leadId={lead.id}
           optionId=""

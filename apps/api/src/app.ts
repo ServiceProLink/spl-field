@@ -45,7 +45,7 @@ import { Hono } from "hono";
 import { registerFeatureGate, registerParityPublic, registerParityRoutes, registerRound2Public, registerRound2Routes } from "./parityRoutes";
 import { userLanguage } from "./services/round2";
 import { autoInvoiceOnFinish } from "./services/work";
-import { companyFeatures } from "./services/features";
+import { companyFeatures, featureOn } from "./services/features";
 import { cors } from "hono/cors";
 import { many, one, run } from "./db";
 import { loadUser, loadUserByEmail, requireDispatch } from "./services/access";
@@ -404,6 +404,7 @@ export function createApp(deps: AppDeps) {
     const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    if (!featureOn(deps.db, user.companyId, "aiFloorVisualizer")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
     const image = readVisualizationImage(deps.db, user, c.req.param("id"), c.req.param("side"));
     return c.body(new Uint8Array(readFileSync(image.path)), 200, { "Content-Type": image.contentType, "Cache-Control": "private, max-age=3600" });
   });
@@ -411,6 +412,7 @@ export function createApp(deps: AppDeps) {
   app.get("/public/after-photos/:token", (c) => {
     const photo = readPublicAfterPhoto(deps.db, c.req.param("token"));
     if (!photo) return c.text("Not found", 404);
+    if (!featureOn(deps.db, photo.companyId, "beforeAfterMarketing")) return c.text("Not found", 404);
     const bytes = new Uint8Array(readFileSync(photo.path));
     const download = c.req.query("download") === "1";
     return c.body(bytes, 200, {
@@ -427,6 +429,7 @@ export function createApp(deps: AppDeps) {
     const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    if (!featureOn(deps.db, user.companyId, "beforeAfterMarketing")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
     const marketing = jobMarketingOverview(deps, user, c.req.param("id"));
     if (!marketing.afterPhoto) return c.json({ error: { code: "NOT_FOUND", message: "No clean After photo is available for this job." } }, 404);
     const photo = readPhoto(deps.db, user, marketing.afterPhoto.id);
@@ -439,6 +442,7 @@ export function createApp(deps: AppDeps) {
     const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    if (!featureOn(deps.db, user.companyId, "beforeAfterMarketing")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
     const file = readJobCollage(deps, user, c.req.param("id"), c.req.param("collageId"));
     return c.body(new Uint8Array(file.bytes), 200, { "Content-Type": file.contentType, "Cache-Control": "private, max-age=3600" });
   });
@@ -684,6 +688,8 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/public/estimates/:token/visualizations/:id/:side", (c) => {
+    const estimate = one<{ company_id: string }>(deps.db, `SELECT company_id FROM estimates WHERE public_token = ?`, c.req.param("token"));
+    if (!estimate || !featureOn(deps.db, estimate.company_id, "aiFloorVisualizer")) throw new ApiError(404, "NOT_FOUND", "Floor preview not found.");
     const image = readPublicVisualizationImage(deps.db, c.req.param("token"), c.req.param("id"), c.req.param("side"));
     return c.body(new Uint8Array(image.bytes), 200, { "Content-Type": image.contentType, "Cache-Control": "public, max-age=600" });
   });
@@ -693,7 +699,11 @@ export function createApp(deps: AppDeps) {
     return c.json(publicEstimate(deps.db, c.req.param("token")));
   });
 
-  app.get("/public/track/:token", (c) => c.json(publicTracking(deps, c.req.param("token")), 200, { "Cache-Control": "no-store" }));
+  app.get("/public/track/:token", (c) => {
+    const session = one<{ company_id: string }>(deps.db, `SELECT company_id FROM tracking_sessions WHERE token = ?`, c.req.param("token"));
+    if (session && !featureOn(deps.db, session.company_id, "routeDispatchTracker")) throw new ApiError(404, "NOT_FOUND", "This tracking link isn't valid.");
+    return c.json(publicTracking(deps, c.req.param("token")), 200, { "Cache-Control": "no-store" });
+  });
 
   app.post("/public/estimates/:token/approve", async (c) => {
     // Fly-Client-IP is set by the edge and can't be spoofed by the browser; X-Forwarded-For is a fallback for local runs.

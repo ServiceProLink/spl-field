@@ -11,6 +11,7 @@ import { AddressSuggest } from "../office/AddressSuggest";
 import { HousePhoto } from "../office/HousePhoto";
 import { CreateExtras, emptyExtras, extrasTimes, linesPayload } from "../office/CreateExtras";
 import { WalkAndTalkCard } from "../office/WalkAndTalk";
+import { featureOn } from "../features";
 
 /**
  * New estimate (office only; POST /estimates is office-only on the server too).
@@ -109,7 +110,7 @@ export function NewEstimateScreen({ customerId, onBack, onCreated, onAiDraft }: 
     <KeyboardScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ Back</Text></Pressable>
       <Text style={ui.title}>New estimate</Text>
-      {customerId ? <WalkAndTalkCard customerId={customerId} onApplied={onCreated} /> : null}
+      {customerId && featureOn("voiceToEstimate") ? <WalkAndTalkCard customerId={customerId} onApplied={onCreated} /> : null}
       {onAiDraft && ask.status?.ai.canDraft ? (
         <Pressable style={[ui.secondaryFit, { alignSelf: "stretch" }]} onPress={() => onAiDraft(customerId)} testID="new-estimate-ai" accessibilityRole="button">
           <Text style={ui.secondaryText}>Draft with AI instead</Text>

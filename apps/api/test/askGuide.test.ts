@@ -43,7 +43,7 @@ test("guide names the real feature switches, so a flag change forces a guide upd
   const page = read("app/estimates/[id]/page.tsx");
   assert.match(page, /useState\(process\.env\.NEXT_PUBLIC_DEMO_MODE === "1"\)/);
   assert.match(page, /me\.features\?\.satellite\) setSatellite\(true\)/);
-  assert.match(page, /\{satellite \? <Button[^>]*onClick=\{\(\) => setMeasuring\(true\)\}/);
+  assert.match(page, /\{satellite && companyFeatureOn\(companyFeatures, "satelliteArMeasuring"\) \? <Button[^>]*onClick=\{\(\) => setMeasuring\(true\)\}/);
   const flagged = HELP_ARTICLES.filter((article) => article.requires?.length);
   for (const article of flagged) assert.ok(article.whenOn && article.whenOn.length > 20, `${article.id} says what it does once it's on`);
   // Stripe walkthroughs only exist behind the payments flag.

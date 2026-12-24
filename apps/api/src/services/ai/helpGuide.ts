@@ -333,9 +333,9 @@ const BASE_ARTICLES: HelpArticle[] = [
     area: "Settings",
     href: "/settings/features",
     audience: "office",
-    keywords: ["features", "turn on", "turn off", "enable", "disable", "save card", "card on file", "finger signature", "sign with finger", "tips", "tap to pay", "team chat", "tasks", "service plans", "customer portal", "calendar sync", "gps stamp", "arrival window", "recurring jobs", "auto invoice"],
-    steps: ["Go to Settings > \"Features\". On the phone it's More > \"Features\".", "Flip the switch next to a feature. It changes for everyone in your company on the web and in the phone app.", "Only the owner can change switches. Everyone else sees which ones are on."],
-    notes: ["Payment and automation features start off. Core features like recurring jobs, tasks and team chat start on.", "Tap to Pay needs Stripe Terminal before it can take real cards."],
+    keywords: ["features", "turn on", "turn off", "enable", "disable", "save card", "card on file", "finger signature", "sign with finger", "tips", "tap to pay", "team chat", "tasks", "service plans", "customer portal", "calendar sync", "gps stamp", "arrival window", "recurring jobs", "auto invoice", "good better best", "flake picker", "financing", "visualizer", "satellite", "walk and talk", "before after", "route dispatch", "unopened"],
+    steps: ["Go to Settings > \"Features\". On the phone it's More > \"Features\".", "Flip the switch next to a feature. It changes for everyone in your company on the web and in the phone app.", "Only the owner can change switches. Everyone else sees which ones are on.", "Optional tools such as Good / Better / Best, Visualize Floor, Walk & Talk, and route tracking hide completely when they are off."],
+    notes: ["Payment and automation features start off. Core features like recurring jobs, tasks and team chat start on.", "Unopened estimate follow-up starts off. Other optional field tools start on.", "Tap to Pay needs Stripe Terminal before it can take real cards."],
   },
   {
     id: "job-fields",

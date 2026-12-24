@@ -10,6 +10,7 @@ import { loadCompany, presentCompany, recordCustomerSend } from "./office";
 import { reviewUrlFor } from "./marketing";
 import { sendJobMessage } from "./messages";
 import { buildBeforeAfterPng, buildBeforeAfterSvg, decodeImage } from "./collage";
+import { featureOn } from "./features";
 import type { AppDeps, JobRow, SessionUser } from "./types";
 
 type PhotoRow = { id: string; category: string; storage_path: string; content_type: string; company_id: string; job_id: string };
@@ -381,6 +382,7 @@ export async function sendJobReviewRequest(deps: AppDeps, user: SessionUser, job
 }
 
 export function generateDraftsAfterComplete(deps: AppDeps, user: SessionUser, jobId: string) {
+  if (!featureOn(deps.db, user.companyId, "beforeAfterMarketing")) return;
   try {
     generateJobMarketingDrafts(deps, user, jobId);
   } catch {

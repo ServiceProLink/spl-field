@@ -17,7 +17,7 @@ import { pushAppointment, syncJobToGhl } from "./stageSync";
 import type { AppDeps, CustomerRow, JobRow, SessionUser } from "./types";
 import { ghlFor } from "./ghlConnect";
 import { checklistType, cleanAnswer, itemDone, parseOptions, parseValue } from "./checklistTypes";
-import { featureOn } from "./features";
+import { featureOn, requireFeature } from "./features";
 import { missingRequiredJobFields } from "./round2";
 import { emitWebhookEvent } from "./outboundWebhooks";
 import { revokeTrackingFor, startTracking } from "./liveTrack";
@@ -880,6 +880,7 @@ export function readPhoto(db: DB, user: SessionUser, photoId: string): { path: s
 }
 
 export function retagPhoto(deps: AppDeps, user: SessionUser, photoId: string, category: unknown) {
+  requireFeature(deps.db, user.companyId, "beforeAfterMarketing");
   const photo = one<{ id: string; job_id: string; category: string }>(deps.db, `SELECT id, job_id, category FROM photos WHERE id = ? AND company_id = ?`, photoId, user.companyId);
   if (!photo) throw new ApiError(404, "NOT_FOUND", "Photo not found.");
   assertJobAccess(deps.db, user, photo.job_id);

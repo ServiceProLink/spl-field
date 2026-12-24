@@ -3,6 +3,7 @@ import { many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { estimateLink, recordCustomerSend } from "./office";
 import { withStopFooter } from "./compliance";
+import { featureOn, requireFeature } from "./features";
 import type { AppDeps, SessionUser } from "./types";
 
 const DAY = 86_400_000;
@@ -25,6 +26,7 @@ export function unopenedSettings(db: DB, companyId: string) {
 
 export function updateUnopenedSettings(db: DB, user: SessionUser, input: Record<string, unknown>) {
   requireOffice(user);
+  requireFeature(db, user.companyId, "unopenedEstimateFollowUp");
   const current = unopenedSettings(db, user.companyId);
   const enabled = input.enabled === undefined ? current.enabled : Boolean(input.enabled);
   const autoFollowUp = input.autoFollowUp === undefined ? current.autoFollowUp : Boolean(input.autoFollowUp);
@@ -83,6 +85,9 @@ function listUnopened(db: DB, companyId: string, now: Date): UnopenedRow[] {
 
 export function unopenedQueue(deps: AppDeps, user: SessionUser) {
   requireOffice(user);
+  if (!featureOn(deps.db, user.companyId, "unopenedEstimateFollowUp")) {
+    return { settings: { enabled: false, autoFollowUp: false }, estimates: [] };
+  }
   const settings = unopenedSettings(deps.db, user.companyId);
   const rows = settings.enabled ? listUnopened(deps.db, user.companyId, deps.now()) : [];
   return {
@@ -110,6 +115,7 @@ function reminderBody(deps: AppDeps, companyId: string, row: UnopenedRow): strin
 
 export async function sendUnopenedFollowUp(deps: AppDeps, user: SessionUser, estimateId: string) {
   requireOffice(user);
+  requireFeature(deps.db, user.companyId, "unopenedEstimateFollowUp");
   const settings = unopenedSettings(deps.db, user.companyId);
   if (!settings.enabled) throw new ApiError(409, "FOLLOWUP_OFF", "Turn on unopened estimate follow-up in Settings first.");
   const row = listUnopened(deps.db, user.companyId, deps.now()).find((item) => item.id === estimateId)
@@ -156,6 +162,7 @@ export async function sendUnopenedFollowUp(deps: AppDeps, user: SessionUser, est
 
 /** Optional automated rule: queue a reminder draft-style send through the outbox. Off until the contractor turns it on. */
 export async function runUnopenedAutoFollowUp(deps: AppDeps, companyId: string): Promise<number> {
+  if (!featureOn(deps.db, companyId, "unopenedEstimateFollowUp")) return 0;
   const settings = unopenedSettings(deps.db, companyId);
   if (!settings.enabled || !settings.autoFollowUp) return 0;
   const office = one<{ id: string; name: string; role: string; company_id: string }>(

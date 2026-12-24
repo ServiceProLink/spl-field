@@ -24,6 +24,7 @@ import { useMyAccess } from "@/lib/my-access";
 import { FloorVisualizer } from "@/components/floor-visualizer";
 import { WalkAndTalkButton } from "@/components/walk-and-talk";
 import { JobMarketingPanel, JobPhotoBoard } from "@/components/job-marketing";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
 
@@ -71,6 +72,7 @@ export default function JobPage() {
   const [office, setOffice] = useState(false);
   // Team-page switches: a dispatcher whose "Add and edit jobs" / "Delete and cancel jobs" is off doesn't see those controls (Dec 10 2026).
   const myAccess = useMyAccess();
+  const companyFeatures = useCompanyFeatures();
   const canEditJobs = office && (myAccess?.canEditEstimates ?? true);
   const canDeleteJobs = office && (myAccess?.canDeleteJobs ?? true);
   const [saved, setSaved] = useState("");
@@ -171,7 +173,7 @@ export default function JobPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-2xl font-medium">Job for {job.customer.firstName} {job.customer.lastName}</h1>
-          <FloorVisualizer jobId={job.id} />
+          {companyFeatureOn(companyFeatures, "aiFloorVisualizer") ? <FloorVisualizer jobId={job.id} /> : null}
         </div>
         {canEditJobs || canDeleteJobs ? (
           <div className="flex gap-2">
@@ -262,7 +264,7 @@ export default function JobPage() {
           </section>
           <AddressMap address={job} label="Job site" />
           {job.address1 ? <HousePhoto className="mt-2" address={[job.address1, job.city, job.state, job.postalCode].filter(Boolean).join(", ")} /> : null}
-          <MeasureHistory path={`/jobs/${job.id}/measurements`} title="Job measurements" />
+          {companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? <MeasureHistory path={`/jobs/${job.id}/measurements`} title="Job measurements" /> : null}
           <section className="space-y-2 rounded-lg border border-line bg-white p-3 text-xs">
             <label className="grid gap-1"><span className="font-semibold">Lead source</span>
               <SourceSelect value={job.leadSource} disabled={!canEditJobs} onChange={(value) => void patchJob({ leadSource: value || null }, "Lead source saved.")} />
@@ -291,7 +293,7 @@ export default function JobPage() {
               ))}
             </ul>
           </section>
-          <JobPhotoBoard jobId={job.id} photos={job.photos} office={office} me={me} onChanged={() => void load()} />
+          {companyFeatureOn(companyFeatures, "beforeAfterMarketing") ? <JobPhotoBoard jobId={job.id} photos={job.photos} office={office} me={me} onChanged={() => void load()} /> : null}
         </aside>
         <div className="space-y-3">
           <section className="grid grid-cols-3 gap-2 rounded-lg border border-line bg-white p-3 sm:grid-cols-6">
@@ -312,10 +314,10 @@ export default function JobPage() {
               </button>
             ))}
           <label className="col-span-3 flex items-center gap-2 text-[11px] text-muted sm:col-span-6" data-testid="notify-finish"><input type="checkbox" checked={notifyFinish} onChange={(event) => setNotifyFinish(event.target.checked)} /> Text the customer when I press Finish</label>
-          {(() => {
+          {companyFeatureOn(companyFeatures, "beforeAfterMarketing") ? (() => {
             const photos = photoCompleteness(job.photos.map((photo) => photo.category));
             return photos.warning && job.status !== "complete" ? <p className="col-span-3 rounded border border-dashed border-[#e0b000] bg-[#fffbea] px-2 py-1 text-[11px] text-[#5c4300] sm:col-span-6" data-testid="photo-complete-warning">{photos.warning}</p> : null;
-          })()}
+          })() : null}
           </section>
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-white p-3 text-[12px]">
             <Button type="button" size="sm" disabled={job.status === "complete"} onClick={() => setOmwOpen(true)} data-testid="job-omw">On my way</Button>
@@ -329,7 +331,7 @@ export default function JobPage() {
               onClose={(changed) => { setOmwOpen(false); if (changed) { omwStatus.reload(); void load(); } }}
             />
           ) : null}
-          <LiveTrackPanel kind="job" id={job.id} disabled={job.status === "complete"} />
+          {companyFeatureOn(companyFeatures, "routeDispatchTracker") ? <LiveTrackPanel kind="job" id={job.id} disabled={job.status === "complete"} /> : null}
           <p className="text-[11px] text-muted">Invoice and Pay stay in the office system. Only the On my way button texts the customer, after you confirm.</p>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Schedule and crew</h2>
@@ -345,7 +347,7 @@ export default function JobPage() {
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-medium">Line items</h2>
-              {canEditJobs ? <WalkAndTalkButton jobId={job.id} onApplied={(estimateId) => { window.location.href = `/estimates/${estimateId}`; }} /> : null}
+              {canEditJobs && companyFeatureOn(companyFeatures, "voiceToEstimate") ? <WalkAndTalkButton jobId={job.id} onApplied={(estimateId) => { window.location.href = `/estimates/${estimateId}`; }} /> : null}
             </div>
             <p className="mt-1 text-[11px] text-muted">Pick a price-book item or type a name. Changes save automatically.</p>
             {lines.length === 0 ? <p className="mt-2 rounded bg-paper px-2 py-2 text-muted">No line items yet. Add one below.</p> : null}
@@ -453,7 +455,7 @@ export default function JobPage() {
           </section>
           <JobVisitsPanel jobId={job.id} onChanged={() => void load()} />
           {office ? <JobExtrasPanel jobId={job.id} customerId={job.customer.id} tags={(job as { tags?: string[] }).tags ?? []} onChanged={() => void load()} /> : null}
-          <JobMarketingPanel jobId={job.id} status={job.status} photos={job.photos} />
+          {companyFeatureOn(companyFeatures, "beforeAfterMarketing") ? <JobMarketingPanel jobId={job.id} status={job.status} photos={job.photos} /> : null}
           <JobProfitPanel jobId={job.id} />
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Notes</h2>

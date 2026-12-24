@@ -5,6 +5,7 @@ import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
+import { featureOn } from "../features";
 
 /**
  * Company settings on the phone (step 5), for people with "Update company settings" (dispatchers by default).
@@ -152,6 +153,8 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
         </View>
       ))}
       <Text style={ui.hint}>Time zone: {form.timezone} (change on the web).</Text>
+      {featureOn("beforeAfterMarketing") ? (
+        <>
       <Text style={ui.label}>Google Review URL</Text>
       <TextInput testID="co-reviewUrl" style={ui.input} keyboardType="url" autoCapitalize="none" value={form.reviewUrl ?? ""} onChangeText={(text) => setForm({ ...form, reviewUrl: text })} placeholder="https://" />
       <Text style={ui.hint}>Used when you ask a customer for a review. Must start with https://.</Text>
@@ -160,6 +163,8 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
         <Switch value={Boolean(form.estimatePhotoRelease)} onValueChange={(value) => setForm({ ...form, estimatePhotoRelease: value })} testID="co-estimatePhotoRelease" />
       </View>
       <Text style={ui.hint}>New jobs start with permission to use finished-floor photos in review requests and marketing.</Text>
+        </>
+      ) : null}
 
       <Text style={ui.section}>Business hours</Text>
       <Text style={ui.hint}>When the office is open. The schedule can hide hours outside this window.</Text>

@@ -765,6 +765,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
   );
   return {
     id: row.id,
+    companyId: row.company_id,
     number: row.number,
     status: row.status,
     scheduledStart: row.scheduled_start,
@@ -772,8 +773,8 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     expirationDate: row.expiration_date,
     customerCanApprove: row.customer_can_approve,
     layout: row.layout,
-    packageMode: (row as EstimateRow & { package_mode?: string | null }).package_mode === "tiers" ? "tiers" : "single",
-    offerFlakePicker: Boolean((row as EstimateRow & { offer_flake_picker?: number | null }).offer_flake_picker),
+    packageMode: featureOn(db, row.company_id, "goodBetterBest") && (row as EstimateRow & { package_mode?: string | null }).package_mode === "tiers" ? "tiers" : "single",
+    offerFlakePicker: featureOn(db, row.company_id, "flakeColorPicker") && Boolean((row as EstimateRow & { offer_flake_picker?: number | null }).offer_flake_picker),
     flakeSwatches: estimateFlakeSwatches(db, row.company_id, (row as EstimateRow & { flake_swatches_json?: string | null }).flake_swatches_json),
     selectedFlakeColor: (row as EstimateRow & { selected_flake_color?: string | null }).selected_flake_color ?? null,
     selectedAddonIds: addonIds,
@@ -1214,13 +1215,16 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     );
   }
   if (input.enableTiers === true) {
+    if (!featureOn(db, user.companyId, "goodBetterBest")) throw new ApiError(403, "FEATURE_OFF", "Good / Better / Best packages are turned off for this company. The owner can turn them on in Settings > Features.", { feature: "goodBetterBest" });
     if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "APPROVED", "The customer already approved this estimate, so its packages are locked.");
     enableTierPackages(db, row.id);
   }
   if (input.packageMode === "single" || input.packageMode === "tiers") {
+    if (!featureOn(db, user.companyId, "goodBetterBest")) throw new ApiError(403, "FEATURE_OFF", "Good / Better / Best packages are turned off for this company. The owner can turn them on in Settings > Features.", { feature: "goodBetterBest" });
     run(db, `UPDATE estimates SET package_mode = ? WHERE id = ?`, input.packageMode, row.id);
   }
   if (input.offerFlakePicker !== undefined) {
+    if (!featureOn(db, user.companyId, "flakeColorPicker")) throw new ApiError(403, "FEATURE_OFF", "The flake color picker is turned off for this company. The owner can turn it on in Settings > Features.", { feature: "flakeColorPicker" });
     run(db, `UPDATE estimates SET offer_flake_picker = ? WHERE id = ?`, input.offerFlakePicker ? 1 : 0, row.id);
   }
   updateOptionPresentation(db, row.id, input);
@@ -1615,12 +1619,20 @@ export function publicEstimate(db: DB, token: string) {
   const publicView = toPublicEstimate(presentEstimate(db, row));
   // Settings > Features "Hide material lines from customers": one Materials line per option.
   publicView.options = publicView.options.map((option) => ({ ...option, lines: customerLines(db, row.company_id, option.lines, `materials-${option.id}`) }));
-  const visualizations = many<{ id: string; swatch_name: string; surface_type: string }>(db, `SELECT id, swatch_name, surface_type FROM floor_visualizations WHERE estimate_id = ? AND company_id = ? AND attached = 1 ORDER BY created_at`, row.id, row.company_id).map((item) => ({
-    id: item.id,
-    swatchName: item.swatch_name,
-    surfaceType: item.surface_type,
-    caption: "Illustrative preview",
-  }));
+  if (!featureOn(db, row.company_id, "goodBetterBest")) {
+    publicView.options = publicView.options.map((option) => ({
+      ...option,
+      lines: option.lines.map((line) => ({ ...line, optional: false, optionalDefault: false })),
+    }));
+  }
+  const visualizations = featureOn(db, row.company_id, "aiFloorVisualizer")
+    ? many<{ id: string; swatch_name: string; surface_type: string }>(db, `SELECT id, swatch_name, surface_type FROM floor_visualizations WHERE estimate_id = ? AND company_id = ? AND attached = 1 ORDER BY created_at`, row.id, row.company_id).map((item) => ({
+      id: item.id,
+      swatchName: item.swatch_name,
+      surfaceType: item.surface_type,
+      caption: "Illustrative preview",
+    }))
+    : [];
   return { company, estimate: { ...withDeposit(db, row, publicView), terms: publicTerms(db, row), photos: customerPhotosForEstimate(db, row.id), visualizations, publicToken: row.public_token }, payments: publicPaymentOptions(db, row.company_id) };
 }
 

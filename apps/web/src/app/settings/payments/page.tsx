@@ -5,6 +5,7 @@ import { SettingsNav } from "@/components/settings-nav";
 import { Button } from "@/components/ui/button";
 import { Toast } from "@/components/toast";
 import { api } from "@/lib/api";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 type Settings = {
   mode: "demo" | "stripe" | "off";
@@ -57,6 +58,7 @@ function feeExample(base: number, method: "card" | "ach", s: Settings) {
 }
 
 export default function PaymentSettingsPage() {
+  const companyFeatures = useCompanyFeatures();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [message, setMessage] = useState("");
 
@@ -211,6 +213,7 @@ export default function PaymentSettingsPage() {
               ) : null}
               <Button type="submit" className="mt-3">Save processing fee</Button>
             </form>
+            {companyFeatureOn(companyFeatures, "financingCalculator") ? (
             <form
               className="rounded-lg border border-line bg-white p-4 text-[12px]"
               data-testid="financing-settings"
@@ -236,6 +239,8 @@ export default function PaymentSettingsPage() {
               <p className="mt-2 text-[11px] text-muted">Estimated monthly payment, subject to credit approval.</p>
               <Button type="submit" className="mt-3">Save financing</Button>
             </form>
+            ) : null}
+            {companyFeatureOn(companyFeatures, "flakeColorPicker") ? (
             <form
               className="rounded-lg border border-line bg-white p-4 text-[12px]"
               data-testid="flake-swatch-settings"
@@ -251,6 +256,7 @@ export default function PaymentSettingsPage() {
               <textarea name="flakeNames" className="mt-2 min-h-32 w-full rounded-lg border border-line p-3 text-[13px]" defaultValue={settings.flakeSwatches.map((item) => item.name).join("\n")} />
               <Button type="submit" className="mt-3">Save flake colors</Button>
             </form>
+            ) : null}
             <div className="mt-6 rounded-lg border border-line bg-white p-4">
               <h2 className="text-sm font-medium">Payment receipts</h2>
               <label className="mt-2 flex items-start gap-2 text-[13px]">

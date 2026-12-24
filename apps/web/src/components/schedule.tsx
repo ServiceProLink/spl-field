@@ -12,6 +12,7 @@ import { DispatchTimeline, timelineDays, type TimelineColorBy } from "@/componen
 import { NotifyCustomerPrompt } from "@/components/notify-customer-prompt";
 import { companyTz, useCompanyTimeZone, zoneName } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 type View = "timeline" | "schedule" | "dispatch" | "day" | "workweek" | "week" | "month" | "list" | "threeday" | "scheduleweek";
 const VIEWS: { id: View; label: string }[] = [
@@ -101,6 +102,7 @@ function hourOf(iso: string | null) {
 
 export function ScheduleBoard() {
   useCompanyTimeZone(); // re-render in the company's own time zone once it loads
+  const companyFeatures = useCompanyFeatures();
   const router = useRouter();
   const [date, setDate] = useState("");
   const [view, setView] = useState<View>("schedule");
@@ -248,7 +250,7 @@ export function ScheduleBoard() {
         <div className="flex flex-wrap items-center gap-2">
           <IconButton label="Calendar menu" onClick={() => setPanel((value) => !value)}><MenuIcon /></IconButton>
           <Button variant="outline" size="sm" type="button" onClick={() => setBulk(true)}>Bulk actions{selected.length ? ` ${selected.length}` : ""}</Button>
-          <Button variant="outline" size="sm" type="button" onClick={() => setOptimize(true)} data-testid="optimize-route">Optimize Route</Button>
+          {companyFeatureOn(companyFeatures, "routeDispatchTracker") ? <Button variant="outline" size="sm" type="button" onClick={() => setOptimize(true)} data-testid="optimize-route">Optimize Route</Button> : null}
           <Button variant="outline" size="sm" type="button" onClick={() => setTray((value) => !value)}>Unscheduled {unscheduled.length}</Button>
           <Button variant="outline" size="sm" type="button" onClick={() => setDate(dateKeyInZone(new Date(), companyTz()))}>Today</Button>
           <IconButton label="Previous" onClick={() => setDate(shiftScheduleDate(date, view, span, -1))}><Chevron dir="left" /></IconButton>

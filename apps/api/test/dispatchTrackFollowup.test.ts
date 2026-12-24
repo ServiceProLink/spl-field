@@ -125,6 +125,8 @@ test("public estimate views are counted and unopened follow-up stays off by defa
   assert.equal(settings.settings.enabled, false);
   const hidden = await json<{ estimates: unknown[] }>(await ctx.app.request("/estimates/unopened", { headers: auth(dawn.token) }));
   assert.equal(hidden.estimates.length, 0);
+  const owner = await login(ctx.app, "rickmauro1@hotmail.com");
+  await ctx.app.request("/settings/features", { method: "PATCH", headers: auth(owner.token), body: JSON.stringify({ features: { unopenedEstimateFollowUp: true } }) });
   await ctx.app.request("/settings/unopened-estimates", { method: "PATCH", headers: auth(dawn.token), body: JSON.stringify({ enabled: true }) });
   const queue = await json<{ estimates: { id: string }[] }>(await ctx.app.request("/estimates/unopened", { headers: auth(dawn.token) }));
   assert.equal(queue.estimates.some((row) => row.id === created.estimate.id), true);
@@ -148,6 +150,8 @@ test("unopened follow-up reminder can be sent once the setting is on", async () 
     }),
   );
   run(ctx.db, `UPDATE estimates SET status = 'awaiting_approval', sent_at = ? WHERE id = ?`, "2026-10-20T12:00:00.000Z", created.estimate.id);
+  const owner = await login(ctx.app, "rickmauro1@hotmail.com");
+  await ctx.app.request("/settings/features", { method: "PATCH", headers: auth(owner.token), body: JSON.stringify({ features: { unopenedEstimateFollowUp: true } }) });
   await ctx.app.request("/settings/unopened-estimates", { method: "PATCH", headers: auth(dawn.token), body: JSON.stringify({ enabled: true }) });
   const sent = await json<{ ok: boolean }>(await ctx.app.request(`/estimates/${created.estimate.id}/unopened-follow-up`, { method: "POST", headers: auth(dawn.token), body: "{}" }));
   assert.equal(sent.ok, true);

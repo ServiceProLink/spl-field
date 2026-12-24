@@ -10,6 +10,7 @@ import { JobTypePicker } from "@/components/job-type-picker";
 import { api } from "@/lib/api";
 import { HousePhoto } from "@/components/house-photo";
 import { WalkAndTalkButton } from "@/components/walk-and-talk";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 type Found = { id: string; firstName: string; lastName: string; phone: string | null; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null };
 const fullName = (c: Found) => `${c.firstName} ${c.lastName}`.trim();
@@ -18,6 +19,7 @@ const norm = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
 function Form() {
   const router = useRouter();
   const params = useSearchParams();
+  const companyFeatures = useCompanyFeatures();
   const [leadSource, setLeadSource] = useState("");
   const [assignee, setAssignee] = useState(params.get("assignee") ?? "");
   const [address, setAddress] = useState({ address1: "", city: "", state: "", postalCode: "" });
@@ -102,7 +104,7 @@ function Form() {
         <li className="rounded-lg bg-search px-2.5 py-1 text-muted">3. Review and send</li>
       </ol>
       <p className="mt-2 text-[13px] text-muted">Pick an existing customer or add a new one. Saving does not text or email the customer.</p>
-      {picked ? (
+      {picked && companyFeatureOn(companyFeatures, "voiceToEstimate") ? (
         <div className="mt-3">
           <WalkAndTalkButton
             customerId={picked.id}

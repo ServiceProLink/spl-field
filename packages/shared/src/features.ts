@@ -3,7 +3,7 @@
  * One list, used by the API (stored per company, enforced on the server), the web settings page and the phone.
  * Core field workflow defaults on; payment and automation features default off until the owner turns them on.
  */
-export type FeatureGroup = "Payments" | "Estimates" | "Jobs and scheduling" | "Team and time" | "Customers" | "Communication" | "Tools";
+export type FeatureGroup = "Payments" | "Estimates" | "Jobs and scheduling" | "Team and time" | "Customers" | "Communication" | "Tools" | "Optional tools";
 
 export type FeatureSpec = { key: string; label: string; description: string; group: FeatureGroup; defaultOn: boolean };
 
@@ -50,6 +50,16 @@ export const FEATURES = [
   { key: "spanish", label: "Spanish (Español)", description: "Each person can switch the phone app to Spanish in Account.", group: "Team and time", defaultOn: true },
   { key: "biometric_unlock", label: "Fingerprint or face unlock", description: "Each person can lock the phone app with their fingerprint or face.", group: "Team and time", defaultOn: true },
   { key: "delivery_alerts", label: "Alert when a text or email fails", description: "Push the office when a customer text or email couldn't be delivered.", group: "Communication", defaultOn: true },
+  // Optional field tools (Dec 2026). Off hides every button, panel, and customer widget for that tool.
+  { key: "goodBetterBest", label: "Good / Better / Best packages and add-ons", description: "Offer Good, Better, and Best packages plus optional add-ons on estimates.", group: "Optional tools", defaultOn: true },
+  { key: "flakeColorPicker", label: "Flake / color swatch picker", description: "Let the homeowner pick a flake or color swatch before they approve.", group: "Optional tools", defaultOn: true },
+  { key: "financingCalculator", label: "Monthly financing calculator", description: "Show an estimated monthly payment on estimates and the approval page.", group: "Optional tools", defaultOn: true },
+  { key: "aiFloorVisualizer", label: "AI Floor and Job Visualizer", description: "Preview a coated floor from a bare-concrete photo on estimates, leads, and jobs.", group: "Optional tools", defaultOn: true },
+  { key: "satelliteArMeasuring", label: "Satellite and AR measuring", description: "Measure areas from satellite or the phone camera and fill estimate quantities.", group: "Optional tools", defaultOn: true },
+  { key: "voiceToEstimate", label: "Walk and Talk voice-to-estimate", description: "Turn a spoken or pasted walkthrough into price-book estimate lines.", group: "Optional tools", defaultOn: true },
+  { key: "beforeAfterMarketing", label: "Before/After marketing and reviews", description: "Build Before/After collages, social drafts, and after-photo review requests.", group: "Optional tools", defaultOn: true },
+  { key: "routeDispatchTracker", label: "Smart route dispatch and On My Way tracker", description: "Optimize a day's stop order and share a live On My Way tracking link.", group: "Optional tools", defaultOn: true },
+  { key: "unopenedEstimateFollowUp", label: "24-hour unopened estimate follow-up", description: "List estimates still unopened after 24 hours and send a reminder.", group: "Optional tools", defaultOn: false },
 ] as const satisfies readonly FeatureSpec[];
 
 export type FeatureKey = (typeof FEATURES)[number]["key"];

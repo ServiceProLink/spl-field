@@ -21,6 +21,7 @@ import { OnSiteMeasureScreen } from "./OnSiteMeasure";
 import { ShowCustomerCard } from "../office/ShowCustomer";
 import { FloorVisualizerCard } from "../office/FloorVisualizer";
 import { WalkAndTalkCard } from "../office/WalkAndTalk";
+import { featureOn } from "../features";
 
 /**
  * Estimate detail (office only). Every action here is also office-only on the server:
@@ -429,7 +430,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         </>
       ) : null}
 
-      {editLines ? <WalkAndTalkCard estimateId={estimate.id} onApplied={() => { void load(); setNotice("Walk & Talk lines and notes are on this estimate. Nothing was sent."); }} /> : null}
+      {editLines && featureOn("voiceToEstimate") ? <WalkAndTalkCard estimateId={estimate.id} onApplied={() => { void load(); setNotice("Walk & Talk lines and notes are on this estimate. Nothing was sent."); }} /> : null}
       <Text style={ui.section}>Line items</Text>
       {lines.length === 0 ? <Text style={ui.meta}>No line items yet.</Text> : null}
       {lines.map((line, index) => (
@@ -503,7 +504,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
             <Pressable style={ui.secondary} onPress={() => void openPicker()} testID="add-line">
               <Text style={ui.secondaryText}>+ Add from price book</Text>
             </Pressable>
-            {!approved ? (
+            {!approved && featureOn("satelliteArMeasuring") ? (
               <>
                 <Pressable style={ui.secondary} onPress={() => { if (dirtyRef.current) { void save().then((ok) => { if (ok) setMeasuring(true); }); return; } setMeasuring(true); }} testID="open-measure">
                   <Text style={ui.secondaryText}>Measure from satellite</Text>
@@ -594,7 +595,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
         />
       ) : null}
 
-      <FloorVisualizerCard estimateId={estimateId} />
+      {featureOn("aiFloorVisualizer") ? <FloorVisualizerCard estimateId={estimateId} /> : null}
       <PhotoSection target={{ kind: "estimate", id: estimateId }} onQueued={onQueued} />
       <EstimateChecklistCard estimateId={estimateId} />
 

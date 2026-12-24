@@ -158,6 +158,10 @@ The office can turn a Google AI Mode request preference on or off under Booking.
 Not in this slice: customer portal, PDF completion packets (the share link is HTML), push notifications, S3, a self-serve account-deletion screen, and a live Google booking connection.
 
 
+## Company feature toggles
+
+The company owner turns optional tools on or off in **Settings > Features**. When a tool is off, its buttons, estimate panels, schedule controls, job sections, and customer estimate widgets stay hidden. Saved data stays in place if the tool is turned back on. **24-hour unopened estimate follow-up** starts off. The other optional tools start on.
+
 ## Floor visualizer
 
 - On an estimate, lead, or job, **Visualize Floor** lets the estimator upload or snap bare concrete, pick a surface (garage, patio, pool deck, porch, commercial) and a flake blend, then compare before and after.

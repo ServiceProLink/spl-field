@@ -25,6 +25,7 @@ import { WalkAndTalkCard } from "../office/WalkAndTalk";
 import { ActivityCard, LineItemsCard, PaymentHistoryCard, type JobEvent, type JobNote } from "../office/JobSections";
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
+import { featureOn } from "../features";
 
 
 type OnMyWayPreview = { to: string | null; customerName: string; body: string; draft?: string; footer?: string; maxLength?: number; blocked: string | null; lastSentAt: string | null; lastSentBy: string | null };
@@ -241,7 +242,7 @@ export function JobDetailScreen({
       <ReceiptCard jobId={jobId} />
       {canSchedule ? <JobTagsCard jobId={jobId} tags={(job as { tags?: string[] }).tags ?? []} /> : null}
       {canSchedule && onOpenEstimate ? <AddonEstimateButton jobId={jobId} onOpenEstimate={onOpenEstimate} /> : null}
-      {canSchedule && onOpenEstimate ? <WalkAndTalkCard jobId={jobId} onApplied={onOpenEstimate} /> : null}
+      {canSchedule && onOpenEstimate && featureOn("voiceToEstimate") ? <WalkAndTalkCard jobId={jobId} onApplied={onOpenEstimate} /> : null}
       {canSchedule && job.customer.id ? <AddressesCard customerId={job.customer.id} jobId={jobId} onUsed={() => void load()} /> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
@@ -284,12 +285,12 @@ export function JobDetailScreen({
         </Text>
       </Pressable>
       <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} jobId={job.id} canEdit={canSeePrices} onSaved={() => void load()} />
-      <FloorVisualizerCard jobId={jobId} />
+      {featureOn("aiFloorVisualizer") ? <FloorVisualizerCard jobId={jobId} /> : null}
       <PhotoSection target={{ kind: "job", id: jobId }} onQueued={onQueued} />
-      {(() => {
+      {featureOn("beforeAfterMarketing") ? (() => {
         const warning = job.photoChecklist?.warning ?? photoCompleteness((job.photos ?? []).map((photo) => photo.category)).warning;
         return warning && job.status !== "complete" ? <Text style={[styles.notice, { marginTop: 8 }]} testID="photo-complete-warning">{warning}</Text> : null;
-      })()}
+      })() : null}
       {canSeeCosts ? <JobProfitCard jobId={jobId} /> : null}
       {onInvoice && canSchedule && job.status === "complete" && invoiceState?.status !== "paid" && !invoiceState?.sentAt ? (
         <BalanceLinkCard jobId={jobId} onSent={() => void api<{ invoice: { status: string; sentAt?: string | null } | null }>(`/jobs/${jobId}/invoice`).then((r) => setInvoiceState(r.invoice)).catch(() => undefined)} />
@@ -369,7 +370,7 @@ export function JobDetailScreen({
           </Pressable>
         </>
       ) : null}
-      {job.status === "complete" || job.status === "in_progress" ? <JobMarketingCard jobId={jobId} /> : null}
+      {featureOn("beforeAfterMarketing") && (job.status === "complete" || job.status === "in_progress") ? <JobMarketingCard jobId={jobId} /> : null}
       {job.lastSync?.detail?.warning ? <Text style={styles.notice}>{job.lastSync.detail.warning}</Text> : null}
       {actMsg ? <Text style={actMsg.error ? styles.error : styles.notice} testID="job-action-message">{actMsg.text}</Text> : null}
       <Pressable

@@ -47,6 +47,15 @@ const FEATURE_PATHS: { pattern: RegExp; key: string }[] = [
   { pattern: /^\/(ask|ai)(\/|$)/, key: "ai_helper" },
   { pattern: /^\/photo-issue/, key: "photo_issues" },
   { pattern: /^\/estimate-requests/, key: "online_booking" },
+  { pattern: /^\/visualizer(\/|$)/, key: "aiFloorVisualizer" },
+  { pattern: /^\/(estimates|leads|jobs)\/[^/]+\/visualizations/, key: "aiFloorVisualizer" },
+  { pattern: /^\/(estimates|leads|jobs)\/[^/]+\/measurements/, key: "satelliteArMeasuring" },
+  { pattern: /^\/settings\/measure/, key: "satelliteArMeasuring" },
+  { pattern: /^\/estimates\/walk-and-talk/, key: "voiceToEstimate" },
+  { pattern: /^\/jobs\/[^/]+\/(marketing|review-request)/, key: "beforeAfterMarketing" },
+  { pattern: /^\/dispatch\/route/, key: "routeDispatchTracker" },
+  { pattern: /^\/(jobs|estimates)\/[^/]+\/tracking/, key: "routeDispatchTracker" },
+  { pattern: /^\/estimates\/[^/]+\/unopened-follow-up/, key: "unopenedEstimateFollowUp" },
 ];
 
 /** Register right after the auth middleware so it runs before the older routes it guards. */

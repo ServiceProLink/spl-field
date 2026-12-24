@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { SettingsNav } from "@/components/settings-nav";
 import { ApiError, api } from "@/lib/api";
+import { resetCompanyFeaturesCache } from "@/lib/company-features";
 
 type Item = { key: string; label: string; description: string; on: boolean; defaultOn: boolean };
 type Data = { canEdit: boolean; groups: { group: string; items: Item[] }[] };
@@ -23,8 +24,9 @@ export default function FeaturesPage() {
     setError("");
     try {
       const next = await api<Data>("/settings/features", { method: "PATCH", body: JSON.stringify({ features: { [item.key]: !item.on } }) });
+      resetCompanyFeaturesCache();
       setData(next);
-      setMessage(`${item.label} turned ${item.on ? "off" : "on"}.`);
+      setMessage(`${item.label} turned ${item.on ? "off" : "on"}. When a feature is off, its buttons and customer widgets stay hidden.`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "That didn't save.");
     } finally {
@@ -37,7 +39,7 @@ export default function FeaturesPage() {
       <SettingsNav />
       <div className="min-w-0">
         <h1 className="font-display text-2xl font-bold">Features</h1>
-        <p className="mb-3 text-sm text-muted">Turn parts of the app on or off for your whole company, on the web and in the phone app. {data && !data.canEdit ? "Only the owner can change these." : ""}</p>
+        <p className="mb-3 text-sm text-muted">Turn parts of the app on or off for your whole company, on the web and in the phone app. Optional tools that are off stay completely hidden. {data && !data.canEdit ? "Only the owner can change these." : ""}</p>
         {message ? <p className="mb-2 rounded-lg bg-tint px-3 py-2 text-sm" role="status">{message}</p> : null}
         {error ? <p className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">{error}</p> : null}
         {!data && !error ? <p className="text-sm text-muted">Loading…</p> : null}

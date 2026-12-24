@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 /** HCP gaps 6 and 9: estimate follow-ups and invoice reminders wait here for the office. Nothing goes out until approved. */
 type Draft = {
@@ -25,6 +26,7 @@ const KIND: Record<Draft["kind"], string> = { estimate_followup: "Estimate follo
 const RESULT: Record<string, string> = { sent: "Sent.", draft: "Saved as a draft in GoHighLevel.", blocked: "Recorded. Outbound texting is off, so nothing was delivered." };
 
 export default function FollowUpsPage() {
+  const companyFeatures = useCompanyFeatures();
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [history, setHistory] = useState<Draft[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -37,9 +39,13 @@ export default function FollowUpsPage() {
     api<{ drafts: Draft[] }>("/approval-drafts").then((data) => setDrafts(data.drafts)).catch((err) => setError(err instanceof Error ? err.message : "Didn't load."));
     api<{ drafts: Draft[] }>("/approval-drafts?status=all").then((data) => setHistory(data.drafts.filter((item) => item.status !== "pending").slice(0, 30))).catch(() => undefined);
     api<{ settings: Settings }>("/approval-drafts/settings").then((data) => setSettings(data.settings)).catch(() => undefined);
-    api<{ settings: { enabled: boolean; autoFollowUp: boolean }; estimates: { id: string; number: string; customerName: string; sentAt: string; followUpAt: string | null }[] }>("/estimates/unopened").then(setUnopened).catch(() => undefined);
+    if (companyFeatureOn(companyFeatures, "unopenedEstimateFollowUp")) {
+      api<{ settings: { enabled: boolean; autoFollowUp: boolean }; estimates: { id: string; number: string; customerName: string; sentAt: string; followUpAt: string | null }[] }>("/estimates/unopened").then(setUnopened).catch(() => undefined);
+    } else {
+      setUnopened(null);
+    }
   }
-  useEffect(load, []);
+  useEffect(load, [companyFeatures]);
 
   async function save(change: Partial<Settings>) {
     try {
@@ -66,7 +72,7 @@ export default function FollowUpsPage() {
     <div className="max-w-4xl">
       <h1 className="text-2xl font-medium">Follow-ups</h1>
       <p className="mt-1 text-xs text-muted">Estimate follow-ups, invoice reminders and review requests are queued as drafts. Nothing goes to a customer until you approve it.</p>
-      {unopened ? (
+      {companyFeatureOn(companyFeatures, "unopenedEstimateFollowUp") && unopened ? (
         <div className="mt-4 grid gap-3 rounded border border-line bg-white p-4 text-sm">
           <label className="flex items-start gap-2">
             <input type="checkbox" checked={unopened.settings.enabled} onChange={(event) => void api("/settings/unopened-estimates", { method: "PATCH", body: JSON.stringify({ enabled: event.target.checked }) }).then(load)} data-testid="fu-unopened" />
@@ -84,7 +90,7 @@ export default function FollowUpsPage() {
           </label>
         </div>
       ) : null}
-      {unopened?.settings.enabled ? (
+      {companyFeatureOn(companyFeatures, "unopenedEstimateFollowUp") && unopened?.settings.enabled ? (
         <div className="mt-4" data-testid="unopened-followups">
           <h2 className="text-sm font-semibold">Unopened estimates (24h+)</h2>
           {!unopened.estimates.length ? <p className="mt-2 text-xs text-muted">None waiting.</p> : null}

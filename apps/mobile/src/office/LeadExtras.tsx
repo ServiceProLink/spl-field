@@ -6,6 +6,7 @@ import { api, ApiError } from "../api";
 import { colors } from "../theme";
 import { ui } from "./ui";
 import { WalkAndTalkCard } from "./WalkAndTalk";
+import { featureOn } from "../features";
 
 type Member = { id: string; name: string };
 type Attachment = { id: string; caption: string | null; createdAt: string };
@@ -82,7 +83,7 @@ export function LeadExtras({ lead, members, onUpdated, onOpenEstimate }: { lead:
   return (
     <View style={{ marginTop: 8 }} testID={`lead-extras-${lead.id}`}>
       {lead.notes ? <Text style={ui.body}>{lead.notes}</Text> : null}
-      {onOpenEstimate ? <WalkAndTalkCard leadId={lead.id} onApplied={onOpenEstimate} /> : null}
+      {onOpenEstimate && featureOn("voiceToEstimate") ? <WalkAndTalkCard leadId={lead.id} onApplied={onOpenEstimate} /> : null}
       <Text style={[ui.label, { marginTop: 8 }]}>Assigned to</Text>
       <View style={[ui.row, { flexWrap: "wrap", marginTop: 4 }]}>
         <Pressable testID={`lead-assignee-none-${lead.id}`} disabled={busy} onPress={() => void save({ assigneeUserId: null })} style={{ borderWidth: 1, borderColor: assignee === null ? colors.accent : colors.line, backgroundColor: assignee === null ? colors.accent : colors.panel, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}>
