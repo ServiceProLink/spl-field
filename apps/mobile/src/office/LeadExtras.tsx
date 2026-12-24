@@ -5,6 +5,7 @@ import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { colors } from "../theme";
 import { ui } from "./ui";
+import { WalkAndTalkCard } from "./WalkAndTalk";
 
 type Member = { id: string; name: string };
 type Attachment = { id: string; caption: string | null; createdAt: string };
@@ -17,7 +18,7 @@ type Lead = {
   notes?: string | null;
 };
 
-export function LeadExtras({ lead, members, onUpdated }: { lead: Lead; members: Member[]; onUpdated: () => void }) {
+export function LeadExtras({ lead, members, onUpdated, onOpenEstimate }: { lead: Lead; members: Member[]; onUpdated: () => void; onOpenEstimate?: (estimateId: string) => void }) {
   const [tags, setTags] = useState((lead.tags ?? []).join(", "));
   const [assignee, setAssignee] = useState<string | null>(lead.assigneeUserId ?? null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -81,6 +82,7 @@ export function LeadExtras({ lead, members, onUpdated }: { lead: Lead; members: 
   return (
     <View style={{ marginTop: 8 }} testID={`lead-extras-${lead.id}`}>
       {lead.notes ? <Text style={ui.body}>{lead.notes}</Text> : null}
+      {onOpenEstimate ? <WalkAndTalkCard leadId={lead.id} onApplied={onOpenEstimate} /> : null}
       <Text style={[ui.label, { marginTop: 8 }]}>Assigned to</Text>
       <View style={[ui.row, { flexWrap: "wrap", marginTop: 4 }]}>
         <Pressable testID={`lead-assignee-none-${lead.id}`} disabled={busy} onPress={() => void save({ assigneeUserId: null })} style={{ borderWidth: 1, borderColor: assignee === null ? colors.accent : colors.line, backgroundColor: assignee === null ? colors.accent : colors.panel, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}>

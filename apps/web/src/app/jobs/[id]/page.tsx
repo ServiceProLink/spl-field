@@ -22,6 +22,7 @@ import { LiveTrackPanel } from "@/components/live-track";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
 import { FloorVisualizer } from "@/components/floor-visualizer";
+import { WalkAndTalkButton } from "@/components/walk-and-talk";
 
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
 
@@ -348,7 +349,10 @@ export default function JobPage() {
             </div>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
-            <h2 className="text-sm font-medium">Line items</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-medium">Line items</h2>
+              {canEditJobs ? <WalkAndTalkButton jobId={job.id} onApplied={(estimateId) => { window.location.href = `/estimates/${estimateId}`; }} /> : null}
+            </div>
             <p className="mt-1 text-[11px] text-muted">Pick a price-book item or type a name. Changes save automatically.</p>
             {lines.length === 0 ? <p className="mt-2 rounded bg-paper px-2 py-2 text-muted">No line items yet. Add one below.</p> : null}
             <fieldset disabled={!canEditJobs} className="contents">

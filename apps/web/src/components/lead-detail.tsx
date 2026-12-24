@@ -13,6 +13,7 @@ import { FloorVisualizer } from "@/components/floor-visualizer";
 import { API_URL, api, getToken } from "@/lib/api";
 import { formatLeadAddress } from "@/lib/lead-address";
 import { money, prettyDate } from "@/lib/palette";
+import { WalkAndTalkButton } from "@/components/walk-and-talk";
 
 export type LeadDetailRecord = {
   id: string;
@@ -295,6 +296,7 @@ export function LeadDetailDrawer({
             {canConvert ? <Button type="button" size="sm" variant="outline" data-testid="lead-detail-edit" onClick={() => setEditing(true)}>Edit</Button> : null}
             {canConvert ? <FloorVisualizer leadId={lead.id} /> : null}
             {canConvert ? <Button type="button" size="sm" data-testid="lead-detail-estimate" disabled={busy} onClick={() => void convert("estimate")}>To estimate</Button> : null}
+            {canConvert ? <WalkAndTalkButton leadId={lead.id} onApplied={(estimateId) => { window.location.href = `/estimates/${estimateId}`; }} /> : null}
             {canConvert ? <Button type="button" size="sm" variant="outline" data-testid="lead-detail-job" disabled={busy} onClick={() => void convert("job")}>To job</Button> : null}
             {canConvert ? <DeleteButton kind="lead" id={lead.id} noun="lead" variant="ghost" className="h-8 px-2 text-[12px] text-attention" onDeleted={() => { onDeleted?.(); onClose(); }} /> : null}
           </div>

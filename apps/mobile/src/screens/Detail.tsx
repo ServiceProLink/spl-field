@@ -20,6 +20,7 @@ import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction } from "../office/ui";
 import { JobProfitCard } from "./JobProfit";
+import { WalkAndTalkCard } from "../office/WalkAndTalk";
 import { ActivityCard, LineItemsCard, PaymentHistoryCard, type JobEvent, type JobNote } from "../office/JobSections";
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
@@ -237,6 +238,7 @@ export function JobDetailScreen({
       <ReceiptCard jobId={jobId} />
       {canSchedule ? <JobTagsCard jobId={jobId} tags={(job as { tags?: string[] }).tags ?? []} /> : null}
       {canSchedule && onOpenEstimate ? <AddonEstimateButton jobId={jobId} onOpenEstimate={onOpenEstimate} /> : null}
+      {canSchedule && onOpenEstimate ? <WalkAndTalkCard jobId={jobId} onApplied={onOpenEstimate} /> : null}
       {canSchedule && job.customer.id ? <AddressesCard customerId={job.customer.id} jobId={jobId} onUsed={() => void load()} /> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}

@@ -112,6 +112,9 @@ Local development seeds the password `pilot-demo` and requires a new password at
 | `ACCOUNTING_TOKEN_KEY` | Key used to encrypt QuickBooks and Wave tokens at rest (AES-256-GCM). Defaults to one derived from `AUTH_SECRET`. |
 | `ESRI_API_KEY` / `ARCGIS_TOKEN` | ArcGIS token for Esri World Imagery. The API proxies every tile; the token never goes to the browser or phone. Production hides keyless Esri when this is empty. Demo, tests, and local development still allow keyless tiles. |
 | `SATELLITE_MEASURE` | `1` shows Measure from satellite when imagery is allowed. Demo (`DEMO_MODE=1`) always shows it. |
+| `OPENAI_TRANSCRIBE_MODEL` | Optional. Walk & Talk default `gpt-4o-mini-transcribe`, with `whisper-1` as the retry. `AI_AUDIO_MODEL` is also read. |
+| `OPENAI_MODEL` | Optional chat model for Walk & Talk extraction. Default `gpt-4o-mini`. `AI_MODEL` is also read. |
+| `OPENAI_BASE_URL` | Optional OpenAI-compatible host. Default `https://api.openai.com/v1`. `AI_BASE_URL` is also read. Walk & Talk falls back to `AI_API_KEY` when `OPENAI_API_KEY` is empty. |
 
 ## What the pilot does
 
@@ -162,6 +165,15 @@ Not in this slice: customer portal, PDF completion packets (the share link is HT
 - `POST /visualizer/generate` stores the pair under the signed-in company. **Attach to Estimate** puts it on the customer estimate link with an Illustrative preview caption.
 - Set `OPENAI_API_KEY` for live OpenAI image edits (`OPENAI_IMAGE_MODEL` defaults to `gpt-image-1`). With no key, tests, or `DEMO_MODE=1`, the API returns a local mock coating so the flow never depends on a paid key.
 - Photos must be JPEG, PNG, or WebP and under 8 MB. Previews, uploads, and custom swatches are isolated by `companyId`.
+
+## Walk & Talk voice-to-estimate
+
+Office users can open **Walk & Talk Voice Estimate** on a new estimate, an estimate, a lead, or a job. Record in the browser, upload audio from the phone, or paste the walkthrough. SPL Field matches the signed-in company's price book, shows a review drawer, and **Populate Estimate** writes the reviewed lines and notes. Nothing is sent to the customer.
+
+- `POST /estimates/walk-and-talk/parse` accepts a transcript or `audioBase64`.
+- `POST /estimates/walk-and-talk/audio` accepts a multipart audio file (browser MediaRecorder or Expo upload).
+- `POST /estimates/walk-and-talk/apply` writes the reviewed lines. Price-book prices are re-read on the server. Unmatched items stay as editable custom lines.
+- With `OPENAI_API_KEY` unset, transcription is skipped and the local parser runs, so tests and demo mode do not need a live key.
 
 ## Price book and payments (GB-3, GB-6)
 

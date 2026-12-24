@@ -25,6 +25,7 @@ import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
 import { EstimatePackagesPanel } from "@/components/estimate-packages";
 import { FloorVisualizer } from "@/components/floor-visualizer";
+import { WalkAndTalkButton } from "@/components/walk-and-talk";
 
 type Line = { id?: string; kind: string; name: string; qty: number; unitPrice: number; unitCost?: number; unit?: string | null; total?: number; itemId?: string | null; description?: string | null; color?: string | null; notes?: string | null; optional?: boolean; optionalDefault?: boolean };
 type BookItem = { id: string; kind: string; name: string; unit: string; unitPrice: number; unitCost?: number; category: string; categoryLabel: string; description: string | null; options: string[] };
@@ -594,6 +595,7 @@ export default function EstimateDetailPage() {
               <div className="flex items-center gap-2">
                 {/* Keyless Esri imagery is demo-only; live hides this until an ArcGIS token is set up (release checklist 10a). */}
                 {satellite ? <Button type="button" size="sm" variant="outline" onClick={() => setMeasuring(true)} data-testid="open-satellite-measure">Measure from satellite</Button> : null}
+                {canEditJobs ? <WalkAndTalkButton estimateId={estimate.id} onApplied={() => { linesDirty.current = false; load(); setMessage("Walk & Talk lines and notes are on this estimate. Nothing was sent."); }} /> : null}
                 <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
               </div>
             </div>
