@@ -112,4 +112,22 @@ test("floor reflections mirror the room above the horizon onto the coated floor"
   const reflection = buildFloorReflection(pixels, mask, width, height, 16);
   const lit = reflection[(20 * width + 16) * 4]!;
   assert.ok(lit > 80, `expected a bright mirrored reflection, got ${lit}`);
+  assert.ok(maps.contact[(16 * width + 16)]! > maps.contact[(28 * width + 16)]!, "floor-wall contact should darken the back edge");
+});
+
+test("uploaded photos can drive contact AO and horizon from the depth fit", () => {
+  const width = 24;
+  const height = 24;
+  const pixels = new Uint8ClampedArray(width * height * 4).fill(180);
+  const mask = new Float32Array(width * height);
+  const contactAo = new Float32Array(width * height);
+  for (let y = 10; y < height; y += 1) {
+    for (let x = 2; x < width - 2; x += 1) {
+      mask[y * width + x] = 1;
+      if (y === 10) contactAo[y * width + x] = 0.9;
+    }
+  }
+  const maps = extractPhotoMaps(pixels, width, height, mask, { contactAo, horizon: 8 });
+  assert.equal(maps.horizon, 8);
+  assert.ok(maps.contact[10 * width + 12]! > 0.8);
 });

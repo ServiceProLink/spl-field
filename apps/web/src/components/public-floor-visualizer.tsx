@@ -228,6 +228,8 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             quad: scene.quad,
             width: scene.width,
             height: scene.height,
+            contactAo: scene.contactAo,
+            horizonY: scene.horizonY,
           });
         } else if (room) {
           const image = await loadImage(room.image);
@@ -327,6 +329,8 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       quad: scene.quad,
       width: scene.width,
       height: scene.height,
+      contactAo: scene.contactAo,
+      horizonY: scene.horizonY,
     });
   }
 
@@ -356,6 +360,8 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       quad: scene.quad ?? estimateFloorQuad(scene.mask, scene.width, scene.height),
       width: scene.width,
       height: scene.height,
+      contactAo: scene.contactAo,
+      horizonY: scene.horizonY,
     });
   }
 

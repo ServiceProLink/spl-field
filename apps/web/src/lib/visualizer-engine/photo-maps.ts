@@ -5,7 +5,13 @@ export type PhotoMaps = {
   highlight: Float32Array;
   reflection: Uint8ClampedArray;
   mask: Float32Array;
+  contact: Float32Array;
   horizon: number;
+};
+
+export type PhotoMapOptions = {
+  contactAo?: Float32Array | null;
+  horizon?: number;
 };
 
 export const PHOTO_ROUGHNESS = 0.18;
@@ -51,7 +57,46 @@ export function shadeFromRatio(ratio: number): number {
   return 0.88 + 0.12 * t;
 }
 
-export function extractPhotoMaps(pixels: Uint8ClampedArray, width: number, height: number, mask: Float32Array): PhotoMaps {
+function edgeContactAo(mask: Float32Array, width: number, height: number): Float32Array {
+  const dist = new Float32Array(width * height);
+  dist.fill(1e6);
+  for (let y = 1; y < height - 1; y += 1) {
+    for (let x = 1; x < width - 1; x += 1) {
+      const p = y * width + x;
+      if (mask[p]! < 0.45) continue;
+      if (mask[p - 1]! < 0.45 || mask[p + 1]! < 0.45 || mask[p - width]! < 0.45 || mask[p + width]! < 0.45) dist[p] = 0;
+    }
+  }
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const p = y * width + x;
+      if (x > 0) dist[p] = Math.min(dist[p]!, dist[p - 1]! + 1);
+      if (y > 0) dist[p] = Math.min(dist[p]!, dist[p - width]! + 1);
+    }
+  }
+  for (let y = height - 1; y >= 0; y -= 1) {
+    for (let x = width - 1; x >= 0; x -= 1) {
+      const p = y * width + x;
+      if (x + 1 < width) dist[p] = Math.min(dist[p]!, dist[p + 1]! + 1);
+      if (y + 1 < height) dist[p] = Math.min(dist[p]!, dist[p + width]! + 1);
+    }
+  }
+  const ao = new Float32Array(width * height);
+  const sigma = Math.max(5, Math.round(Math.min(width, height) * 0.012));
+  for (let p = 0; p < ao.length; p += 1) {
+    if (mask[p]! < 0.08) continue;
+    ao[p] = Math.exp(-dist[p]! / sigma) * 0.7;
+  }
+  return ao;
+}
+
+export function extractPhotoMaps(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+  mask: Float32Array,
+  options: PhotoMapOptions = {},
+): PhotoMaps {
   const shadow = new Float32Array(width * height);
   const highlight = new Float32Array(width * height);
   let sum = 0;
@@ -63,7 +108,12 @@ export function extractPhotoMaps(pixels: Uint8ClampedArray, width: number, heigh
     count += 1;
   }
   const mean = count ? sum / count : 0.55;
-  const horizon = floorHorizon(mask, width, height);
+  const horizon = typeof options.horizon === "number" && Number.isFinite(options.horizon)
+    ? options.horizon
+    : floorHorizon(mask, width, height);
+  const contact = options.contactAo && options.contactAo.length === width * height
+    ? options.contactAo
+    : edgeContactAo(mask, width, height);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       const p = y * width + x;
@@ -75,7 +125,7 @@ export function extractPhotoMaps(pixels: Uint8ClampedArray, width: number, heigh
   }
   boxBlur(highlight, width, height, 2);
   const reflection = buildFloorReflection(pixels, mask, width, height, horizon);
-  return { width, height, shadow, highlight, reflection, mask, horizon };
+  return { width, height, shadow, highlight, reflection, mask, contact, horizon };
 }
 
 /** Vertically mirrored, softly blurred copy of the room above the floor horizon. */

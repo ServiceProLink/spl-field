@@ -50,6 +50,9 @@ export type FloorQuad = {
   worldInches: { width: number; depth: number };
 };
 
+/** Additive fields on POST /segment-floor. Older clients ignore unknown keys. */
+export type FloorSegmentDepthMode = "depth-anything" | "none";
+
 export type SampleRoom = {
   id: string;
   label: string;
