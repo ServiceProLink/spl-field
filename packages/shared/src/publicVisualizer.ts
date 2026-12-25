@@ -71,6 +71,7 @@ export type SampleRoom = {
 };
 
 export const SWATCH_INCHES = 7.5;
+export const DEFAULT_SAMPLE_ROOM_ID = "garage-2";
 
 /** Map a catalog flake photo to its prebuilt seamless tile. */
 export function seamlessFlakePath(image: string | undefined): string | null {
@@ -121,8 +122,34 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     ]),
   },
   {
+    id: "garage-3",
+    label: "3-Car Garage",
+    surface: "garage",
+    image: "/visualizer/rooms/3car-garage.jpg",
+    maskImage: "/visualizer/masks/3car-garage-mask.png",
+    floorQuad: {
+      quadImage: [
+        [219, 404],
+        [1049, 404],
+        [2100, 719],
+        [-760, 719],
+      ],
+      worldInches: { width: 360, depth: 264 },
+    },
+    gloss: 0.16,
+    shadeSigma: 1.4,
+    mask: normPoly([
+      [0, 719],
+      [1279, 719],
+      [1279, 477],
+      [1049, 404],
+      [219, 404],
+      [0, 479],
+    ]),
+  },
+  {
     id: "patio",
-    label: "Back Patio",
+    label: "Covered Patio",
     surface: "patio",
     image: "/visualizer/rooms/patio.jpg",
     maskImage: "/visualizer/masks/back-patio-mask.png",
@@ -191,7 +218,7 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
   },
   {
     id: "front-porch",
-    label: "Front Porch",
+    label: "Covered Porch",
     surface: "porch",
     image: "/visualizer/rooms/front-porch.jpg",
     maskImage: "/visualizer/masks/front-porch-mask.png",

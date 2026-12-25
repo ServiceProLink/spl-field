@@ -286,16 +286,53 @@ function morph(src: Uint8Array, width: number, height: number, radius: number, d
   return out;
 }
 
-function keepBottomComponent(mask: Uint8Array, width: number, height: number): Uint8Array {
+function rowVariance(rgb: Buffer, width: number, y: number): { mean: number; variance: number } {
+  let sum = 0;
+  let sumSq = 0;
+  for (let x = 0; x < width; x += 1) {
+    const i = (y * width + x) * 3;
+    const lum = 0.299 * rgb[i]! + 0.587 * rgb[i + 1]! + 0.114 * rgb[i + 2]!;
+    sum += lum;
+    sumSq += lum * lum;
+  }
+  const mean = sum / Math.max(1, width);
+  return { mean, variance: sumSq / Math.max(1, width) - mean * mean };
+}
+
+function contentBounds(rgb: Buffer, width: number, height: number): { top: number; bottom: number } {
+  const isPad = (y: number) => {
+    const stats = rowVariance(rgb, width, y);
+    return stats.variance < 18 && (stats.mean < 58 || stats.mean > 248);
+  };
+  let top = 0;
+  let bottom = height - 1;
+  while (top < height - 2 && isPad(top)) top += 1;
+  while (bottom > top + 2 && isPad(bottom)) bottom -= 1;
+  return { top, bottom };
+}
+
+function clearLetterbox(mask: Uint8Array, rgb: Buffer, width: number, height: number): Uint8Array {
+  const bounds = contentBounds(rgb, width, height);
+  if (bounds.top === 0 && bounds.bottom === height - 1) return mask;
+  const out = new Uint8Array(mask);
+  for (let y = 0; y < height; y += 1) {
+    if (y >= bounds.top && y <= bounds.bottom) continue;
+    out.fill(0, y * width, (y + 1) * width);
+  }
+  return out;
+}
+
+function keepPrimaryFloorComponent(mask: Uint8Array, width: number, height: number, rgb?: Buffer): Uint8Array {
   const n = width * height;
   const labels = new Int32Array(n);
   const areas: number[] = [0];
-  const bottom = new Set<number>();
+  const sumY: number[] = [0];
   let next = 0;
   for (let start = 0; start < n; start += 1) {
     if (!mask[start] || labels[start]) continue;
     next += 1;
     let area = 0;
+    let yTotal = 0;
     const queue = [start];
     labels[start] = next;
     while (queue.length) {
@@ -303,7 +340,7 @@ function keepBottomComponent(mask: Uint8Array, width: number, height: number): U
       area += 1;
       const x = p % width;
       const y = (p / width) | 0;
-      if (y >= height - 3) bottom.add(next);
+      yTotal += y;
       for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const nx = x + ox;
         const ny = y + oy;
@@ -315,12 +352,29 @@ function keepBottomComponent(mask: Uint8Array, width: number, height: number): U
       }
     }
     areas[next] = area;
+    sumY[next] = yTotal;
+  }
+  const bounds = rgb ? contentBounds(rgb, width, height) : { top: 0, bottom: height - 1 };
+  let best = 0;
+  let bestScore = 0;
+  const minArea = n * 0.02;
+  for (let id = 1; id <= next; id += 1) {
+    const area = areas[id] ?? 0;
+    if (area < minArea) continue;
+    const centroid = (sumY[id] ?? 0) / area;
+    if (centroid < bounds.top || centroid > bounds.bottom + 1) continue;
+    const lowness = centroid / Math.max(1, height - 1);
+    const score = area * (0.4 + 0.6 * lowness);
+    if (score > bestScore) {
+      bestScore = score;
+      best = id;
+    }
   }
   const out = new Uint8Array(n);
-  const minArea = n * 0.02;
+  if (!best) return out;
   for (let p = 0; p < n; p += 1) {
-    const id = labels[p]!;
-    if (id && bottom.has(id) && (areas[id] ?? 0) >= minArea) out[p] = 1;
+    const y = (p / width) | 0;
+    if (labels[p] === best && y >= bounds.top && y <= bounds.bottom) out[p] = 1;
   }
   return out;
 }
@@ -472,7 +526,14 @@ export function estimateFloorQuad(mask: Float32Array, width: number, height: num
       break;
     }
   }
-  const front = rowSpan(height - 2);
+  let frontY = backY;
+  for (let y = height - 1; y >= backY; y -= 1) {
+    if (rowSpan(y).hits > width / 18) {
+      frontY = y;
+      break;
+    }
+  }
+  const front = rowSpan(frontY);
   if (back.span < 8) back = { left: width * 0.18, right: width * 0.82, hits: 0, span: width * 0.64 };
   if (front.span < 8) front.left = 0, front.right = width - 1;
   const backWidth = Math.max(40, back.right - back.left);
@@ -480,10 +541,10 @@ export function estimateFloorQuad(mask: Float32Array, width: number, height: num
     quadImage: [
       [back.left, backY],
       [back.right, backY],
-      [front.right, height - 1],
-      [front.left, height - 1],
+      [front.right, frontY],
+      [front.left, frontY],
     ],
-    worldInches: { width: 240, depth: Math.max(120, 240 * ((height - backY) / backWidth) * 0.55) },
+    worldInches: { width: 240, depth: Math.max(120, 240 * ((frontY - backY) / backWidth) * 0.55) },
   };
 }
 
@@ -495,15 +556,16 @@ export function refineFloorMask(prob: Float32Array, rgb: Buffer, width: number, 
   let binary: Uint8Array = new Uint8Array(mixed.length);
   for (let p = 0; p < mixed.length; p += 1) binary[p] = mixed[p]! >= 0.38 ? 1 : 0;
   binary = new Uint8Array(morph(morph(binary, width, height, 3, true), width, height, 3, false));
-  binary = new Uint8Array(keepBottomComponent(binary, width, height));
+  binary = clearLetterbox(binary, rgb, width, height);
+  binary = new Uint8Array(keepPrimaryFloorComponent(binary, width, height, rgb));
   binary = new Uint8Array(fillHoles(binary, width, height));
   binary = new Uint8Array(snapToEdges(binary, gray, width, height));
-  binary = new Uint8Array(keepBottomComponent(binary, width, height));
+  binary = new Uint8Array(keepPrimaryFloorComponent(binary, width, height, rgb));
   let covered = 0;
   for (const v of binary) covered += v;
   if (covered < width * height * 0.08) {
     for (let p = 0; p < mixed.length; p += 1) binary[p] = mixed[p]! >= 0.28 ? 1 : 0;
-    binary = new Uint8Array(keepBottomComponent(binary, width, height));
+    binary = new Uint8Array(keepPrimaryFloorComponent(binary, width, height, rgb));
   }
   return feather(binary, width, height);
 }
@@ -511,8 +573,9 @@ export function refineFloorMask(prob: Float32Array, rgb: Buffer, width: number, 
 function heuristicMask(raster: Raster): Float32Array {
   const { width, height, rgb } = raster;
   const gray = grayOf(rgb, width * height);
+  const bounds = contentBounds(rgb, width, height);
   const seedX = Math.floor(width / 2);
-  const seedY = height - 4;
+  const seedY = Math.max(bounds.top, bounds.bottom - 3);
   const seed = gray[seedY * width + seedX]!;
   const raw = new Uint8Array(width * height);
   const visited = new Uint8Array(width * height);
@@ -522,7 +585,7 @@ function heuristicMask(raster: Raster): Float32Array {
     const p = stack.pop()!;
     const y = (p / width) | 0;
     if (Math.abs(gray[p]! - seed) > 0.22 && y < height - 8) continue;
-    if (y < height * 0.28) continue;
+    if (y < Math.max(bounds.top, Math.floor(height * 0.18)) || y > bounds.bottom) continue;
     raw[p] = 1;
     const x = p % width;
     for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
@@ -535,8 +598,8 @@ function heuristicMask(raster: Raster): Float32Array {
       if (Math.abs(gray[np]! - gray[p]!) < 0.12 || Math.abs(gray[np]! - seed) < 0.2) stack.push(np);
     }
   }
-  const closed = morph(morph(raw, width, height, 3, true), width, height, 2, false);
-  const kept = keepBottomComponent(closed, width, height);
+  const closed = clearLetterbox(morph(morph(raw, width, height, 3, true), width, height, 2, false), rgb, width, height);
+  const kept = keepPrimaryFloorComponent(closed, width, height, rgb);
   return feather(kept, width, height);
 }
 

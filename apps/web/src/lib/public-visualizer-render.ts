@@ -599,9 +599,16 @@ function luminanceMask(original: ImageData, width: number, height: number): Floa
     covered += closed[p]!;
   }
   if (covered < width * height * 0.12) {
-    for (let y = 0; y < height; y += 1) {
-      const t = (y / height - 0.58) / 0.42;
-      if (t < 0) continue;
+    let contentBottom = height - 1;
+    const rowMean = (y: number) => {
+      let sum = 0;
+      for (let x = 0; x < width; x += 4) sum += gray[y * width + x]!;
+      return sum / Math.ceil(width / 4);
+    };
+    while (contentBottom > height * 0.4 && rowMean(contentBottom) < 0.22) contentBottom -= 1;
+    const start = Math.max(0, Math.floor(contentBottom - (contentBottom + 1) * 0.38));
+    for (let y = start; y <= contentBottom; y += 1) {
+      const t = (y - start) / Math.max(1, contentBottom - start);
       const inset = width * 0.04 * (1 - t);
       for (let x = Math.floor(inset); x < width - inset; x += 1) mask[y * width + x] = 1;
     }
@@ -633,16 +640,25 @@ export function estimateFloorQuad(mask: Float32Array, width: number, height: num
     return { left, right };
   };
   const back = rowSpan(Math.min(height - 2, top + 2));
-  const front = rowSpan(height - 2);
+  let frontY = top;
+  for (let y = height - 1; y >= top; y -= 1) {
+    let hits = 0;
+    for (let x = 0; x < width; x += 2) if (mask[y * width + x]! > 0.45) hits += 1;
+    if (hits > width / 18) {
+      frontY = y;
+      break;
+    }
+  }
+  const front = rowSpan(frontY);
   const backWidth = Math.max(40, back.right - back.left);
   return {
     quadImage: [
       [back.left, top],
       [back.right, top],
-      [front.right, height - 1],
-      [front.left, height - 1],
+      [front.right, frontY],
+      [front.left, frontY],
     ],
-    worldInches: { width: 240, depth: Math.max(120, 240 * ((height - top) / Math.max(backWidth, 1)) * 0.55) },
+    worldInches: { width: 240, depth: Math.max(120, 240 * ((frontY - top) / Math.max(backWidth, 1)) * 0.55) },
   };
 }
 
