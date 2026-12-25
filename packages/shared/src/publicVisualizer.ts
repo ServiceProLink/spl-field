@@ -41,10 +41,12 @@ export type SampleRoom = {
   label: string;
   surface: string;
   image: string;
-  /** Normalized 0–1 floor polygon. */
+  /** Normalized 0–1 floor polygon. Used when a pixel mask PNG is unavailable. */
   mask: [number, number][];
   /** Optional holes (pool water, columns) cut out of the floor mask. */
   holes?: [number, number][][];
+  /** Pixel-accurate floor mask PNG. White is coated floor. */
+  maskImage?: string;
 };
 
 export type CustomBlendChip = { name: string; hex: string; percent: number };
@@ -56,6 +58,7 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "2-Car Garage",
     surface: "garage",
     image: "/visualizer/rooms/2car-garage.jpg",
+    maskImage: "/visualizer/masks/garage-2.png",
     mask: [
       [0.0, 1.0],
       [1.0, 1.0],
@@ -138,6 +141,7 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "Patio",
     surface: "patio",
     image: "/visualizer/rooms/patio.jpg",
+    maskImage: "/visualizer/masks/patio.png",
     mask: [
       [0.0, 1.0],
       [1.0, 1.0],
@@ -227,6 +231,7 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "Front Porch",
     surface: "porch",
     image: "/visualizer/rooms/front-porch.jpg",
+    maskImage: "/visualizer/masks/front-porch.png",
     mask: [
       [0.0, 1.0],
       [0.8984, 0.9986],
@@ -289,6 +294,7 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "Basement",
     surface: "basement",
     image: "/visualizer/rooms/basement.jpg",
+    maskImage: "/visualizer/masks/basement.png",
     mask: [
       [0.0, 1.0],
       [1.0, 1.0],
