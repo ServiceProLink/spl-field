@@ -23,10 +23,11 @@ import { FlakeColorPicker } from "@/components/flake-color-picker";
 import { API_URL } from "@/lib/api";
 import { canvasToPng, clearVisualizerLightingCache, detectUploadScene, renderVisualizerCanvas, type UploadScene } from "@/lib/public-visualizer-render";
 import { prepareVisualizerPhoto, requestFloorSegment, sceneFromSegment } from "@/lib/public-visualizer-segment";
+import { downloadBrandedSnapshot, type SnapshotFinish } from "@/lib/public-visualizer-snapshot";
 import { validateVisualizerPhoto } from "@/lib/public-visualizer-upload";
 
 type Config = {
-  company: { name: string; slug: string; phone: string | null; logoUrl: string | null; accent: string };
+  company: { name: string; slug: string; phone: string | null; logoUrl: string | null; accent: string; accentColor?: string | null; brandColor?: string | null };
   systems: { id: FloorSystemId; label: string }[];
   blends: FloorBlend[];
   rooms: SampleRoom[];
@@ -67,6 +68,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [notice, setNotice] = useState("");
   const [uploadError, setUploadError] = useState("");
   const [detectingFloor, setDetectingFloor] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [photoSize, setPhotoSize] = useState({ width: 0, height: 0 });
   const [compactStage, setCompactStage] = useState(false);
   const [imageBox, setImageBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
@@ -76,6 +78,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const imageRef = useRef<HTMLImageElement | null>(null);
   const uploadSceneRef = useRef<UploadScene | null>(null);
   const dragRef = useRef(false);
+  const compareDragRef = useRef(false);
   const [refineOpen, setRefineOpen] = useState(false);
   const [refineMode, setRefineMode] = useState<"add" | "erase" | "quad">("add");
   const quadDragRef = useRef<number | null>(null);
@@ -102,6 +105,12 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   useEffect(() => {
     if (config?.company.name) document.title = `${config.company.name} Floor Visualizer`;
   }, [config]);
+
+  useEffect(() => {
+    if (!notice.startsWith("Floor detected")) return;
+    const timer = window.setTimeout(() => setNotice(""), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     fetch(`${API_URL}/public/visualizer/${encodeURIComponent(slug)}`)
@@ -296,13 +305,30 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     void paint();
   }
 
-  function download() {
+  function snapshotFinish(): SnapshotFinish {
+    if (tab === "customize" && recipe) {
+      return { kind: "custom", blendName: "Custom Blend", blendId: "custom", system: "flake", chipSize: recipe.chipSize, chips: recipe.chips };
+    }
+    return {
+      kind: "preset",
+      blendName: selected?.name ?? "Floor",
+      blendId: selected?.id ?? null,
+      system: selected?.system ?? system,
+      chipSize: (selected?.system ?? system) === "flake" ? '1/4"' : null,
+    };
+  }
+
+  async function download() {
     const canvas = afterRef.current;
-    if (!canvas) return;
-    const link = document.createElement("a");
-    link.href = canvasToPng(canvas);
-    link.download = `${config?.company.slug ?? "floor"}-preview.png`;
-    link.click();
+    if (!canvas || !config || downloading) return;
+    setDownloading(true);
+    try {
+      await downloadBrandedSnapshot({ source: canvas, company: config.company, finish: snapshotFinish() });
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Couldn't download the snapshot.");
+    } finally {
+      setDownloading(false);
+    }
   }
 
   function rebalance(next: CustomBlendChip[]) {
@@ -359,9 +385,9 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               </button>
             ) : null}
             <button type="button" className="min-h-11 flex-1 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold lg:flex-none lg:px-3" data-testid="change-room" onClick={() => setRoomOpen(true)}>Change Room</button>
-            <button type="button" className="min-h-11 flex-1 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold lg:flex-none lg:px-3" data-testid="download-snapshot" onClick={download}>
-              <span className="lg:hidden">Download</span>
-              <span className="hidden lg:inline">Download snapshot</span>
+            <button type="button" className="min-h-11 flex-1 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold disabled:opacity-60 lg:flex-none lg:px-3" data-testid="download-snapshot" disabled={downloading} onClick={() => void download()}>
+              <span className="lg:hidden">{downloading ? "Saving…" : "Download"}</span>
+              <span className="hidden lg:inline">{downloading ? "Saving snapshot…" : "Download snapshot"}</span>
             </button>
             <button type="button" className="min-h-11 flex-1 rounded-lg px-2 py-2 text-[12px] font-bold text-white lg:flex-none lg:px-3" style={{ background: accent }} data-testid="save-design" onClick={() => setLeadOpen(true)}>
               <span className="lg:hidden">Free Estimate</span>
@@ -373,49 +399,73 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         <section
-          className={`relative w-full bg-[#2b3138] ${compactStage ? "shrink-0" : "min-h-0 flex-1"}`}
+          className={`relative w-full bg-[#2b3138] ${compactStage ? "max-h-[58dvh] shrink-0" : "min-h-0 flex-1"}`}
           style={compactStage && photoSize.width && photoSize.height ? { aspectRatio: `${photoSize.width} / ${photoSize.height}` } : compactStage ? { minHeight: "42vh" } : undefined}
+          data-testid="visualizer-stage"
         >
           <div
             ref={stageRef}
-            className="absolute inset-0 touch-none"
+            className={`absolute inset-0 ${refineOpen && uploadFile ? "touch-none" : "touch-pan-y"}`}
             onPointerDown={(event) => {
-              if (refineOpen && uploadFile) {
-                dragRef.current = true;
-                event.currentTarget.setPointerCapture(event.pointerId);
-                if (refineMode === "quad") dragQuad(event.clientX, event.clientY, true);
-                else paintBrush(event.clientX, event.clientY);
-                return;
-              }
+              if (!(refineOpen && uploadFile)) return;
               dragRef.current = true;
               event.currentTarget.setPointerCapture(event.pointerId);
-              splitFromClientX(event.clientX);
+              if (refineMode === "quad") dragQuad(event.clientX, event.clientY, true);
+              else paintBrush(event.clientX, event.clientY);
             }}
             onPointerMove={(event) => {
-              if (!dragRef.current) return;
-              if (refineOpen && uploadFile) {
-                if (refineMode === "quad") dragQuad(event.clientX, event.clientY, false);
-                else paintBrush(event.clientX, event.clientY);
-              } else splitFromClientX(event.clientX);
+              if (!dragRef.current || !(refineOpen && uploadFile)) return;
+              if (refineMode === "quad") dragQuad(event.clientX, event.clientY, false);
+              else paintBrush(event.clientX, event.clientY);
             }}
             onPointerUp={() => {
               dragRef.current = false;
             }}
+            onPointerCancel={() => {
+              dragRef.current = false;
+            }}
           >
             <div className="absolute overflow-hidden" style={{ left: imageBox.left, top: imageBox.top, width: imageBox.width || "100%", height: imageBox.height || "100%" }}>
-              <canvas ref={afterRef} className="h-full w-full" data-testid="after-canvas" />
+              <canvas ref={afterRef} className="h-full w-full [image-rendering:auto]" data-testid="after-canvas" />
               <div className="absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
                 <canvas ref={beforeRef} className="h-full w-full" />
               </div>
-              <div className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white shadow" style={{ left: `clamp(1rem, ${split}%, calc(100% - 1rem))` }} data-testid="before-after-handle">
+              <div
+                className="absolute inset-y-0 z-10 w-11 -translate-x-1/2 cursor-ew-resize touch-none"
+                style={{ left: `clamp(1rem, ${split}%, calc(100% - 1rem))` }}
+                data-testid="before-after-handle"
+                onPointerDown={(event) => {
+                  if (refineOpen && uploadFile) return;
+                  event.stopPropagation();
+                  compareDragRef.current = true;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  splitFromClientX(event.clientX);
+                }}
+                onPointerMove={(event) => {
+                  if (!compareDragRef.current) return;
+                  splitFromClientX(event.clientX);
+                }}
+                onPointerUp={() => {
+                  compareDragRef.current = false;
+                }}
+                onPointerCancel={() => {
+                  compareDragRef.current = false;
+                }}
+              >
+                <span className="absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-white shadow" />
                 <span className="absolute left-1/2 top-1/2 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white bg-white/95 text-[11px] font-bold text-ink shadow">↔</span>
               </div>
             </div>
-            <input aria-label="Compare before and after" className="absolute inset-x-6 bottom-4 z-10" type="range" min={0} max={100} value={split} onChange={(event) => setSplit(Number(event.target.value))} data-testid="before-after-range" />
-            <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">Before</span>
-            <span className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
+            <input aria-label="Compare before and after" className="absolute inset-x-6 bottom-4 z-10 touch-pan-x" type="range" min={0} max={100} value={split} onChange={(event) => setSplit(Number(event.target.value))} data-testid="before-after-range" />
+            <span className="pointer-events-none absolute left-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">Before</span>
+            <span className="pointer-events-none absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
           </div>
-          {notice ? <p className="absolute left-3 top-10 rounded bg-white/90 px-2 py-1 text-[11px]" data-testid={detectingFloor ? "detecting-floor" : "floor-notice"}>{notice}</p> : null}
+          {notice ? (
+            <p className="absolute left-3 top-10 flex max-w-[min(100%-1.5rem,28rem)] items-start gap-2 rounded bg-white/90 px-2 py-1 text-[11px]" data-testid={detectingFloor ? "detecting-floor" : "floor-notice"}>
+              <span>{notice}</span>
+              <button type="button" className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded text-[13px] font-bold leading-none text-muted" aria-label="Dismiss notice" data-testid="dismiss-floor-notice" onClick={() => setNotice("")}>×</button>
+            </p>
+          ) : null}
           {refineOpen && uploadFile ? (
             <div className="absolute bottom-14 left-3 z-20 flex gap-2">
               <button type="button" className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${refineMode === "add" ? "bg-white text-ink" : "bg-black/55 text-white"}`} onClick={() => setRefineMode("add")}>Add floor</button>
@@ -600,7 +650,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             <h3 className="mt-4 text-sm font-bold">Try a Sample Room</h3>
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
               {config.rooms.map((item) => (
-                <button key={item.id} type="button" className="overflow-hidden rounded-xl border border-line text-left" data-testid={`room-${item.id}`} onClick={() => { setRoom(item); setUploadSrc(null); setUploadFile(null); uploadSceneRef.current = null; setRefineOpen(false); setRoomOpen(false); }}>
+                <button key={item.id} type="button" className="overflow-hidden rounded-xl border border-line text-left" data-testid={`room-${item.id}`} onClick={() => { setRoom(item); setUploadSrc(null); setUploadFile(null); uploadSceneRef.current = null; setRefineOpen(false); setNotice(""); setRoomOpen(false); }}>
                   <img alt="" src={item.image} className="h-24 w-full object-cover" />
                   <span className="block px-2 py-1.5 text-[12px] font-semibold">{item.label}</span>
                 </button>
@@ -653,7 +703,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             <p className="mt-2 text-sm">{config.company.name} received your request as lead {done.leadNumber}.</p>
             <p className="mt-2 text-sm text-muted">{done.roomLabel} · {done.blendName}</p>
             <div className="mt-4 flex gap-2">
-              <button type="button" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold" onClick={download}>Download Design</button>
+              <button type="button" className="rounded-lg border border-line px-3 py-2 text-sm font-semibold" onClick={() => void download()}>Download Design</button>
               <button type="button" className="rounded-lg px-3 py-2 text-sm font-bold text-white" style={{ background: accent }} onClick={() => setDone(null)}>Close</button>
             </div>
           </div>

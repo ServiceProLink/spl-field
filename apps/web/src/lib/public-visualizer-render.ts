@@ -38,12 +38,15 @@ export type RenderTarget = {
 
 type Pixels = { width: number; height: number; data: Uint8ClampedArray };
 type Lighting = { shade: Float32Array; highlight: Float32Array; ao: Float32Array };
+type MipChain = { levels: Pixels[]; width: number; height: number };
+type FlakeMaps = { tex: Pixels; texPxPerInch: number; mips: MipChain };
 
 const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
 const pixelCache = new Map<string, Promise<Pixels | null>>();
 const maskCache = new Map<string, Promise<Float32Array | null>>();
 const lightingCache = new Map<string, Lighting>();
-const customFlakeCache = new Map<string, { tex: Pixels; texPxPerInch: number }>();
+const customFlakeCache = new Map<string, FlakeMaps>();
+const mipCache = new WeakMap<Pixels, MipChain>();
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   const cached = imageCache.get(src);
@@ -95,11 +98,87 @@ function sampleBilinear(tex: Pixels, u: number, v: number): [number, number, num
   const i01 = (y1 * tex.width + x0) * 4;
   const i11 = (y1 * tex.width + x1) * 4;
   const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-  return [0, 1, 2].map((channel) => {
-    const top = mix(tex.data[i00 + channel]!, tex.data[i10 + channel]!, tx);
-    const bot = mix(tex.data[i01 + channel]!, tex.data[i11 + channel]!, tx);
-    return mix(top, bot, ty);
-  }) as [number, number, number];
+  const topR = mix(tex.data[i00]!, tex.data[i10]!, tx);
+  const topG = mix(tex.data[i00 + 1]!, tex.data[i10 + 1]!, tx);
+  const topB = mix(tex.data[i00 + 2]!, tex.data[i10 + 2]!, tx);
+  const botR = mix(tex.data[i01]!, tex.data[i11]!, tx);
+  const botG = mix(tex.data[i01 + 1]!, tex.data[i11 + 1]!, tx);
+  const botB = mix(tex.data[i01 + 2]!, tex.data[i11 + 2]!, tx);
+  return [mix(topR, botR, ty), mix(topG, botG, ty), mix(topB, botB, ty)];
+}
+
+function downsampleWrapped(src: Pixels): Pixels {
+  const width = Math.max(1, src.width >> 1);
+  const height = Math.max(1, src.height >> 1);
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const y0 = (y * 2) % src.height;
+    const y1 = (y0 + 1) % src.height;
+    for (let x = 0; x < width; x += 1) {
+      const x0 = (x * 2) % src.width;
+      const x1 = (x0 + 1) % src.width;
+      const i00 = (y0 * src.width + x0) * 4;
+      const i10 = (y0 * src.width + x1) * 4;
+      const i01 = (y1 * src.width + x0) * 4;
+      const i11 = (y1 * src.width + x1) * 4;
+      const o = (y * width + x) * 4;
+      for (let channel = 0; channel < 4; channel += 1) {
+        data[o + channel] = (src.data[i00 + channel]! + src.data[i10 + channel]! + src.data[i01 + channel]! + src.data[i11 + channel]! + 2) >> 2;
+      }
+    }
+  }
+  return { width, height, data };
+}
+
+/** Build a wrapping mip chain so perspective minification can filter a full footprint. */
+export function buildTextureMips(tex: Pixels): MipChain {
+  const cached = mipCache.get(tex);
+  if (cached) return cached;
+  const levels = [tex];
+  let current = tex;
+  while (current.width > 1 || current.height > 1) {
+    current = downsampleWrapped(current);
+    levels.push(current);
+  }
+  const chain = { levels, width: tex.width, height: tex.height };
+  mipCache.set(tex, chain);
+  return chain;
+}
+
+function sampleMipLevel(chain: MipChain, level: number, u: number, v: number): [number, number, number] {
+  const tex = chain.levels[level]!;
+  const scaleX = tex.width / chain.width;
+  const scaleY = tex.height / chain.height;
+  return sampleBilinear(tex, u * scaleX, v * scaleY);
+}
+
+/** Trilinear sample: bilinear within a mip, then blend neighboring mips by LOD. */
+export function sampleTrilinear(chain: MipChain, u: number, v: number, lod: number): [number, number, number] {
+  const maxLod = chain.levels.length - 1;
+  const clamped = Math.max(0, Math.min(maxLod, lod));
+  const lo = Math.floor(clamped);
+  const hi = Math.min(maxLod, lo + 1);
+  const t = clamped - lo;
+  const a = sampleMipLevel(chain, lo, u, v);
+  if (hi === lo || t <= 0.001) return a;
+  const b = sampleMipLevel(chain, hi, u, v);
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+export function textureLod(inv: Mat3, x: number, y: number): number {
+  const px = x + 0.5;
+  const py = y + 0.5;
+  const X = inv[0]! * px + inv[1]! * py + inv[2]!;
+  const Y = inv[3]! * px + inv[4]! * py + inv[5]!;
+  const W = inv[6]! * px + inv[7]! * py + inv[8]!;
+  const iw = Math.abs(W) < 1e-12 ? 0 : 1 / W;
+  const iw2 = iw * iw;
+  const dudx = (inv[0]! * W - X * inv[6]!) * iw2;
+  const dvdx = (inv[3]! * W - Y * inv[6]!) * iw2;
+  const dudy = (inv[1]! * W - X * inv[7]!) * iw2;
+  const dvdy = (inv[4]! * W - Y * inv[7]!) * iw2;
+  const footprint = Math.max(Math.hypot(dudx, dvdx), Math.hypot(dudy, dvdy));
+  return Math.log2(Math.max(1e-6, footprint));
 }
 
 function parseHex(hex: string): [number, number, number] {
@@ -663,13 +742,14 @@ export function detectUploadScene(image: HTMLImageElement): UploadScene {
   return { mask, quad: estimateFloorQuad(mask, width, height), width, height };
 }
 
-async function resolveFlake(blend: FloorBlend, recipe: CustomBlendRecipe | null | undefined): Promise<{ tex: Pixels; texPxPerInch: number } | null> {
+async function resolveFlake(blend: FloorBlend, recipe: CustomBlendRecipe | null | undefined): Promise<FlakeMaps | null> {
   if (recipe?.chips.length) {
     const key = customFlakeRecipeKey(recipe);
     const cached = customFlakeCache.get(key);
     if (cached) return cached;
     const built = buildCustomFlakeTexture(recipe);
-    const resolved = { tex: { width: built.width, height: built.height, data: built.data }, texPxPerInch: built.texPxPerInch };
+    const tex = { width: built.width, height: built.height, data: built.data };
+    const resolved = { tex, texPxPerInch: built.texPxPerInch, mips: buildTextureMips(tex) };
     customFlakeCache.set(key, resolved);
     return resolved;
   }
@@ -679,7 +759,7 @@ async function resolveFlake(blend: FloorBlend, recipe: CustomBlendRecipe | null 
   if (!tex) return null;
   const source = await loadPixels(blend.image);
   const texPxPerInch = (source?.width ?? tex.width) / SWATCH_INCHES;
-  return { tex, texPxPerInch };
+  return { tex, texPxPerInch, mips: buildTextureMips(tex) };
 }
 
 function paintSample(
@@ -725,9 +805,11 @@ function paintSample(
   out.data[i + 3] = 255;
 }
 
-function sampleMapped(tex: Pixels, inv: Mat3, x: number, y: number): [number, number, number] {
+function sampleMapped(mips: MipChain, inv: Mat3, x: number, y: number): [number, number, number] {
   const uv = applyHomography(inv, x + 0.5, y + 0.5);
-  return sampleBilinear(tex, uv[0], uv[1]);
+  const lod = textureLod(inv, x, y);
+  if (lod <= 0.08) return sampleBilinear(mips.levels[0]!, uv[0], uv[1]);
+  return sampleTrilinear(mips, uv[0], uv[1], lod);
 }
 
 /** Instant client-side floor coat using real swatch photography, perspective, and room lighting. */
@@ -742,6 +824,8 @@ export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: 
   canvas.dataset.room = target.uploadScene ? "upload" : target.room?.id ?? "";
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
   ctx.drawImage(target.image, 0, 0, width, height);
   const original = ctx.getImageData(0, 0, width, height);
   const out = ctx.createImageData(width, height);
@@ -811,11 +895,11 @@ export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: 
       if (flake && !solid) {
         const stem = stemMask?.[p] ?? 0;
         if (stem > 0.2 && leftInv && backInv && rightInv && leftMask && backMask && rightMask) {
-          if (leftMask[p]! >= backMask[p]! && leftMask[p]! >= rightMask[p]! && leftMask[p]! > 0.2) color = sampleMapped(flake.tex, leftInv, x, y);
-          else if (rightMask[p]! >= backMask[p]! && rightMask[p]! > 0.2) color = sampleMapped(flake.tex, rightInv, x, y);
-          else color = sampleMapped(flake.tex, backInv, x, y);
+          if (leftMask[p]! >= backMask[p]! && leftMask[p]! >= rightMask[p]! && leftMask[p]! > 0.2) color = sampleMapped(flake.mips, leftInv, x, y);
+          else if (rightMask[p]! >= backMask[p]! && rightMask[p]! > 0.2) color = sampleMapped(flake.mips, rightInv, x, y);
+          else color = sampleMapped(flake.mips, backInv, x, y);
         } else {
-          color = sampleMapped(flake.tex, floorInv, x, y);
+          color = sampleMapped(flake.mips, floorInv, x, y);
         }
       } else if (target.recipe?.chips.length) {
         color = parseHex(target.recipe.chips[0]!.hex);
