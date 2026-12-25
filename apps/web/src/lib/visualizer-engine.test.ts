@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { canvasPointToPhoto, photoContainRect, photoViewWindow } from "./visualizer-engine/camera-fit";
 import { buildFlakeSilhouettes } from "./visualizer-engine/flake-shapes";
 import { buildFlakeTile, chipPixelSize, chipStampCount, flakeColorCoverage, flakeRecipeKey } from "./visualizer-engine/flake-tile";
 import { clampedPixelRatio, drawingBufferSize, MAX_DRAWING_PIXELS } from "./visualizer-engine/pixel-ratio";
+import { buildFloorReflection, extractPhotoMaps, shadeFromRatio } from "./visualizer-engine/photo-maps";
 import { footerHeightForWidth } from "./visualizer-engine/snapshot";
 
 test("pixel ratio stays in 1..3 and under the 9.4 MP drawing-buffer cap", () => {
@@ -72,4 +74,42 @@ test("flake tiles keep blend colors, shrink with chip size, and wrap at the edge
 
 test("branded snapshot footer grows on narrow exports so text is not cropped", () => {
   assert.ok(footerHeightForWidth(390) > footerHeightForWidth(1280));
+});
+
+test("neutral floor lighting keeps the selected blend at swatch brightness", () => {
+  assert.ok(shadeFromRatio(1) > 0.99);
+  assert.ok(shadeFromRatio(0.5) > 0.88);
+  assert.ok(shadeFromRatio(0.5) < 1);
+});
+
+test("portrait photos letterbox and map canvas points back onto the photo", () => {
+  const box = photoContainRect(390, 440, 720, 1280);
+  assert.ok(box.w < 390);
+  assert.equal(box.y, 0);
+  const view = photoViewWindow(720, 1280, 1, 0, 0);
+  const mapped = canvasPointToPhoto(box.x + box.w * 0.5, box.y + box.h * 0.5, box, view);
+  assert.ok(Math.abs(mapped.x - 360) < 1);
+  assert.ok(Math.abs(mapped.y - 640) < 1);
+});
+
+test("floor reflections mirror the room above the horizon onto the coated floor", () => {
+  const width = 32;
+  const height = 32;
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  const mask = new Float32Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * 4;
+      pixels[i] = y < 16 ? 240 : 40;
+      pixels[i + 1] = y < 16 ? 240 : 40;
+      pixels[i + 2] = y < 16 ? 250 : 40;
+      pixels[i + 3] = 255;
+      if (y >= 16) mask[y * width + x] = 1;
+    }
+  }
+  const maps = extractPhotoMaps(pixels, width, height, mask);
+  assert.equal(maps.horizon, 16);
+  const reflection = buildFloorReflection(pixels, mask, width, height, 16);
+  const lit = reflection[(20 * width + 16) * 4]!;
+  assert.ok(lit > 80, `expected a bright mirrored reflection, got ${lit}`);
 });

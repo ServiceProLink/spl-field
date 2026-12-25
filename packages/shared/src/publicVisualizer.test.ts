@@ -6,6 +6,7 @@ import {
   FLAKE_CHIP_SIZES,
   PREMIUM_FLAKE_NAMES,
   REMOVED_GENERIC_FLAKE_NAMES,
+  DEFAULT_SAMPLE_ROOM_ID,
   SAMPLE_ROOMS,
   STOCKED_FLAKE_NAMES,
   defaultFloorCatalog,
@@ -22,23 +23,20 @@ test("default catalog covers every floor system and color filter", () => {
   for (const filter of COLOR_FILTERS) {
     assert.ok(catalog.some((item) => item.filters.includes(filter)), filter);
   }
-  assert.equal(SAMPLE_ROOMS.length, 10);
+  assert.equal(SAMPLE_ROOMS.length, 6);
+  assert.equal(SAMPLE_ROOMS[0]?.id, DEFAULT_SAMPLE_ROOM_ID);
   assert.deepEqual(SAMPLE_ROOMS.map((item) => item.label), [
-    "2-Car Garage (3D)",
-    "Commercial Warehouse (3D)",
-    "Aircraft Hangar (3D)",
-    "2-Car Garage (Photo)",
+    "2-Car Garage",
     "3-Car Garage",
     "Covered Patio",
     "Pool Deck",
     "Covered Porch",
-    "Basement / Rec Room",
-    "Commercial Bay",
+    "Basement",
   ]);
-  assert.equal(SAMPLE_ROOMS.filter((item) => item.mode === "3d").length, 3);
-  for (const room of SAMPLE_ROOMS.filter((item) => item.mode !== "3d")) {
+  for (const room of SAMPLE_ROOMS) {
     assert.ok(room.maskImage?.startsWith("/visualizer/masks/"), room.id);
     assert.ok(room.floorQuad, room.id);
+    assert.equal(room.image.includes("3d"), false, room.id);
   }
   const flake = catalog.filter((item) => item.system === "flake");
   const flakeNames = flake.map((item) => item.name);

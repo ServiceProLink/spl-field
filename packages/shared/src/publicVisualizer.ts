@@ -50,18 +50,11 @@ export type FloorQuad = {
   worldInches: { width: number; depth: number };
 };
 
-export type SampleRoomMode = "3d" | "photo";
-export type SampleRoomScene = "garage" | "warehouse" | "hangar";
-
 export type SampleRoom = {
   id: string;
   label: string;
   surface: string;
   image: string;
-  /** Interactive WebGL rooms vs composited photo rooms. Defaults to photo. */
-  mode?: SampleRoomMode;
-  /** Procedural Three.js scene used when mode is 3d. */
-  scene?: SampleRoomScene;
   /** Normalized 0–1 floor polygon. Used when a pixel mask PNG is unavailable. */
   mask: [number, number][];
   /** Optional holes (pool water, columns) cut out of the floor mask. */
@@ -77,11 +70,8 @@ export type SampleRoom = {
   glossBlobs?: [number, number, number, number, number][];
 };
 
-export function isInteractiveRoom(room: SampleRoom | null | undefined): boolean {
-  return room?.mode === "3d";
-}
-
 export const SWATCH_INCHES = 7.5;
+export const DEFAULT_SAMPLE_ROOM_ID = "garage-2";
 
 /** Map a catalog flake photo to its prebuilt seamless tile. */
 export function seamlessFlakePath(image: string | undefined): string | null {
@@ -100,38 +90,10 @@ function normPoly(points: [number, number][], width = 1280, height = 720): [numb
 
 export const SAMPLE_ROOMS: SampleRoom[] = [
   {
-    id: "garage-3d",
-    label: "2-Car Garage (3D)",
-    surface: "garage",
-    image: "/visualizer/rooms/garage-3d.jpg",
-    mode: "3d",
-    scene: "garage",
-    mask: [],
-  },
-  {
-    id: "warehouse-3d",
-    label: "Commercial Warehouse (3D)",
-    surface: "warehouse",
-    image: "/visualizer/rooms/warehouse-3d.jpg",
-    mode: "3d",
-    scene: "warehouse",
-    mask: [],
-  },
-  {
-    id: "hangar-3d",
-    label: "Aircraft Hangar (3D)",
-    surface: "hangar",
-    image: "/visualizer/rooms/hangar-3d.jpg",
-    mode: "3d",
-    scene: "hangar",
-    mask: [],
-  },
-  {
     id: "garage-2",
-    label: "2-Car Garage (Photo)",
+    label: "2-Car Garage",
     surface: "garage",
     image: "/visualizer/rooms/2car-garage.jpg",
-    mode: "photo",
     maskImage: "/visualizer/masks/2car-garage-mask.png",
     floorMaskImage: "/visualizer/masks/2car-garage-floor-mask.png",
     stemMaskImage: "/visualizer/masks/2car-garage-stem-baseboard-mask.png",
@@ -164,7 +126,6 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "3-Car Garage",
     surface: "garage",
     image: "/visualizer/rooms/3car-garage.jpg",
-    mode: "photo",
     maskImage: "/visualizer/masks/3car-garage-mask.png",
     floorQuad: {
       quadImage: [
@@ -191,7 +152,6 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "Covered Patio",
     surface: "patio",
     image: "/visualizer/rooms/patio.jpg",
-    mode: "photo",
     maskImage: "/visualizer/masks/back-patio-mask.png",
     floorQuad: {
       quadImage: [
@@ -221,7 +181,6 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "Pool Deck",
     surface: "pool_deck",
     image: "/visualizer/rooms/pool-deck.jpg",
-    mode: "photo",
     maskImage: "/visualizer/masks/pool-deck-mask.png",
     floorQuad: {
       quadImage: [
@@ -262,7 +221,6 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "Covered Porch",
     surface: "porch",
     image: "/visualizer/rooms/front-porch.jpg",
-    mode: "photo",
     maskImage: "/visualizer/masks/front-porch-mask.png",
     floorQuad: {
       quadImage: [
@@ -290,10 +248,9 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
   },
   {
     id: "basement",
-    label: "Basement / Rec Room",
+    label: "Basement",
     surface: "basement",
     image: "/visualizer/rooms/basement.jpg",
-    mode: "photo",
     maskImage: "/visualizer/masks/basement-mask.png",
     floorQuad: {
       quadImage: [
@@ -319,33 +276,6 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
       [140, 376],
       [140, 423],
       [0, 434],
-    ]),
-  },
-  {
-    id: "commercial-bay",
-    label: "Commercial Bay",
-    surface: "commercial",
-    image: "/visualizer/rooms/commercial-bay.jpg",
-    mode: "photo",
-    maskImage: "/visualizer/masks/commercial-bay-mask.png",
-    floorQuad: {
-      quadImage: [
-        [210, 318],
-        [1070, 318],
-        [1320, 719],
-        [-40, 719],
-      ],
-      worldInches: { width: 288, depth: 360 },
-    },
-    gloss: 0.15,
-    shadeSigma: 10,
-    mask: normPoly([
-      [0, 719],
-      [1279, 719],
-      [1279, 400],
-      [1070, 318],
-      [210, 318],
-      [0, 400],
     ]),
   },
 ];

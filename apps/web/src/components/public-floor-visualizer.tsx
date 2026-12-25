@@ -9,8 +9,8 @@ import {
   customBlendLabel,
   defaultCustomBlendChips,
   flakeChipLabel,
+  DEFAULT_SAMPLE_ROOM_ID,
   flakeBlendsInTier,
-  isInteractiveRoom,
   normalizeCustomBlend,
   stockedFlakesHeading,
   type CustomBlendChip,
@@ -26,7 +26,7 @@ import { detectUploadScene, estimateFloorQuad, type UploadScene } from "@/lib/pu
 import { prepareVisualizerPhoto, requestFloorSegment, sceneFromSegment } from "@/lib/public-visualizer-segment";
 import { validateVisualizerPhoto } from "@/lib/public-visualizer-upload";
 import { FloorVisualizerEngine, webglAvailable } from "@/lib/visualizer-engine/engine";
-import { buildFlakeTile, recipeFromBlend } from "@/lib/visualizer-engine/flake-tile";
+import { buildFlakeTile, recipeFromBlend, type FlakeSwatch } from "@/lib/visualizer-engine/flake-tile";
 
 type Config = {
   company: { name: string; slug: string; phone: string | null; logoUrl: string | null; accent: string };
@@ -47,6 +47,24 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     image.onerror = () => reject(new Error("That photo couldn't be loaded."));
     image.src = src;
   });
+}
+
+async function loadSwatch(src: string | undefined): Promise<FlakeSwatch | null> {
+  if (!src) return null;
+  try {
+    const image = await loadImage(src);
+    const width = image.naturalWidth || image.width;
+    const height = image.naturalHeight || image.height;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx || !width || !height) return null;
+    ctx.drawImage(image, 0, 0, width, height);
+    return { data: ctx.getImageData(0, 0, width, height).data, width, height };
+  } catch {
+    return null;
+  }
 }
 
 export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: boolean }) {
@@ -103,8 +121,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     }
     return blends.find((item) => item.id === blendId) ?? blends[0] ?? config?.blends.find((item) => item.system === system) ?? null;
   }, [tab, recipe, blends, blendId, config, system]);
-  const interactive = isInteractiveRoom(room) && !uploadFile;
-  const photoCompare = Boolean(!interactive && (room || uploadFile));
+  const photoCompare = Boolean(room || uploadFile);
 
   useEffect(() => {
     if (config?.company.name) document.title = `${config.company.name} Floor Visualizer`;
@@ -119,7 +136,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
         setConfig(next);
         const first = next.blends.find((item) => item.system === "flake");
         if (first) setBlendId(first.id);
-        const hero = next.rooms.find((item) => item.id === "garage-3d") ?? next.rooms[0] ?? null;
+        const hero = next.rooms.find((item) => item.id === DEFAULT_SAMPLE_ROOM_ID) ?? next.rooms[0] ?? null;
         setRoom(hero);
       })
       .catch((err: Error) => setError(err.message));
@@ -129,14 +146,14 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (!webglAvailable()) {
-      setWebglError("This browser cannot draw the 3D floor visualizer. Try a current version of Chrome, Safari, or Edge.");
+      setWebglError("This browser cannot draw the floor visualizer. Try a current version of Chrome, Safari, or Edge.");
       return;
     }
     try {
       engineRef.current = new FloorVisualizerEngine(canvas);
       setEngineReady(true);
     } catch {
-      setWebglError("This browser cannot draw the 3D floor visualizer. Try a current version of Chrome, Safari, or Edge.");
+      setWebglError("This browser cannot draw the floor visualizer. Try a current version of Chrome, Safari, or Edge.");
     }
     return () => {
       engineRef.current?.dispose();
@@ -172,12 +189,20 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     const engine = engineRef.current;
     if (!engine || !selected) return;
     const flake = system === "flake" || tab === "customize" || Boolean(recipe);
-    if (flake) {
-      const tile = buildFlakeTile(recipeFromBlend(selected, chipSize, recipe));
-      engine.setFlakeTexture(tile.data, tile.width, tile.height);
-    } else {
-      engine.setSolidColor(selected.colors[0] ?? "#888888");
-    }
+    let cancelled = false;
+    void (async () => {
+      if (flake) {
+        const swatch = recipe ? null : await loadSwatch(selected.image);
+        if (cancelled) return;
+        const tile = buildFlakeTile(recipeFromBlend(selected, chipSize, recipe, swatch));
+        engine.setFlakeTexture(tile.data, tile.width, tile.height);
+      } else {
+        engine.setSolidColor(selected.colors[0] ?? "#888888");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [selected, recipe, chipSize, system, tab, engineReady]);
 
   useEffect(() => {
@@ -204,9 +229,6 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             width: scene.width,
             height: scene.height,
           });
-        } else if (room && isInteractiveRoom(room) && room.scene) {
-          await engine.showRoom3d(room.scene);
-          setHintVisible(true);
         } else if (room) {
           const image = await loadImage(room.image);
           if (token !== paintSeq.current) return;
@@ -216,6 +238,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
           }
           await engine.showPhotoRoom(room);
+          setHintVisible(true);
         }
         canvasRef.current?.setAttribute("data-ready", "1");
         canvasRef.current?.setAttribute("data-room", uploadFile ? "upload" : room?.id ?? "");
@@ -269,12 +292,10 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   function imagePoint(clientX: number, clientY: number) {
     const canvas = canvasRef.current;
     const scene = uploadSceneRef.current;
-    if (!canvas || !scene) return null;
+    const engine = engineRef.current;
+    if (!canvas || !scene || !engine) return null;
     const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((clientX - rect.left) / rect.width) * scene.width,
-      y: ((clientY - rect.top) / rect.height) * scene.height,
-    };
+    return engine.clientToPhoto(clientX - rect.left, clientY - rect.top);
   }
 
   function dragQuad(clientX: number, clientY: number, start: boolean) {
@@ -314,8 +335,10 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     const canvas = canvasRef.current;
     if (!scene || !canvas) return;
     const rect = canvas.getBoundingClientRect();
-    const x = Math.round(((clientX - rect.left) / rect.width) * scene.width);
-    const y = Math.round(((clientY - rect.top) / rect.height) * scene.height);
+    const point = engineRef.current?.clientToPhoto(clientX - rect.left, clientY - rect.top);
+    if (!point) return;
+    const x = Math.round(point.x);
+    const y = Math.round(point.y);
     const radius = Math.max(8, Math.round(scene.width * 0.018));
     const value = refineMode === "add" ? 1 : 0;
     for (let oy = -radius; oy <= radius; oy += 1) {
@@ -496,9 +519,9 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
                 <span className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
               </>
             ) : null}
-            {interactive && hintVisible ? (
+            {photoCompare && hintVisible ? (
               <p className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[12px] font-semibold text-white" data-testid="look-around-hint">
-                Click & drag to look around
+                Click & drag to pan
               </p>
             ) : null}
           </div>
@@ -672,13 +695,12 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               <h2 className="font-display text-xl font-bold">Choose a Room</h2>
               {room || uploadSrc ? <button type="button" onClick={() => setRoomOpen(false)}>Close</button> : null}
             </div>
-            <p className="mt-1 text-sm text-muted">Walk a 3D room, try a sample photo, or upload a picture of your own concrete.</p>
+            <p className="mt-1 text-sm text-muted">Try a sample photo, or upload a picture of your own concrete.</p>
             <h3 className="mt-4 text-sm font-bold">Try a Sample Room</h3>
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
               {config.rooms.map((item) => (
                 <button key={item.id} type="button" className="relative overflow-hidden rounded-xl border border-line text-left" data-testid={`room-${item.id}`} onClick={() => { setRoom(item); setUploadSrc(null); setUploadFile(null); uploadSceneRef.current = null; setRefineOpen(false); setRoomOpen(false); setSplit(0); }}>
                   <img alt="" src={item.image} className="h-24 w-full object-cover bg-[#d9dee3]" />
-                  {item.mode === "3d" ? <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white" data-testid={`room-badge-${item.id}`}>3D</span> : null}
                   <span className="block px-2 py-1.5 text-[12px] font-semibold">{item.label}</span>
                 </button>
               ))}

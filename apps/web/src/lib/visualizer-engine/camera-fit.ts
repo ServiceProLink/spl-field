@@ -90,6 +90,35 @@ export function applyViewOffset(
   return { u0: x / fullWidth, v0: y / fullHeight, u1: (x + viewW) / fullWidth, v1: (y + viewH) / fullHeight };
 }
 
+export function photoContainRect(
+  cssWidth: number,
+  cssHeight: number,
+  photoWidth: number,
+  photoHeight: number,
+): { x: number; y: number; w: number; h: number } {
+  const photoAspect = photoWidth / Math.max(1, photoHeight);
+  const canvasAspect = cssWidth / Math.max(1, cssHeight);
+  if (photoAspect > canvasAspect) {
+    const w = cssWidth;
+    const h = w / photoAspect;
+    return { x: 0, y: (cssHeight - h) / 2, w, h };
+  }
+  const h = cssHeight;
+  const w = h * photoAspect;
+  return { x: (cssWidth - w) / 2, y: 0, w, h };
+}
+
+export function canvasPointToPhoto(
+  cssX: number,
+  cssY: number,
+  box: { x: number; y: number; w: number; h: number },
+  view: { x: number; y: number; viewW: number; viewH: number },
+): { x: number; y: number } {
+  const u = (cssX - box.x) / Math.max(1, box.w);
+  const v = (cssY - box.y) / Math.max(1, box.h);
+  return { x: view.x + u * view.viewW, y: view.y + v * view.viewH };
+}
+
 export function photoViewWindow(
   fullWidth: number,
   fullHeight: number,

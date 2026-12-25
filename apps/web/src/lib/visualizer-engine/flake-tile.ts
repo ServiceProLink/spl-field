@@ -12,9 +12,16 @@ export type FlakeTile = {
   chipCount: number;
 };
 
+export type FlakeSwatch = {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+};
+
 export type FlakeRecipeInput = {
   chipSize: FlakeChipSize;
   chips: CustomBlendChip[];
+  swatch?: FlakeSwatch | null;
 };
 
 const CHIP_PIXELS: Record<FlakeChipSize, number> = {
@@ -41,10 +48,11 @@ function parseHex(hex: string): [number, number, number] {
 }
 
 export function flakeRecipeKey(recipe: FlakeRecipeInput): string {
-  return `${recipe.chipSize}|${recipe.chips.map((chip) => `${chip.hex}:${chip.percent}`).join(",")}`;
+  const swatch = recipe.swatch ? `|swatch:${recipe.swatch.width}x${recipe.swatch.height}` : "";
+  return `${recipe.chipSize}|${recipe.chips.map((chip) => `${chip.hex}:${chip.percent}`).join(",")}${swatch}`;
 }
 
-export function recipeFromBlend(blend: FloorBlend, chipSize: FlakeChipSize, custom?: CustomBlendRecipe | null): FlakeRecipeInput {
+export function recipeFromBlend(blend: FloorBlend, chipSize: FlakeChipSize, custom?: CustomBlendRecipe | null, swatch?: FlakeSwatch | null): FlakeRecipeInput {
   if (custom?.chips.length) return { chipSize: custom.chipSize, chips: custom.chips };
   const colors = blend.colors.length ? blend.colors : ["#8A9096"];
   const share = Math.round((100 / colors.length) * 10) / 10;
@@ -53,7 +61,7 @@ export function recipeFromBlend(blend: FloorBlend, chipSize: FlakeChipSize, cust
     hex: hex.startsWith("#") ? hex.toUpperCase() : `#${hex.toUpperCase()}`,
     percent: index === colors.length - 1 ? Math.round((100 - share * (colors.length - 1)) * 10) / 10 : share,
   }));
-  return { chipSize, chips };
+  return { chipSize, chips, swatch: swatch ?? null };
 }
 
 export function chipPixelSize(chipSize: FlakeChipSize): number {
@@ -71,7 +79,13 @@ export function chipStampCount(chipSize: FlakeChipSize): number {
   return Math.min(12000, Math.max(5200, needed));
 }
 
-function pickChipColor(hash: number, chips: CustomBlendChip[]): [number, number, number] {
+function pickChipColor(hash: number, chips: CustomBlendChip[], swatch?: FlakeSwatch | null): [number, number, number] {
+  if (swatch && swatch.width > 0 && swatch.height > 0) {
+    const x = hash % swatch.width;
+    const y = Math.floor(hash / swatch.width) % swatch.height;
+    const i = (y * swatch.width + x) * 4;
+    return [swatch.data[i]!, swatch.data[i + 1]!, swatch.data[i + 2]!];
+  }
   const total = chips.reduce((sum, chip) => sum + chip.percent, 0) || 1;
   let cursor = ((hash % 10000) / 10000) * total;
   for (const chip of chips) {
@@ -79,6 +93,20 @@ function pickChipColor(hash: number, chips: CustomBlendChip[]): [number, number,
     if (cursor <= 0) return parseHex(chip.hex);
   }
   return parseHex(chips[chips.length - 1]!.hex);
+}
+
+export function averageSwatchColor(swatch: FlakeSwatch): [number, number, number] {
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  const n = swatch.width * swatch.height;
+  for (let p = 0; p < n; p += 1) {
+    const i = p * 4;
+    r += swatch.data[i]!;
+    g += swatch.data[i + 1]!;
+    b += swatch.data[i + 2]!;
+  }
+  return [r / Math.max(1, n), g / Math.max(1, n), b / Math.max(1, n)];
 }
 
 function pointInPoly(x: number, y: number, poly: FlakePoint[]): boolean {
@@ -142,7 +170,7 @@ function stampChip(
           !pointInPoly(x + 0.5, y + 1.5, local) ||
           !pointInPoly(x + 0.5, y - 0.5, local);
         const i = (y * size + x) * 4;
-        const ao = edge ? 0.78 : 0.97;
+        const ao = edge ? 0.86 : 0.99;
         data[i] = Math.max(0, Math.min(255, Math.round(color[0] * ao)));
         data[i + 1] = Math.max(0, Math.min(255, Math.round(color[1] * ao)));
         data[i + 2] = Math.max(0, Math.min(255, Math.round(color[2] * ao)));
@@ -168,11 +196,13 @@ export function buildFlakeTile(recipe: FlakeRecipeInput): FlakeTile {
     [0, 0, 0],
   );
   const total = chips.reduce((sum, chip) => sum + chip.percent, 0) || 1;
-  const baseRgb: [number, number, number] = [base[0] / total, base[1] / total, base[2] / total];
+  const baseRgb: [number, number, number] = recipe.swatch
+    ? averageSwatchColor(recipe.swatch)
+    : [base[0] / total, base[1] / total, base[2] / total];
   for (let i = 0; i < data.length; i += 4) {
-    data[i] = Math.round(baseRgb[0] * 0.88);
-    data[i + 1] = Math.round(baseRgb[1] * 0.88);
-    data[i + 2] = Math.round(baseRgb[2] * 0.88);
+    data[i] = Math.round(baseRgb[0] * 0.97);
+    data[i + 1] = Math.round(baseRgb[1] * 0.97);
+    data[i + 2] = Math.round(baseRgb[2] * 0.97);
     data[i + 3] = 36;
   }
 
@@ -189,7 +219,7 @@ export function buildFlakeTile(recipe: FlakeRecipeInput): FlakeTile {
     const scale = chipPx * (0.42 + unitHash(n, 73, seed) * 0.36);
     const stretch = 0.78 + unitHash(n, 89, seed) * 0.4;
     const poly = shape.map((point) => rotateScalePoint(point, angle, scale, scale * stretch));
-    const color = pickChipColor(hash32(n, 101, seed), chips);
+    const color = pickChipColor(hash32(n, 101, seed), chips, recipe.swatch);
     const height = 0.42 + unitHash(n, 113, seed) * 0.5;
     stampChip(data, size, cx, cy, poly, color, height);
   }

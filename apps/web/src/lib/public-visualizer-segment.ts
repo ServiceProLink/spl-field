@@ -73,7 +73,7 @@ export async function sceneFromSegment(image: HTMLImageElement, result: SegmentF
   const height = image.naturalHeight || image.height;
   const mask = resampleMask(await grayFromPng(result.maskPngBase64, result.width, result.height), result.width, result.height, width, height);
   const lighting = resampleMask(await grayFromPng(result.lightingPngBase64, result.width, result.height), result.width, result.height, width, height);
-  const quad = result.quad?.quadImage ? result.quad : estimateFloorQuad(mask, width, height);
+  const quad = estimateFloorQuad(mask, width, height);
   return { mask, quad, width, height, lighting };
 }
 

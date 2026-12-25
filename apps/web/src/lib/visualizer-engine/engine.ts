@@ -1,10 +1,9 @@
 import * as THREE from "three";
-import type { FloorQuad, SampleRoom, SampleRoomScene } from "@serviceprolink/shared";
-import { fitCameraToFloorQuad, photoViewWindow } from "./camera-fit";
+import type { FloorQuad, SampleRoom } from "@serviceprolink/shared";
+import { canvasPointToPhoto, fitCameraToFloorQuad, photoContainRect, photoViewWindow } from "./camera-fit";
 import { FLAKE_TILE_INCHES } from "./flake-tile";
-import { createFloorPhysicalMaterial, createFloorShaderMaterial } from "./floor-material";
-import { extractPhotoMaps, floatToRgba, rasterMaskFromRgba, type PhotoMaps } from "./photo-maps";
-import { buildProceduralRoom, makeAoTexture, type BuiltRoom } from "./rooms-3d";
+import { createFloorShaderMaterial } from "./floor-material";
+import { extractPhotoMaps, floatToRgba, PHOTO_FRESNEL_SCALE, PHOTO_ROUGHNESS, rasterMaskFromRgba, type PhotoMaps } from "./photo-maps";
 import { canvasToPng, stampBrandedFooter, type SnapshotBrand } from "./snapshot";
 import { PHOTO_COMPOSITE_GLSL } from "./voronoi-glsl";
 import { configureFlakeTexture, createVisualizerRenderer, flakeTextureFromTile, resizeRenderer, webglAvailable } from "./webgl";
@@ -19,7 +18,7 @@ export type EnginePhotoInput = {
 
 export type EngineStatus = {
   ready: boolean;
-  mode: "3d" | "photo" | "empty";
+  mode: "photo" | "empty";
   yaw: number;
   pitch: number;
 };
@@ -86,6 +85,17 @@ function dataTexture(values: Float32Array, width: number, height: number): THREE
   texture.flipY = false;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
+  texture.colorSpace = THREE.NoColorSpace;
+  return texture;
+}
+
+function rgbaTexture(values: Uint8ClampedArray, width: number, height: number, srgb: boolean): THREE.DataTexture {
+  const texture = new THREE.DataTexture(values, width, height, THREE.RGBAFormat);
+  texture.needsUpdate = true;
+  texture.flipY = false;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   return texture;
 }
 
@@ -94,19 +104,7 @@ export class FloorVisualizerEngine {
   readonly renderer: THREE.WebGLRenderer;
   private flakeMap: THREE.Texture | null = null;
   private flakeTile: { data: Uint8ClampedArray; width: number; height: number } | null = null;
-  private mode: "3d" | "photo" | "empty" = "empty";
-  private room3d: BuiltRoom | null = null;
-  private scene3d = new THREE.Scene();
-  private camera3d = new THREE.PerspectiveCamera(58, 1, 0.05, 80);
-  private cubeTarget: THREE.WebGLCubeRenderTarget | null = null;
-  private cubeCamera: THREE.CubeCamera | null = null;
-  private floorMaterial: THREE.MeshPhysicalMaterial | null = null;
-  private aoMap = makeAoTexture();
-  private yaw = 0;
-  private pitch = 0;
-  private yawTarget = 0;
-  private pitchTarget = 0;
-  private zoom = 1;
+  private mode: "photo" | "empty" = "empty";
   private dragging = false;
   private lastX = 0;
   private lastY = 0;
@@ -123,7 +121,7 @@ export class FloorVisualizerEngine {
   private panX = 0;
   private panY = 0;
   private photoZoom = 1;
-  private viewWindow = { u0: 0, v0: 0, u1: 1, v1: 1 };
+  private viewWindow = { u0: 0, v0: 0, u1: 1, v1: 1, x: 0, y: 0, viewW: 1280, viewH: 720 };
   private frame = 0;
   private raf = 0;
   private disposed = false;
@@ -135,7 +133,6 @@ export class FloorVisualizerEngine {
     if (!webglAvailable()) throw new Error("WEBGL_UNAVAILABLE");
     this.canvas = canvas;
     this.renderer = createVisualizerRenderer(canvas);
-    this.camera3d.position.set(0.15, 1.55, 2.35);
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.MeshBasicMaterial());
     this.compositeScene.add(quad);
     this.loop = this.loop.bind(this);
@@ -159,32 +156,8 @@ export class FloorVisualizerEngine {
     this.cssWidth = Math.max(1, cssWidth);
     this.cssHeight = Math.max(1, cssHeight);
     resizeRenderer(this.renderer, this.cssWidth, this.cssHeight);
-    this.camera3d.aspect = this.cssWidth / this.cssHeight;
-    this.camera3d.updateProjectionMatrix();
-    this.photoCamera.aspect = this.photoSize.width / this.photoSize.height;
+    this.photoCamera.aspect = this.photoSize.width / Math.max(1, this.photoSize.height);
     this.photoCamera.updateProjectionMatrix();
-  }
-
-  async showRoom3d(sceneId: SampleRoomScene): Promise<void> {
-    this.clearPhoto();
-    this.clearRoom3d();
-    this.mode = "3d";
-    this.room3d = buildProceduralRoom(sceneId);
-    this.scene3d = new THREE.Scene();
-    this.scene3d.background = new THREE.Color(0x1b2026);
-    this.scene3d.add(this.room3d.group);
-    const eye = this.room3d.eye;
-    const target = this.room3d.lookAt;
-    this.yaw = Math.atan2(eye.x - target.x, eye.z - target.z);
-    this.pitch = Math.atan2(target.y - eye.y, Math.hypot(target.x - eye.x, target.z - eye.z));
-    this.yawTarget = this.yaw;
-    this.pitchTarget = this.pitch;
-    this.zoom = 1;
-    this.camera3d.position.copy(eye);
-    this.camera3d.lookAt(target);
-    this.refreshFloorMaterials();
-    this.captureEnvironment();
-    this.status = { ready: true, mode: "3d", yaw: 0, pitch: 0 };
   }
 
   private photoRepeats(quad: FloorQuad): [number, number] {
@@ -193,16 +166,13 @@ export class FloorVisualizerEngine {
 
   containRect(): { x: number; y: number; w: number; h: number } {
     if (this.mode !== "photo") return { x: 0, y: 0, w: this.cssWidth, h: this.cssHeight };
-    const photoAspect = this.photoSize.width / Math.max(1, this.photoSize.height);
-    const canvasAspect = this.cssWidth / Math.max(1, this.cssHeight);
-    if (photoAspect > canvasAspect) {
-      const w = this.cssWidth;
-      const h = w / photoAspect;
-      return { x: 0, y: (this.cssHeight - h) / 2, w, h };
-    }
-    const h = this.cssHeight;
-    const w = h * photoAspect;
-    return { x: (this.cssWidth - w) / 2, y: 0, w, h };
+    return photoContainRect(this.cssWidth, this.cssHeight, this.photoSize.width, this.photoSize.height);
+  }
+
+  clientToPhoto(cssX: number, cssY: number): { x: number; y: number } {
+    const box = this.containRect();
+    this.viewWindow = photoViewWindow(this.photoSize.width, this.photoSize.height, this.photoZoom, this.panX, this.panY);
+    return canvasPointToPhoto(cssX, cssY, box, this.viewWindow);
   }
 
   async showPhotoRoom(room: SampleRoom): Promise<void> {
@@ -232,7 +202,6 @@ export class FloorVisualizerEngine {
   }
 
   async showPhoto(input: EnginePhotoInput): Promise<void> {
-    this.clearRoom3d();
     this.clearPhoto();
     this.mode = "photo";
     this.photoSize = { width: input.width, height: input.height };
@@ -255,16 +224,20 @@ export class FloorVisualizerEngine {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
     });
+    this.photoTarget.texture.colorSpace = THREE.NoColorSpace;
     const photoTex = new THREE.Texture(input.image as HTMLImageElement);
     photoTex.colorSpace = THREE.SRGBColorSpace;
     photoTex.needsUpdate = true;
     photoTex.minFilter = THREE.LinearFilter;
+    photoTex.flipY = true;
     this.compositeMaterial = this.buildCompositeMaterial(photoTex);
     const mesh = this.compositeScene.children[0] as THREE.Mesh;
     mesh.material = this.compositeMaterial;
     this.photoZoom = 1;
     this.panX = 0;
     this.panY = 0;
+    this.photoCamera.aspect = input.width / Math.max(1, input.height);
+    this.photoCamera.updateProjectionMatrix();
     this.status = { ready: true, mode: "photo", yaw: 0, pitch: 0 };
   }
 
@@ -280,27 +253,19 @@ export class FloorVisualizerEngine {
     const dy = y - this.lastY;
     this.lastX = x;
     this.lastY = y;
-    if (this.mode === "3d") {
-      this.yawTarget -= dx * 0.005;
-      this.pitchTarget = Math.max(-0.72, Math.min(0.38, this.pitchTarget - dy * 0.004));
-    } else if (this.mode === "photo") {
+    if (this.mode === "photo") {
       const box = this.containRect();
-      this.panX -= dx * (this.photoSize.width / Math.max(1, box.w));
-      this.panY -= dy * (this.photoSize.height / Math.max(1, box.h));
+      this.panX -= dx * (this.photoSize.width / Math.max(1, box.w)) / this.photoZoom;
+      this.panY -= dy * (this.photoSize.height / Math.max(1, box.h)) / this.photoZoom;
     }
   }
 
   pointerUp(): void {
     this.dragging = false;
-    if (this.mode === "3d") this.captureEnvironment();
   }
 
   zoomBy(delta: number): void {
-    if (this.mode === "3d") {
-      this.zoom = Math.max(1, Math.min(1.45, this.zoom + delta));
-      this.camera3d.fov = 58 / this.zoom;
-      this.camera3d.updateProjectionMatrix();
-    } else if (this.mode === "photo") {
+    if (this.mode === "photo") {
       this.photoZoom = Math.max(1, Math.min(2, this.photoZoom + delta));
     }
   }
@@ -326,52 +291,16 @@ export class FloorVisualizerEngine {
   dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
-    this.clearRoom3d();
     this.clearPhoto();
     this.flakeMap?.dispose();
-    this.aoMap.dispose();
     this.renderer.dispose();
   }
 
   private refreshFloorMaterials(solidHex?: string): void {
-    if (this.room3d) {
-      this.floorMaterial?.dispose();
-      this.floorMaterial = createFloorPhysicalMaterial({
-        flakeMap: this.flakeMap,
-        solidColor: solidHex ?? 0x888888,
-        envMap: this.cubeTarget?.texture ?? null,
-        aoMap: this.aoMap,
-        glossy: true,
-        voronoiScale: 0.72,
-        tileRepeat: 1 / (FLAKE_TILE_INCHES * 0.0254 * 3.4),
-      });
-      this.room3d.floor.material = this.floorMaterial;
-    }
     if (this.photoFloor) {
       const prev = this.photoFloor.material as THREE.Material;
       this.photoFloor.material = this.flakeMap ? createFloorShaderMaterial(this.flakeMap, 5.6, this.photoTileRepeat) : new THREE.MeshBasicMaterial({ color: solidHex ?? 0x888888 });
       prev.dispose();
-    }
-    if (this.room3d) this.captureEnvironment();
-  }
-
-  private captureEnvironment(): void {
-    if (!this.room3d) return;
-    if (!this.cubeTarget) {
-      this.cubeTarget = new THREE.WebGLCubeRenderTarget(512, {
-        generateMipmaps: true,
-        minFilter: THREE.LinearMipmapLinearFilter,
-      });
-      this.cubeCamera = new THREE.CubeCamera(0.1, 60, this.cubeTarget);
-    }
-    this.room3d.floor.visible = false;
-    this.cubeCamera!.position.copy(this.room3d.envOrigin);
-    this.cubeCamera!.update(this.renderer, this.scene3d);
-    this.room3d.floor.visible = true;
-    if (this.floorMaterial) {
-      const firstEnv = !this.floorMaterial.envMap;
-      this.floorMaterial.envMap = this.cubeTarget.texture;
-      if (firstEnv) this.floorMaterial.needsUpdate = true;
     }
   }
 
@@ -384,10 +313,13 @@ export class FloorVisualizerEngine {
         uMask: { value: dataTexture(maps.mask, maps.width, maps.height) },
         uShadow: { value: dataTexture(maps.shadow, maps.width, maps.height) },
         uHighlight: { value: dataTexture(maps.highlight, maps.width, maps.height) },
-        uReflection: { value: dataTexture(maps.reflection, maps.width, maps.height) },
+        uReflection: { value: rgbaTexture(maps.reflection, maps.width, maps.height, true) },
         uPhotoSize: { value: new THREE.Vector2(maps.width, maps.height) },
         uView: { value: new THREE.Vector4(0, 0, 1, 1) },
         uUseFlakeMap: { value: this.flakeMap ? 1 : 0 },
+        uRoughness: { value: PHOTO_ROUGHNESS },
+        uFresnelScale: { value: PHOTO_FRESNEL_SCALE },
+        uHorizon: { value: maps.horizon / Math.max(1, maps.height) },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -407,27 +339,32 @@ export class FloorVisualizerEngine {
         uniform vec2 uPhotoSize;
         uniform vec4 uView;
         uniform float uUseFlakeMap;
+        uniform float uRoughness;
+        uniform float uFresnelScale;
+        uniform float uHorizon;
         ${PHOTO_COMPOSITE_GLSL}
         void main() {
           vec2 uv = vec2(mix(uView.x, uView.z, vUv.x), mix(uView.y, uView.w, 1.0 - vUv.y));
-          vec3 photo = srgbToLinear(texture2D(uPhoto, vec2(uv.x, 1.0 - uv.y)).rgb);
+          vec2 photoUv = vec2(uv.x, 1.0 - uv.y);
+          vec3 photo = texture2D(uPhoto, photoUv).rgb;
           float mask = texture2D(uMask, uv).r;
           mask = smoothstep(0.18, 0.82, mask);
           vec3 outColor = photo;
           if (mask > 0.001) {
             vec3 albedo = photo;
-            if (uUseFlakeMap > 0.5) albedo = texture2D(uFloor, vec2(uv.x, 1.0 - uv.y)).rgb;
-            albedo = srgbToLinear(albedo);
+            if (uUseFlakeMap > 0.5) albedo = texture2D(uFloor, photoUv).rgb;
             float shadow = texture2D(uShadow, uv).r;
-            float bakedShadow = clamp(shadow * 2.0, 0.0, 1.0);
-            albedo *= bakedShadow;
+            albedo *= shadow;
             float highlight = texture2D(uHighlight, uv).r;
-            vec3 hi = mix(vec3(1.0), albedo * 1.5, 0.9) * pow(highlight, 1.5);
+            vec3 hi = mix(vec3(1.0), albedo * 1.18, 0.82) * pow(highlight, 1.35);
             albedo = screenBlend(hi, albedo);
-            float fresnel = 0.04 + 0.96 * pow(1.0 - clamp(1.0 - uv.y, 0.0, 1.0), 5.0);
-            float gloss = pow(1.0 - 0.18, 2.0);
-            vec3 refl = srgbToLinear(vec3(texture2D(uReflection, uv).r));
-            albedo += fresnel * gloss * refl * 0.55;
+            float span = max(0.08, 1.0 - uHorizon);
+            float depth = clamp((uv.y - uHorizon) / span, 0.0, 1.0);
+            float fresnel = 0.06 + 0.94 * pow(1.0 - depth, 2.2);
+            float gloss = pow(1.0 - uRoughness, 1.7);
+            vec3 refl = texture2D(uReflection, uv).rgb;
+            float amount = clamp(fresnel * gloss * uFresnelScale, 0.0, 0.42);
+            albedo = mix(albedo, screenBlend(refl, albedo), amount);
             outColor = mix(photo, albedo, mask);
           }
           gl_FragColor = vec4(linearToSRGB(outColor), 1.0);
@@ -439,28 +376,18 @@ export class FloorVisualizerEngine {
   private loop(): void {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
-    this.yaw += (this.yawTarget - this.yaw) * 0.12;
-    this.pitch += (this.pitchTarget - this.pitch) * 0.12;
     this.renderFrame();
   }
 
   private renderFrame(): void {
     this.frame += 1;
-    if (this.mode === "3d" && this.room3d) {
-      this.camera3d.position.copy(this.room3d.eye);
-      this.camera3d.rotation.set(this.pitch, this.yaw, 0, "YXZ");
-      this.renderer.setRenderTarget(null);
-      this.renderer.setViewport(0, 0, this.cssWidth, this.cssHeight);
-      this.renderer.render(this.scene3d, this.camera3d);
-      this.status.yaw = this.yaw;
-      this.status.pitch = this.pitch;
-      return;
-    }
     if (this.mode === "photo" && this.photoFloor && this.photoTarget && this.compositeMaterial) {
       this.viewWindow = photoViewWindow(this.photoSize.width, this.photoSize.height, this.photoZoom, this.panX, this.panY);
       this.compositeMaterial.uniforms.uView.value.set(this.viewWindow.u0, this.viewWindow.v0, this.viewWindow.u1, this.viewWindow.v1);
       this.compositeMaterial.uniforms.uUseFlakeMap.value = this.flakeMap ? 1 : 0;
       this.photoCamera.clearViewOffset();
+      this.photoCamera.aspect = this.photoSize.width / Math.max(1, this.photoSize.height);
+      this.photoCamera.updateProjectionMatrix();
       this.renderer.setRenderTarget(this.photoTarget);
       this.renderer.render(this.photoScene, this.photoCamera);
       this.renderer.setRenderTarget(null);
@@ -472,13 +399,6 @@ export class FloorVisualizerEngine {
       this.renderer.render(this.compositeScene, this.compositeCamera);
       this.renderer.setViewport(0, 0, this.cssWidth, this.cssHeight);
     }
-  }
-
-  private clearRoom3d(): void {
-    this.room3d?.dispose();
-    this.room3d = null;
-    this.floorMaterial = null;
-    this.scene3d = new THREE.Scene();
   }
 
   private clearPhoto(): void {
