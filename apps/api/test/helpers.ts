@@ -19,6 +19,8 @@ export function createContext(options?: { inProgressStageId?: string; corsOrigin
     now: now.value,
     webhookSecret: "test-webhook-secret",
   });
+  // Existing tests turn on AI / auto-reply / automations. Production companies must certify first.
+  db.prepare(`UPDATE companies SET consent_basis_certified = 1, consent_basis_certified_at = ? WHERE id = 'co_fortress'`).run(now.value.toISOString());
   // Custom clients are only for tests that talk to the app over HTTP. Callers that read
   // ghl.calls / ghl.messages use the default mock, so the return type stays MockGhlClient.
   const ghl = (options?.ghl ?? new MockGhlClient()) as MockGhlClient;

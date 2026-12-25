@@ -39,6 +39,7 @@ type Company = {
   estimatePaymentTerms: string | null;
   estimateCareNote: string | null;
   estimateDepositPercent: number | null;
+  defaultTaxRate?: number | null;
   autoJobOnApproval?: boolean;
   estimateDiscount: { enabled: boolean; label: string; percent: number | null; cap: number | null };
   discountTypes: DiscountType[];
@@ -191,6 +192,10 @@ export default function CompanySettingsPage() {
             <label className="block text-[12px] font-semibold">Deposit due at approval (%)
               <Input name="estimateDepositPercent" inputMode="decimal" placeholder="Blank = no deposit" defaultValue={company.estimateDepositPercent ?? ""} />
               <span className="mt-1 block font-normal text-muted">Percent of the option total the customer picks, after any discount.</span>
+            </label>
+            <label className="block text-[12px] font-semibold">Default tax rate (%)
+              <Input name="defaultTaxRate" data-testid="default-tax-rate" inputMode="decimal" placeholder="0" defaultValue={company.defaultTaxRate ?? 0} />
+              <span className="mt-1 block font-normal text-muted">Copied onto new estimates and invoices. Leave 0 for Florida service work that is not taxed. Maximum 25.</span>
             </label>
           </div>
           <label className="mt-4 flex items-start gap-2 text-[12px]" data-testid="settings-auto-job">

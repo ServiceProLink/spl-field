@@ -64,7 +64,7 @@ Trigger the workflow on:
 
 - Opportunity stage change, including the move into Job Scheduled. Only Job Scheduled creates a job. Later stage changes update the existing job. A backward move after completion flags the job and does not reopen it.
 - Appointment create, update, or cancel.
-- Inbound SMS. A body of STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, or QUIT opts the customer out.
+- Inbound SMS. A body of STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, REVOKE, OPT OUT, or a plain-English request such as "stop texting me" opts the customer out. HELP replies with the contractor name, `admin@serviceprolink.io` and `(844) 484-3800`.
 - Contact update.
 
 Example body for a job that should be created. Field names can also be snake_case (`pipeline_stage_id`, `first_name`). The app reads both.

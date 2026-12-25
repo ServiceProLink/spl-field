@@ -805,6 +805,11 @@ function invoiceDraftForJob(db: DB, user: SessionUser, jobId: string): InvoiceDr
       subtotal = amount;
       total = amount;
     }
+    const taxRate = Number(one<{ default_tax_rate: number | null }>(db, `SELECT default_tax_rate FROM companies WHERE id = ?`, user.companyId)?.default_tax_rate) || 0;
+    if (taxRate > 0) {
+      tax = round2(subtotal * (taxRate / 100));
+      total = round2(subtotal + tax);
+    }
   }
   return { jobId: job.id, customerId: job.customer_id, title: job.title, estimateId: estimateRow?.id ?? null, lines, subtotal, tax, total };
 }
@@ -973,6 +978,7 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
       actorId: user.id,
       reason: built.email.blocked ?? undefined,
       forceStatus: built.email.blocked ? "blocked" : undefined,
+      transactional: true,
     });
     run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ?`, row.id, sent.id);
     results.push(sent);
@@ -1345,6 +1351,7 @@ async function deliverReceipt(
       actorId,
       reason: draft.emailBlock,
       forceStatus: draft.emailBlock ? "blocked" : undefined,
+      transactional: true,
     });
     if (ctx.payment.invoice_id) run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ?`, ctx.payment.invoice_id, sent.id);
     results.push(sent);

@@ -453,6 +453,48 @@ function migrateTenancy(db: DB): void {
   ensureColumn(db, "customers", "referred_by", "TEXT");
   ensureColumn(db, "customers", "do_not_service", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "customers", "email_opted_out", "INTEGER NOT NULL DEFAULT 0");
+  // DSK Law NFL-82B-KRM (Dec 18, 2026): call consent, DNC, and contractor consent-basis certification.
+  ensureColumn(db, "customers", "do_not_call", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "customers", "sms_consent", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "customers", "call_consent", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "consent_basis_certified", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "consent_basis_certified_at", "TEXT");
+  ensureColumn(db, "companies", "consent_basis_certified_by", "TEXT");
+  ensureColumn(db, "companies", "consent_basis_note", "TEXT");
+  db.exec(`CREATE TABLE IF NOT EXISTS consent_records (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    customer_id TEXT,
+    lead_id TEXT,
+    phone TEXT,
+    email TEXT,
+    channel TEXT NOT NULL,
+    granted INTEGER NOT NULL,
+    disclosure_text TEXT,
+    disclosure_version TEXT,
+    source TEXT NOT NULL,
+    ip_address TEXT,
+    user_agent TEXT,
+    actor_id TEXT,
+    opt_out_history TEXT,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS consent_records_company ON consent_records(company_id, created_at)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS consent_records_customer ON consent_records(customer_id, created_at)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS opt_out_log (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL REFERENCES companies(id),
+    customer_id TEXT,
+    phone TEXT,
+    email TEXT,
+    channel TEXT NOT NULL,
+    action TEXT NOT NULL,
+    reason TEXT,
+    body TEXT,
+    confirmation_sent INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS opt_out_log_company ON opt_out_log(company_id, created_at)`);
   // Imported jobs don't fire automatic reminders (HCP may still be texting the same customers during cutover).
   ensureColumn(db, "jobs", "auto_messages_off", "INTEGER NOT NULL DEFAULT 0");
 

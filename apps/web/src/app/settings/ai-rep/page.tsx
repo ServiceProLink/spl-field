@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { SettingsNav } from "@/components/settings-nav";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { ConsentBasisCard } from "@/components/consent-basis-card";
 
 type Settings = {
   enabled: boolean;
@@ -67,6 +68,7 @@ export default function AiRepSettingsPage() {
           <h1 className="text-2xl font-medium">AI rep</h1>
           <p className="text-xs text-muted">Per-company rules for the AI rep that answers and books new leads.</p>
         </div>
+        <ConsentBasisCard />
         {!data || !draft ? <p className="text-xs text-muted">{message || "Loading…"}</p> : !data.available ? <p className="text-xs text-muted">The AI rep is not turned on for this install (Phase 2).</p> : (
           <>
             <section className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-white p-4 text-[12px]">

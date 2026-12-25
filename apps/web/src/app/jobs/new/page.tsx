@@ -1,13 +1,14 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { AddressFields } from "@/components/address-fields";
 import { ServiceTypeSelect, SourceSelect } from "@/components/pickers";
 import { api } from "@/lib/api";
 import { AreaTypeSelect } from "@/components/trade-settings";
+import { ConsentFields, consentFromForm } from "@/components/consent-fields";
 
 function Form() {
   const router = useRouter();
@@ -16,6 +17,10 @@ function Form() {
   const [leadSource, setLeadSource] = useState("");
   const [serviceType, setServiceType] = useState("");
   const [address, setAddress] = useState({ address1: "", city: "", state: "", postalCode: "" });
+  const [companyName, setCompanyName] = useState("this contractor");
+  useEffect(() => {
+    api<{ company: { name: string } }>("/settings/company").then((data) => setCompanyName(data.company.name)).catch(() => undefined);
+  }, []);
 
   return (
     <form
@@ -41,6 +46,7 @@ function Form() {
             assigneeUserId: params.get("assignee"),
             leadSource: leadSource || null,
             serviceType: serviceType || null,
+            ...consentFromForm(form),
           }),
         })
           .then((result) => router.push(`/jobs/${result.job.id}`))
@@ -60,6 +66,7 @@ function Form() {
         </div>
         <div className="grid gap-1"><Label htmlFor="leadSource">Lead source</Label><SourceSelect value={leadSource} onChange={setLeadSource} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
         <div className="grid gap-1"><Label htmlFor="serviceType">Service type</Label><ServiceTypeSelect value={serviceType} onChange={setServiceType} className="h-8 w-full rounded-full border border-line bg-white px-3 text-xs" /></div>
+        <div className="sm:col-span-2"><ConsentFields companyName={companyName} /></div>
       </div>
       {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
       <Button className="mt-4" type="submit">Save job</Button>

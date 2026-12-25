@@ -156,6 +156,7 @@ import { ingestWebhook } from "./services/webhooks";
 import { suggestTextReplies } from "./services/ai/textSuggest";
 import { addConversationNote, archiveConversation, cancelScheduledConversationMessage, deleteConversation, getConversation as getCustomerThread, listConversations, markConversationRead, markConversationUnread, readMessageMedia, scheduleConversationMessage, sendConversationMessage, simulateCustomerReply, startConversationByPhone } from "./services/conversations";
 import { listTermsVersions } from "./services/compliance";
+import { applyConsentCapture, applyEmailUnsubscribe, listConsentRecords, listOptOutLog, parseConsentFields, presentConsentBasis, readUnsubscribeToken, saveConsentBasis } from "./services/consentRecords";
 import { locateAddress } from "./services/locate";
 import { cachedHousePhoto } from "./services/housePhoto";
 import { convertLead } from "./services/leadConvert";
@@ -553,6 +554,11 @@ export function createApp(deps: AppDeps) {
         source: body.source ? String(body.source) : "Webhook",
         notes: body.notes ? String(body.notes) : null,
         externalId: body.externalId ? String(body.externalId) : null,
+        smsConsent: body.smsConsent ?? body.sms_consent,
+        callConsent: body.callConsent ?? body.call_consent,
+        emailConsent: body.emailConsent ?? body.email_consent,
+        consentDisclosure: body.consentDisclosure ?? body.consent_disclosure,
+        consentVersion: body.consentVersion ?? body.consent_version,
       }, "webhook");
       recordIntake(deps.db, companyId, "webhook", raw, null, result.leadId);
       return c.json(result, 201);
@@ -591,7 +597,7 @@ export function createApp(deps: AppDeps) {
     if (typeof fields._gotcha === "string" && fields._gotcha.trim()) return c.json({ ok: true, ignored: true }, 200);
     delete fields._gotcha;
     try {
-      return c.json(await ingestWebForm(deps, companyId, fields), 201);
+      return c.json(await ingestWebForm(deps, companyId, fields, { ip: c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local", userAgent: c.req.header("user-agent") ?? null }), 201);
     } catch (error) {
       if (error instanceof ApiError) {
         recordIntake(deps.db, companyId, "web_form", JSON.stringify(sanitizeWebFormFields(fields)).slice(0, 20_000), error.message, null);
@@ -665,6 +671,11 @@ export function createApp(deps: AppDeps) {
         notes: parsed.notes,
         externalId: parsed.contactId,
         ghlContactId: parsed.contactId,
+        smsConsent: body.smsConsent ?? body.sms_consent,
+        callConsent: body.callConsent ?? body.call_consent,
+        emailConsent: body.emailConsent ?? body.email_consent,
+        consentDisclosure: body.consentDisclosure ?? body.consent_disclosure,
+        consentVersion: body.consentVersion ?? body.consent_version,
       }, "gohighlevel");
       recordIntake(deps.db, companyId, "gohighlevel", raw, null, result.leadId);
       return c.json({ ...result, wroteToGoHighLevel: false }, 201);
@@ -890,6 +901,14 @@ export function createApp(deps: AppDeps) {
   });
 
   app.post("/public/deletion-requests", async (c) => c.json(requestDeletion(deps, await readJson(c), clientIp(c)), 201));
+
+  app.get("/public/unsubscribe/:token", (c) => {
+    const payload = readUnsubscribeToken(c.req.param("token"), deps.authSecret, deps.now());
+    if (!payload) return c.json({ error: { code: "BAD_TOKEN", message: "This unsubscribe link is invalid or has expired." } }, 400);
+    const company = one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, payload.c);
+    return c.json({ ok: true, companyName: company?.name ?? "this contractor", email: payload.e });
+  });
+  app.post("/public/unsubscribe/:token", (c) => c.json(applyEmailUnsubscribe(deps, c.req.param("token"), clientIp(c))));
 
   /**
    * Sign-in. Emails are unique per company, so one person can work for two companies.
@@ -2091,6 +2110,10 @@ export function createApp(deps: AppDeps) {
   authed.post("/leads/:id/draft-missing-info", async (c) => c.json({ draft: await draftMissingInfo(deps, c.get("user"), c.req.param("id"), await readJson(c)) }));
   // Sends the (edited) draft through the normal email outbox or the customer's text thread, with the usual outbound gates.
   authed.post("/leads/:id/send-missing-info", async (c) => c.json({ result: await sendMissingInfo(deps, c.get("user"), c.req.param("id"), await readJson(c)) }));
+  authed.get("/settings/consent-basis", (c) => c.json({ consentBasis: presentConsentBasis(deps.db, c.get("user").companyId) }));
+  authed.patch("/settings/consent-basis", async (c) => c.json({ consentBasis: saveConsentBasis(deps, c.get("user"), await readJson(c)) }));
+  authed.get("/consent-records", (c) => c.json({ records: listConsentRecords(deps.db, c.get("user").companyId, c.req.query("customerId") || undefined) }));
+  authed.get("/opt-out-log", (c) => c.json({ entries: listOptOutLog(deps.db, c.get("user").companyId) }));
   authed.get("/settings/web-form", (c) => c.json({ webForm: getWebFormSettings(deps, c.get("user")) }));
   authed.patch("/settings/web-form", async (c) => c.json({ webForm: updateWebFormSettings(deps, c.get("user"), await readJson(c)) }));
   authed.post("/settings/web-form/regenerate", (c) => c.json({ webForm: regenerateWebFormToken(deps, c.get("user")) }));
@@ -2231,6 +2254,14 @@ export function createApp(deps: AppDeps) {
       run(deps.db, `UPDATE customers SET phone_type = ? WHERE id = ?`, phoneType, c.req.param("id"));
     }
     if (body.smsOptedOut !== undefined) run(deps.db, `UPDATE customers SET sms_opted_out = ? WHERE id = ?`, body.smsOptedOut ? 1 : 0, c.req.param("id"));
+    if (body.doNotCall !== undefined) run(deps.db, `UPDATE customers SET do_not_call = ? WHERE id = ? AND company_id = ?`, body.doNotCall ? 1 : 0, c.req.param("id"), user.companyId);
+    applyConsentCapture(deps.db, user.companyId, parseConsentFields(body), {
+      source: "office_customer_edit",
+      actorId: user.id,
+      customerId: c.req.param("id"),
+      phone: typeof body.phone === "string" ? body.phone : null,
+      email: typeof body.email === "string" ? body.email : null,
+    }, deps.now().toISOString());
     const text = (key: string, max: number) => {
       const value = body[key];
       if (value === undefined) return undefined;

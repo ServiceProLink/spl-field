@@ -17,7 +17,8 @@ import { PUBLIC_DEMO_COMPANY_ID, isPublicDemoCompany } from "../publicDemoIds";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { canDispatch, displayPhone, isStopKeyword, normalizePhone, renderTemplate, SMS_OPT_OUT_FOOTER } from "@serviceprolink/shared";
+import { canDispatch, displayPhone, isHelpKeyword, isStartKeyword, isStopKeyword, normalizePhone, renderTemplate, SMS_OPT_OUT_FOOTER } from "@serviceprolink/shared";
+import { handleInboundSmsKeywords } from "./smsCompliance";
 import { id, many, one, run, tx, type DB } from "../db";
 import { assigneeMatchSql, jobAssigneeIds } from "./assignees";
 import { ghlDelivery } from "./compliance";
@@ -1147,7 +1148,9 @@ export async function recordInboundText(
     input.simulated ? 1 : 0,
     now,
   );
-  if (isStopKeyword(input.body)) run(deps.db, `UPDATE customers SET sms_opted_out = 1, updated_at = ? WHERE id = ?`, now, customer.id);
+  if (isStopKeyword(input.body) || isStartKeyword(input.body) || isHelpKeyword(input.body)) {
+    await handleInboundSmsKeywords(deps, companyId, { customerId: customer.id, phone: customer.phone, body: input.body });
+  }
   unarchiveConversation(deps.db, companyId, customer.id);
   const name = `${customer.first_name} ${customer.last_name}`.trim() || "A customer";
   const preview = input.body.replace(/\s+/g, " ").trim();

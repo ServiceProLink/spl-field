@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { isStartKeyword, isStopKeyword, normalizePhone } from "@serviceprolink/shared";
+import { isHelpKeyword, isStartKeyword, isStopKeyword, normalizePhone } from "@serviceprolink/shared";
+import { handleInboundSmsKeywords } from "./smsCompliance";
 import { id, one, run, tx, type DB } from "../db";
 import type { GhlContact } from "../ghl/types";
 import { copyDefaultChecklist, nextNumber } from "../seed";
@@ -350,14 +351,13 @@ async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json):
   const direction = (pick(message, ["direction"]) ?? pick(body, ["direction", "messageDirection"]) ?? "").toLowerCase();
   const type = (pick(body, ["type", "event"]) ?? "").toLowerCase();
   const outbound = direction === "outbound" || type.includes("outbound");
-  if (!outbound && contactId && (isStopKeyword(textBody) || isStartKeyword(textBody))) {
-    const optedOut = isStopKeyword(textBody) ? 1 : 0;
+  if (!outbound && contactId && (isStopKeyword(textBody) || isStartKeyword(textBody) || isHelpKeyword(textBody))) {
     const known = one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, connection.company_id, contactId);
-    if (known) {
-      run(deps.db, `UPDATE customers SET sms_opted_out = ?, updated_at = ? WHERE id = ?`, optedOut, now.toISOString(), known.id);
-    } else if (optedOut) {
+    if (!known && isStopKeyword(textBody)) {
       upsertCustomer(deps.db, connection.company_id, { id: contactId, firstName: "Customer", lastName: "", dnd: true }, now);
     }
+    const matched = known ?? one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, connection.company_id, contactId);
+    await handleInboundSmsKeywords(deps, connection.company_id, { customerId: matched?.id ?? null, phone: matched?.phone ?? null, body: textBody });
   }
   // Message center: match the sender inside this company only (GoHighLevel contact id, then phone number).
   const contact = contactFrom(body);
