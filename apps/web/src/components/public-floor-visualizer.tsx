@@ -2,20 +2,24 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  CHIP_COLORS,
   COLOR_FILTERS,
   FLAKE_CHIP_SIZES,
+  MAX_CUSTOM_BLEND_CHIPS,
   blendMatchesQuery,
   customBlendLabel,
+  defaultCustomBlendChips,
+  flakeChipLabel,
   flakeBlendsInTier,
   normalizeCustomBlend,
   stockedFlakesHeading,
   type CustomBlendChip,
   type CustomBlendRecipe,
+  type FlakeChipColor,
   type FloorBlend,
   type FloorSystemId,
   type SampleRoom,
 } from "@serviceprolink/shared";
+import { FlakeColorPicker } from "@/components/flake-color-picker";
 import { API_URL } from "@/lib/api";
 import { canvasToPng, clearVisualizerLightingCache, detectUploadScene, renderVisualizerCanvas, type UploadScene } from "@/lib/public-visualizer-render";
 import { prepareVisualizerPhoto, requestFloorSegment, sceneFromSegment } from "@/lib/public-visualizer-segment";
@@ -55,11 +59,8 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [filter, setFilter] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [chipSize, setChipSize] = useState<(typeof FLAKE_CHIP_SIZES)[number]>('1/4"');
-  const [chips, setChips] = useState<CustomBlendChip[]>([
-    { name: "Black", hex: "#1A1A1A", percent: 25 },
-    { name: "White", hex: "#F4F1EA", percent: 25 },
-    { name: "Grey", hex: "#8A9096", percent: 50 },
-  ]);
+  const [chips, setChips] = useState<CustomBlendChip[]>(defaultCustomBlendChips);
+  const [picker, setPicker] = useState<null | { mode: "add" } | { mode: "swap"; index: number }>(null);
   const [split, setSplit] = useState(0);
   const [leadOpen, setLeadOpen] = useState(false);
   const [done, setDone] = useState<{ leadNumber: string; blendName: string; roomLabel: string } | null>(null);
@@ -148,6 +149,10 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       afterRef.current.dataset.ready = offscreen.dataset.ready;
       afterRef.current.dataset.blend = offscreen.dataset.blend;
       afterRef.current.dataset.room = uploadFile ? "upload" : room?.id ?? "";
+      if (offscreen.dataset.custom) afterRef.current.dataset.custom = offscreen.dataset.custom;
+      else delete afterRef.current.dataset.custom;
+      if (offscreen.dataset.chipSize) afterRef.current.dataset.chipSize = offscreen.dataset.chipSize;
+      else delete afterRef.current.dataset.chipSize;
       afterRef.current.getContext("2d")?.drawImage(offscreen, 0, 0);
     }
     measureStage();
@@ -303,6 +308,22 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   function rebalance(next: CustomBlendChip[]) {
     const total = next.reduce((sum, chip) => sum + chip.percent, 0) || 1;
     setChips(next.map((chip) => ({ ...chip, percent: Math.round((chip.percent / total) * 1000) / 10 })));
+  }
+
+  function applyPickedColor(chip: FlakeChipColor) {
+    const nextChip = { name: flakeChipLabel(chip), hex: chip.hex };
+    if (picker?.mode === "swap") {
+      const index = picker.index;
+      setChips((current) => current.map((item, i) => (i === index ? { ...item, ...nextChip } : item)));
+    } else {
+      setChips((current) => {
+        if (current.length >= MAX_CUSTOM_BLEND_CHIPS) return current;
+        const next = [...current, { ...nextChip, percent: 10 }];
+        const total = next.reduce((sum, item) => sum + item.percent, 0) || 1;
+        return next.map((item) => ({ ...item, percent: Math.round((item.percent / total) * 1000) / 10 }));
+      });
+    }
+    setPicker(null);
   }
 
   const accent = config?.company.accent || "#ff7a1a";
@@ -469,7 +490,29 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               </>
             ) : (
               <div className="grid gap-3" data-testid="custom-blend-builder">
-                <button type="button" className="rounded-lg border border-line px-3 py-2 text-[12px] font-bold" data-testid="add-chip-color" onClick={() => setChips((current) => [...current, { name: "Tan", hex: "#C4A574", percent: 10 }])}>+ Add Color</button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    className="flex-1 rounded-lg border border-line px-3 py-2 text-[12px] font-bold disabled:opacity-50"
+                    data-testid="add-chip-color"
+                    disabled={chips.length >= MAX_CUSTOM_BLEND_CHIPS}
+                    onClick={() => setPicker({ mode: "add" })}
+                  >
+                    + Add Color
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-line px-3 py-2 text-[12px] font-bold"
+                    data-testid="reset-custom-blend"
+                    onClick={() => {
+                      setChipSize('1/4"');
+                      setChips(defaultCustomBlendChips());
+                    }}
+                  >
+                    Reset
+                  </button>
+                </div>
+                <p className="text-[11px] text-muted">{chips.length} of {MAX_CUSTOM_BLEND_CHIPS} colors</p>
                 <label className="grid gap-1 text-[12px] font-semibold">
                   Chip size
                   <select className="h-9 rounded-lg border border-line px-2" value={chipSize} onChange={(event) => setChipSize(event.target.value as typeof chipSize)} data-testid="chip-size">
@@ -477,23 +520,67 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
                   </select>
                 </label>
                 {chips.map((chip, index) => (
-                  <div key={`${chip.name}-${index}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-2">
-                    <input type="color" value={chip.hex} onChange={(event) => setChips((current) => current.map((item, i) => i === index ? { ...item, hex: event.target.value.toUpperCase() } : item))} />
+                  <div key={`${chip.hex}-${chip.name}-${index}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-2" data-testid={`custom-chip-row-${index}`} data-chip-name={chip.name} data-chip-hex={chip.hex}>
+                    <button
+                      type="button"
+                      className="h-11 w-11 rounded-lg border border-line"
+                      style={{ background: chip.hex }}
+                      aria-label={`Change ${chip.name}`}
+                      data-testid={`custom-chip-swatch-${index}`}
+                      onClick={() => setPicker({ mode: "swap", index })}
+                    />
                     <div>
-                      <select className="mb-1 h-8 w-full rounded border border-line px-1 text-[12px]" value={chip.name} onChange={(event) => {
-                        const picked = CHIP_COLORS.find((item) => item.name === event.target.value);
-                        setChips((current) => current.map((item, i) => i === index ? { ...item, name: event.target.value, hex: picked?.hex ?? item.hex } : item));
-                      }}>
-                        {CHIP_COLORS.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
-                      </select>
-                      <input type="range" min={1} max={100} value={chip.percent} onChange={(event) => {
-                        const percent = Number(event.target.value);
-                        const next = chips.map((item, i) => i === index ? { ...item, percent } : item);
-                        rebalance(next);
-                      }} />
-                      <p className="text-[11px] text-muted">{chip.percent}%</p>
+                      <button
+                        type="button"
+                        className="mb-1 flex h-9 w-full items-center justify-between rounded border border-line px-2 text-left text-[12px] font-semibold"
+                        data-testid={`custom-chip-select-${index}`}
+                        onClick={() => setPicker({ mode: "swap", index })}
+                      >
+                        <span className="truncate">{chip.name}</span>
+                        <span className="text-muted">Change</span>
+                      </button>
+                      <input
+                        type="range"
+                        min={1}
+                        max={100}
+                        value={chip.percent}
+                        aria-label={`${chip.name} percentage`}
+                        data-testid={`custom-chip-slider-${index}`}
+                        onChange={(event) => {
+                          const percent = Number(event.target.value);
+                          rebalance(chips.map((item, i) => (i === index ? { ...item, percent } : item)));
+                        }}
+                      />
+                      <label className="mt-1 flex items-center gap-1 text-[11px] text-muted">
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          step={0.1}
+                          className="h-8 w-16 rounded border border-line px-1 text-[12px] text-ink"
+                          value={chip.percent}
+                          data-testid={`custom-chip-percent-${index}`}
+                          onChange={(event) => {
+                            const percent = Number(event.target.value);
+                            if (!Number.isFinite(percent) || percent <= 0) return;
+                            rebalance(chips.map((item, i) => (i === index ? { ...item, percent } : item)));
+                          }}
+                        />
+                        %
+                      </label>
                     </div>
-                    <button type="button" className="text-[12px] text-attention" onClick={() => rebalance(chips.filter((_, i) => i !== index))}>Delete</button>
+                    <button
+                      type="button"
+                      className="text-[12px] text-attention disabled:opacity-40"
+                      data-testid={`custom-chip-delete-${index}`}
+                      disabled={chips.length <= 1}
+                      onClick={() => {
+                        if (chips.length <= 1) return;
+                        rebalance(chips.filter((_, i) => i !== index));
+                      }}
+                    >
+                      Delete
+                    </button>
                   </div>
                 ))}
               </div>
@@ -528,6 +615,14 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
           </div>
         </div>
       ) : null}
+
+      <FlakeColorPicker
+        open={picker != null}
+        title={picker?.mode === "swap" ? "Change flake color" : "Add flake color"}
+        selectedCode={picker?.mode === "swap" ? chips[picker.index]?.name.split(" ")[0] ?? null : null}
+        onClose={() => setPicker(null)}
+        onPick={applyPickedColor}
+      />
 
       {leadOpen ? (
         <LeadModal

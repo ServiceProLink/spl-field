@@ -2,6 +2,7 @@
  * Public white-label floor visualizer catalog and custom-blend rules.
  * Shared by the API (public config + lead validation) and the homeowner page.
  */
+import { FLAKE_CHIP_COLORS, MAX_CUSTOM_BLEND_CHIPS, flakeChipLabel } from "./flakeChipColors";
 
 export const PUBLIC_VISUALIZER_SOURCE = "Public Floor Visualizer";
 
@@ -18,8 +19,15 @@ export type FloorSystemId = (typeof FLOOR_SYSTEMS)[number]["id"];
 export const COLOR_FILTERS = ["Black", "Blue", "Bright", "Brown", "Dark", "Grey", "Light", "Neutral", "White"] as const;
 export type ColorFilter = (typeof COLOR_FILTERS)[number];
 
-export const FLAKE_CHIP_SIZES = ['1/16"', '1/8"', '1/4"'] as const;
+export const FLAKE_CHIP_SIZES = ['1/4"', '1/8"', '1/16"', '1/32"'] as const;
 export type FlakeChipSize = (typeof FLAKE_CHIP_SIZES)[number];
+
+export const FLAKE_CHIP_INCHES: Record<FlakeChipSize, number> = {
+  '1/4"': 0.25,
+  '1/8"': 0.125,
+  '1/16"': 0.0625,
+  '1/32"': 0.03125,
+};
 
 export const FLAKE_TIERS = ["stocked", "premium", "catalog"] as const;
 export type FlakeTier = (typeof FLAKE_TIERS)[number];
@@ -313,22 +321,31 @@ const STOCK_FLAKE: FloorBlend[] = FLAKE_DEFS.map((item) => ({
   tier: item.tier,
 }));
 
-export const CHIP_COLORS: { name: string; hex: string; filters: ColorFilter[] }[] = [
-  { name: "Black", hex: "#1A1A1A", filters: ["Black", "Dark"] },
-  { name: "Charcoal", hex: "#3A3E42", filters: ["Black", "Dark", "Grey"] },
-  { name: "White", hex: "#F4F1EA", filters: ["White", "Light"] },
-  { name: "Light Grey", hex: "#C8CCD0", filters: ["Grey", "Light"] },
-  { name: "Grey", hex: "#8A9096", filters: ["Grey"] },
-  { name: "Tan", hex: "#C4A574", filters: ["Brown", "Light", "Neutral"] },
-  { name: "Brown", hex: "#6F4E37", filters: ["Brown"] },
-  { name: "Dark Brown", hex: "#3E2A1F", filters: ["Brown", "Dark"] },
-  { name: "Blue", hex: "#3D6F8C", filters: ["Blue"] },
-  { name: "Light Blue", hex: "#7AA0B5", filters: ["Blue", "Light"] },
-  { name: "Red", hex: "#A33B32", filters: ["Bright"] },
-  { name: "Orange", hex: "#C46A2A", filters: ["Bright", "Brown"] },
-  { name: "Green", hex: "#4F6B3A", filters: ["Neutral"] },
-  { name: "Cream", hex: "#E6D3B0", filters: ["Light", "Neutral", "White"] },
-];
+function chipFilters(chip: { family: string; tags: string[] }): ColorFilter[] {
+  const filters = new Set<ColorFilter>();
+  for (const tag of chip.tags) {
+    if ((COLOR_FILTERS as readonly string[]).includes(tag)) filters.add(tag as ColorFilter);
+  }
+  if (chip.family === "Tan/Beige") {
+    filters.add("Brown");
+    filters.add("Light");
+    filters.add("Neutral");
+  }
+  if (chip.family === "Red" || chip.family === "Orange" || chip.family === "Yellow" || chip.family === "Green" || chip.family === "Purple") {
+    if (chip.tags.includes("Bright")) filters.add("Bright");
+  }
+  if (!filters.size) filters.add("Neutral");
+  return [...filters];
+}
+
+/** Real Torginol/FloorWiz solid flake chips used by the Custom blend builder. */
+export const CHIP_COLORS: { name: string; hex: string; filters: ColorFilter[]; code: string; family: string }[] = FLAKE_CHIP_COLORS.map((chip) => ({
+  name: flakeChipLabel(chip),
+  hex: chip.hex,
+  filters: chipFilters(chip),
+  code: chip.code,
+  family: chip.family,
+}));
 
 const OTHER_SYSTEMS: FloorBlend[] = [
   { id: "quartz_shoreline", name: "Shoreline Quartz", system: "quartz", colors: ["#d8cfc0", "#8a8478", "#f2eee6", "#5a564c"], filters: ["Neutral", "Light"], preset: true },
@@ -391,7 +408,7 @@ export function normalizeCustomBlend(input: unknown): CustomBlendRecipe | null {
   if (!input || typeof input !== "object") return null;
   const raw = input as { chipSize?: unknown; chips?: unknown };
   if (!isFlakeChipSize(raw.chipSize)) return null;
-  if (!Array.isArray(raw.chips) || raw.chips.length < 1 || raw.chips.length > 8) return null;
+  if (!Array.isArray(raw.chips) || raw.chips.length < 1 || raw.chips.length > MAX_CUSTOM_BLEND_CHIPS) return null;
   const chips: CustomBlendChip[] = [];
   for (const item of raw.chips) {
     if (!item || typeof item !== "object") return null;

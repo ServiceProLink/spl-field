@@ -96,7 +96,7 @@ test("custom blend validation and public lead land in the right company", async 
       squareFeet: 420,
       roomId: "garage-2",
       floorSystem: "flake",
-      customBlend: { chipSize: '1/8"', chips: [{ name: "Black", hex: "#1A1A1A", percent: 40 }, { name: "White", hex: "#F4F1EA", percent: 60 }] },
+      customBlend: { chipSize: '1/8"', chips: [{ name: "F1050 Black", hex: "#3C3C3C", percent: 40 }, { name: "F1820 White", hex: "#F0EFE8", percent: 60 }] },
       previewBase64: PNG,
       sharePhoto: false,
     }),
@@ -235,6 +235,41 @@ test("public preview rejects oversized and non-image uploads", async () => {
     body: JSON.stringify({ dataBase64: Buffer.from("not-an-image").toString("base64"), blendId: "stock_domino", floorSystem: "flake" }),
   });
   assert.equal(bad.status, 400);
+});
+
+test("custom blends accept 12 Torginol chips and 1/32 inch flake", async () => {
+  const ctx = createContext();
+  const page = await json(await ctx.app.request("/public/visualizer/fortress"));
+  assert.deepEqual(page.chipSizes, ['1/4"', '1/8"', '1/16"', '1/32"']);
+  const chips = Array.from({ length: 12 }, (_, index) => ({
+    name: `F1050 Black ${index + 1}`.slice(0, 40),
+    hex: "#3C3C3C",
+    percent: 1,
+  }));
+  const created = await ctx.app.request("/public/visualizer/fortress/leads", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Twelve Chip",
+      phone: "8505550333",
+      email: "twelvechip@example.com",
+      customBlend: { chipSize: '1/32"', chips },
+      previewBase64: PNG,
+    }),
+  });
+  const body = await json(created);
+  assert.equal(created.status, 201, JSON.stringify(body));
+  const tooMany = await ctx.app.request("/public/visualizer/fortress/leads", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Thirteen Chip",
+      phone: "8505550334",
+      email: "thirteenchip@example.com",
+      customBlend: { chipSize: '1/4"', chips: [...chips, { name: "Extra", hex: "#F0EFE8", percent: 1 }] },
+    }),
+  });
+  assert.equal(tooMany.status, 400);
 });
 
 test("public catalog lists Torginol tiers and the coat prompt stays on the floor slab", async () => {

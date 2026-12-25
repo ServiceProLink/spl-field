@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CHIP_COLORS,
   COLOR_FILTERS,
+  FLAKE_CHIP_SIZES,
   PREMIUM_FLAKE_NAMES,
   REMOVED_GENERIC_FLAKE_NAMES,
   SAMPLE_ROOMS,
@@ -68,4 +70,22 @@ test("custom blend validation normalizes shares to 100 and rejects bad mixes", (
   assert.equal(normalizeCustomBlend({ chipSize: "1/2\"", chips: [{ name: "Black", hex: "#1A1A1A", percent: 100 }] }), null);
   assert.equal(normalizeCustomBlend({ chipSize: '1/16"', chips: [] }), null);
   assert.equal(normalizeCustomBlend({ chipSize: '1/4"', chips: [{ name: "Bad", hex: "nope", percent: 100 }] }), null);
+  assert.ok(normalizeCustomBlend({ chipSize: '1/32"', chips: [{ name: "F1050 Black", hex: "#3C3C3C", percent: 100 }] }));
+  const twelve = normalizeCustomBlend({
+    chipSize: '1/4"',
+    chips: Array.from({ length: 12 }, (_, index) => ({ name: `Chip ${index + 1}`, hex: "#3C3C3C", percent: 1 })),
+  });
+  assert.ok(twelve);
+  assert.equal(twelve.chips.length, 12);
+  assert.equal(normalizeCustomBlend({
+    chipSize: '1/4"',
+    chips: Array.from({ length: 13 }, (_, index) => ({ name: `Chip ${index + 1}`, hex: "#3C3C3C", percent: 1 })),
+  }), null);
+});
+
+test("custom chip catalog is the 124-color Torginol library and all four chip sizes", () => {
+  assert.equal(CHIP_COLORS.length, 124);
+  assert.ok(CHIP_COLORS.some((chip) => chip.code === "F1050" && chip.name === "F1050 Black"));
+  assert.equal(CHIP_COLORS.some((chip) => chip.name === "Tan" && chip.hex === "#C4A574"), false);
+  assert.deepEqual([...FLAKE_CHIP_SIZES], ['1/4"', '1/8"', '1/16"', '1/32"']);
 });
