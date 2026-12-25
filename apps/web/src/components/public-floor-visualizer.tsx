@@ -447,7 +447,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-        <section className="relative h-[52vh] min-h-[280px] w-full shrink-0 bg-[#2b3138] lg:h-auto lg:min-h-0 lg:flex-1">
+        <section className="relative h-[42vh] min-h-[220px] w-full shrink-0 bg-[#2b3138] md:h-[46vh] lg:h-auto lg:min-h-0 lg:flex-1">
           <div
             ref={stageRef}
             className="absolute inset-0 touch-none"
@@ -541,15 +541,18 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
           ) : null}
         </section>
 
-        <aside className="flex max-h-[46vh] w-full flex-col border-t border-line bg-white lg:h-full lg:max-h-none lg:w-[360px] lg:overflow-y-auto lg:border-l lg:border-t-0" data-testid="visualizer-sidebar">
-          <div className="flex gap-2 overflow-x-auto border-b border-line px-3 py-2 lg:hidden" data-testid="mobile-swatch-strip">
+        <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-line bg-white lg:h-full lg:w-[360px] lg:flex-none lg:overflow-y-auto lg:border-l lg:border-t-0" data-testid="visualizer-sidebar">
+          <div className="flex min-h-[6.75rem] shrink-0 gap-2 overflow-x-auto overflow-y-hidden border-b border-line px-3 py-2.5 lg:hidden" data-testid="mobile-swatch-strip">
             {blends.slice(0, 16).map((blend) => (
-              <button key={blend.id} type="button" className={`h-12 w-12 shrink-0 overflow-hidden rounded-lg border ${blend.id === selected?.id ? "border-ink" : "border-line"}`} onClick={() => { setTab("blends"); setBlendId(blend.id); }}>
-                {blend.image ? <img alt={blend.name} src={blend.image} className="h-full w-full object-cover" /> : <span className="block h-full w-full" style={{ background: blend.colors[0] }} />}
+              <button key={blend.id} type="button" className={`flex w-[4.75rem] shrink-0 flex-col items-center gap-1 rounded-lg p-0.5 ${blend.id === selected?.id ? "ring-2 ring-ink/20" : ""}`} onClick={() => { setTab("blends"); setBlendId(blend.id); }}>
+                <span className={`block h-14 w-14 overflow-hidden rounded-lg border ${blend.id === selected?.id ? "border-ink" : "border-line"}`}>
+                  {blend.image ? <img alt="" src={blend.image} className="h-full w-full object-cover" /> : <span className="block h-full w-full" style={{ background: blend.colors[0] }} />}
+                </span>
+                <span className="w-full truncate text-center text-[10px] font-semibold leading-tight">{blend.name}</span>
               </button>
             ))}
           </div>
-          <div className="grid gap-3 overflow-y-auto p-3">
+          <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto p-3">
             <label className="grid gap-1 text-[12px] font-semibold">
               Floor type
               <select className="h-9 rounded-lg border border-line px-2" value={system} onChange={(event) => { setSystem(event.target.value as FloorSystemId); setTab("blends"); }} data-testid="floor-system">
