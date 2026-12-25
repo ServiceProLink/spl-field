@@ -18,6 +18,7 @@ import {
 } from "@serviceprolink/shared";
 import { API_URL } from "@/lib/api";
 import { canvasToPng, clearVisualizerLightingCache, detectUploadScene, renderVisualizerCanvas, type UploadScene } from "@/lib/public-visualizer-render";
+import { prepareVisualizerPhoto, requestFloorSegment, sceneFromSegment } from "@/lib/public-visualizer-segment";
 import { validateVisualizerPhoto } from "@/lib/public-visualizer-upload";
 
 type Config = {
@@ -64,6 +65,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [done, setDone] = useState<{ leadNumber: string; blendName: string; roomLabel: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [uploadError, setUploadError] = useState("");
+  const [detectingFloor, setDetectingFloor] = useState(false);
   const [photoSize, setPhotoSize] = useState({ width: 0, height: 0 });
   const [compactStage, setCompactStage] = useState(false);
   const [imageBox, setImageBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
@@ -127,7 +129,10 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
     }
     if (afterRef.current) {
-      if (uploadFile && !uploadSceneRef.current) uploadSceneRef.current = detectUploadScene(image);
+      if (uploadFile && !uploadSceneRef.current) {
+        if (detectingFloor) return;
+        uploadSceneRef.current = detectUploadScene(image);
+      }
       const offscreen = document.createElement("canvas");
       await renderVisualizerCanvas(offscreen, {
         image,
@@ -162,7 +167,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   useEffect(() => {
     void paint().catch((err: Error) => setNotice(err.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, uploadFile, selected, recipe, system, tab]);
+  }, [room, uploadFile, selected, recipe, system, tab, detectingFloor]);
 
   useEffect(() => {
     const update = () => {
@@ -199,20 +204,34 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       return;
     }
     setUploadError("");
-    const dataUrl = await new Promise<string>((resolve, reject) => {
+    const rawUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result ?? ""));
       reader.onerror = () => reject(new Error("That photo couldn't be read."));
       reader.readAsDataURL(file);
     });
+    const dataUrl = await prepareVisualizerPhoto(rawUrl);
     uploadSceneRef.current = null;
     clearVisualizerLightingCache();
+    setDetectingFloor(true);
     setUploadFile(dataUrl);
     setUploadSrc(dataUrl);
     setRoom(null);
     setRoomOpen(false);
     setRefineOpen(false);
-    setNotice("Floor detected. Switch colors instantly, or refine the mask if an edge was missed.");
+    setNotice("Detecting floor...");
+    try {
+      const image = await loadImage(dataUrl);
+      const result = await requestFloorSegment(dataUrl, slug);
+      uploadSceneRef.current = await sceneFromSegment(image, result);
+      setNotice("Floor detected. Switch colors instantly, or refine the mask if an edge was missed.");
+    } catch {
+      const image = await loadImage(dataUrl);
+      uploadSceneRef.current = detectUploadScene(image);
+      setNotice("Floor detected. Switch colors instantly, or refine the mask if an edge was missed.");
+    } finally {
+      setDetectingFloor(false);
+    }
   }
 
   function imagePoint(clientX: number, clientY: number) {
@@ -375,7 +394,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">Before</span>
             <span className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
           </div>
-          {notice ? <p className="absolute left-3 top-10 rounded bg-white/90 px-2 py-1 text-[11px]">{notice}</p> : null}
+          {notice ? <p className="absolute left-3 top-10 rounded bg-white/90 px-2 py-1 text-[11px]" data-testid={detectingFloor ? "detecting-floor" : "floor-notice"}>{notice}</p> : null}
           {refineOpen && uploadFile ? (
             <div className="absolute bottom-14 left-3 z-20 flex gap-2">
               <button type="button" className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${refineMode === "add" ? "bg-white text-ink" : "bg-black/55 text-white"}`} onClick={() => setRefineMode("add")}>Add floor</button>

@@ -23,6 +23,7 @@ export type UploadScene = {
   quad: FloorQuad;
   width: number;
   height: number;
+  lighting?: Float32Array;
 };
 
 export type RenderTarget = {

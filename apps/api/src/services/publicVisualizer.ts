@@ -75,6 +75,14 @@ function loadCompanyBySlug(db: DB, slug: string): CompanyPublic {
   return row;
 }
 
+export function requirePublicVisualizerCompany(db: DB, slug: string): CompanyPublic {
+  return loadCompanyBySlug(db, slug);
+}
+
+export function limitPublicVisualizerSegment(ip: string, now: Date): void {
+  rateLimit(`viz-segment:${ip}`, process.env.NODE_ENV === "test" ? 1000 : 30, 60 * 60_000, now);
+}
+
 function loadCompanyByHost(db: DB, host: string): CompanyPublic {
   const clean = cleanHost(host);
   if (!clean) unavailable();

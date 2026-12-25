@@ -5,6 +5,7 @@ import { BeforeAfterSlider } from "@/components/before-after-slider";
 import { Button } from "@/components/ui/button";
 import { API_URL, api, getToken } from "@/lib/api";
 import { detectUploadScene, renderVisualizerCanvas, type UploadScene } from "@/lib/public-visualizer-render";
+import { prepareVisualizerPhoto, requestFloorSegment, sceneFromSegment } from "@/lib/public-visualizer-segment";
 import type { FloorBlend } from "@serviceprolink/shared";
 
 type Swatch = { id: string; name: string; colors: string[]; preset: boolean; image?: string };
@@ -66,6 +67,7 @@ export function FloorVisualizer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [detectingFloor, setDetectingFloor] = useState(false);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const uploadSceneRef = useRef<UploadScene | null>(null);
   const photoImageRef = useRef<HTMLImageElement | null>(null);
@@ -98,18 +100,37 @@ export function FloorVisualizer({
       setError("Photos need to be under 8 MB.");
       return;
     }
-    const dataBase64 = await new Promise<string>((resolve, reject) => {
+    const rawUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result ?? ""));
       reader.onerror = () => reject(new Error("That photo couldn't be read."));
       reader.readAsDataURL(next);
     });
-    setFile({ name: next.name, contentType: next.type || "image/jpeg", dataBase64 });
+    const dataBase64 = await prepareVisualizerPhoto(rawUrl);
+    setFile({ name: next.name, contentType: "image/jpeg", dataBase64 });
     uploadSceneRef.current = null;
     photoImageRef.current = null;
     setPreview(null);
     setError("");
-    setNotice("Floor detected. Switch flake colors instantly.");
+    setDetectingFloor(true);
+    setNotice("Detecting floor...");
+    try {
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const loaded = new Image();
+        loaded.onload = () => resolve(loaded);
+        loaded.onerror = () => reject(new Error("That photo couldn't be loaded."));
+        loaded.src = dataBase64;
+      });
+      photoImageRef.current = image;
+      const result = await requestFloorSegment(dataBase64);
+      uploadSceneRef.current = await sceneFromSegment(image, result);
+      setNotice("Floor detected. Switch flake colors instantly.");
+    } catch {
+      if (photoImageRef.current) uploadSceneRef.current = detectUploadScene(photoImageRef.current);
+      setNotice("Floor detected. Switch flake colors instantly.");
+    } finally {
+      setDetectingFloor(false);
+    }
   }
 
   useEffect(() => {
@@ -124,7 +145,10 @@ export function FloorVisualizer({
       });
       if (cancelled) return;
       photoImageRef.current = image;
-      if (!uploadSceneRef.current) uploadSceneRef.current = detectUploadScene(image);
+      if (!uploadSceneRef.current) {
+        if (detectingFloor) return;
+        uploadSceneRef.current = detectUploadScene(image);
+      }
       const canvas = previewCanvasRef.current;
       if (!canvas) return;
       const blend: FloorBlend = {
@@ -146,7 +170,7 @@ export function FloorVisualizer({
     return () => {
       cancelled = true;
     };
-  }, [open, file, selected]);
+  }, [open, file, selected, detectingFloor]);
 
   async function generate() {
     if (!file) {
@@ -238,7 +262,7 @@ export function FloorVisualizer({
               ) : null}
             </div>
             {error ? <p className="mt-2 text-[12px] text-attention">{error}</p> : null}
-            {notice ? <p className="mt-2 text-[12px]">{notice}</p> : null}
+            {notice ? <p className="mt-2 text-[12px]" data-testid={detectingFloor ? "detecting-floor" : "floor-notice"}>{notice}</p> : null}
             {file ? (
               <div className="mt-3">
                 <canvas ref={previewCanvasRef} className="h-auto w-full rounded-lg border border-line" data-testid="field-visualizer-canvas" />

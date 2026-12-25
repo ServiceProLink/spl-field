@@ -100,14 +100,17 @@ import {
 } from "./services/floorVisualizer";
 import {
   leadVisualizerDesign,
+  limitPublicVisualizerSegment,
   publicVisualizerConfig,
   publicVisualizerPreview,
   readLeadVisualizerPreview,
+  requirePublicVisualizerCompany,
   resolvePublicVisualizerHost,
   submitPublicVisualizerLead,
   updateVisualizerSettings,
   visualizerSettings,
 } from "./services/publicVisualizer";
+import { segmentFloorPhoto } from "./services/floorSegment";
 import { createPhotoIssue, getPhotoIssue, listPhotoIssueRecords, readPhotoIssueImage, resolvePhotoIssueRecord } from "./services/photoIssues";
 import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
 import { applyWalkAndTalk, assertCanWalkAndTalk, parseWalkAndTalk, readWalkAndTalkAudio, walkAndTalkAudioStatus } from "./services/walkAndTalk";
@@ -706,6 +709,12 @@ export function createApp(deps: AppDeps) {
   app.post("/public/visualizer/:slug/preview", async (c) => {
     const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
     return c.json(await publicVisualizerPreview(deps, c.req.param("slug"), await readJson(c), ip));
+  });
+  app.post("/public/visualizer/:slug/segment-floor", async (c) => {
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
+    requirePublicVisualizerCompany(deps.db, c.req.param("slug"));
+    limitPublicVisualizerSegment(ip, deps.now());
+    return c.json(await segmentFloorPhoto(await readJson(c)));
   });
   app.post("/public/visualizer/:slug/leads", async (c) => {
     const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
@@ -2397,6 +2406,7 @@ export function createApp(deps: AppDeps) {
   authed.post("/visualizer/swatches", async (c) => c.json(createFloorSwatch(deps, c.get("user"), await readJson(c)), 201));
   authed.patch("/visualizer/swatches/:id", async (c) => c.json(updateFloorSwatch(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/visualizer/generate", async (c) => c.json(await generateFloorPreview(deps, c.get("user"), await readJson(c)), 201));
+  authed.post("/visualizer/segment-floor", async (c) => c.json(await segmentFloorPhoto(await readJson(c))));
   authed.get("/visualizer/:id", (c) => c.json(getVisualization(deps.db, c.get("user"), c.req.param("id"))));
   authed.post("/visualizer/:id/attach", async (c) => c.json(attachVisualization(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   authed.post("/visualizer/:id/detach", (c) => c.json(detachVisualization(deps, c.get("user"), c.req.param("id"))));
