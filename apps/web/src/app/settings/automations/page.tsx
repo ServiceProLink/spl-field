@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { SettingsNav } from "@/components/settings-nav";
+import { ConsentBasisCard } from "@/components/consent-basis-card";
 
 type Auto = { id: string; board: string; name: string; type: string; triggerStage: string; triggerDays: number; actionStatus: string | null; enabled: boolean };
 
@@ -23,6 +24,7 @@ export default function AutomationsPage() {
           {canEdit ? <button className="rounded-full border border-line bg-white px-3 py-1 text-[11px]" type="button">+ Create automation</button> : null}
         </div>
         <p className="text-xs text-muted">Send message actions only queue to the outbox. Outbound stays blocked.</p>
+        <div className="mt-3"><ConsentBasisCard /></div>
         {!canEdit ? <p className="mt-2 rounded border border-line bg-paper px-3 py-2 text-[12px]" role="note">View only. Only the office can turn automations on or off.</p> : null}
         <div className="mt-3 flex gap-2 text-[12px]">{["leads", "estimates", "jobs"].map((item) => <button key={item} className={tab === item ? "font-semibold text-accent" : ""} type="button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}</div>
         <div className="spl-table-wrap mt-3 overflow-x-auto rounded-lg border border-line bg-white">

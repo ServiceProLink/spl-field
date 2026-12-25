@@ -144,7 +144,7 @@ test("live GHL (fake server): estimate/invoice outbox texts and emails go to the
 
     const sms = await recordCustomerSend(ctx.deps, { ...base, channel: "text", to: "+18505550144", body: "Your invoice: http://pay.test/x" });
     assert.equal(sms.status, "sent");
-    const email = await recordCustomerSend(ctx.deps, { ...base, channel: "email", to: "sam@example.com", subject: "Invoice INV-1", body: "Pay here", html: "<p>Pay here</p>" });
+    const email = await recordCustomerSend(ctx.deps, { ...base, channel: "email", to: "sam@example.com", subject: "Invoice INV-1", body: "Pay here", html: "<p>Pay here</p>", transactional: true });
     assert.equal(email.status, "sent");
     const sends = ctx.fake.sends();
     assert.equal(sends.length, 2);

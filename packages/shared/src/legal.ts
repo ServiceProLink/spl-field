@@ -5,18 +5,20 @@
  * (/app-privacy, /app-terms, /delete-account) are all built from this file so the copies can't drift apart.
  *
  * Dec 16, 2026 compliance batch: DSK Law intakes NFL-82B-KRM, NFL-WHD-8YM and Paul Daley's privacy review (NFL-VQA-3DT),
- * approved by Michael Dec 15, 2026. Facts checked against the code (see /workspace/spl-release-2026-12-16/legal-changes.md).
+ * approved by Michael Dec 15, 2026.
+ * Dec 25, 2026: Paul Daley's Dec 18 legal review (intake NFL-82B-KRM) — consent logging, expanded SMS opt-out and HELP,
+ * Florida call consent and do-not-call, commercial email unsubscribe, and contractor consent-basis controls.
  */
 
 export const LEGAL_CONTACT_EMAIL = "admin@serviceprolink.io";
 export const LEGAL_CONTACT_PHONE = "(844) 484-3800";
 export const LEGAL_COMPANY = "Service Pro Link LLC";
 
-export const PRIVACY_VERSION = "2026-12-16";
-export const PRIVACY_UPDATED = "Last updated December 16, 2026";
-export const TERMS_VERSION = "2026-12-16";
-export const TERMS_UPDATED = "Last updated December 16, 2026";
-export const CA_NOTICE_UPDATED = "Effective December 16, 2026";
+export const PRIVACY_VERSION = "2026-12-25";
+export const PRIVACY_UPDATED = "Last updated December 25, 2026";
+export const TERMS_VERSION = "2026-12-25";
+export const TERMS_UPDATED = "Last updated December 25, 2026";
+export const CA_NOTICE_UPDATED = "Effective December 25, 2026";
 
 export type LegalSection = { heading: string; body: string[] };
 
@@ -79,6 +81,7 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
       "• Job photos, drawn signatures, notes, checklists, estimates, invoices and payment status.",
       "• Approval records: when a customer approves or declines an estimate, the time, IP address and browser type, kept as proof of the agreement.",
       "• Messages: texts and emails sent or received through the company's own business number or email.",
+      "• Consent records: when a customer agrees (or declines) to texts, calls or emails, the phone, email, contractor company, channel, disclosure text and version, time, source, IP address, and later opt-out history.",
       "• Clock-in and clock-out times.",
       "• " + LOCATION_LINE,
       "• Contacts, only when someone taps Import from contacts: the one contact they pick. Nothing else in the phone's contacts is read.",
@@ -93,7 +96,15 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     ],
   },
   { heading: "Who we share it with", body: ["Only with service providers that help run the app, and only for that purpose:", ...PROVIDERS.map((line) => "• " + line), "We may also disclose information when the law requires it, or to protect the service and its users."] },
-  { heading: "How long it is kept", body: ["Until the company deletes it or closes its account. Photo share links expire after 90 days. Encrypted database backups roll off after 30 days."] },
+  { heading: "How long it is kept", body: ["Until the company deletes it or closes its account. Photo share links expire after 90 days. Encrypted database backups roll off after 30 days. Consent and opt-out records are kept for the life of the company account so the contractor can show what was agreed."] },
+  {
+    heading: "Texts, calls and emails",
+    body: [
+      "The contractor is the sender of texts, calls and emails to its customers. SPL Field logs consent, honors STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT, REVOKE, OPT OUT and plain-English revocation such as \"stop texting me\", and answers HELP with the contractor name plus " + LEGAL_CONTACT_EMAIL + " and " + LEGAL_CONTACT_PHONE + ".",
+      "Florida sales calls need prior consent that names the caller, the calling technology, the authorized number, and that consent is not required to purchase. A do-not-call flag blocks outbound and AI calling.",
+      "Commercial emails include a 30-day unsubscribe link. Inbound unsubscribe requests are recorded even when the sender is not yet a customer.",
+    ],
+  },
   { heading: "Deleting your data", body: [DELETION_INTRO, ...DELETION_POINTS.map((line) => "• " + line)] },
   { heading: "How we protect it", body: [SECURITY_LINE] },
   { heading: "If there is a data breach", body: [BREACH_LINE] },
@@ -119,6 +130,7 @@ export const CA_NOTICE_SECTIONS: LegalSection[] = [
       "• Customer records: estimates, invoices, notes and payment status.",
       "• Photos and drawn signatures attached to jobs and estimates.",
       "• Messages: texts and emails sent or received through a company's own business number or email.",
+      "• Consent and opt-out records: phone, email, channel, disclosure, time, source, IP address and suppression history.",
       "• Time and location: clock-in and clock-out times. " + LOCATION_LINE,
       "• Approval records: when a customer approves or declines an estimate, the time, the IP address and the browser type, kept as proof of the agreement.",
       "• Server logs: our hosting provider keeps short-term server logs (errors and service events) to run and secure the app. The app does not use advertising, analytics or crash-tracking tools.",
@@ -152,7 +164,7 @@ export const TERMS_SECTIONS: (LegalSection & { conspicuous?: boolean })[] = [
   { heading: "3. Free trial, billing and automatic renewal", conspicuous: true, body: ["New companies get a 30-day free trial. A card may be required to start it. The trial clock starts when texting is turned on for your account. UNLESS YOU CANCEL BEFORE THE TRIAL ENDS, YOUR PLAN STARTS THE DAY AFTER THE TRIAL ENDS AND RENEWS AUTOMATICALLY EVERY MONTH, AND THE CARD ON FILE IS CHARGED THE PLAN PRICE SHOWN BEFORE YOU SUBSCRIBED (CURRENTLY $80 A MONTH FOR UP TO 5 USERS PLUS $20 A MONTH FOR EACH EXTRA USER, PLUS ANY TAX) UNTIL YOU CANCEL.", "You can cancel at any time the same way you signed up, online: in the web app under Settings → Billing (Cancel during the trial, or Manage card and invoices after it), or by closing the company in My account. Canceling stops future charges; you keep access until the end of the period you paid for (or the end of the trial) and are not charged again. We will tell you before a price change applies to you.", "If a payment fails, you have a 10-day grace period to fix it. After that the account becomes read-only (you can still see and export your data) until the balance is paid."] },
   { heading: "4. Your data and our role", body: ["Your Company owns its customer and job data. For that data you are the controller and we are your processor: we use it only to provide the service and only on your instructions, keep each company's data separate, require our service providers to protect it, help you answer people's privacy requests, tell you without unreasonable delay if a breach affects your data and cooperate with you on any notices you owe, and delete it when you close your account as the App Privacy Policy describes. The App Privacy Policy is part of these terms.", "Location: if your Company turns on GPS stamps and the person allows location, the phone app records one precise location at clock in or out, On my way, and job start or finish, and the web time clock can record one at clock in and out. These location stamps stay within your Company. They are visible to your Company's owner and office staff, a person can see the stamps on their own time clock, and office staff can see a job's stamps on that job. They are never shared with other companies, never sold, and never used for advertising or tracking."] },
   { heading: "5. Connected services", body: ["You connect your own GoHighLevel, Stripe, accounting and other accounts and follow their terms. Your payments go to your own Stripe account."] },
-  { heading: "6. You are the sender of your texts and emails", body: ["When you text or email your customers through the app, you are the sender and ServiceProLink is only the technology provider, not the seller of your services. You alone are responsible for your recipients and your content; for getting and keeping the consent the law requires (including prior express written consent for marketing texts) and keeping records of it; for business registration and A2P/10DLC registration of your number; for quiet hours; for identifying your business in messages; and for honoring STOP, HELP and other opt-out requests on your own number promptly. You must not use purchased or rented lists or pre-checked consent boxes. You agree to cooperate with any audit of your consent records, and we may suspend sending immediately if we see complaints, missing consent or attempts to get around these rules."] },
+  { heading: "6. You are the sender of your texts and emails", body: ["When you text, call or email your customers through the app, you are the sender and ServiceProLink is only the technology provider, not the seller of your services. You alone are responsible for your recipients and your content; for getting and keeping the consent the law requires (including prior express written consent for marketing texts and Florida telephonic sales calls) and keeping records of it; for business registration and A2P/10DLC registration of your number; for quiet hours; for identifying your business in messages; and for honoring STOP, HELP, unsubscribe and other opt-out requests on your own number promptly. You must not use purchased or rented lists or pre-checked consent boxes. SPL Field stores consent records (phone, email, channel, disclosure, time, source, IP and opt-out history), expands STOP/HELP handling, keeps a per-company suppression log, honors a do-not-call flag, and adds a 30-day unsubscribe link on commercial email. AI rep, auto-replies and automated pipeline texts stay off until you certify a consent basis or a verified consent record is on file. You agree to cooperate with any audit of your consent records, and we may suspend sending immediately if we see complaints, missing consent or attempts to get around these rules."] },
   { heading: "7. Card-fee pass-through", body: ["Adding a card or bank processing fee to an invoice is an optional setting that you choose to turn on. If you use it, you alone are responsible for disclosing it to your customers and for following every surcharge, convenience-fee and card-network rule and law that applies to you. ServiceProLink only provides the tool."] },
   { heading: "8. Acceptable use", body: ["No unlawful messages, spam, harassment, or attempts to reach another company's data or to break or overload the service."] },
   { heading: "9. Changes to these terms", body: ["We will tell Company owners by email and in the app before a change to these terms takes effect, and we may ask you to accept the new version to keep using the app. Changes do not apply to a dispute that arose before the change."] },

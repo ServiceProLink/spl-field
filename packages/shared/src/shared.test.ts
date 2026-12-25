@@ -5,7 +5,8 @@ import { OfflineQueue, memoryStore } from "./offlineQueue.js";
 import { badgeText, pipelineMatches, invoiceIsPastDue, JOB_LIST_TABS, jobMatchesTab, jobProgressSteps } from "./mobileAccess.js";
 import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL } from "./types.js";
 import { draftMarketingPosts, marketingCopyIssues, photoCompleteness } from "./jobMarketing.js";
-import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, renderTemplate } from "./templates.js";
+import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, isHelpKeyword, isStartKeyword, isStopKeyword, renderTemplate } from "./templates.js";
+import { helpReplyText, smsConsentDisclosure } from "./consent.js";
 import {
   addDaysKey,
   dateKeyInZone,
@@ -288,4 +289,23 @@ test("marketing drafts use city, surface, and flake color without banned claims"
   assert.equal(marketingCopyIssues(posts.google).length, 0);
   assert.equal(marketingCopyIssues(posts.facebook).length, 0);
   assert.equal(marketingCopyIssues("We are a franchise and filled the expansion joints. Walk on it in 24 hours.").length > 0, true);
+});
+
+test("STOP keywords and plain-English revocation opt a number out; HELP is separate", () => {
+  for (const word of ["STOP", "stopall", "UNSUBSCRIBE", "Cancel", "END", "QUIT", "REVOKE", "OPT OUT", "opt-out"]) {
+    assert.equal(isStopKeyword(word), true, word);
+  }
+  assert.equal(isStopKeyword("please stop texting me"), true);
+  assert.equal(isStopKeyword("take me off your list"), true);
+  assert.equal(isStopKeyword("don't text me anymore"), true);
+  assert.equal(isStopKeyword("please cancel my appointment"), false);
+  assert.equal(isStopKeyword("Can you come Tuesday?"), false);
+  assert.equal(isHelpKeyword("HELP"), true);
+  assert.equal(isHelpKeyword("help!"), true);
+  assert.equal(isStartKeyword("START"), true);
+  assert.match(helpReplyText("Fortress Floor Coatings"), /Fortress Floor Coatings/);
+  assert.match(helpReplyText("Fortress Floor Coatings"), /admin@serviceprolink\.io/);
+  assert.match(helpReplyText("Fortress Floor Coatings"), /\(844\) 484-3800/);
+  assert.doesNotMatch(helpReplyText("Fortress Floor Coatings"), /support@serviceprolink\.io/);
+  assert.match(smsConsentDisclosure("Fortress Floor Coatings"), /not a condition of purchase/);
 });

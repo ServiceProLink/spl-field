@@ -1,4 +1,4 @@
-import { displayPhone } from "@serviceprolink/shared";
+import { displayPhone, floridaCallConsentDisclosure, smsConsentDisclosure } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Switch, View } from "react-native";
 import { Text, TextInput } from "../i18n";
@@ -32,12 +32,15 @@ export type CustomerProfile = {
   notes?: string | null;
   doNotService?: boolean;
   emailOptedOut?: boolean;
+  doNotCall?: boolean;
+  smsConsent?: boolean;
+  callConsent?: boolean;
 };
 
 type Form = {
   firstName: string; lastName: string; companyName: string; customerType: "homeowner" | "business"; email: string; phone: string; phoneType: string; altPhone: string;
   address1: string; city: string; state: string; postalCode: string; notes: string; tags: string; leadSource: string; referredBy: string;
-  textNotifications: boolean; emailNotifications: boolean; doNotService: boolean;
+  textNotifications: boolean; emailNotifications: boolean; doNotService: boolean; smsConsent: boolean; callConsent: boolean; doNotCall: boolean;
 };
 
 const fromProfile = (c?: CustomerProfile | null): Form => ({
@@ -45,7 +48,8 @@ const fromProfile = (c?: CustomerProfile | null): Form => ({
   email: c?.email ?? "", phone: c?.phone ? displayPhone(c.phone) : "", phoneType: c?.phoneType ?? "mobile", altPhone: c?.altPhone ? displayPhone(c.altPhone) : "",
   address1: c?.address1 ?? "", city: c?.city ?? "", state: c?.state ?? (c ? "" : "FL"), postalCode: c?.postalCode ?? "", notes: c?.notes ?? "",
   tags: (c?.tags ?? []).join(", "), leadSource: c?.leadSource ?? "", referredBy: c?.referredBy ?? "",
-  textNotifications: !c?.smsOptedOut, emailNotifications: !c?.emailOptedOut, doNotService: Boolean(c?.doNotService),
+  textNotifications: c ? !c.smsOptedOut : false, emailNotifications: c ? !c.emailOptedOut : false, doNotService: Boolean(c?.doNotService),
+  smsConsent: Boolean(c?.smsConsent), callConsent: Boolean(c?.callConsent), doNotCall: Boolean(c?.doNotCall),
 });
 
 /**
@@ -60,10 +64,12 @@ export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: C
   const [sources, setSources] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [companyName, setCompanyName] = useState("this contractor");
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((prev) => ({ ...prev, [key]: value }));
 
   useEffect(() => {
     api<{ sources: { name: string }[] }>("/lead-sources").then((data) => setSources(data.sources.map((s) => s.name).slice(0, 12))).catch(() => undefined);
+    api<{ company: { name: string } }>("/settings/company").then((data) => setCompanyName(data.company.name)).catch(() => undefined);
   }, []);
 
   async function save() {
@@ -77,6 +83,7 @@ export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: C
       firstName: form.firstName, lastName: form.lastName, companyName: form.companyName, customerType: form.customerType, email: form.email, phone: form.phone, phoneType: form.phoneType,
       altPhone: form.altPhone, address1: form.address1, city: form.city, state: form.state, postalCode: form.postalCode, notes: form.notes,
       tags: form.tags, leadSource: form.leadSource, referredBy: form.referredBy, smsOptedOut: !form.textNotifications, emailOptedOut: !form.emailNotifications, doNotService: form.doNotService,
+      smsConsent: form.smsConsent, callConsent: form.callConsent, emailConsent: form.emailNotifications, doNotCall: form.doNotCall || !form.callConsent,
     };
     try {
       if (editing && customer) {
@@ -99,7 +106,7 @@ export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: C
       <TextInput style={ui.input} value={String(form[key] ?? "")} onChangeText={(value) => set(key, value as never)} testID={`customer-form-${key}`} {...props} />
     </>
   );
-  const toggle = (label: string, key: "textNotifications" | "emailNotifications" | "doNotService", hint?: string) => (
+  const toggle = (label: string, key: "textNotifications" | "emailNotifications" | "doNotService" | "smsConsent" | "callConsent" | "doNotCall", hint?: string) => (
     <View style={[ui.between, { marginTop: 12 }]}>
       <View style={{ flex: 1 }}>
         <Text style={[ui.body, { fontFamily: fonts.semibold }]}>{label}</Text>
@@ -174,8 +181,11 @@ export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: C
       ) : null}
       {field("Referred by", "referredBy", { autoCapitalize: "words" })}
       <Text style={ui.section}>Notifications</Text>
+      {toggle("SMS consent", "smsConsent", smsConsentDisclosure(companyName))}
+      {toggle("Call consent", "callConsent", floridaCallConsentDisclosure(companyName))}
       {toggle("Text notifications", "textNotifications", "Appointment texts from your business number. Off = opted out.")}
       {toggle("Email notifications", "emailNotifications")}
+      {toggle("Do not call", "doNotCall", "Blocks outbound and AI calls to this customer.")}
       {toggle("Do not service", "doNotService", "Flags this customer for the office. Nothing is sent to them.")}
       {error ? <Text style={ui.error}>{error}</Text> : null}
       <Pressable style={[ui.primary, saving && ui.disabled]} disabled={saving} onPress={() => void save()} testID="customer-form-save" accessibilityRole="button">

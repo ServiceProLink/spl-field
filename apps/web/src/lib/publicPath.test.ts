@@ -8,6 +8,7 @@ test("app paths stay public or signed-in the same way on ServiceProLink hosts", 
   assert.equal(isPublicPath("/login"), true);
   assert.equal(isPublicPath("/demo"), true);
   assert.equal(isPublicPath("/v/fortress"), true);
+  assert.equal(isPublicPath("/unsubscribe/abc"), true);
   assert.equal(isPublicPath("/"), false);
   assert.equal(isPublicPath("/", "serviceprolink-web.fly.dev"), false);
   assert.equal(isPublicPath("/", "localhost"), false);

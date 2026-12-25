@@ -9,7 +9,7 @@ test("company default tax rate is copied onto new estimates and can be cleared",
   const ctx = createContext();
   const dawn = await login(ctx.app, DAWN);
   const before = await body<{ company: { defaultTaxRate: number | null } }>(await ctx.app.request("/settings/company", { headers: auth(dawn.token) }));
-  assert.equal(before.company.defaultTaxRate, null);
+  assert.equal(before.company.defaultTaxRate, 0);
 
   const saved = await body<{ company: { defaultTaxRate: number | null } }>(
     await ctx.app.request("/settings/company", { method: "PATCH", headers: auth(dawn.token), body: JSON.stringify({ defaultTaxRate: 7.5 }) }),
@@ -27,7 +27,7 @@ test("company default tax rate is copied onto new estimates and can be cleared",
   const cleared = await body<{ company: { defaultTaxRate: number | null } }>(
     await ctx.app.request("/settings/company", { method: "PATCH", headers: auth(dawn.token), body: JSON.stringify({ defaultTaxRate: null }) }),
   );
-  assert.equal(cleared.company.defaultTaxRate, null);
+  assert.equal(cleared.company.defaultTaxRate, 0);
   const next = (await body<{ estimate: { taxRate: number } }>(await ctx.app.request("/estimates", { method: "POST", headers: auth(dawn.token), body: JSON.stringify({ firstName: "No", lastName: "Tax" }) }))).estimate;
   assert.equal(next.taxRate, 0);
 });

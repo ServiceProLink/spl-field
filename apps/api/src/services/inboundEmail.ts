@@ -14,6 +14,8 @@ import { recordAiUsage, withAiUsageLogging } from "./ai/usage";
 import { parseMarketplaceLead, type MarketplaceLead } from "./marketplaceLeads";
 import { completenessOf, findCustomerByContact, maybeAutoReply, officeRecipientIds, pushLeadReadyIfFlipped, pushNewLeadAlert } from "./webFormLeads";
 import type { AppDeps, SessionUser } from "./types";
+import { applyConsentCapture, logOptOut, requireAutomationConsent } from "./consentRecords";
+import { CONSENT_DISCLOSURE_VERSION, emailConsentDisclosure } from "@serviceprolink/shared";
 import { emitWebhookEvent } from "./outboundWebhooks";
 
 /**
@@ -99,6 +101,7 @@ export function updateInboundEmailSettings(deps: AppDeps, user: SessionUser, inp
   for (const [key, column] of [["enabled", "inbound_email_enabled"], ["autoReplyEnabled", "inbound_email_auto_reply_enabled"]] as const) {
     if (input[key] === undefined) continue;
     if (typeof input[key] !== "boolean") throw new ApiError(400, "BAD_SETTING", "Send " + key + " as true or false.");
+    if (key === "autoReplyEnabled" && input[key] === true) requireAutomationConsent(deps.db, user.companyId);
     run(deps.db, "UPDATE companies SET " + column + " = ? WHERE id = ?", input[key] ? 1 : 0, user.companyId);
   }
   return getInboundEmailSettings(deps, user);
@@ -116,7 +119,7 @@ export function verifyInboundEmailToken(db: DB, companyId: string, token: string
 
 /* ---------------- log ---------------- */
 
-export type InboundAction = "lead_created" | "lead_updated" | "customer_note" | "ignored";
+export type InboundAction = "lead_created" | "lead_updated" | "customer_note" | "ignored" | "email_opt_out";
 
 function recentInboundEmails(db: DB, companyId: string, limit: number, where = "", ...args: unknown[]) {
   return many<Record<string, unknown>>(
@@ -322,7 +325,7 @@ export function hardFilter(email: InboundEmail, self: SelfAddresses): FilterResu
 /** Receipts, invoices, ad notices, newsletters and vendor pitches. Only for senders who aren't already customers. */
 export function contentFilter(email: InboundEmail): FilterResult {
   for (const [pattern, reason] of SUBJECT_RULES) if (pattern.test(email.subject)) return { lead: false, reason };
-  if (/\bunsubscribe\b|\bopt[- ]out\b|\bmanage (your )?(email )?preferences\b/i.test(email.text)) return { lead: false, reason: "newsletter" };
+  if (/\b(newsletter|webinar|digest)\b/i.test(email.subject) && /\bunsubscribe\b/i.test(email.text)) return { lead: false, reason: "newsletter" };
   if (PITCH.test(email.subject + "\n" + email.reply)) return { lead: false, reason: "vendor_pitch" };
   if (!email.reply.trim() && !email.subject.trim()) return { lead: false, reason: "empty" };
   return { lead: true };
@@ -652,6 +655,41 @@ async function ingestMarketplaceLead(deps: AppDeps, companyId: string, email: In
   return result({ action: "lead_created", reason: "marketplace_" + mk.source.toLowerCase(), inbound_id: inboundId, customer_id: customerId, lead_id: leadId, lead_number: leadNumber, completeness: state.completeness, missing_fields: state.missingFields });
 }
 
+function isEmailOptOutRequest(email: InboundEmail): boolean {
+  const subject = email.subject.trim();
+  const reply = (email.reply || email.text).trim();
+  if (/^(unsubscribe|opt[- ]?out|remove me|stop emailing)\b/i.test(subject) && reply.length <= 500) return true;
+  if (reply.length > 400) return false;
+  return /\b(please unsubscribe|unsubscribe me|opt me out|remove me from (your )?(list|emails?)|take me off (your )?(list|emails?)|stop emailing me|do not email me|don't email me)\b/i.test(`${subject}\n${reply}`);
+}
+
+function recordInboundEmailOptOut(deps: AppDeps, companyId: string, email: InboundEmail): InboundEmailResult {
+  const now = deps.now().toISOString();
+  const existing = email.fromEmail ? findCustomerByContact(deps.db, companyId, email.fromEmail, null) : undefined;
+  let customerId = existing?.id ?? null;
+  if (!customerId && email.fromEmail) {
+    customerId = id("cus");
+    run(
+      deps.db,
+      "INSERT INTO customers (id, company_id, ghl_contact_id, first_name, last_name, phone, email, address1, city, state, postal_code, sms_opted_out, phone_type, email_opted_out, updated_at) VALUES (?, ?, NULL, ?, ?, NULL, ?, NULL, NULL, NULL, NULL, 0, 'mobile', 1, ?)",
+      customerId, companyId, email.fromName || "Email", "", email.fromEmail, now,
+    );
+  } else if (customerId) {
+    run(deps.db, "UPDATE customers SET email_opted_out = 1, updated_at = ? WHERE id = ? AND company_id = ?", now, customerId, companyId);
+  }
+  const company = one<{ name: string }>(deps.db, "SELECT name FROM companies WHERE id = ?", companyId);
+  logOptOut(deps.db, companyId, { customerId, email: email.fromEmail, channel: "email", action: "opt_out", reason: "inbound_email", body: (email.subject || email.reply).slice(0, 500) }, now);
+  applyConsentCapture(
+    deps.db,
+    companyId,
+    { email: false, disclosure: emailConsentDisclosure(company?.name ?? "this contractor"), version: CONSENT_DISCLOSURE_VERSION },
+    { source: "inbound_email", customerId, email: email.fromEmail },
+    now,
+  );
+  const inboundId = logInbound(deps, companyId, email, "email_opt_out", "unsubscribe", { customerId });
+  return result({ action: "email_opt_out", reason: "unsubscribe", inbound_id: inboundId, customer_id: customerId });
+}
+
 export async function ingestInboundEmail(deps: AppDeps, companyId: string, fields: Record<string, unknown>): Promise<InboundEmailResult> {
   const db = deps.db;
   const now = deps.now().toISOString();
@@ -675,6 +713,10 @@ export async function ingestInboundEmail(deps: AppDeps, companyId: string, field
   const self = selfAddresses(db, companyId, email.to);
   const hard = hardFilter(email, self);
   if (!hard.lead) return result({ action: "ignored", reason: hard.reason, inbound_id: logInbound(deps, companyId, email, "ignored", hard.reason, {}) });
+
+  if (isEmailOptOutRequest(email)) {
+    return recordInboundEmailOptOut(deps, companyId, email);
+  }
 
   const rules = extractFromEmail(email, self.phones);
   const byEmail = findCustomerByContact(db, companyId, email.fromEmail, null);

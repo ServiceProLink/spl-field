@@ -6,6 +6,7 @@ import { autoCreateJobIfEnabled } from "./autoJob";
 import { moveVisit, VISIT_SEP, visitsByJob } from "./visits";
 import { canDispatch, cleanJobTypes, dateKeyInZone, isValidTimeZone, jobTypeLabel, parseIdList, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
+import { findCustomerForSend, unsubscribeUrl, withEmailUnsubscribe } from "./consentRecords";
 import { decodePngDataUrl } from "./png";
 import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
@@ -236,8 +237,8 @@ export function presentCompany(db: DB, row: CompanyRow) {
     autoSendReceipts: Boolean(row.auto_send_receipts),
     /** Payment terms (days) on new invoices. Null means Net 14. */
     defaultPaymentTermsDays: (row as { default_payment_terms_days?: number | null }).default_payment_terms_days ?? null,
-    /** Starting tax percent on new estimates. Null or 0 means no tax unless the office adds it on the estimate. */
-    defaultTaxRate: row.default_tax_rate ?? null,
+    /** Starting tax percent on new estimates. 0 means no tax unless the office adds it on the estimate. */
+    defaultTaxRate: row.default_tax_rate ?? 0,
     serviceArea: row.service_area_json ? (JSON.parse(row.service_area_json) as string[]) : [],
     reviewUrl: row.review_url ?? null,
     measureSettings: (() => {
@@ -521,6 +522,10 @@ export async function recordCustomerSend(
     actorId: string | null;
     reason?: string | null;
     forceStatus?: "blocked" | "draft" | "sent";
+    /** STOP confirmation and HELP replies. Bypasses marketing opt-out so the one required reply can go out. */
+    complianceReply?: boolean;
+    /** When true, skip the commercial unsubscribe footer (transactional estimate / invoice / receipt mail). */
+    transactional?: boolean;
   },
 ): Promise<{ id: string; status: OutboxStatus; body: string; reason: string | null }> {
   const delivery = ghlDelivery(deps.db, input.companyId);
@@ -536,6 +541,16 @@ export async function recordCustomerSend(
       reason = outcome.reason;
     }
   }
+  let storedBody = input.body;
+  let storedHtml = input.html;
+  if (input.channel === "email" && !input.team && !input.transactional && !input.complianceReply && (input.to ?? "").trim()) {
+    const customer = findCustomerForSend(deps.db, input.companyId, { customerId: input.customerId, estimateId: input.estimateId, to: input.to, channel: "email" });
+    if (customer) {
+      const unsub = unsubscribeUrl(deps, input.companyId, String(input.to).trim().toLowerCase(), customer.id);
+      storedBody = withEmailUnsubscribe(storedBody, unsub);
+      storedHtml = storedHtml ? `${storedHtml}<p>To stop commercial emails, <a href="${unsub}">unsubscribe</a> (link works for 30 days).</p>` : storedHtml;
+    }
+  }
   const messageId = id("out");
   run(
     deps.db,
@@ -547,8 +562,8 @@ export async function recordCustomerSend(
     input.channel,
     input.to,
     input.subject,
-    input.body,
-    input.html,
+    storedBody,
+    storedHtml,
     input.attachmentName,
     status,
     reason,
@@ -573,27 +588,19 @@ export async function recordCustomerSend(
 /** Sends through the company's own GoHighLevel location. Returns a failure/block outcome, or null when it went out. */
 async function deliverCustomerMessage(
   deps: AppDeps,
-  input: { companyId: string; estimateId: string | null; customerId?: string | null; channel: "text" | "email"; to: string | null; subject: string | null; body: string; html: string | null },
+  input: { companyId: string; estimateId: string | null; customerId?: string | null; channel: "text" | "email"; to: string | null; subject: string | null; body: string; html: string | null; complianceReply?: boolean; transactional?: boolean },
 ): Promise<{ status: OutboxStatus; reason: string } | null> {
-  const customerId =
-    input.customerId ??
-    (input.estimateId ? one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM estimates WHERE id = ? AND company_id = ?`, input.estimateId, input.companyId)?.customer_id : undefined);
-  const customer = customerId
-    ? one<{ id: string; ghl_contact_id: string | null; phone: string | null; email: string | null; sms_opted_out: number; phone_type: string | null }>(
-        deps.db,
-        `SELECT id, ghl_contact_id, phone, email, sms_opted_out, phone_type FROM customers WHERE id = ? AND company_id = ?`,
-        customerId,
-        input.companyId,
-      )
-    : undefined;
+  const customer = findCustomerForSend(deps.db, input.companyId, { customerId: input.customerId, estimateId: input.estimateId, to: input.to, channel: input.channel });
   if (!customer) return { status: "failed", reason: "No customer is linked to this message, so it wasn't sent." };
   // The mock client (tests / local) has no real contacts; it records the call against the customer id.
   // Checks that cost nothing come first, so a blocked message never creates anything in GoHighLevel.
   if (input.channel === "text") {
-    if (customer.sms_opted_out) return { status: "blocked", reason: "This number is opted out. Texting stays off until they reply START." };
-    if ((customer.phone_type ?? "mobile") !== "mobile") return { status: "blocked", reason: "Text is only sent to mobile numbers." };
+    if (customer.sms_opted_out && !input.complianceReply) return { status: "blocked", reason: "This number is opted out. Texting stays off until they reply START." };
+    if ((customer.phone_type ?? "mobile") !== "mobile" && !input.complianceReply) return { status: "blocked", reason: "Text is only sent to mobile numbers." };
   } else if (!(input.to ?? "").trim()) {
     return { status: "blocked", reason: "No email address on the customer." };
+  } else if (customer.email_opted_out && !input.complianceReply) {
+    return { status: "blocked", reason: "This email address is unsubscribed. Commercial email stays off until they opt back in." };
   }
   let contactId = customer.ghl_contact_id || "";
   let mainEmail = (customer.email ?? "").trim().toLowerCase();
@@ -617,12 +624,16 @@ async function deliverCustomerMessage(
       const to = (input.to ?? "").trim().toLowerCase();
       if (!to) return { status: "blocked", reason: "No email address on the customer." };
       const main = mainEmail;
+      const commercial = !input.transactional && !input.complianceReply;
+      const unsub = commercial ? unsubscribeUrl(deps, input.companyId, to, customer.id) : null;
+      const body = unsub ? withEmailUnsubscribe(input.body, unsub) : input.body;
+      const html = unsub ? `${input.html ?? escapeEmailHtml(input.body)}<p>To stop commercial emails, <a href="${unsub}">unsubscribe</a> (link works for 30 days).</p>` : (input.html ?? escapeEmailHtml(input.body));
       await ghlFor(deps, input.companyId).sendEmail({
         locationId: connection?.location_id ?? "",
         contactId,
         subject: input.subject ?? "",
-        html: input.html ?? escapeEmailHtml(input.body),
-        message: input.body,
+        html,
+        message: body,
         ...(main && to !== main ? { emailTo: to } : {}),
       });
     }
@@ -1342,6 +1353,7 @@ export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId:
         html: built.email.html,
         attachmentName: built.email.attachmentName,
         actorId: user.id,
+        transactional: true,
       }),
     );
   }

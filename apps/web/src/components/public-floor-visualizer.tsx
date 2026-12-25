@@ -19,6 +19,9 @@ import {
   type FloorBlend,
   type FloorSystemId,
   type SampleRoom,
+  floridaCallConsentDisclosure,
+  smsConsentDisclosure,
+  emailConsentDisclosure,
 } from "@serviceprolink/shared";
 import { FlakeColorPicker } from "@/components/flake-color-picker";
 import { API_URL } from "@/lib/api";
@@ -741,6 +744,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
           onClose={() => setLeadOpen(false)}
           onSaved={(result) => { setLeadOpen(false); setDone(result); }}
           slug={slug}
+          companyName={config.company.name}
           payload={{
             roomId: room?.id ?? null,
             roomLabel,
@@ -773,13 +777,14 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
 }
 
 function LeadModal({
-  accent, preview, blendName, roomLabel, onClose, onSaved, slug, payload,
+  accent, preview, blendName, roomLabel, onClose, onSaved, slug, payload, companyName,
 }: {
   accent: string;
   preview: string;
   blendName: string;
   roomLabel: string;
   slug: string;
+  companyName: string;
   payload: Record<string, unknown>;
   onClose: () => void;
   onSaved: (result: { leadNumber: string; blendName: string; roomLabel: string }) => void;
@@ -815,6 +820,9 @@ function LeadModal({
               squareFeet: form.get("squareFeet"),
               roomType: form.get("roomType"),
               sharePhoto: form.get("sharePhoto") === "on",
+              smsConsent: form.get("smsConsent") === "on",
+              callConsent: form.get("callConsent") === "on",
+              emailConsent: form.get("emailConsent") === "on",
             }),
           }).then(async (response) => {
             const data = await response.json().catch(() => ({}));
@@ -838,6 +846,9 @@ function LeadModal({
           <label className="grid gap-1 text-[12px] font-semibold sm:col-span-2">Room type<input name="roomType" defaultValue={roomLabel} className="h-9 rounded-lg border border-line px-2" /></label>
         </div>
         <label className="mt-3 flex min-h-11 items-center gap-3 text-[12px] leading-snug"><input type="checkbox" name="sharePhoto" className="h-5 w-5 shrink-0" /> Share floor photo for estimate prep</label>
+        <label className="mt-2 flex items-start gap-2 text-[12px] leading-snug"><input type="checkbox" name="smsConsent" className="mt-0.5 h-5 w-5 shrink-0" /> {smsConsentDisclosure(companyName)}</label>
+        <label className="mt-2 flex items-start gap-2 text-[12px] leading-snug"><input type="checkbox" name="callConsent" className="mt-0.5 h-5 w-5 shrink-0" /> {floridaCallConsentDisclosure(companyName)}</label>
+        <label className="mt-2 flex items-start gap-2 text-[12px] leading-snug"><input type="checkbox" name="emailConsent" className="mt-0.5 h-5 w-5 shrink-0" /> {emailConsentDisclosure(companyName)}</label>
         {error ? <p className="mt-2 text-sm text-attention">{error}</p> : null}
         <button type="submit" disabled={busy} className="mt-4 w-full rounded-lg py-2 text-sm font-bold text-white" style={{ background: accent }} data-testid="submit-lead">{busy ? "Sending…" : "Get my free estimate"}</button>
       </form>

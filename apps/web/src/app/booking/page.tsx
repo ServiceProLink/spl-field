@@ -208,6 +208,7 @@ export default function BookingPage() {
               <Label htmlFor="phone">Phone</Label>
               <Input id="phone" name="phone" />
             </div>
+            <div className="sm:col-span-2 text-[12px] text-muted">If you collect a phone number, record call consent on the customer record. Florida sales calls need the caller name, calling technology, authorized number, and a statement that consent is not required to purchase.</div>
             <div>
               <Label htmlFor="areaType">Area</Label>
               <AreaTypeSelect className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm" />

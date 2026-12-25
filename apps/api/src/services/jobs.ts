@@ -18,6 +18,7 @@ import type { AppDeps, CustomerRow, JobRow, SessionUser } from "./types";
 import { ghlFor } from "./ghlConnect";
 import { checklistType, cleanAnswer, itemDone, parseOptions, parseValue } from "./checklistTypes";
 import { featureOn, requireFeature } from "./features";
+import { applyConsentCapture, parseConsentFields } from "./consentRecords";
 import { missingRequiredJobFields } from "./round2";
 import { emitWebhookEvent } from "./outboundWebhooks";
 import { revokeTrackingFor, startTracking } from "./liveTrack";
@@ -461,6 +462,13 @@ export async function createManualJob(deps: AppDeps, user: SessionUser, input: R
   const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, jobId) as JobRow;
   event(deps.db, user, job, "created", null, "scheduled", "Created by the office.", now);
   if (job.scheduled_start) emitWebhookEvent(deps.db, user.companyId, "job.scheduled", { kind: "job", id: jobId, extra: { rescheduled: false } });
+  applyConsentCapture(deps.db, user.companyId, parseConsentFields(input), {
+    source: "office_job",
+    actorId: user.id,
+    customerId: job.customer_id,
+    phone: phone,
+    email: typeof input.email === "string" ? input.email : null,
+  }, now.toISOString());
   return getJobDetail(deps.db, user, jobId);
 }
 
