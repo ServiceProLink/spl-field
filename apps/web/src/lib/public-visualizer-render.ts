@@ -653,14 +653,33 @@ export function estimateFloorQuad(mask: Float32Array, width: number, height: num
   }
   const front = rowSpan(frontY);
   const backWidth = Math.max(40, back.right - back.left);
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (mask[y * width + x]! <= 0.45) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  const marginX = Math.max(8, Math.round(width * 0.05));
+  const marginY = Math.max(6, Math.round(height * 0.04));
+  const left = maxX < 0 ? back.left : minX - marginX;
+  const right = maxX < 0 ? back.right : maxX + marginX;
+  const backY = maxY < 0 ? top : Math.min(top, Math.max(0, minY - marginY));
+  const frontEdge = maxY < 0 ? frontY : Math.max(frontY, Math.min(height - 1, maxY + marginY));
   return {
     quadImage: [
-      [back.left, top],
-      [back.right, top],
-      [front.right, frontY],
-      [front.left, frontY],
+      [Math.min(back.left, left), backY],
+      [Math.max(back.right, right), backY],
+      [Math.max(front.right, right), frontEdge],
+      [Math.min(front.left, left), frontEdge],
     ],
-    worldInches: { width: 240, depth: Math.max(120, 240 * ((frontY - top) / Math.max(backWidth, 1)) * 0.55) },
+    worldInches: { width: 240, depth: Math.max(120, 240 * ((frontEdge - backY) / Math.max(backWidth, 1)) * 0.55) },
   };
 }
 

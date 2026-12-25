@@ -209,7 +209,7 @@ export class FloorVisualizerEngine {
     this.photoSize = { width: input.width, height: input.height };
     // Uploaded masks often extend past a tight depth quad. Render a larger plane
     // so flake still covers the segmented floor while the camera stays fitted to the quad.
-    const planeCover = 4;
+    const planeCover = 6;
     const baseRepeat = this.photoRepeats(input.quad);
     this.photoTileRepeat = [baseRepeat[0] * planeCover, baseRepeat[1] * planeCover];
     const pixels = pixelsFromImage(input.image, input.width, input.height);

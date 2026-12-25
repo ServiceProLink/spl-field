@@ -272,32 +272,42 @@ function guidedFilter(prob: Float32Array, gray: Float32Array, width: number, hei
 }
 
 function morph(src: Uint8Array, width: number, height: number, radius: number, dilate: boolean): Uint8Array {
+  if (radius <= 0) return src;
+  const tmp = new Uint8Array(src.length);
   const out = new Uint8Array(src.length);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       let hit = dilate ? 0 : 1;
-      for (let oy = -radius; oy <= radius && (dilate ? !hit : hit); oy += 1) {
-        const ny = y + oy;
-        if (ny < 0 || ny >= height) continue;
-        for (let ox = -radius; ox <= radius; ox += 1) {
-          if (ox * ox + oy * oy > radius * radius) continue;
-          const nx = x + ox;
-          if (nx < 0 || nx >= width) continue;
-          const v = src[ny * width + nx]!;
-          if (dilate && v) {
-            hit = 1;
-            break;
-          }
-          if (!dilate && !v) {
-            hit = 0;
-            break;
-          }
+      for (let ox = -radius; ox <= radius; ox += 1) {
+        const nx = Math.max(0, Math.min(width - 1, x + ox));
+        const v = src[y * width + nx]!;
+        if (dilate ? v : !v) {
+          hit = dilate ? 1 : 0;
+          break;
+        }
+      }
+      tmp[y * width + x] = hit;
+    }
+  }
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let hit = dilate ? 0 : 1;
+      for (let oy = -radius; oy <= radius; oy += 1) {
+        const ny = Math.max(0, Math.min(height - 1, y + oy));
+        const v = tmp[ny * width + x]!;
+        if (dilate ? v : !v) {
+          hit = dilate ? 1 : 0;
+          break;
         }
       }
       out[y * width + x] = hit;
     }
   }
   return out;
+}
+
+function closeMask(src: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  return morph(morph(src, width, height, radius, true), width, height, radius, false);
 }
 
 function rowVariance(rgb: Buffer, width: number, y: number): { mean: number; variance: number } {
@@ -336,17 +346,26 @@ function clearLetterbox(mask: Uint8Array, rgb: Buffer, width: number, height: nu
   return out;
 }
 
-function keepPrimaryFloorComponent(mask: Uint8Array, width: number, height: number, rgb?: Buffer): Uint8Array {
+/**
+ * Keep every walkable floor island on the ground plane.
+ * Cars, tires, and cords often split a garage floor into left/center/right
+ * regions; dropping all but the largest island leaves razor-straight bare strips.
+ */
+function keepGroundFloorComponents(mask: Uint8Array, width: number, height: number, rgb?: Buffer): Uint8Array {
   const n = width * height;
   const labels = new Int32Array(n);
   const areas: number[] = [0];
   const sumY: number[] = [0];
+  const minY: number[] = [height];
+  const maxY: number[] = [0];
   let next = 0;
   for (let start = 0; start < n; start += 1) {
     if (!mask[start] || labels[start]) continue;
     next += 1;
     let area = 0;
     let yTotal = 0;
+    let top = height;
+    let bot = 0;
     const queue = [start];
     labels[start] = next;
     while (queue.length) {
@@ -355,6 +374,8 @@ function keepPrimaryFloorComponent(mask: Uint8Array, width: number, height: numb
       const x = p % width;
       const y = (p / width) | 0;
       yTotal += y;
+      if (y < top) top = y;
+      if (y > bot) bot = y;
       for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
         const nx = x + ox;
         const ny = y + oy;
@@ -367,28 +388,44 @@ function keepPrimaryFloorComponent(mask: Uint8Array, width: number, height: numb
     }
     areas[next] = area;
     sumY[next] = yTotal;
+    minY[next] = top;
+    maxY[next] = bot;
   }
   const bounds = rgb ? contentBounds(rgb, width, height) : { top: 0, bottom: height - 1 };
-  let best = 0;
-  let bestScore = 0;
-  const minArea = n * 0.02;
+  const span = Math.max(1, bounds.bottom - bounds.top);
+  const groundY = bounds.top + span * 0.36;
+  const lowerBand = bounds.top + span * 0.62;
+  const minArea = n * 0.006;
+  const keep = new Set<number>();
   for (let id = 1; id <= next; id += 1) {
     const area = areas[id] ?? 0;
     if (area < minArea) continue;
     const centroid = (sumY[id] ?? 0) / area;
     if (centroid < bounds.top || centroid > bounds.bottom + 1) continue;
-    const lowness = centroid / Math.max(1, height - 1);
-    const score = area * (0.4 + 0.6 * lowness);
-    if (score > bestScore) {
-      bestScore = score;
-      best = id;
+    const reachesGround = (maxY[id] ?? 0) >= lowerBand || centroid >= groundY;
+    if (reachesGround) keep.add(id);
+  }
+  if (!keep.size) {
+    let best = 0;
+    let bestScore = 0;
+    for (let id = 1; id <= next; id += 1) {
+      const area = areas[id] ?? 0;
+      if (area < n * 0.02) continue;
+      const centroid = (sumY[id] ?? 0) / Math.max(1, area);
+      const lowness = centroid / Math.max(1, height - 1);
+      const score = area * (0.4 + 0.6 * lowness);
+      if (score > bestScore) {
+        bestScore = score;
+        best = id;
+      }
     }
+    if (best) keep.add(best);
   }
   const out = new Uint8Array(n);
-  if (!best) return out;
+  if (!keep.size) return out;
   for (let p = 0; p < n; p += 1) {
     const y = (p / width) | 0;
-    if (labels[p] === best && y >= bounds.top && y <= bounds.bottom) out[p] = 1;
+    if (keep.has(labels[p]!) && y >= bounds.top && y <= bounds.bottom) out[p] = 1;
   }
   return out;
 }
@@ -421,6 +458,71 @@ function fillHoles(mask: Uint8Array, width: number, height: number): Uint8Array 
   }
   const out = new Uint8Array(mask);
   for (let p = 0; p < n; p += 1) if (!mask[p] && !seen[p]) out[p] = 1;
+  return out;
+}
+
+/** Fill compact interior gaps such as cords, oil stains, and small shadows. */
+function fillSmallFloorHoles(mask: Uint8Array, width: number, height: number, maxArea: number): Uint8Array {
+  const n = width * height;
+  const labels = new Int32Array(n);
+  const areas: number[] = [0];
+  const touchesBorder: boolean[] = [false];
+  let next = 0;
+  for (let start = 0; start < n; start += 1) {
+    if (mask[start] || labels[start]) continue;
+    next += 1;
+    let area = 0;
+    let border = false;
+    const queue = [start];
+    labels[start] = next;
+    while (queue.length) {
+      const p = queue.pop()!;
+      area += 1;
+      const x = p % width;
+      const y = (p / width) | 0;
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) border = true;
+      for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = x + ox;
+        const ny = y + oy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const np = ny * width + nx;
+        if (mask[np] || labels[np]) continue;
+        labels[np] = next;
+        queue.push(np);
+      }
+    }
+    areas[next] = area;
+    touchesBorder[next] = border;
+  }
+  const out = new Uint8Array(mask);
+  for (let p = 0; p < n; p += 1) {
+    const id = labels[p]!;
+    if (!id || touchesBorder[id]) continue;
+    if ((areas[id] ?? 0) <= maxArea) out[p] = 1;
+  }
+  return out;
+}
+
+function fillFloorSpeckle(mask: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  const out = new Uint8Array(mask);
+  const need = Math.ceil((radius * 2 + 1) ** 2 * 0.58);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const p = y * width + x;
+      if (mask[p]) continue;
+      let votes = 0;
+      for (let oy = -radius; oy <= radius; oy += 1) {
+        const ny = y + oy;
+        if (ny < 0 || ny >= height) continue;
+        for (let ox = -radius; ox <= radius; ox += 1) {
+          const nx = x + ox;
+          if (nx < 0 || nx >= width) continue;
+          votes += mask[ny * width + nx]!;
+        }
+      }
+      if (votes >= need) out[p] = 1;
+    }
+  }
   return out;
 }
 
@@ -487,14 +589,15 @@ function snapToEdges(mask: Uint8Array, gray: Float32Array, width: number, height
 
 function feather(mask: Uint8Array, width: number, height: number): Float32Array {
   const out = new Float32Array(mask.length);
+  const radius = 2;
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
       let sum = 0;
       let count = 0;
-      for (let oy = -1; oy <= 1; oy += 1) {
+      for (let oy = -radius; oy <= radius; oy += 1) {
         const ny = y + oy;
         if (ny < 0 || ny >= height) continue;
-        for (let ox = -1; ox <= 1; ox += 1) {
+        for (let ox = -radius; ox <= radius; ox += 1) {
           const nx = x + ox;
           if (nx < 0 || nx >= width) continue;
           sum += mask[ny * width + nx]!;
@@ -505,6 +608,50 @@ function feather(mask: Uint8Array, width: number, height: number): Float32Array 
     }
   }
   return out;
+}
+
+export function maskBounds(mask: Float32Array, width: number, height: number, threshold = 0.45): { minX: number; minY: number; maxX: number; maxY: number; empty: boolean } {
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      if (mask[y * width + x]! <= threshold) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  return { minX, minY, maxX, maxY, empty: maxX < 0 };
+}
+
+/** Grow the perspective quad so it covers the full floor-mask bounding box with margin. */
+export function expandFloorQuadToMask(quad: FloorQuad, mask: Float32Array, width: number, height: number): FloorQuad {
+  const bounds = maskBounds(mask, width, height);
+  if (bounds.empty) return quad;
+  const marginX = Math.max(8, Math.round(width * 0.05));
+  const marginY = Math.max(6, Math.round(height * 0.04));
+  const left = bounds.minX - marginX;
+  const right = bounds.maxX + marginX;
+  const top = Math.max(0, bounds.minY - marginY);
+  const bottom = Math.min(height - 1, bounds.maxY + marginY);
+  const [bl, br, fr, fl] = quad.quadImage;
+  const backY = Math.min(bl[1], br[1], top);
+  const frontY = Math.max(fl[1], fr[1], bottom);
+  return {
+    quadImage: [
+      [Math.min(bl[0], left), backY],
+      [Math.max(br[0], right), backY],
+      [Math.max(fr[0], right), frontY],
+      [Math.min(fl[0], left), frontY],
+    ],
+    worldInches: {
+      width: quad.worldInches.width,
+      depth: Math.max(120, quad.worldInches.depth),
+    },
+  };
 }
 
 export function estimateFloorQuad(mask: Float32Array, width: number, height: number): FloorQuad {
@@ -551,7 +698,7 @@ export function estimateFloorQuad(mask: Float32Array, width: number, height: num
   if (back.span < 8) back = { left: width * 0.18, right: width * 0.82, hits: 0, span: width * 0.64 };
   if (front.span < 8) front.left = 0, front.right = width - 1;
   const backWidth = Math.max(40, back.right - back.left);
-  return {
+  return expandFloorQuadToMask({
     quadImage: [
       [back.left, backY],
       [back.right, backY],
@@ -559,7 +706,7 @@ export function estimateFloorQuad(mask: Float32Array, width: number, height: num
       [front.left, frontY],
     ],
     worldInches: { width: 240, depth: Math.max(120, 240 * ((frontY - backY) / backWidth) * 0.55) },
-  };
+  }, mask, width, height);
 }
 
 export function refineFloorMask(prob: Float32Array, rgb: Buffer, width: number, height: number): Float32Array {
@@ -569,17 +716,25 @@ export function refineFloorMask(prob: Float32Array, rgb: Buffer, width: number, 
   for (let p = 0; p < prob.length; p += 1) mixed[p] = prob[p]! * 0.55 + guided[p]! * 0.45;
   let binary: Uint8Array = new Uint8Array(mixed.length);
   for (let p = 0; p < mixed.length; p += 1) binary[p] = mixed[p]! >= 0.38 ? 1 : 0;
-  binary = new Uint8Array(morph(morph(binary, width, height, 3, true), width, height, 3, false));
+  const closeRadius = Math.max(3, Math.round(Math.min(width, height) * 0.008));
+  binary = closeMask(binary, width, height, 3);
   binary = clearLetterbox(binary, rgb, width, height);
-  binary = new Uint8Array(keepPrimaryFloorComponent(binary, width, height, rgb));
+  binary = new Uint8Array(keepGroundFloorComponents(binary, width, height, rgb));
+  binary = closeMask(binary, width, height, closeRadius);
   binary = new Uint8Array(fillHoles(binary, width, height));
+  binary = new Uint8Array(fillSmallFloorHoles(binary, width, height, Math.round(width * height * 0.012)));
+  binary = new Uint8Array(fillFloorSpeckle(binary, width, height, Math.min(4, Math.max(2, Math.round(closeRadius * 0.5)))));
   binary = new Uint8Array(snapToEdges(binary, gray, width, height));
-  binary = new Uint8Array(keepPrimaryFloorComponent(binary, width, height, rgb));
+  binary = new Uint8Array(keepGroundFloorComponents(binary, width, height, rgb));
+  binary = closeMask(binary, width, height, Math.max(2, closeRadius - 1));
+  binary = new Uint8Array(fillHoles(binary, width, height));
   let covered = 0;
   for (const v of binary) covered += v;
   if (covered < width * height * 0.08) {
     for (let p = 0; p < mixed.length; p += 1) binary[p] = mixed[p]! >= 0.28 ? 1 : 0;
-    binary = new Uint8Array(keepPrimaryFloorComponent(binary, width, height, rgb));
+    binary = new Uint8Array(keepGroundFloorComponents(binary, width, height, rgb));
+    binary = closeMask(binary, width, height, closeRadius);
+    binary = new Uint8Array(fillHoles(binary, width, height));
   }
   return feather(binary, width, height);
 }
@@ -612,9 +767,10 @@ function heuristicMask(raster: Raster): Float32Array {
       if (Math.abs(gray[np]! - gray[p]!) < 0.12 || Math.abs(gray[np]! - seed) < 0.2) stack.push(np);
     }
   }
-  const closed = clearLetterbox(morph(morph(raw, width, height, 3, true), width, height, 2, false), rgb, width, height);
-  const kept = keepPrimaryFloorComponent(closed, width, height, rgb);
-  return feather(kept, width, height);
+  const closed = clearLetterbox(closeMask(raw, width, height, 3), rgb, width, height);
+  const kept = keepGroundFloorComponents(closed, width, height, rgb);
+  const filled = fillHoles(kept, width, height);
+  return feather(filled, width, height);
 }
 
 function encodeGrayPng(width: number, height: number, values: Float32Array): Buffer {
@@ -697,6 +853,7 @@ export async function segmentFloorPhoto(input: Record<string, unknown>): Promise
     console.error("Floor depth fit failed; using heuristic quad.", error instanceof Error ? error.message : error);
     depthLatencyMs = Date.now() - depthStarted;
   }
+  quad = expandFloorQuadToMask(quad, mask, raster.width, raster.height);
   return {
     mode,
     width: raster.width,

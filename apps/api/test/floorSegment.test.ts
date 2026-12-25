@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { decodeRaster, encodePng } from "../src/services/floorVisualizerImage";
 import { decodePng } from "../src/services/png";
 import { floorDepthModelPath } from "../src/services/floorDepth";
-import { estimateFloorQuad, floorSegmentModelPath, refineFloorMask, segmentFloorPhoto } from "../src/services/floorSegment";
+import { estimateFloorQuad, expandFloorQuadToMask, floorSegmentModelPath, maskBounds, refineFloorMask, segmentFloorPhoto } from "../src/services/floorSegment";
 import { createContext, login } from "./helpers";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -42,8 +42,75 @@ test("refineFloorMask keeps a bottom-connected floor and estimates a perspective
   assert.ok(cover > width * height * 0.2);
   const quad = estimateFloorQuad(mask, width, height);
   assert.equal(quad.quadImage.length, 4);
-  assert.ok(quad.quadImage[0][1] >= 14);
+  assert.ok(quad.quadImage[0][1] <= 16);
   assert.ok(quad.worldInches.depth >= 120);
+});
+
+test("refineFloorMask keeps left, center, and right floor islands split by tires", () => {
+  const width = 90;
+  const height = 60;
+  const prob = new Float32Array(width * height);
+  const rgb = Buffer.alloc(width * height * 3, 176);
+  for (let y = 28; y < height; y += 1) {
+    for (let x = 4; x < 86; x += 1) prob[y * width + x] = 0.93;
+  }
+  // Two tire columns punch through the floor from mid-frame to the bottom edge.
+  for (let y = 30; y < height; y += 1) {
+    for (let x = 24; x <= 30; x += 1) prob[y * width + x] = 0.04;
+    for (let x = 58; x <= 64; x += 1) prob[y * width + x] = 0.04;
+  }
+  const mask = refineFloorMask(prob, rgb, width, height);
+  const sample = (x: number, y: number) => mask[y * width + x]!;
+  assert.ok(sample(12, 48) > 0.5, `left island ${sample(12, 48)}`);
+  assert.ok(sample(44, 48) > 0.5, `center island ${sample(44, 48)}`);
+  assert.ok(sample(76, 48) > 0.5, `right island ${sample(76, 48)}`);
+});
+
+test("refineFloorMask fills small interior holes from cords and stains", () => {
+  const width = 80;
+  const height = 50;
+  const prob = new Float32Array(width * height);
+  const rgb = Buffer.alloc(width * height * 3, 168);
+  for (let y = 22; y < height; y += 1) {
+    for (let x = 6; x < 74; x += 1) prob[y * width + x] = 0.94;
+  }
+  for (let x = 18; x < 62; x += 1) prob[36 * width + x] = 0.05;
+  for (let y = 32; y < 38; y += 1) {
+    for (let x = 40; x < 46; x += 1) prob[y * width + x] = 0.08;
+  }
+  const mask = refineFloorMask(prob, rgb, width, height);
+  assert.ok(mask[36 * width + 40]! > 0.5, "cord gap should be filled");
+  assert.ok(mask[35 * width + 43]! > 0.5, "stain hole should be filled");
+});
+
+test("floorQuad covers the full mask bounding box with margin", () => {
+  const width = 100;
+  const height = 70;
+  const mask = new Float32Array(width * height);
+  for (let y = 30; y < 66; y += 1) {
+    for (let x = 10; x < 90; x += 1) mask[y * width + x] = 1;
+  }
+  const tight = {
+    quadImage: [
+      [30, 34],
+      [70, 34],
+      [72, 60],
+      [28, 60],
+    ] as [[number, number], [number, number], [number, number], [number, number]],
+    worldInches: { width: 240, depth: 160 },
+  };
+  const expanded = expandFloorQuadToMask(tight, mask, width, height);
+  const bounds = maskBounds(mask, width, height);
+  assert.ok(expanded.quadImage[0][0] <= bounds.minX, `left ${expanded.quadImage[0][0]} vs ${bounds.minX}`);
+  assert.ok(expanded.quadImage[3][0] <= bounds.minX, `front left ${expanded.quadImage[3][0]}`);
+  assert.ok(expanded.quadImage[1][0] >= bounds.maxX, `right ${expanded.quadImage[1][0]} vs ${bounds.maxX}`);
+  assert.ok(expanded.quadImage[2][0] >= bounds.maxX, `front right ${expanded.quadImage[2][0]}`);
+  assert.ok(expanded.quadImage[0][1] <= bounds.minY, `back ${expanded.quadImage[0][1]} vs ${bounds.minY}`);
+  assert.ok(expanded.quadImage[2][1] >= bounds.maxY, `front ${expanded.quadImage[2][1]} vs ${bounds.maxY}`);
+  const estimated = estimateFloorQuad(mask, width, height);
+  assert.ok(estimated.quadImage[0][0] <= bounds.minX);
+  assert.ok(estimated.quadImage[1][0] >= bounds.maxX);
+  assert.ok(estimated.quadImage[2][1] >= bounds.maxY);
 });
 
 test("estimateFloorQuad keeps the front edge on the mask instead of the image bottom", () => {
@@ -54,8 +121,10 @@ test("estimateFloorQuad keeps the front edge on the mask instead of the image bo
     for (let x = 6; x < 34; x += 1) mask[y * width + x] = 1;
   }
   const quad = estimateFloorQuad(mask, width, height);
-  assert.ok(quad.quadImage[2][1] <= 40, `front y ${quad.quadImage[2][1]}`);
-  assert.ok(quad.quadImage[3][1] <= 40, `front y ${quad.quadImage[3][1]}`);
+  assert.ok(quad.quadImage[2][1] >= 38, `front y ${quad.quadImage[2][1]}`);
+  assert.ok(quad.quadImage[3][1] >= 38, `front y ${quad.quadImage[3][1]}`);
+  assert.ok(quad.quadImage[2][1] <= 46, `front y should stay near the mask, got ${quad.quadImage[2][1]}`);
+  assert.ok(quad.quadImage[3][1] <= 46, `front y should stay near the mask, got ${quad.quadImage[3][1]}`);
 });
 
 test("public and estimator segment-floor endpoints return an AI mask for a garage photo", async () => {
