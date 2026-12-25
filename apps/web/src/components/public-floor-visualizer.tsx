@@ -10,6 +10,7 @@ import {
   defaultCustomBlendChips,
   flakeChipLabel,
   flakeBlendsInTier,
+  isInteractiveRoom,
   normalizeCustomBlend,
   stockedFlakesHeading,
   type CustomBlendChip,
@@ -21,9 +22,11 @@ import {
 } from "@serviceprolink/shared";
 import { FlakeColorPicker } from "@/components/flake-color-picker";
 import { API_URL } from "@/lib/api";
-import { canvasToPng, clearVisualizerLightingCache, detectUploadScene, renderVisualizerCanvas, type UploadScene } from "@/lib/public-visualizer-render";
+import { detectUploadScene, estimateFloorQuad, type UploadScene } from "@/lib/public-visualizer-render";
 import { prepareVisualizerPhoto, requestFloorSegment, sceneFromSegment } from "@/lib/public-visualizer-segment";
 import { validateVisualizerPhoto } from "@/lib/public-visualizer-upload";
+import { FloorVisualizerEngine, webglAvailable } from "@/lib/visualizer-engine/engine";
+import { buildFlakeTile, recipeFromBlend } from "@/lib/visualizer-engine/flake-tile";
 
 type Config = {
   company: { name: string; slug: string; phone: string | null; logoUrl: string | null; accent: string };
@@ -49,7 +52,8 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: boolean }) {
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState("");
-  const [roomOpen, setRoomOpen] = useState(true);
+  const [webglError, setWebglError] = useState("");
+  const [roomOpen, setRoomOpen] = useState(false);
   const [room, setRoom] = useState<SampleRoom | null>(null);
   const [uploadSrc, setUploadSrc] = useState<string | null>(null);
   const [uploadFile, setUploadFile] = useState<string | null>(null);
@@ -67,19 +71,20 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [notice, setNotice] = useState("");
   const [uploadError, setUploadError] = useState("");
   const [detectingFloor, setDetectingFloor] = useState(false);
-  const [photoSize, setPhotoSize] = useState({ width: 0, height: 0 });
-  const [compactStage, setCompactStage] = useState(false);
-  const [imageBox, setImageBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
+  const [hintVisible, setHintVisible] = useState(true);
+  const [engineReady, setEngineReady] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
   const beforeRef = useRef<HTMLCanvasElement>(null);
-  const afterRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const imageRef = useRef<HTMLImageElement | null>(null);
+  const engineRef = useRef<FloorVisualizerEngine | null>(null);
   const uploadSceneRef = useRef<UploadScene | null>(null);
   const dragRef = useRef(false);
+  const pinchRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const lastTapRef = useRef(0);
+  const paintSeq = useRef(0);
   const [refineOpen, setRefineOpen] = useState(false);
   const [refineMode, setRefineMode] = useState<"add" | "erase" | "quad">("add");
   const quadDragRef = useRef<number | null>(null);
-  const paintSeq = useRef(0);
 
   const recipe = useMemo(() => (tab === "customize" ? normalizeCustomBlend({ chipSize, chips }) : null), [tab, chipSize, chips]);
   const blends = useMemo(() => (config?.blends ?? []).filter((item) => item.system === system && blendMatchesQuery(item, query, filter)), [config, system, query, filter]);
@@ -98,6 +103,8 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     }
     return blends.find((item) => item.id === blendId) ?? blends[0] ?? config?.blends.find((item) => item.system === system) ?? null;
   }, [tab, recipe, blends, blendId, config, system]);
+  const interactive = isInteractiveRoom(room) && !uploadFile;
+  const photoCompare = Boolean(!interactive && (room || uploadFile));
 
   useEffect(() => {
     if (config?.company.name) document.title = `${config.company.name} Floor Visualizer`;
@@ -108,95 +115,116 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       .then(async (response) => {
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error?.message || "This visualizer isn't available.");
-        setConfig(data as Config);
-        const first = (data as Config).blends.find((item) => item.system === "flake");
+        const next = data as Config;
+        setConfig(next);
+        const first = next.blends.find((item) => item.system === "flake");
         if (first) setBlendId(first.id);
+        const hero = next.rooms.find((item) => item.id === "garage-3d") ?? next.rooms[0] ?? null;
+        setRoom(hero);
       })
       .catch((err: Error) => setError(err.message));
   }, [slug]);
 
-  async function paint() {
-    const src = uploadFile || room?.image;
-    if (!src || !selected) return;
-    const token = ++paintSeq.current;
-    if (afterRef.current) afterRef.current.dataset.ready = "0";
-    const image = await loadImage(src);
-    if (token !== paintSeq.current) return;
-    imageRef.current = image;
-    setPhotoSize({ width: image.naturalWidth, height: image.naturalHeight });
-    if (beforeRef.current) {
-      beforeRef.current.width = image.naturalWidth;
-      beforeRef.current.height = image.naturalHeight;
-      beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
-    }
-    if (afterRef.current) {
-      if (uploadFile && !uploadSceneRef.current) {
-        if (detectingFloor) return;
-        uploadSceneRef.current = detectUploadScene(image);
-      }
-      const offscreen = document.createElement("canvas");
-      await renderVisualizerCanvas(offscreen, {
-        image,
-        room: uploadFile ? null : room,
-        blend: selected,
-        recipe,
-        system: tab === "customize" ? "flake" : system,
-        uploadScene: uploadFile ? uploadSceneRef.current : null,
-      });
-      if (token !== paintSeq.current || !afterRef.current) return;
-      afterRef.current.width = offscreen.width;
-      afterRef.current.height = offscreen.height;
-      afterRef.current.dataset.ready = offscreen.dataset.ready;
-      afterRef.current.dataset.blend = offscreen.dataset.blend;
-      afterRef.current.dataset.room = uploadFile ? "upload" : room?.id ?? "";
-      if (offscreen.dataset.custom) afterRef.current.dataset.custom = offscreen.dataset.custom;
-      else delete afterRef.current.dataset.custom;
-      if (offscreen.dataset.chipSize) afterRef.current.dataset.chipSize = offscreen.dataset.chipSize;
-      else delete afterRef.current.dataset.chipSize;
-      afterRef.current.getContext("2d")?.drawImage(offscreen, 0, 0);
-    }
-    measureStage();
-  }
-
-  function measureStage() {
-    const stage = stageRef.current;
-    const canvas = afterRef.current;
-    if (!stage || !canvas?.width || !canvas.height) return;
-    const rect = stage.getBoundingClientRect();
-    const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
-    const width = canvas.width * scale;
-    const height = canvas.height * scale;
-    setImageBox({ left: (rect.width - width) / 2, top: (rect.height - height) / 2, width, height });
-  }
-
   useEffect(() => {
-    void paint().catch((err: Error) => setNotice(err.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, uploadFile, selected, recipe, system, tab, detectingFloor]);
-
-  useEffect(() => {
-    const update = () => {
-      setCompactStage(window.innerWidth < 1024);
-      measureStage();
-    };
-    update();
-    window.addEventListener("resize", update);
-    const stage = stageRef.current;
-    const observer = stage ? new ResizeObserver(() => measureStage()) : null;
-    if (stage && observer) observer.observe(stage);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (!webglAvailable()) {
+      setWebglError("This browser cannot draw the 3D floor visualizer. Try a current version of Chrome, Safari, or Edge.");
+      return;
+    }
+    try {
+      engineRef.current = new FloorVisualizerEngine(canvas);
+      setEngineReady(true);
+    } catch {
+      setWebglError("This browser cannot draw the 3D floor visualizer. Try a current version of Chrome, Safari, or Edge.");
+    }
     return () => {
-      window.removeEventListener("resize", update);
-      observer?.disconnect();
+      engineRef.current?.dispose();
+      engineRef.current = null;
     };
-  }, [room, uploadFile, selected, recipe, system, tab, compactStage, photoSize.width, photoSize.height, config]);
+  }, [webglError, config]);
 
-  function splitFromClientX(clientX: number) {
+  useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || !imageBox.width) return;
-    const rect = stage.getBoundingClientRect();
-    const x = clientX - rect.left - imageBox.left;
-    setSplit(Math.max(0, Math.min(100, (x / imageBox.width) * 100)));
-  }
+    const engine = engineRef.current;
+    if (!stage || !engine) return;
+    const resize = () => {
+      const rect = stage.getBoundingClientRect();
+      engine.resize(rect.width, rect.height);
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(stage);
+    window.addEventListener("resize", resize);
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      engineRef.current?.zoomBy(event.deltaY > 0 ? -0.08 : 0.08);
+    };
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", resize);
+      stage.removeEventListener("wheel", onWheel);
+    };
+  }, [engineReady, room, uploadFile]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !selected) return;
+    const flake = system === "flake" || tab === "customize" || Boolean(recipe);
+    if (flake) {
+      const tile = buildFlakeTile(recipeFromBlend(selected, chipSize, recipe));
+      engine.setFlakeTexture(tile.data, tile.width, tile.height);
+    } else {
+      engine.setSolidColor(selected.colors[0] ?? "#888888");
+    }
+  }, [selected, recipe, chipSize, system, tab, engineReady]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !engineReady) return;
+    const token = ++paintSeq.current;
+    canvasRef.current?.setAttribute("data-ready", "0");
+    void (async () => {
+      try {
+        if (uploadFile) {
+          const image = await loadImage(uploadFile);
+          if (token !== paintSeq.current) return;
+          if (beforeRef.current) {
+            beforeRef.current.width = image.naturalWidth;
+            beforeRef.current.height = image.naturalHeight;
+            beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
+          }
+          const scene = uploadSceneRef.current ?? detectUploadScene(image);
+          uploadSceneRef.current = scene;
+          await engine.showPhoto({
+            image,
+            mask: scene.mask,
+            quad: scene.quad,
+            width: scene.width,
+            height: scene.height,
+          });
+        } else if (room && isInteractiveRoom(room) && room.scene) {
+          await engine.showRoom3d(room.scene);
+          setHintVisible(true);
+        } else if (room) {
+          const image = await loadImage(room.image);
+          if (token !== paintSeq.current) return;
+          if (beforeRef.current) {
+            beforeRef.current.width = image.naturalWidth;
+            beforeRef.current.height = image.naturalHeight;
+            beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
+          }
+          await engine.showPhotoRoom(room);
+        }
+        canvasRef.current?.setAttribute("data-ready", "1");
+        canvasRef.current?.setAttribute("data-room", uploadFile ? "upload" : room?.id ?? "");
+        canvasRef.current?.setAttribute("data-blend", selected?.id ?? "");
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : "The floor preview couldn't be drawn.");
+      }
+    })();
+  }, [room, uploadFile, engineReady, detectingFloor, selected]);
 
   async function onUpload(fileList: FileList | null, input?: HTMLInputElement | null) {
     const file = fileList?.[0];
@@ -217,7 +245,6 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     });
     const dataUrl = await prepareVisualizerPhoto(rawUrl);
     uploadSceneRef.current = null;
-    clearVisualizerLightingCache();
     setDetectingFloor(true);
     setUploadFile(dataUrl);
     setUploadSrc(dataUrl);
@@ -240,7 +267,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   }
 
   function imagePoint(clientX: number, clientY: number) {
-    const canvas = afterRef.current;
+    const canvas = canvasRef.current;
     const scene = uploadSceneRef.current;
     if (!canvas || !scene) return null;
     const rect = canvas.getBoundingClientRect();
@@ -271,13 +298,21 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     const next = scene.quad.quadImage.map((corner) => [...corner] as [number, number]) as typeof scene.quad.quadImage;
     next[index] = [point.x, point.y];
     scene.quad = { ...scene.quad, quadImage: next };
-    void paint();
+    const image = canvasRef.current;
+    void image;
+    void engineRef.current?.showPhoto({
+      image: beforeRef.current ?? document.createElement("canvas"),
+      mask: scene.mask,
+      quad: scene.quad,
+      width: scene.width,
+      height: scene.height,
+    });
   }
 
   function paintBrush(clientX: number, clientY: number) {
     const scene = uploadSceneRef.current;
-    const canvas = afterRef.current;
-    if (!scene || !canvas || !imageBox.width) return;
+    const canvas = canvasRef.current;
+    if (!scene || !canvas) return;
     const rect = canvas.getBoundingClientRect();
     const x = Math.round(((clientX - rect.left) / rect.width) * scene.width);
     const y = Math.round(((clientY - rect.top) / rect.height) * scene.height);
@@ -292,16 +327,27 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
         scene.mask[py * scene.width + px] = value;
       }
     }
-    clearVisualizerLightingCache();
-    void paint();
+    void engineRef.current?.showPhoto({
+      image: beforeRef.current ?? document.createElement("canvas"),
+      mask: scene.mask,
+      quad: scene.quad ?? estimateFloorQuad(scene.mask, scene.width, scene.height),
+      width: scene.width,
+      height: scene.height,
+    });
   }
 
   function download() {
-    const canvas = afterRef.current;
-    if (!canvas) return;
+    const engine = engineRef.current;
+    if (!engine || !config) return;
+    const href = engine.captureSnapshot({
+      companyName: config.company.name || "Fortress Floor Coatings",
+      phone: config.company.phone,
+      blendLabel: selected?.name ?? "Floor",
+      logoUrl: config.company.logoUrl,
+    });
     const link = document.createElement("a");
-    link.href = canvasToPng(canvas);
-    link.download = `${config?.company.slug ?? "floor"}-preview.png`;
+    link.href = href;
+    link.download = `${config.company.slug ?? "floor"}-preview.png`;
     link.click();
   }
 
@@ -371,15 +417,13 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
-        <section
-          className={`relative w-full bg-[#2b3138] ${compactStage ? "shrink-0" : "min-h-0 flex-1"}`}
-          style={compactStage && photoSize.width && photoSize.height ? { aspectRatio: `${photoSize.width} / ${photoSize.height}` } : compactStage ? { minHeight: "42vh" } : undefined}
-        >
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+        <section className="relative h-[52vh] min-h-[280px] w-full shrink-0 bg-[#2b3138] lg:h-auto lg:min-h-0 lg:flex-1">
           <div
             ref={stageRef}
             className="absolute inset-0 touch-none"
             onPointerDown={(event) => {
+              setHintVisible(false);
               if (refineOpen && uploadFile) {
                 dragRef.current = true;
                 event.currentTarget.setPointerCapture(event.pointerId);
@@ -389,31 +433,74 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               }
               dragRef.current = true;
               event.currentTarget.setPointerCapture(event.pointerId);
-              splitFromClientX(event.clientX);
+              engineRef.current?.pointerDown(event.clientX, event.clientY);
+              const now = Date.now();
+              if (photoCompare && now - lastTapRef.current < 280) {
+                engineRef.current?.setPhotoZoom(engineRef.current ? 2 : 2);
+              }
+              lastTapRef.current = now;
             }}
             onPointerMove={(event) => {
               if (!dragRef.current) return;
               if (refineOpen && uploadFile) {
                 if (refineMode === "quad") dragQuad(event.clientX, event.clientY, false);
                 else paintBrush(event.clientX, event.clientY);
-              } else splitFromClientX(event.clientX);
+              } else engineRef.current?.pointerMove(event.clientX, event.clientY);
             }}
             onPointerUp={() => {
               dragRef.current = false;
+              engineRef.current?.pointerUp();
+            }}
+            onTouchStart={(event) => {
+              if (event.touches.length === 2) {
+                const dx = event.touches[0]!.clientX - event.touches[1]!.clientX;
+                const dy = event.touches[0]!.clientY - event.touches[1]!.clientY;
+                pinchRef.current = { dist: Math.hypot(dx, dy), zoom: 1 };
+              }
+            }}
+            onTouchMove={(event) => {
+              if (event.touches.length === 2 && pinchRef.current) {
+                const dx = event.touches[0]!.clientX - event.touches[1]!.clientX;
+                const dy = event.touches[0]!.clientY - event.touches[1]!.clientY;
+                const dist = Math.hypot(dx, dy);
+                engineRef.current?.zoomBy((dist - pinchRef.current.dist) / 240);
+                pinchRef.current.dist = dist;
+              }
             }}
           >
-            <div className="absolute overflow-hidden" style={{ left: imageBox.left, top: imageBox.top, width: imageBox.width || "100%", height: imageBox.height || "100%" }}>
-              <canvas ref={afterRef} className="h-full w-full" data-testid="after-canvas" />
-              <div className="absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
-                <canvas ref={beforeRef} className="h-full w-full" />
-              </div>
-              <div className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white shadow" style={{ left: `clamp(1rem, ${split}%, calc(100% - 1rem))` }} data-testid="before-after-handle">
-                <span className="absolute left-1/2 top-1/2 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white bg-white/95 text-[11px] font-bold text-ink shadow">↔</span>
-              </div>
-            </div>
-            <input aria-label="Compare before and after" className="absolute inset-x-6 bottom-4 z-10" type="range" min={0} max={100} value={split} onChange={(event) => setSplit(Number(event.target.value))} data-testid="before-after-range" />
-            <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">Before</span>
-            <span className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
+            {webglError ? (
+              <div className="grid h-full place-items-center p-6 text-center text-sm text-white" data-testid="webgl-fallback">{webglError}</div>
+            ) : (
+              <canvas ref={canvasRef} className="h-full w-full" data-testid="after-canvas" />
+            )}
+            {photoCompare ? (
+              <>
+                <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#1b2026]" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
+                  <canvas ref={beforeRef} className="h-full w-full object-contain" />
+                </div>
+                <div className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-white shadow" style={{ left: `clamp(1rem, ${split}%, calc(100% - 1rem))` }} data-testid="before-after-handle">
+                  <span className="absolute left-1/2 top-1/2 grid h-8 w-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white bg-white/95 text-[11px] font-bold text-ink shadow">↔</span>
+                </div>
+                <input
+                  aria-label="Compare before and after"
+                  className="absolute inset-x-6 bottom-4 z-10"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={split}
+                  onChange={(event) => setSplit(Number(event.target.value))}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  data-testid="before-after-range"
+                />
+                <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">Before</span>
+                <span className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
+              </>
+            ) : null}
+            {interactive && hintVisible ? (
+              <p className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[12px] font-semibold text-white" data-testid="look-around-hint">
+                Click & drag to look around
+              </p>
+            ) : null}
           </div>
           {notice ? <p className="absolute left-3 top-10 rounded bg-white/90 px-2 py-1 text-[11px]" data-testid={detectingFloor ? "detecting-floor" : "floor-notice"}>{notice}</p> : null}
           {refineOpen && uploadFile ? (
@@ -425,17 +512,29 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
           ) : null}
         </section>
 
-        <aside className="w-full border-t border-line bg-white lg:h-full lg:w-[360px] lg:overflow-y-auto lg:border-l lg:border-t-0" data-testid="visualizer-sidebar">
-          <div className="flex items-center justify-between border-b border-line px-3 py-2 lg:hidden">
-            <p className="text-sm font-bold">Floors</p>
+        <aside className="flex max-h-[46vh] w-full flex-col border-t border-line bg-white lg:h-full lg:max-h-none lg:w-[360px] lg:overflow-y-auto lg:border-l lg:border-t-0" data-testid="visualizer-sidebar">
+          <div className="flex gap-2 overflow-x-auto border-b border-line px-3 py-2 lg:hidden" data-testid="mobile-swatch-strip">
+            {blends.slice(0, 16).map((blend) => (
+              <button key={blend.id} type="button" className={`h-12 w-12 shrink-0 overflow-hidden rounded-lg border ${blend.id === selected?.id ? "border-ink" : "border-line"}`} onClick={() => { setTab("blends"); setBlendId(blend.id); }}>
+                {blend.image ? <img alt={blend.name} src={blend.image} className="h-full w-full object-cover" /> : <span className="block h-full w-full" style={{ background: blend.colors[0] }} />}
+              </button>
+            ))}
           </div>
-          <div className="grid gap-3 p-3">
+          <div className="grid gap-3 overflow-y-auto p-3">
             <label className="grid gap-1 text-[12px] font-semibold">
               Floor type
               <select className="h-9 rounded-lg border border-line px-2" value={system} onChange={(event) => { setSystem(event.target.value as FloorSystemId); setTab("blends"); }} data-testid="floor-system">
                 {config.systems.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select>
             </label>
+            {system === "flake" || tab === "customize" ? (
+              <label className="grid gap-1 text-[12px] font-semibold">
+                Chip size
+                <select className="h-9 rounded-lg border border-line px-2" value={chipSize} onChange={(event) => setChipSize(event.target.value as typeof chipSize)} data-testid="chip-size">
+                  {FLAKE_CHIP_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
+                </select>
+              </label>
+            ) : null}
             <div className="flex flex-wrap gap-1">
               {COLOR_FILTERS.map((item) => (
                 <button key={item} type="button" className={`rounded-full border px-2 py-0.5 text-[11px] ${filter === item ? "border-ink bg-ink text-white" : "border-line"}`} onClick={() => setFilter(filter === item ? null : item)}>{item}</button>
@@ -444,7 +543,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             <input className="h-9 rounded-lg border border-line px-2 text-sm" placeholder="Search blends" value={query} onChange={(event) => setQuery(event.target.value)} data-testid="blend-search" />
             <div className="flex gap-2">
               <button type="button" className={`flex-1 rounded-lg border px-2 py-1.5 text-[12px] font-bold ${tab === "blends" ? "border-ink" : "border-line"}`} onClick={() => setTab("blends")}>Blends</button>
-              <button type="button" className={`flex-1 rounded-lg border px-2 py-1.5 text-[12px] font-bold ${tab === "customize" ? "border-ink" : "border-line"}`} data-testid="customize-tab" onClick={() => { setSystem("flake"); setTab("customize"); }}>Customize</button>
+              <button type="button" className={`flex-1 rounded-lg border px-2 py-1.5 text-[12px] font-bold ${tab === "customize" ? "border-ink" : "border-line"}`} data-testid="customize-tab" onClick={() => { setSystem("flake"); setTab("customize"); }}>Custom</button>
             </div>
             {tab === "blends" ? (
               <>
@@ -512,13 +611,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
                     Reset
                   </button>
                 </div>
-                <p className="text-[11px] text-muted">{chips.length} of {MAX_CUSTOM_BLEND_CHIPS} colors</p>
-                <label className="grid gap-1 text-[12px] font-semibold">
-                  Chip size
-                  <select className="h-9 rounded-lg border border-line px-2" value={chipSize} onChange={(event) => setChipSize(event.target.value as typeof chipSize)} data-testid="chip-size">
-                    {FLAKE_CHIP_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
-                  </select>
-                </label>
+                <p className="text-[11px] text-muted">{chips.length} of {MAX_CUSTOM_BLEND_CHIPS} colors · 124 Torginol flake colors</p>
                 {chips.map((chip, index) => (
                   <div key={`${chip.hex}-${chip.name}-${index}`} className="grid grid-cols-[auto_1fr_auto] items-center gap-2" data-testid={`custom-chip-row-${index}`} data-chip-name={chip.name} data-chip-hex={chip.hex}>
                     <button
@@ -551,23 +644,6 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
                           rebalance(chips.map((item, i) => (i === index ? { ...item, percent } : item)));
                         }}
                       />
-                      <label className="mt-1 flex items-center gap-1 text-[11px] text-muted">
-                        <input
-                          type="number"
-                          min={1}
-                          max={100}
-                          step={0.1}
-                          className="h-8 w-16 rounded border border-line px-1 text-[12px] text-ink"
-                          value={chip.percent}
-                          data-testid={`custom-chip-percent-${index}`}
-                          onChange={(event) => {
-                            const percent = Number(event.target.value);
-                            if (!Number.isFinite(percent) || percent <= 0) return;
-                            rebalance(chips.map((item, i) => (i === index ? { ...item, percent } : item)));
-                          }}
-                        />
-                        %
-                      </label>
                     </div>
                     <button
                       type="button"
@@ -596,12 +672,13 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               <h2 className="font-display text-xl font-bold">Choose a Room</h2>
               {room || uploadSrc ? <button type="button" onClick={() => setRoomOpen(false)}>Close</button> : null}
             </div>
-            <p className="mt-1 text-sm text-muted">Try a sample room for an instant floor swap, or upload a photo of your own concrete.</p>
+            <p className="mt-1 text-sm text-muted">Walk a 3D room, try a sample photo, or upload a picture of your own concrete.</p>
             <h3 className="mt-4 text-sm font-bold">Try a Sample Room</h3>
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
               {config.rooms.map((item) => (
-                <button key={item.id} type="button" className="overflow-hidden rounded-xl border border-line text-left" data-testid={`room-${item.id}`} onClick={() => { setRoom(item); setUploadSrc(null); setUploadFile(null); uploadSceneRef.current = null; setRefineOpen(false); setRoomOpen(false); }}>
-                  <img alt="" src={item.image} className="h-24 w-full object-cover" />
+                <button key={item.id} type="button" className="relative overflow-hidden rounded-xl border border-line text-left" data-testid={`room-${item.id}`} onClick={() => { setRoom(item); setUploadSrc(null); setUploadFile(null); uploadSceneRef.current = null; setRefineOpen(false); setRoomOpen(false); setSplit(0); }}>
+                  <img alt="" src={item.image} className="h-24 w-full object-cover bg-[#d9dee3]" />
+                  {item.mode === "3d" ? <span className="absolute left-2 top-2 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white" data-testid={`room-badge-${item.id}`}>3D</span> : null}
                   <span className="block px-2 py-1.5 text-[12px] font-semibold">{item.label}</span>
                 </button>
               ))}
@@ -627,7 +704,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       {leadOpen ? (
         <LeadModal
           accent={accent}
-          preview={afterRef.current ? canvasToPng(afterRef.current) : ""}
+          preview={engineRef.current?.captureRaw() ?? ""}
           blendName={selected?.name ?? "Floor"}
           roomLabel={roomLabel}
           onClose={() => setLeadOpen(false)}
@@ -640,7 +717,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             floorSystem: tab === "customize" ? "flake" : system,
             blendId: tab === "customize" ? undefined : selected?.id,
             ...(recipe ? { customBlend: recipe } : {}),
-            previewBase64: afterRef.current ? canvasToPng(afterRef.current) : undefined,
+            previewBase64: engineRef.current?.captureRaw() ?? undefined,
             photoBase64: uploadFile,
           }}
         />

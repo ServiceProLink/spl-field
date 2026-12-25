@@ -34,8 +34,9 @@ test("public slug lookup returns only that company's branding and catalog", asyn
   assert.ok(page.blends.some((item: { name: string }) => item.name === "Fortress"));
   assert.equal(page.stockedHeading, "Fortress Stocked Flakes");
   assert.equal(page.blends.some((item: { name: string }) => item.name === "Saddle Tan" || item.name === "Gravel/Gray" || item.name === "Granite"), false);
-  assert.equal(page.rooms.length, 5);
+  assert.equal(page.rooms.length, 10);
   assert.equal(page.rooms.some((item: { id: string }) => item.id === "pool-deck"), true);
+  assert.equal(page.rooms.some((item: { id: string; mode?: string }) => item.id === "garage-3d" && item.mode === "3d"), true);
   assert.equal("id" in page.company, false);
   const missing = await ctx.app.request("/public/visualizer/not-a-company");
   assert.equal(missing.status, 404);
@@ -111,7 +112,7 @@ test("custom blend validation and public lead land in the right company", async 
   const listed = await json(await send(ctx, "GET", `/leads/${lead.id}`, dawn.token));
   assert.equal(listed.lead.source, "Public Floor Visualizer");
   const design = await json(await send(ctx, "GET", `/leads/${lead.id}/visualizer-design`, dawn.token));
-  assert.equal(design.design.roomLabel, "2-Car Garage");
+  assert.equal(design.design.roomLabel, "2-Car Garage (Photo)");
   assert.equal((await send(ctx, "GET", `/leads/${lead.id}/visualizer-design`, other.token)).status, 404);
 
   const otherLead = await ctx.app.request(`/public/visualizer/${other.slug}/leads`, {

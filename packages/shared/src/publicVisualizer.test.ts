@@ -22,9 +22,21 @@ test("default catalog covers every floor system and color filter", () => {
   for (const filter of COLOR_FILTERS) {
     assert.ok(catalog.some((item) => item.filters.includes(filter)), filter);
   }
-  assert.equal(SAMPLE_ROOMS.length, 5);
-  assert.deepEqual(SAMPLE_ROOMS.map((item) => item.label), ["2-Car Garage", "Back Patio", "Pool Deck", "Front Porch", "Basement"]);
-  for (const room of SAMPLE_ROOMS) {
+  assert.equal(SAMPLE_ROOMS.length, 10);
+  assert.deepEqual(SAMPLE_ROOMS.map((item) => item.label), [
+    "2-Car Garage (3D)",
+    "Commercial Warehouse (3D)",
+    "Aircraft Hangar (3D)",
+    "2-Car Garage (Photo)",
+    "3-Car Garage",
+    "Covered Patio",
+    "Pool Deck",
+    "Covered Porch",
+    "Basement / Rec Room",
+    "Commercial Bay",
+  ]);
+  assert.equal(SAMPLE_ROOMS.filter((item) => item.mode === "3d").length, 3);
+  for (const room of SAMPLE_ROOMS.filter((item) => item.mode !== "3d")) {
     assert.ok(room.maskImage?.startsWith("/visualizer/masks/"), room.id);
     assert.ok(room.floorQuad, room.id);
   }
