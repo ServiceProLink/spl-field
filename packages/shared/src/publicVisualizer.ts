@@ -36,19 +36,48 @@ export type FloorBlend = {
   tier?: FlakeTier;
 };
 
+export type FloorQuad = {
+  /** Image pixels: back-left, back-right, front-right, front-left. */
+  quadImage: [[number, number], [number, number], [number, number], [number, number]];
+  worldInches: { width: number; depth: number };
+};
+
 export type SampleRoom = {
   id: string;
   label: string;
   surface: string;
   image: string;
-  /** Normalized 0–1 floor polygon. */
+  /** Normalized 0–1 floor polygon. Used when a pixel mask PNG is unavailable. */
   mask: [number, number][];
   /** Optional holes (pool water, columns) cut out of the floor mask. */
   holes?: [number, number][][];
+  /** Pixel-accurate floor mask PNG. White is coated floor. */
+  maskImage?: string;
+  /** Garage floor-only mask. Stem walls use stemMaskImage. */
+  floorMaskImage?: string;
+  stemMaskImage?: string;
+  floorQuad?: FloorQuad;
+  gloss?: number;
+  shadeSigma?: number;
+  glossBlobs?: [number, number, number, number, number][];
 };
+
+export const SWATCH_INCHES = 7.5;
+
+/** Map a catalog flake photo to its prebuilt seamless tile. */
+export function seamlessFlakePath(image: string | undefined): string | null {
+  if (!image) return null;
+  const match = image.match(/\/flake\/([^/]+)\.(jpe?g|png|webp)$/i);
+  if (!match) return null;
+  return `/flake/seamless/${match[1]}.webp`;
+}
 
 export type CustomBlendChip = { name: string; hex: string; percent: number };
 export type CustomBlendRecipe = { chipSize: FlakeChipSize; chips: CustomBlendChip[] };
+
+function normPoly(points: [number, number][], width = 1280, height = 720): [number, number][] {
+  return points.map(([x, y]) => [x / width, y / height]);
+}
 
 export const SAMPLE_ROOMS: SampleRoom[] = [
   {
@@ -56,104 +85,100 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "2-Car Garage",
     surface: "garage",
     image: "/visualizer/rooms/2car-garage.jpg",
-    mask: [
-      [0.0, 1.0],
-      [1.0, 1.0],
-      [1.0, 0.752],
-      [0.962, 0.708],
-      [0.922, 0.666],
-      [0.872, 0.622],
-      [0.822, 0.584],
-      [0.782, 0.554],
-      [0.752, 0.536],
-      [0.70, 0.522],
-      [0.58, 0.518],
-      [0.46, 0.517],
-      [0.36, 0.519],
-      [0.304, 0.526],
-      [0.250, 0.542],
-      [0.190, 0.566],
-      [0.130, 0.596],
-      [0.070, 0.626],
-      [0.0, 0.656],
+    maskImage: "/visualizer/masks/2car-garage-mask.png",
+    floorMaskImage: "/visualizer/masks/2car-garage-floor-mask.png",
+    stemMaskImage: "/visualizer/masks/2car-garage-stem-baseboard-mask.png",
+    floorQuad: {
+      quadImage: [
+        [227.81, 470.5],
+        [1057.79, 470.5],
+        [1686.02, 719.0],
+        [-397.72, 719.0],
+      ],
+      worldInches: { width: 240, depth: 158.88 },
+    },
+    gloss: 0.16,
+    shadeSigma: 1.2,
+    glossBlobs: [
+      [240, 575, 380, 190, 0.055],
+      [680, 540, 520, 150, 0.035],
     ],
-  },
-  {
-    id: "garage-3",
-    label: "3-Car Garage",
-    surface: "garage",
-    image: "/visualizer/rooms/3car-garage.jpg",
-    mask: [
-      [0.0, 1.0],
-      [1.0, 1.0],
-      [1.0, 0.668],
-      [0.962, 0.634],
-      [0.918, 0.604],
-      [0.868, 0.582],
-      [0.812, 0.570],
-      [0.72, 0.566],
-      [0.58, 0.565],
-      [0.42, 0.565],
-      [0.28, 0.567],
-      [0.214, 0.572],
-      [0.148, 0.590],
-      [0.082, 0.618],
-      [0.0, 0.656],
-    ],
+    mask: normPoly([
+      [0, 719],
+      [1279, 719],
+      [1279, 558],
+      [1054, 470.5],
+      [250, 470.5],
+      [0, 561],
+    ]),
   },
   {
     id: "patio",
-    label: "Patio",
+    label: "Back Patio",
     surface: "patio",
     image: "/visualizer/rooms/patio.jpg",
-    mask: [
-      [0.0, 1.0],
-      [1.0, 1.0],
-      [1.0, 0.552],
-      [0.94, 0.538],
-      [0.86, 0.526],
-      [0.76, 0.518],
-      [0.66, 0.512],
-      [0.54, 0.504],
-      [0.44, 0.508],
-      [0.34, 0.522],
-      [0.24, 0.542],
-      [0.14, 0.558],
-      [0.06, 0.570],
-      [0.0, 0.580],
+    maskImage: "/visualizer/masks/back-patio-mask.png",
+    floorQuad: {
+      quadImage: [
+        [649.0, 357.0],
+        [1279.0, 396.0],
+        [863.03, 89.05],
+        [-2525.84, 719.0],
+      ],
+      worldInches: { width: 191.27, depth: 303.9 },
+    },
+    gloss: 0.14,
+    shadeSigma: 16,
+    glossBlobs: [
+      [300, 600, 480, 180, 0.04],
+      [900, 560, 400, 160, 0.03],
     ],
+    mask: normPoly([
+      [0, 719],
+      [1279, 719],
+      [1279, 396],
+      [649, 357],
+      [0, 431],
+    ]),
   },
   {
     id: "pool-deck",
     label: "Pool Deck",
     surface: "pool_deck",
     image: "/visualizer/rooms/pool-deck.jpg",
-    mask: [
-      [0.0, 1.0],
-      [1.0, 1.0],
-      [1.0, 0.355],
-      [0.90, 0.328],
-      [0.62, 0.312],
-      [0.38, 0.328],
-      [0.22, 0.392],
-      [0.10, 0.438],
-      [0.0, 0.478],
-    ],
-    holes: [
-      [
-        [0.268, 0.378],
-        [0.33, 0.338],
-        [0.46, 0.308],
-        [0.66, 0.302],
-        [0.86, 0.318],
-        [0.995, 0.348],
-        [0.995, 0.532],
-        [0.86, 0.542],
-        [0.68, 0.532],
-        [0.50, 0.512],
-        [0.36, 0.472],
-        [0.285, 0.428],
+    maskImage: "/visualizer/masks/pool-deck-mask.png",
+    floorQuad: {
+      quadImage: [
+        [416.0, 289.0],
+        [890.0, 288.0],
+        [3074.37, 719.0],
+        [-738.06, 719.0],
       ],
+      worldInches: { width: 148.13, depth: 320.0 },
+    },
+    gloss: 0.14,
+    shadeSigma: 16,
+    glossBlobs: [
+      [300, 600, 480, 180, 0.04],
+      [900, 560, 400, 160, 0.03],
+    ],
+    mask: normPoly([
+      [0, 719],
+      [1279, 719],
+      [1279, 350],
+      [890, 288],
+      [416, 289],
+      [0, 444],
+    ]),
+    holes: [
+      normPoly([
+        [588, 288],
+        [888, 292],
+        [910, 300],
+        [1279, 414],
+        [1279, 460],
+        [530, 463],
+      ]),
     ],
   },
   {
@@ -161,60 +186,62 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     label: "Front Porch",
     surface: "porch",
     image: "/visualizer/rooms/front-porch.jpg",
-    mask: [
-      [0.015, 0.995],
-      [0.955, 0.995],
-      [0.968, 0.86],
-      [0.955, 0.78],
-      [0.90, 0.655],
-      [0.78, 0.628],
-      [0.28, 0.628],
-      [0.18, 0.655],
-      [0.12, 0.745],
-      [0.04, 0.82],
-      [0.015, 0.90],
-    ],
-    holes: [
-      [
-        [0.155, 0.628],
-        [0.255, 0.628],
-        [0.268, 0.792],
-        [0.142, 0.792],
+    maskImage: "/visualizer/masks/front-porch-mask.png",
+    floorQuad: {
+      quadImage: [
+        [436.06, 479.53],
+        [1239.5, 460.25],
+        [1152.0, 719.0],
+        [-624.43, 719.0],
       ],
-      [
-        [0.805, 0.628],
-        [0.905, 0.628],
-        [0.922, 0.835],
-        [0.788, 0.835],
-      ],
+      worldInches: { width: 236.37, depth: 195.29 },
+    },
+    gloss: 0.14,
+    shadeSigma: 16,
+    glossBlobs: [
+      [360, 620, 420, 170, 0.04],
+      [900, 600, 360, 150, 0.03],
     ],
+    mask: normPoly([
+      [0, 719],
+      [1152, 719],
+      [1224, 498],
+      [1000, 466],
+      [200, 486],
+      [0, 578],
+    ]),
   },
   {
     id: "basement",
     label: "Basement",
     surface: "basement",
     image: "/visualizer/rooms/basement.jpg",
-    mask: [
-      [0.0, 1.0],
-      [1.0, 1.0],
-      [1.0, 0.652],
-      [0.955, 0.612],
-      [0.912, 0.578],
-      [0.86, 0.556],
-      [0.80, 0.546],
-      [0.62, 0.540],
-      [0.42, 0.538],
-      [0.28, 0.540],
-      [0.22, 0.542],
-      [0.148, 0.546],
-      [0.118, 0.552],
-      [0.110, 0.578],
-      [0.108, 0.606],
-      [0.086, 0.614],
-      [0.058, 0.622],
-      [0.028, 0.628],
-      [0.0, 0.636],
+    maskImage: "/visualizer/masks/basement-mask.png",
+    floorQuad: {
+      quadImage: [
+        [522.77, 394.09],
+        [1142.0, 409.0],
+        [949.46, -9.13],
+        [-3733.5, 719.0],
+      ],
+      worldInches: { width: 196.64, depth: 339.37 },
+    },
+    gloss: 0.14,
+    shadeSigma: 16,
+    glossBlobs: [
+      [420, 600, 460, 180, 0.045],
+      [860, 560, 380, 160, 0.03],
     ],
+    mask: normPoly([
+      [0, 719],
+      [1279, 719],
+      [1279, 598],
+      [1142, 409],
+      [396, 343],
+      [140, 376],
+      [140, 423],
+      [0, 434],
+    ]),
   },
 ];
 

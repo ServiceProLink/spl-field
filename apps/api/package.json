@@ -22,6 +22,7 @@
     "@types/qrcode": "1.5.5",
     "hono": "^4.9.6",
     "jpeg-js": "^0.4.4",
+    "onnxruntime-node": "^1.31.1",
     "pdf-lib": "^1.17.1",
     "qrcode": "1.5.4",
     "tsx": "^4.20.3"

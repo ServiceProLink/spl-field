@@ -34,7 +34,8 @@ test("public slug lookup returns only that company's branding and catalog", asyn
   assert.ok(page.blends.some((item: { name: string }) => item.name === "Fortress"));
   assert.equal(page.stockedHeading, "Fortress Stocked Flakes");
   assert.equal(page.blends.some((item: { name: string }) => item.name === "Saddle Tan" || item.name === "Gravel/Gray" || item.name === "Granite"), false);
-  assert.equal(page.rooms.length, 6);
+  assert.equal(page.rooms.length, 5);
+  assert.equal(page.rooms.some((item: { id: string }) => item.id === "pool-deck"), true);
   assert.equal("id" in page.company, false);
   const missing = await ctx.app.request("/public/visualizer/not-a-company");
   assert.equal(missing.status, 404);

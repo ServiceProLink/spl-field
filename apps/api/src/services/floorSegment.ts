@@ -1,0 +1,611 @@
+/**
+ * Server-side floor segmentation for uploaded visualizer photos.
+ *
+ * Uses ADE20K SegFormer-B2 (ONNX, fp16) to find walkable floor, then edge-aware
+ * post-processing so the mask hugs walls, columns, and corners. If the model is
+ * missing, times out, or fails, a luminance fallback still returns a usable mask.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { FloorQuad } from "@serviceprolink/shared";
+import * as ort from "onnxruntime-node";
+import { ApiError } from "./errors";
+import { decodeRaster, encodePng, sniffImage, type Raster } from "./floorVisualizerImage";
+
+const MAX_BYTES = 8_000_000;
+const MAX_EDGE = 1600;
+const MODEL_EDGE = 512;
+const TIMEOUT_MS = 12_000;
+const MODEL_SHA256 = "79209c2663c66b35af907b9bfeab79570d396ab7c4d0c22a54814288538a8d1b";
+const MEAN = [0.485, 0.456, 0.406];
+const STD = [0.229, 0.224, 0.225];
+
+/** ADE20K walkable surfaces. Outdoor concrete is often labeled road/sidewalk/path. */
+const FLOOR_CLASSES = [3, 6, 11, 52];
+/** Classes that must never be coated. */
+const BLOCK_CLASSES = [0, 1, 2, 4, 5, 8, 9, 12, 14, 17, 20, 21, 25, 32, 42, 48, 58, 66, 109];
+
+export type FloorSegmentResult = {
+  mode: "segformer" | "heuristic";
+  width: number;
+  height: number;
+  maskPngBase64: string;
+  lightingPngBase64: string;
+  quad: FloorQuad;
+  latencyMs: number;
+};
+
+type SessionState = { session: ort.InferenceSession; input: string; output: string };
+
+let sessionPromise: Promise<SessionState | null> | null = null;
+let inferChain: Promise<unknown> = Promise.resolve();
+
+function modelCandidates(): string[] {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  return [
+    process.env.FLOOR_SEGMENT_MODEL?.trim() || "",
+    path.join(process.cwd(), "models", "segformer-b2-ade20k-fp16.onnx"),
+    path.join(here, "..", "..", "models", "segformer-b2-ade20k-fp16.onnx"),
+    path.join(here, "..", "models", "segformer-b2-ade20k-fp16.onnx"),
+  ].filter(Boolean);
+}
+
+export function floorSegmentModelPath(): string | null {
+  for (const candidate of modelCandidates()) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+async function loadSession(): Promise<SessionState | null> {
+  if (!sessionPromise) {
+    sessionPromise = (async () => {
+      const modelPath = floorSegmentModelPath();
+      if (!modelPath) return null;
+      const hash = createHash("sha256").update(readFileSync(modelPath)).digest("hex");
+      if (hash !== MODEL_SHA256) {
+        console.error("Floor segmentation model hash mismatch; using fallback detector.");
+        return null;
+      }
+      const session = await ort.InferenceSession.create(modelPath, {
+        executionProviders: ["cpu"],
+        intraOpNumThreads: 2,
+        interOpNumThreads: 1,
+        enableCpuMemArena: false,
+      });
+      return { session, input: session.inputNames[0] ?? "pixel_values", output: session.outputNames[0] ?? "logits" };
+    })().catch((error) => {
+      console.error("Floor segmentation model failed to load", error instanceof Error ? error.message : error);
+      sessionPromise = null;
+      return null;
+    });
+  }
+  return sessionPromise;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Floor segmentation timed out.")), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function enqueue<T>(work: () => Promise<T>): Promise<T> {
+  const run = inferChain.then(work, work);
+  inferChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+function resizeRgb(src: Raster, width: number, height: number): Raster {
+  if (src.width === width && src.height === height) return src;
+  const rgb = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y += 1) {
+    const fy = ((y + 0.5) * src.height) / height - 0.5;
+    const y0 = Math.max(0, Math.floor(fy));
+    const y1 = Math.min(src.height - 1, y0 + 1);
+    const wy = fy - y0;
+    for (let x = 0; x < width; x += 1) {
+      const fx = ((x + 0.5) * src.width) / width - 0.5;
+      const x0 = Math.max(0, Math.floor(fx));
+      const x1 = Math.min(src.width - 1, x0 + 1);
+      const wx = fx - x0;
+      for (let c = 0; c < 3; c += 1) {
+        const v00 = src.rgb[(y0 * src.width + x0) * 3 + c]!;
+        const v01 = src.rgb[(y0 * src.width + x1) * 3 + c]!;
+        const v10 = src.rgb[(y1 * src.width + x0) * 3 + c]!;
+        const v11 = src.rgb[(y1 * src.width + x1) * 3 + c]!;
+        rgb[(y * width + x) * 3 + c] = Math.round((v00 * (1 - wx) + v01 * wx) * (1 - wy) + (v10 * (1 - wx) + v11 * wx) * wy);
+      }
+    }
+  }
+  return { width, height, rgb };
+}
+
+function fitRaster(src: Raster): Raster {
+  const edge = Math.max(src.width, src.height);
+  if (edge <= MAX_EDGE) return src;
+  const scale = MAX_EDGE / edge;
+  return resizeRgb(src, Math.max(1, Math.round(src.width * scale)), Math.max(1, Math.round(src.height * scale)));
+}
+
+function toTensor(rgb: Buffer, size: number): ort.Tensor {
+  const data = new Float32Array(3 * size * size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const i = (y * size + x) * 3;
+      for (let c = 0; c < 3; c += 1) {
+        data[c * size * size + y * size + x] = (rgb[i + c]! / 255 - MEAN[c]!) / STD[c]!;
+      }
+    }
+  }
+  return new ort.Tensor("float32", data, [1, 3, size, size]);
+}
+
+function floorProbability(logits: Float32Array, classes: number, height: number, width: number): Float32Array {
+  const prob = new Float32Array(height * width);
+  const plane = height * width;
+  for (let p = 0; p < plane; p += 1) {
+    let max = -Infinity;
+    for (let c = 0; c < classes; c += 1) max = Math.max(max, logits[c * plane + p]!);
+    let sum = 0;
+    const exps = new Float32Array(classes);
+    for (let c = 0; c < classes; c += 1) {
+      exps[c] = Math.exp(logits[c * plane + p]! - max);
+      sum += exps[c]!;
+    }
+    let floor = 0;
+    let block = 0;
+    for (const c of FLOOR_CLASSES) floor += (exps[c] ?? 0) / sum;
+    for (const c of BLOCK_CLASSES) block += (exps[c] ?? 0) / sum;
+    prob[p] = Math.max(0, Math.min(1, floor * (1 - Math.min(0.9, block))));
+  }
+  return prob;
+}
+
+function upsampleProb(src: Float32Array, sw: number, sh: number, dw: number, dh: number): Float32Array {
+  const out = new Float32Array(dw * dh);
+  for (let y = 0; y < dh; y += 1) {
+    const fy = ((y + 0.5) * sh) / dh - 0.5;
+    const y0 = Math.max(0, Math.min(sh - 1, Math.floor(fy)));
+    const y1 = Math.max(0, Math.min(sh - 1, y0 + 1));
+    const wy = Math.max(0, Math.min(1, fy - y0));
+    for (let x = 0; x < dw; x += 1) {
+      const fx = ((x + 0.5) * sw) / dw - 0.5;
+      const x0 = Math.max(0, Math.min(sw - 1, Math.floor(fx)));
+      const x1 = Math.max(0, Math.min(sw - 1, x0 + 1));
+      const wx = Math.max(0, Math.min(1, fx - x0));
+      const v00 = src[y0 * sw + x0]!;
+      const v01 = src[y0 * sw + x1]!;
+      const v10 = src[y1 * sw + x0]!;
+      const v11 = src[y1 * sw + x1]!;
+      out[y * dw + x] = (v00 * (1 - wx) + v01 * wx) * (1 - wy) + (v10 * (1 - wx) + v11 * wx) * wy;
+    }
+  }
+  return out;
+}
+
+function grayOf(rgb: Buffer, n: number): Float32Array {
+  const gray = new Float32Array(n);
+  for (let p = 0; p < n; p += 1) {
+    gray[p] = (0.299 * rgb[p * 3]! + 0.587 * rgb[p * 3 + 1]! + 0.114 * rgb[p * 3 + 2]!) / 255;
+  }
+  return gray;
+}
+
+function boxBlur(src: Float32Array, width: number, height: number, radius: number): Float32Array {
+  const tmp = new Float32Array(src.length);
+  const out = new Float32Array(src.length);
+  const w = radius * 2 + 1;
+  for (let y = 0; y < height; y += 1) {
+    let sum = 0;
+    for (let x = -radius; x <= radius; x += 1) sum += src[y * width + Math.max(0, Math.min(width - 1, x))]!;
+    for (let x = 0; x < width; x += 1) {
+      tmp[y * width + x] = sum / w;
+      sum += src[y * width + Math.max(0, Math.min(width - 1, x + radius + 1))]! - src[y * width + Math.max(0, Math.min(width - 1, x - radius))]!;
+    }
+  }
+  for (let x = 0; x < width; x += 1) {
+    let sum = 0;
+    for (let y = -radius; y <= radius; y += 1) sum += tmp[Math.max(0, Math.min(height - 1, y)) * width + x]!;
+    for (let y = 0; y < height; y += 1) {
+      out[y * width + x] = sum / w;
+      sum += tmp[Math.max(0, Math.min(height - 1, y + radius + 1)) * width + x]! - tmp[Math.max(0, Math.min(height - 1, y - radius)) * width + x]!;
+    }
+  }
+  return out;
+}
+
+function guidedFilter(prob: Float32Array, gray: Float32Array, width: number, height: number, radius: number, eps: number): Float32Array {
+  const n = width * height;
+  const ones = gray;
+  const meanI = boxBlur(ones, width, height, radius);
+  const meanP = boxBlur(prob, width, height, radius);
+  const corrI = new Float32Array(n);
+  const corrIP = new Float32Array(n);
+  for (let p = 0; p < n; p += 1) {
+    corrI[p] = gray[p]! * gray[p]!;
+    corrIP[p] = gray[p]! * prob[p]!;
+  }
+  const meanII = boxBlur(corrI, width, height, radius);
+  const meanIP = boxBlur(corrIP, width, height, radius);
+  const a = new Float32Array(n);
+  const b = new Float32Array(n);
+  for (let p = 0; p < n; p += 1) {
+    const varI = meanII[p]! - meanI[p]! * meanI[p]!;
+    const cov = meanIP[p]! - meanI[p]! * meanP[p]!;
+    a[p] = cov / (varI + eps);
+    b[p] = meanP[p]! - a[p]! * meanI[p]!;
+  }
+  const meanA = boxBlur(a, width, height, radius);
+  const meanB = boxBlur(b, width, height, radius);
+  const out = new Float32Array(n);
+  for (let p = 0; p < n; p += 1) out[p] = Math.max(0, Math.min(1, meanA[p]! * gray[p]! + meanB[p]!));
+  return out;
+}
+
+function morph(src: Uint8Array, width: number, height: number, radius: number, dilate: boolean): Uint8Array {
+  const out = new Uint8Array(src.length);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let hit = dilate ? 0 : 1;
+      for (let oy = -radius; oy <= radius && (dilate ? !hit : hit); oy += 1) {
+        const ny = y + oy;
+        if (ny < 0 || ny >= height) continue;
+        for (let ox = -radius; ox <= radius; ox += 1) {
+          if (ox * ox + oy * oy > radius * radius) continue;
+          const nx = x + ox;
+          if (nx < 0 || nx >= width) continue;
+          const v = src[ny * width + nx]!;
+          if (dilate && v) {
+            hit = 1;
+            break;
+          }
+          if (!dilate && !v) {
+            hit = 0;
+            break;
+          }
+        }
+      }
+      out[y * width + x] = hit;
+    }
+  }
+  return out;
+}
+
+function keepBottomComponent(mask: Uint8Array, width: number, height: number): Uint8Array {
+  const n = width * height;
+  const labels = new Int32Array(n);
+  const areas: number[] = [0];
+  const bottom = new Set<number>();
+  let next = 0;
+  for (let start = 0; start < n; start += 1) {
+    if (!mask[start] || labels[start]) continue;
+    next += 1;
+    let area = 0;
+    const queue = [start];
+    labels[start] = next;
+    while (queue.length) {
+      const p = queue.pop()!;
+      area += 1;
+      const x = p % width;
+      const y = (p / width) | 0;
+      if (y >= height - 3) bottom.add(next);
+      for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        const nx = x + ox;
+        const ny = y + oy;
+        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+        const np = ny * width + nx;
+        if (!mask[np] || labels[np]) continue;
+        labels[np] = next;
+        queue.push(np);
+      }
+    }
+    areas[next] = area;
+  }
+  const out = new Uint8Array(n);
+  const minArea = n * 0.02;
+  for (let p = 0; p < n; p += 1) {
+    const id = labels[p]!;
+    if (id && bottom.has(id) && (areas[id] ?? 0) >= minArea) out[p] = 1;
+  }
+  return out;
+}
+
+function fillHoles(mask: Uint8Array, width: number, height: number): Uint8Array {
+  const n = width * height;
+  const seen = new Uint8Array(n);
+  const queue: number[] = [];
+  const push = (p: number) => {
+    if (seen[p] || mask[p]) return;
+    seen[p] = 1;
+    queue.push(p);
+  };
+  for (let x = 0; x < width; x += 1) {
+    push(x);
+    push((height - 1) * width + x);
+  }
+  for (let y = 0; y < height; y += 1) {
+    push(y * width);
+    push(y * width + width - 1);
+  }
+  while (queue.length) {
+    const p = queue.pop()!;
+    const x = p % width;
+    const y = (p / width) | 0;
+    if (x > 0) push(p - 1);
+    if (x + 1 < width) push(p + 1);
+    if (y > 0) push(p - width);
+    if (y + 1 < height) push(p + width);
+  }
+  const out = new Uint8Array(mask);
+  for (let p = 0; p < n; p += 1) if (!mask[p] && !seen[p]) out[p] = 1;
+  return out;
+}
+
+function sobel(gray: Float32Array, width: number, height: number): Float32Array {
+  const mag = new Float32Array(gray.length);
+  for (let y = 1; y < height - 1; y += 1) {
+    for (let x = 1; x < width - 1; x += 1) {
+      const i = y * width + x;
+      const gx =
+        -gray[i - width - 1]! + gray[i - width + 1]! - 2 * gray[i - 1]! + 2 * gray[i + 1]! - gray[i + width - 1]! + gray[i + width + 1]!;
+      const gy =
+        -gray[i - width - 1]! - 2 * gray[i - width]! - gray[i - width + 1]! + gray[i + width - 1]! + 2 * gray[i + width]! + gray[i + width + 1]!;
+      mag[i] = Math.hypot(gx, gy);
+    }
+  }
+  return mag;
+}
+
+function snapToEdges(mask: Uint8Array, gray: Float32Array, width: number, height: number): Uint8Array {
+  const mag = sobel(gray, width, height);
+  const out = new Uint8Array(mask);
+  const radius = 3;
+  for (let y = 1; y < height - 1; y += 1) {
+    for (let x = 1; x < width - 1; x += 1) {
+      const p = y * width + x;
+      const here = mask[p]!;
+      let boundary = false;
+      for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        if (mask[(y + oy) * width + (x + ox)] !== here) boundary = true;
+      }
+      if (!boundary) continue;
+      let best = 0;
+      let bx = x;
+      let by = y;
+      for (let oy = -radius; oy <= radius; oy += 1) {
+        for (let ox = -radius; ox <= radius; ox += 1) {
+          const nx = x + ox;
+          const ny = y + oy;
+          if (nx < 1 || ny < 1 || nx >= width - 1 || ny >= height - 1) continue;
+          const value = mag[ny * width + nx]!;
+          if (value > best) {
+            best = value;
+            bx = nx;
+            by = ny;
+          }
+        }
+      }
+      if (best < 0.18) continue;
+      // Keep the side of the strong edge that already belongs to the larger local mask vote.
+      let floorVotes = 0;
+      let total = 0;
+      for (let oy = -1; oy <= 1; oy += 1) {
+        for (let ox = -1; ox <= 1; ox += 1) {
+          floorVotes += mask[(by + oy) * width + (bx + ox)]!;
+          total += 1;
+        }
+      }
+      const dist = Math.hypot(bx - x, by - y);
+      if (dist <= 1.5) out[p] = floorVotes * 2 >= total ? 1 : 0;
+    }
+  }
+  return out;
+}
+
+function feather(mask: Uint8Array, width: number, height: number): Float32Array {
+  const out = new Float32Array(mask.length);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let sum = 0;
+      let count = 0;
+      for (let oy = -1; oy <= 1; oy += 1) {
+        const ny = y + oy;
+        if (ny < 0 || ny >= height) continue;
+        for (let ox = -1; ox <= 1; ox += 1) {
+          const nx = x + ox;
+          if (nx < 0 || nx >= width) continue;
+          sum += mask[ny * width + nx]!;
+          count += 1;
+        }
+      }
+      out[y * width + x] = sum / count;
+    }
+  }
+  return out;
+}
+
+export function estimateFloorQuad(mask: Float32Array, width: number, height: number): FloorQuad {
+  const rowSpan = (y: number) => {
+    let left = width - 1;
+    let right = 0;
+    let hits = 0;
+    const yy = Math.max(0, Math.min(height - 1, y));
+    for (let x = 0; x < width; x += 1) {
+      if (mask[yy * width + x]! > 0.45) {
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        hits += 1;
+      }
+    }
+    return { left, right, hits, span: right > left ? right - left : 0 };
+  };
+  let maxSpan = 0;
+  let top = height - 1;
+  for (let y = 0; y < height; y += 1) {
+    const row = rowSpan(y);
+    if (row.hits > width / 18 && y < top) top = y;
+    if (row.span > maxSpan) maxSpan = row.span;
+  }
+  const need = Math.max(width * 0.28, maxSpan * 0.42);
+  let backY = top;
+  let back = rowSpan(Math.min(height - 2, top + 2));
+  for (let y = top; y < height - 2; y += 1) {
+    const row = rowSpan(y);
+    if (row.span >= need) {
+      backY = y;
+      back = row;
+      break;
+    }
+  }
+  const front = rowSpan(height - 2);
+  if (back.span < 8) back = { left: width * 0.18, right: width * 0.82, hits: 0, span: width * 0.64 };
+  if (front.span < 8) front.left = 0, front.right = width - 1;
+  const backWidth = Math.max(40, back.right - back.left);
+  return {
+    quadImage: [
+      [back.left, backY],
+      [back.right, backY],
+      [front.right, height - 1],
+      [front.left, height - 1],
+    ],
+    worldInches: { width: 240, depth: Math.max(120, 240 * ((height - backY) / backWidth) * 0.55) },
+  };
+}
+
+export function refineFloorMask(prob: Float32Array, rgb: Buffer, width: number, height: number): Float32Array {
+  const gray = grayOf(rgb, width * height);
+  const guided = guidedFilter(prob, gray, width, height, 3, 4e-3);
+  const mixed = new Float32Array(prob.length);
+  for (let p = 0; p < prob.length; p += 1) mixed[p] = prob[p]! * 0.55 + guided[p]! * 0.45;
+  let binary: Uint8Array = new Uint8Array(mixed.length);
+  for (let p = 0; p < mixed.length; p += 1) binary[p] = mixed[p]! >= 0.38 ? 1 : 0;
+  binary = new Uint8Array(morph(morph(binary, width, height, 3, true), width, height, 3, false));
+  binary = new Uint8Array(keepBottomComponent(binary, width, height));
+  binary = new Uint8Array(fillHoles(binary, width, height));
+  binary = new Uint8Array(snapToEdges(binary, gray, width, height));
+  binary = new Uint8Array(keepBottomComponent(binary, width, height));
+  let covered = 0;
+  for (const v of binary) covered += v;
+  if (covered < width * height * 0.08) {
+    for (let p = 0; p < mixed.length; p += 1) binary[p] = mixed[p]! >= 0.28 ? 1 : 0;
+    binary = new Uint8Array(keepBottomComponent(binary, width, height));
+  }
+  return feather(binary, width, height);
+}
+
+function heuristicMask(raster: Raster): Float32Array {
+  const { width, height, rgb } = raster;
+  const gray = grayOf(rgb, width * height);
+  const seedX = Math.floor(width / 2);
+  const seedY = height - 4;
+  const seed = gray[seedY * width + seedX]!;
+  const raw = new Uint8Array(width * height);
+  const visited = new Uint8Array(width * height);
+  const stack = [seedY * width + seedX];
+  visited[stack[0]!] = 1;
+  while (stack.length) {
+    const p = stack.pop()!;
+    const y = (p / width) | 0;
+    if (Math.abs(gray[p]! - seed) > 0.22 && y < height - 8) continue;
+    if (y < height * 0.28) continue;
+    raw[p] = 1;
+    const x = p % width;
+    for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+      const nx = x + ox;
+      const ny = y + oy;
+      if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+      const np = ny * width + nx;
+      if (visited[np]) continue;
+      visited[np] = 1;
+      if (Math.abs(gray[np]! - gray[p]!) < 0.12 || Math.abs(gray[np]! - seed) < 0.2) stack.push(np);
+    }
+  }
+  const closed = morph(morph(raw, width, height, 3, true), width, height, 2, false);
+  const kept = keepBottomComponent(closed, width, height);
+  return feather(kept, width, height);
+}
+
+function encodeGrayPng(width: number, height: number, values: Float32Array): Buffer {
+  const rgb = Buffer.alloc(width * height * 3);
+  for (let p = 0; p < width * height; p += 1) {
+    const v = Math.max(0, Math.min(255, Math.round(values[p]! * 255)));
+    rgb[p * 3] = v;
+    rgb[p * 3 + 1] = v;
+    rgb[p * 3 + 2] = v;
+  }
+  return encodePng(width, height, rgb);
+}
+
+function lightingMap(raster: Raster): Float32Array {
+  return grayOf(raster.rgb, raster.width * raster.height);
+}
+
+function decodeUpload(input: Record<string, unknown>): Raster {
+  const bytes = Buffer.from(String(input.dataBase64 ?? input.photoBase64 ?? "").replace(/^data:[^;]+;base64,/, ""), "base64");
+  if (!bytes.length) throw new ApiError(400, "BAD_FILE", "Add a photo of the bare concrete.");
+  if (bytes.length > MAX_BYTES) throw new ApiError(413, "FILE_TOO_LARGE", "Photos need to be under 8 MB.");
+  const sniffed = sniffImage(bytes);
+  if (!sniffed) throw new ApiError(400, "BAD_FILE", "Use a JPEG, PNG, or WebP photo of the bare concrete.");
+  const decoded = decodeRaster(bytes, sniffed.contentType);
+  if (!decoded) throw new ApiError(400, "BAD_FILE", "That photo couldn't be read. Use a JPEG or PNG.");
+  return fitRaster(decoded);
+}
+
+async function runSegformer(raster: Raster): Promise<Float32Array | null> {
+  const loaded = await loadSession();
+  if (!loaded) return null;
+  const resized = resizeRgb(raster, MODEL_EDGE, MODEL_EDGE);
+  const tensor = toTensor(resized.rgb, MODEL_EDGE);
+  const result = await loaded.session.run({ [loaded.input]: tensor });
+  const output = result[loaded.output];
+  if (!output) return null;
+  const [, classes, height, width] = output.dims;
+  const low = floorProbability(output.data as Float32Array, Number(classes), Number(height), Number(width));
+  tensor.dispose?.();
+  output.dispose?.();
+  return upsampleProb(low, Number(width), Number(height), raster.width, raster.height);
+}
+
+export async function segmentFloorPhoto(input: Record<string, unknown>): Promise<FloorSegmentResult> {
+  const started = Date.now();
+  const raster = decodeUpload(input);
+  let mode: FloorSegmentResult["mode"] = "heuristic";
+  let mask: Float32Array;
+  try {
+    const prob = await enqueue(() => withTimeout(runSegformer(raster), TIMEOUT_MS));
+    if (prob) {
+      mask = refineFloorMask(prob, raster.rgb, raster.width, raster.height);
+      mode = "segformer";
+    } else {
+      mask = heuristicMask(raster);
+    }
+  } catch (error) {
+    console.error("Floor segmentation failed; using fallback detector.", error instanceof Error ? error.message : error);
+    mask = heuristicMask(raster);
+  }
+  const lighting = lightingMap(raster);
+  return {
+    mode,
+    width: raster.width,
+    height: raster.height,
+    maskPngBase64: encodeGrayPng(raster.width, raster.height, mask).toString("base64"),
+    lightingPngBase64: encodeGrayPng(raster.width, raster.height, lighting).toString("base64"),
+    quad: estimateFloorQuad(mask, raster.width, raster.height),
+    latencyMs: Date.now() - started,
+  };
+}

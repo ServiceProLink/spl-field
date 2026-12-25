@@ -1,4 +1,30 @@
-import type { CustomBlendRecipe, FloorBlend, SampleRoom } from "@serviceprolink/shared";
+import {
+  SWATCH_INCHES,
+  seamlessFlakePath,
+  type CustomBlendRecipe,
+  type FloorBlend,
+  type FloorQuad,
+  type SampleRoom,
+} from "@serviceprolink/shared";
+import {
+  GARAGE_STEM_POLYGONS,
+  GARAGE_WALLS,
+  applyHomography,
+  getPerspectiveTransform,
+  invertMat3,
+  lineY,
+  type Mat3,
+  type Point,
+  type Quad,
+} from "./visualizer-geometry";
+
+export type UploadScene = {
+  mask: Float32Array;
+  quad: FloorQuad;
+  width: number;
+  height: number;
+  lighting?: Float32Array;
+};
 
 export type RenderTarget = {
   image: HTMLImageElement;
@@ -6,43 +32,19 @@ export type RenderTarget = {
   blend: FloorBlend;
   recipe?: CustomBlendRecipe | null;
   system: string;
+  uploadScene?: UploadScene | null;
 };
 
-const flakeCache = new Map<string, Promise<HTMLImageElement | null>>();
+type Pixels = { width: number; height: number; data: Uint8ClampedArray };
+type Lighting = { shade: Float32Array; highlight: Float32Array; ao: Float32Array };
 
-function hash32(x: number, y: number, seed: number): number {
-  let h = (x * 374761393 + y * 668265263 + seed * 1274126177) | 0;
-  h = (h ^ (h >>> 13)) * 1274126177;
-  return (h ^ (h >>> 16)) >>> 0;
-}
+const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
+const pixelCache = new Map<string, Promise<Pixels | null>>();
+const maskCache = new Map<string, Promise<Float32Array | null>>();
+const lightingCache = new Map<string, Lighting>();
 
-function parseHex(hex: string): [number, number, number] {
-  const clean = hex.replace("#", "");
-  return [parseInt(clean.slice(0, 2), 16) || 0, parseInt(clean.slice(2, 4), 16) || 0, parseInt(clean.slice(4, 6), 16) || 0];
-}
-
-function chipWorld(size: string | undefined, system: string): number {
-  if (system === "quartz") return 4.2;
-  if (size === '1/16"') return 3.4;
-  if (size === '1/8"') return 5.2;
-  return 7.4;
-}
-
-function pickChipColor(recipe: CustomBlendRecipe | null | undefined, blend: FloorBlend, n: number): [number, number, number] {
-  if (recipe?.chips.length) {
-    let cursor = n % 1000;
-    for (const chip of recipe.chips) {
-      cursor -= chip.percent * 10;
-      if (cursor < 0) return parseHex(chip.hex);
-    }
-    return parseHex(recipe.chips[recipe.chips.length - 1]!.hex);
-  }
-  const colors = blend.colors.length ? blend.colors : ["#888888", "#cccccc"];
-  return parseHex(colors[n % colors.length]!);
-}
-
-function loadFlake(src: string): Promise<HTMLImageElement | null> {
-  const cached = flakeCache.get(src);
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  const cached = imageCache.get(src);
   if (cached) return cached;
   const pending = new Promise<HTMLImageElement | null>((resolve) => {
     const image = new Image();
@@ -50,7 +52,25 @@ function loadFlake(src: string): Promise<HTMLImageElement | null> {
     image.onerror = () => resolve(null);
     image.src = src;
   });
-  flakeCache.set(src, pending);
+  imageCache.set(src, pending);
+  return pending;
+}
+
+function readPixels(image: HTMLImageElement): Pixels | null {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth || image.width;
+  canvas.height = image.naturalHeight || image.height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx || !canvas.width || !canvas.height) return null;
+  ctx.drawImage(image, 0, 0);
+  return { width: canvas.width, height: canvas.height, data: ctx.getImageData(0, 0, canvas.width, canvas.height).data };
+}
+
+async function loadPixels(src: string): Promise<Pixels | null> {
+  const cached = pixelCache.get(src);
+  if (cached) return cached;
+  const pending = loadImage(src).then((image) => (image ? readPixels(image) : null));
+  pixelCache.set(src, pending);
   return pending;
 }
 
@@ -59,47 +79,83 @@ function wrap(value: number, size: number): number {
   return mod < 0 ? mod + size : mod;
 }
 
-function luminance(r: number, g: number, b: number): number {
-  return (r * 0.3 + g * 0.59 + b * 0.11) / 255;
+function sampleBilinear(tex: Pixels, u: number, v: number): [number, number, number] {
+  const x = wrap(u, tex.width);
+  const y = wrap(v, tex.height);
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = (x0 + 1) % tex.width;
+  const y1 = (y0 + 1) % tex.height;
+  const tx = x - x0;
+  const ty = y - y0;
+  const i00 = (y0 * tex.width + x0) * 4;
+  const i10 = (y0 * tex.width + x1) * 4;
+  const i01 = (y1 * tex.width + x0) * 4;
+  const i11 = (y1 * tex.width + x1) * 4;
+  const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+  return [0, 1, 2].map((channel) => {
+    const top = mix(tex.data[i00 + channel]!, tex.data[i10 + channel]!, tx);
+    const bot = mix(tex.data[i01 + channel]!, tex.data[i11 + channel]!, tx);
+    return mix(top, bot, ty);
+  }) as [number, number, number];
 }
 
-function blurMask(mask: Float32Array, width: number, height: number): Float32Array {
-  const tmp = new Float32Array(mask.length);
-  const out = new Float32Array(mask.length);
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      let sum = 0;
-      let count = 0;
-      for (let ox = -1; ox <= 1; ox += 1) {
-        const sx = x + ox;
-        if (sx < 0 || sx >= width) continue;
-        sum += mask[y * width + sx]!;
-        count += 1;
-      }
-      tmp[y * width + x] = sum / count;
-    }
+function parseHex(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "");
+  return [parseInt(clean.slice(0, 2), 16) || 0, parseInt(clean.slice(2, 4), 16) || 0, parseInt(clean.slice(4, 6), 16) || 0];
+}
+
+function maskFromImage(image: HTMLImageElement, width: number, height: number): Float32Array | null {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(image, 0, 0, width, height);
+  const data = ctx.getImageData(0, 0, width, height).data;
+  const mask = new Float32Array(width * height);
+  for (let i = 0, p = 0; i < data.length; i += 4, p += 1) mask[p] = data[i]! / 255;
+  return mask;
+}
+
+async function loadPngMask(src: string, width: number, height: number): Promise<Float32Array | null> {
+  const key = `${src}|${width}x${height}`;
+  const cached = maskCache.get(key);
+  if (cached) return cached;
+  const pending = loadImage(src).then((image) => (image ? maskFromImage(image, width, height) : null));
+  maskCache.set(key, pending);
+  return pending;
+}
+
+function rasterPolygons(polys: Point[][], width: number, height: number): Float32Array {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const mask = new Float32Array(width * height);
+  if (!ctx) return mask;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#fff";
+  for (const poly of polys) {
+    ctx.beginPath();
+    poly.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.fill();
   }
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      let sum = 0;
-      let count = 0;
-      for (let oy = -1; oy <= 1; oy += 1) {
-        const sy = y + oy;
-        if (sy < 0 || sy >= height) continue;
-        sum += tmp[sy * width + x]!;
-        count += 1;
-      }
-      out[y * width + x] = sum / count;
-    }
-  }
-  return out;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  for (let i = 0, p = 0; i < data.length; i += 4, p += 1) mask[p] = data[i]! / 255;
+  return mask;
 }
 
 function polygonMask(room: SampleRoom, width: number, height: number): Float32Array {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   const mask = new Float32Array(width * height);
   if (!ctx) return mask;
   ctx.fillStyle = "#000";
@@ -121,255 +177,642 @@ function polygonMask(room: SampleRoom, width: number, height: number): Float32Ar
   ctx.fill("evenodd");
   const data = ctx.getImageData(0, 0, width, height).data;
   for (let i = 0, p = 0; i < data.length; i += 4, p += 1) mask[p] = data[i]! / 255;
-  // Canvas fill is already anti-aliased. Extra blur was climbing walls and garage-door bottoms.
   return mask;
 }
 
-function uploadedFloorMask(original: ImageData, width: number, height: number): Float32Array {
-  const mask = new Float32Array(width * height);
-  const seedY0 = Math.floor(height * 0.9);
-  let sr = 0;
-  let sg = 0;
-  let sb = 0;
-  let samples = 0;
-  for (let y = seedY0; y < height; y += 2) {
-    for (let x = Math.floor(width * 0.2); x < width * 0.8; x += 3) {
-      const i = (y * width + x) * 4;
-      sr += original.data[i]!;
-      sg += original.data[i + 1]!;
-      sb += original.data[i + 2]!;
-      samples += 1;
+function gaussianKernel(sigma: number): Float32Array {
+  const radius = Math.max(1, Math.ceil(sigma * 3));
+  const kernel = new Float32Array(radius * 2 + 1);
+  let sum = 0;
+  for (let i = -radius; i <= radius; i += 1) {
+    const value = Math.exp(-(i * i) / (2 * sigma * sigma));
+    kernel[i + radius] = value;
+    sum += value;
+  }
+  for (let i = 0; i < kernel.length; i += 1) kernel[i]! /= sum;
+  return kernel;
+}
+
+function blurGray(src: Float32Array, width: number, height: number, sigma: number): Float32Array {
+  if (sigma <= 0.05) return src;
+  const kernel = gaussianKernel(sigma);
+  const radius = (kernel.length - 1) >> 1;
+  const tmp = new Float32Array(src.length);
+  const out = new Float32Array(src.length);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let sum = 0;
+      for (let k = -radius; k <= radius; k += 1) {
+        const sx = Math.max(0, Math.min(width - 1, x + k));
+        sum += src[y * width + sx]! * kernel[k + radius]!;
+      }
+      tmp[y * width + x] = sum;
     }
   }
-  const seed = samples ? [sr / samples, sg / samples, sb / samples] : [140, 140, 140];
-  const seen = new Uint8Array(width * height);
-  const stack: number[] = [];
-  const push = (x: number, y: number) => {
-    if (x < 0 || y < 0 || x >= width || y >= height) return;
-    const p = y * width + x;
-    if (seen[p]) return;
-    seen[p] = 1;
-    stack.push(p);
-  };
-  for (let x = 0; x < width; x += 2) push(x, height - 1);
-  for (let y = Math.floor(height * 0.72); y < height; y += 2) {
-    push(0, y);
-    push(width - 1, y);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let sum = 0;
+      for (let k = -radius; k <= radius; k += 1) {
+        const sy = Math.max(0, Math.min(height - 1, y + k));
+        sum += tmp[sy * width + x]! * kernel[k + radius]!;
+      }
+      out[y * width + x] = sum;
+    }
+  }
+  return out;
+}
+
+function levels(value: number, inB: number, gamma: number, inW: number): number {
+  const x = Math.max(0, Math.min(1, (value - inB) / Math.max(inW - inB, 1e-6)));
+  return gamma > 0 ? x ** (1 / gamma) : x;
+}
+
+function median(values: number[]): number {
+  if (!values.length) return 0.55;
+  const sorted = values.slice().sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)]!;
+}
+
+function buildLighting(
+  original: ImageData,
+  region: Float32Array,
+  width: number,
+  height: number,
+  shadeSigma: number,
+  aoFrom: Float32Array | null,
+): Lighting {
+  const gray = new Float32Array(width * height);
+  for (let p = 0, i = 0; p < gray.length; p += 1, i += 4) {
+    gray[p] = (original.data[i]! * 0.299 + original.data[i + 1]! * 0.587 + original.data[i + 2]! * 0.114) / 255;
+  }
+  const blurred = blurGray(gray, width, height, shadeSigma);
+  const highRaw = new Float32Array(blurred.length);
+  for (let p = 0; p < blurred.length; p += 1) highRaw[p] = levels(blurred[p]!, 177 / 255, 1.24, 1);
+  const high = blurGray(highRaw, width, height, 6);
+  const samples: number[] = [];
+  for (let p = 0; p < region.length; p += 1) if (region[p]! > 0.5) samples.push(blurred[p]!);
+  const ref = Math.max(median(samples), 1e-3);
+  const shade = new Float32Array(width * height);
+  const highlight = new Float32Array(width * height);
+  const ao = new Float32Array(width * height);
+  ao.fill(1);
+  if (aoFrom) {
+    const dist = distanceFromMask(aoFrom, width, height);
+    for (let p = 0; p < ao.length; p += 1) ao[p] = 1 - 0.22 * Math.exp(-dist[p]! / 7);
+  }
+  for (let p = 0; p < shade.length; p += 1) {
+    const lum = Math.max(0.55, Math.min(1.35, blurred[p]! / ref));
+    shade[p] = Math.max(0.6, Math.min(1.18, 0.35 + 0.65 * lum));
+    highlight[p] = Math.max(0, Math.min(1, high[p]! * 0.55));
+  }
+  return { shade, highlight, ao };
+}
+
+function distanceFromMask(mask: Float32Array, width: number, height: number): Float32Array {
+  const dist = new Float32Array(width * height);
+  dist.fill(1e6);
+  for (let p = 0; p < mask.length; p += 1) if (mask[p]! > 0.5) dist[p] = 0;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const p = y * width + x;
+      if (x > 0) dist[p] = Math.min(dist[p]!, dist[p - 1]! + 1);
+      if (y > 0) dist[p] = Math.min(dist[p]!, dist[p - width]! + 1);
+    }
+  }
+  for (let y = height - 1; y >= 0; y -= 1) {
+    for (let x = width - 1; x >= 0; x -= 1) {
+      const p = y * width + x;
+      if (x + 1 < width) dist[p] = Math.min(dist[p]!, dist[p + 1]! + 1);
+      if (y + 1 < height) dist[p] = Math.min(dist[p]!, dist[p + width]! + 1);
+    }
+  }
+  return dist;
+}
+
+function floorHomography(quad: FloorQuad, texPxPerInch: number): Mat3 {
+  const world: Quad = [
+    [0, 0],
+    [quad.worldInches.width * texPxPerInch, 0],
+    [quad.worldInches.width * texPxPerInch, quad.worldInches.depth * texPxPerInch],
+    [0, quad.worldInches.depth * texPxPerInch],
+  ];
+  return getPerspectiveTransform(world, quad.quadImage);
+}
+
+function wallHomography(dst: Quad, u0: number, u1: number, texPxPerInch: number): Mat3 {
+  const top = GARAGE_WALLS.STEM_IN;
+  const src: Quad = [
+    [u0 * texPxPerInch, 0],
+    [u1 * texPxPerInch, 0],
+    [u1 * texPxPerInch, top * texPxPerInch],
+    [u0 * texPxPerInch, top * texPxPerInch],
+  ];
+  return getPerspectiveTransform(src, dst);
+}
+
+function garageWallMaps(floorH: Mat3, texPxPerInch: number): { left: Mat3; back: Mat3; right: Mat3 } {
+  const inv = invertMat3(floorH);
+  const walls = GARAGE_WALLS;
+  const lbc: Point = [walls.BACK_L, lineY(walls.LB2[0], walls.LB2[1], walls.BACK_L)];
+  const lfr: Point = [0, lineY(walls.LB[0], walls.LB[1], 0)];
+  const lbcT: Point = [walls.BACK_L, lineY(walls.LT2[0], walls.LT2[1], walls.BACK_L)];
+  const lfrT: Point = [0, lineY(walls.LT[0], walls.LT[1], 0)];
+  const leftBack = applyHomography(inv, lbc[0], lbc[1]);
+  const leftFront = applyHomography(inv, lfr[0], lfr[1]);
+  const left = wallHomography([lbc, lfr, lfrT, lbcT], 0, Math.abs(leftFront[1] - leftBack[1]) / texPxPerInch, texPxPerInch);
+
+  const rbc: Point = [walls.BACK_R, lineY(walls.RB[0], walls.RB[1], walls.BACK_R)];
+  const rfr: Point = [1279, lineY(walls.RB[0], walls.RB[1], 1279)];
+  const rbcT: Point = [walls.BACK_R, lineY(walls.RT[0], walls.RT[1], walls.BACK_R)];
+  const rfrT: Point = [1279, lineY(walls.RT[0], walls.RT[1], 1279)];
+  const rightBack = applyHomography(inv, rbc[0], rbc[1]);
+  const rightFront = applyHomography(inv, rfr[0], rfr[1]);
+  const right = wallHomography([rbc, rfr, rfrT, rbcT], 0, Math.abs(rightFront[1] - rightBack[1]) / texPxPerInch, texPxPerInch);
+
+  const bl: Point = [walls.BACK_L, walls.BACK_BOT];
+  const br: Point = [walls.BACK_R, walls.BACK_BOT];
+  const blT: Point = [walls.BACK_L, walls.BACK_TOP];
+  const brT: Point = [walls.BACK_R, walls.BACK_TOP];
+  const uwL = applyHomography(inv, bl[0], bl[1])[0] / texPxPerInch;
+  const uwR = applyHomography(inv, br[0], br[1])[0] / texPxPerInch;
+  const back = wallHomography([bl, br, brT, blT], uwL, uwR, texPxPerInch);
+  return { left, back, right };
+}
+
+function pixelLum(data: Uint8ClampedArray, i: number): number {
+  return (data[i]! * 0.3 + data[i + 1]! * 0.59 + data[i + 2]! * 0.11) / 255;
+}
+
+function srgbToLinear(channel: number): number {
+  const x = channel / 255;
+  return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+}
+
+/** OpenCV-style Lab so upload thresholds match the approved detector prototype. */
+function rgbToLab(r: number, g: number, b: number): [number, number, number] {
+  const R = srgbToLinear(r);
+  const G = srgbToLinear(g);
+  const B = srgbToLinear(b);
+  let x = R * 0.4124564 + G * 0.3575761 + B * 0.1804375;
+  let y = R * 0.2126729 + G * 0.7151522 + B * 0.072175;
+  let z = R * 0.0193339 + G * 0.119192 + B * 0.9503041;
+  x /= 0.95047;
+  z /= 1.08883;
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(x);
+  const fy = f(y);
+  const fz = f(z);
+  return [(116 * fy - 16) * (255 / 100), 500 * (fx - fy) + 128, 200 * (fy - fz) + 128];
+}
+
+function labDist(a: [number, number, number], b: [number, number, number]): number {
+  const dL = a[0] - b[0];
+  const dA = a[1] - b[1];
+  const dB = a[2] - b[2];
+  return Math.sqrt(dL * dL + dA * dA + dB * dB);
+}
+
+function pixelSat(data: Uint8ClampedArray, i: number): number {
+  const r = data[i]!;
+  const g = data[i + 1]!;
+  const b = data[i + 2]!;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max === 0 ? 0 : ((max - min) / max) * 255;
+}
+
+function medianValue(values: number[]): number {
+  if (!values.length) return 0;
+  const sorted = values.slice().sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)]!;
+}
+
+function morphClose(mask: Uint8Array, width: number, height: number, radius: number): Uint8Array {
+  const dilated = new Uint8Array(mask.length);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let hit = 0;
+      for (let oy = -radius; oy <= radius && !hit; oy += 1) {
+        const yy = y + oy;
+        if (yy < 0 || yy >= height) continue;
+        for (let ox = -radius; ox <= radius; ox += 1) {
+          if (ox * ox + oy * oy > radius * radius) continue;
+          const xx = x + ox;
+          if (xx < 0 || xx >= width) continue;
+          if (mask[yy * width + xx]) {
+            hit = 1;
+            break;
+          }
+        }
+      }
+      dilated[y * width + x] = hit;
+    }
+  }
+  const closed = new Uint8Array(mask.length);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      let keep = 1;
+      for (let oy = -radius; oy <= radius && keep; oy += 1) {
+        const yy = y + oy;
+        if (yy < 0 || yy >= height) continue;
+        for (let ox = -radius; ox <= radius; ox += 1) {
+          if (ox * ox + oy * oy > radius * radius) continue;
+          const xx = x + ox;
+          if (xx < 0 || xx >= width) continue;
+          if (!dilated[yy * width + xx]) {
+            keep = 0;
+            break;
+          }
+        }
+      }
+      closed[y * width + x] = keep;
+    }
+  }
+  return closed;
+}
+
+function luminanceMask(original: ImageData, width: number, height: number): Float32Array {
+  const data = original.data;
+  const lab = new Float32Array(width * height * 3);
+  const gray = new Float32Array(width * height);
+  const sat = new Float32Array(width * height);
+  for (let p = 0, i = 0; p < width * height; p += 1, i += 4) {
+    const converted = rgbToLab(data[i]!, data[i + 1]!, data[i + 2]!);
+    lab[p * 3] = converted[0];
+    lab[p * 3 + 1] = converted[1];
+    lab[p * 3 + 2] = converted[2];
+    gray[p] = pixelLum(data, i);
+    sat[p] = pixelSat(data, i);
   }
 
+  const blurred = blurGray(gray, width, height, 1.4);
+  const gy = new Float32Array(width * height);
+  for (let y = 1; y < height - 1; y += 1) {
+    for (let x = 1; x < width - 1; x += 1) {
+      gy[y * width + x] = Math.abs(blurred[(y + 1) * width + x]! - blurred[(y - 1) * width + x]!);
+    }
+  }
+
+  const seedSamples: number[][] = [[], [], []];
+  for (let y = Math.floor(height * 0.88); y < height; y += 1) {
+    for (let x = Math.floor(width * 0.2); x < width * 0.8; x += 1) {
+      const p = y * width + x;
+      seedSamples[0]!.push(lab[p * 3]!);
+      seedSamples[1]!.push(lab[p * 3 + 1]!);
+      seedSamples[2]!.push(lab[p * 3 + 2]!);
+    }
+  }
+  const seed: [number, number, number] = [medianValue(seedSamples[0]!), medianValue(seedSamples[1]!), medianValue(seedSamples[2]!)];
+
+  const tops = new Int32Array(width);
+  tops.fill(Math.floor(height * 0.55));
+  const yStop = Math.floor(height * 0.18);
+  for (let x = 0; x < width; x += 1) {
+    const local: [number, number, number] = [seed[0], seed[1], seed[2]];
+    let miss = 0;
+    let top = height - 1;
+    for (let y = height - 1; y >= yStop; y -= 1) {
+      const p = y * width + x;
+      const color: [number, number, number] = [lab[p * 3]!, lab[p * 3 + 1]!, lab[p * 3 + 2]!];
+      const dSeed = labDist(color, seed);
+      const dLocal = labDist(color, local);
+      const lum = gray[p]!;
+      const similar = (dLocal < 22 || dSeed < 30) && lum > 0.08 && lum < 0.98 && sat[p]! < 120;
+      const edgeStop = y < height * 0.86 && gy[p]! > 0.22 && dLocal > 10 && dSeed > 12;
+      if (similar && !edgeStop) {
+        local[0] = 0.85 * local[0] + 0.15 * color[0];
+        local[1] = 0.85 * local[1] + 0.15 * color[1];
+        local[2] = 0.85 * local[2] + 0.15 * color[2];
+        miss = 0;
+        top = y;
+      } else {
+        miss += 1;
+        if (miss > 10) break;
+      }
+    }
+    tops[x] = top;
+  }
+
+  const horizon = new Int32Array(width);
+  const k = 41;
+  const half = k >> 1;
+  for (let x = 0; x < width; x += 1) {
+    const window: number[] = [];
+    for (let i = -half; i <= half; i += 1) window.push(tops[Math.max(0, Math.min(width - 1, x + i))]!);
+    const smooth = medianValue(window);
+    horizon[x] = Math.max(Math.round(smooth - 28), Math.min(tops[x]!, Math.round(smooth + 14)));
+  }
+
+  const raw = new Uint8Array(width * height);
+  const visited = new Uint8Array(width * height);
+  const stack: number[] = [];
+  for (let x = 0; x < width; x += 2) {
+    const p = (height - 2) * width + x;
+    stack.push(p);
+    visited[p] = 1;
+  }
   while (stack.length) {
     const p = stack.pop()!;
     const x = p % width;
     const y = (p / width) | 0;
-    const i = p * 4;
-    const r = original.data[i]!;
-    const g = original.data[i + 1]!;
-    const b = original.data[i + 2]!;
-    const lum = luminance(r, g, b);
-    const dist = Math.abs(r - seed[0]!) + Math.abs(g - seed[1]!) + Math.abs(b - seed[2]!);
-    const vertical = y / height;
-    const similar = dist < 118 + vertical * 40;
-    const floorLike = lum > 0.16 && lum < 0.86 && vertical > 0.42;
-    if (!(similar && floorLike) && vertical < 0.97) continue;
-    mask[p] = 1;
-    push(x + 1, y);
-    push(x - 1, y);
-    push(x, y + 1);
-    push(x, y - 1);
-  }
-
-  let covered = 0;
-  for (let p = 0; p < mask.length; p += 1) if (mask[p]! > 0.5) covered += 1;
-  if (covered < width * height * 0.12) {
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = "#fff";
-      ctx.beginPath();
-      ctx.moveTo(0, height);
-      ctx.lineTo(width, height);
-      ctx.lineTo(width * 0.96, height * 0.58);
-      ctx.lineTo(width * 0.04, height * 0.58);
-      ctx.closePath();
-      ctx.fill();
-      const data = ctx.getImageData(0, 0, width, height).data;
-      for (let i = 0, p = 0; i < data.length; i += 4, p += 1) mask[p] = data[i]! / 255;
+    const color: [number, number, number] = [lab[p * 3]!, lab[p * 3 + 1]!, lab[p * 3 + 2]!];
+    const dSeed = labDist(color, seed);
+    const lum = gray[p]!;
+    if (!(dSeed < 38 && lum > 0.07 && lum < 0.99 && sat[p]! < 130) && y < height - 8) continue;
+    if (y < horizon[x]! - 6) continue;
+    raw[p] = 1;
+    const neighbors = [p - 1, p + 1, p - width, p + width];
+    for (const n of neighbors) {
+      if (n < 0 || n >= raw.length || visited[n]) continue;
+      const nx = n % width;
+      const ny = (n / width) | 0;
+      if (Math.abs(nx - x) + Math.abs(ny - y) !== 1) continue;
+      visited[n] = 1;
+      const next: [number, number, number] = [lab[n * 3]!, lab[n * 3 + 1]!, lab[n * 3 + 2]!];
+      const dHere = labDist(next, color);
+      const dS = labDist(next, seed);
+      if ((dHere < 16 || dS < 34) && sat[n]! < 130 && gray[n]! > 0.07 && gray[n]! < 0.99) stack.push(n);
     }
   }
-  return blurMask(blurMask(mask, width, height), width, height);
-}
 
-function flakePixels(image: HTMLImageElement): { width: number; height: number; data: Uint8ClampedArray } | null {
-  const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth || image.width;
-  canvas.height = image.naturalHeight || image.height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx || !canvas.width || !canvas.height) return null;
-  ctx.drawImage(image, 0, 0);
-  return { width: canvas.width, height: canvas.height, data: ctx.getImageData(0, 0, canvas.width, canvas.height).data };
-}
-
-function sampleBilinear(flake: { width: number; height: number; data: Uint8ClampedArray }, u: number, v: number): [number, number, number] {
-  const x = wrap(u, flake.width);
-  const y = wrap(v, flake.height);
-  const x0 = Math.floor(x);
-  const y0 = Math.floor(y);
-  const x1 = (x0 + 1) % flake.width;
-  const y1 = (y0 + 1) % flake.height;
-  const tx = x - x0;
-  const ty = y - y0;
-  const i00 = (y0 * flake.width + x0) * 4;
-  const i10 = (y0 * flake.width + x1) * 4;
-  const i01 = (y1 * flake.width + x0) * 4;
-  const i11 = (y1 * flake.width + x1) * 4;
-  const mix = (a: number, b: number, t: number) => a + (b - a) * t;
-  return [0, 1, 2].map((channel) => {
-    const top = mix(flake.data[i00 + channel]!, flake.data[i10 + channel]!, tx);
-    const bot = mix(flake.data[i01 + channel]!, flake.data[i11 + channel]!, tx);
-    return mix(top, bot, ty);
-  }) as [number, number, number];
-}
-
-function sampleFiltered(
-  flake: { width: number; height: number; data: Uint8ClampedArray },
-  u: number,
-  v: number,
-  footprint: number,
-): [number, number, number] {
-  if (footprint <= 1.45) return sampleBilinear(flake, u, v);
-  const radius = Math.min(2.2, footprint * 0.28);
-  let r = 0;
-  let g = 0;
-  let b = 0;
-  let w = 0;
-  for (let oy = -1; oy <= 1; oy += 1) {
-    for (let ox = -1; ox <= 1; ox += 1) {
-      const sample = sampleBilinear(flake, u + ox * radius, v + oy * radius);
-      const weight = ox === 0 && oy === 0 ? 2 : 1;
-      r += sample[0] * weight;
-      g += sample[1] * weight;
-      b += sample[2] * weight;
-      w += weight;
-    }
-  }
-  return [r / w, g / w, b / w];
-}
-
-function nearestChip(x: number, y: number, cell: number, seed: number): { id: number; edge: number } {
-  const gx = Math.floor(x / cell);
-  const gy = Math.floor(y / cell);
-  let best = Infinity;
-  let second = Infinity;
-  let bestId = 0;
-  for (let oy = -1; oy <= 1; oy += 1) {
-    for (let ox = -1; ox <= 1; ox += 1) {
-      const id = hash32(gx + ox, gy + oy, seed);
-      const px = (gx + ox) * cell + ((id % 1000) / 1000) * cell;
-      const py = (gy + oy) * cell + (((id >>> 10) % 1000) / 1000) * cell;
-      const dx = x - px;
-      const dy = y - py;
-      const dist = dx * dx + dy * dy;
-      if (dist < best) {
-        second = best;
-        best = dist;
-        bestId = id;
-      } else if (dist < second) {
-        second = dist;
+  let cover = 0;
+  for (let p = 0; p < raw.length; p += 1) cover += raw[p]!;
+  if (cover < width * height * 0.16) {
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const p = y * width + x;
+        const color: [number, number, number] = [lab[p * 3]!, lab[p * 3 + 1]!, lab[p * 3 + 2]!];
+        if (y >= horizon[x]! - 4 && labDist(color, seed) < 36 && sat[p]! < 120) raw[p] = 1;
       }
     }
   }
-  return { id: bestId, edge: Math.sqrt(second) - Math.sqrt(best) };
+
+  const labels = new Int32Array(width * height);
+  const areas: number[] = [0];
+  let nextLabel = 0;
+  const bottomIds = new Set<number>();
+  for (let start = 0; start < raw.length; start += 1) {
+    if (!raw[start] || labels[start]) continue;
+    nextLabel += 1;
+    let area = 0;
+    const queue = [start];
+    labels[start] = nextLabel;
+    while (queue.length) {
+      const p = queue.pop()!;
+      area += 1;
+      const x = p % width;
+      const y = (p / width) | 0;
+      if (y >= height - 4) bottomIds.add(nextLabel);
+      for (let oy = -1; oy <= 1; oy += 1) {
+        for (let ox = -1; ox <= 1; ox += 1) {
+          if (!ox && !oy) continue;
+          const nx = x + ox;
+          const ny = y + oy;
+          if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+          const n = ny * width + nx;
+          if (!raw[n] || labels[n]) continue;
+          labels[n] = nextLabel;
+          queue.push(n);
+        }
+      }
+    }
+    areas[nextLabel] = area;
+  }
+
+  const keep = new Uint8Array(width * height);
+  let kept = 0;
+  for (let p = 0; p < raw.length; p += 1) {
+    const id = labels[p]!;
+    if (id && bottomIds.has(id) && (areas[id] ?? 0) > width * height * 0.015) {
+      keep[p] = 1;
+      kept += 1;
+    }
+  }
+  const source = kept < width * height * 0.1 ? raw : keep;
+  const closed = morphClose(source, width, height, 4);
+  const mask = new Float32Array(width * height);
+  let covered = 0;
+  for (let p = 0; p < closed.length; p += 1) {
+    mask[p] = closed[p]!;
+    covered += closed[p]!;
+  }
+  if (covered < width * height * 0.12) {
+    for (let y = 0; y < height; y += 1) {
+      const t = (y / height - 0.58) / 0.42;
+      if (t < 0) continue;
+      const inset = width * 0.04 * (1 - t);
+      for (let x = Math.floor(inset); x < width - inset; x += 1) mask[y * width + x] = 1;
+    }
+  }
+  return mask;
 }
 
-function floorHorizon(mask: Float32Array, width: number, height: number): number {
+export function estimateFloorQuad(mask: Float32Array, width: number, height: number): FloorQuad {
+  let top = height - 1;
   for (let y = 0; y < height; y += 1) {
     let hits = 0;
-    for (let x = 0; x < width; x += 4) if (mask[y * width + x]! > 0.35) hits += 1;
-    if (hits > width / 16) return y;
+    for (let x = 0; x < width; x += 2) if (mask[y * width + x]! > 0.45) hits += 1;
+    if (hits > width / 18) {
+      top = y;
+      break;
+    }
   }
-  return height * 0.55;
-}
-
-function jointDarkness(original: ImageData, width: number, height: number, x: number, y: number, lum: number): number {
-  if (x < 2 || y < 2 || x >= width - 2 || y >= height - 2) return 0;
-  const at = (sx: number, sy: number) => {
-    const i = (sy * width + sx) * 4;
-    return luminance(original.data[i]!, original.data[i + 1]!, original.data[i + 2]!);
+  const rowSpan = (y: number) => {
+    let left = width - 1;
+    let right = 0;
+    const yy = Math.max(0, Math.min(height - 1, y));
+    for (let x = 0; x < width; x += 1) {
+      if (mask[yy * width + x]! > 0.45) {
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+      }
+    }
+    if (right <= left) return { left: width * 0.18, right: width * 0.82 };
+    return { left, right };
   };
-  const neighborhood = (at(x - 2, y) + at(x + 2, y) + at(x, y - 2) + at(x, y + 2)) / 4;
-  const drop = neighborhood - lum;
-  return drop > 0.08 && lum < 0.55 ? Math.min(0.42, drop * 1.6) : 0;
+  const back = rowSpan(Math.min(height - 2, top + 2));
+  const front = rowSpan(height - 2);
+  const backWidth = Math.max(40, back.right - back.left);
+  return {
+    quadImage: [
+      [back.left, top],
+      [back.right, top],
+      [front.right, height - 1],
+      [front.left, height - 1],
+    ],
+    worldInches: { width: 240, depth: Math.max(120, 240 * ((height - top) / Math.max(backWidth, 1)) * 0.55) },
+  };
 }
 
-/** Instant client-side floor coat that keeps the photo's lighting, shadows, and perspective. */
+export function detectUploadScene(image: HTMLImageElement): UploadScene {
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) {
+    const mask = new Float32Array(width * height);
+    return { mask, quad: estimateFloorQuad(mask, width, height), width, height };
+  }
+  ctx.drawImage(image, 0, 0, width, height);
+  const original = ctx.getImageData(0, 0, width, height);
+  const mask = luminanceMask(original, width, height);
+  return { mask, quad: estimateFloorQuad(mask, width, height), width, height };
+}
+
+async function resolveFlake(blend: FloorBlend, recipe: CustomBlendRecipe | null | undefined): Promise<{ tex: Pixels; texPxPerInch: number } | null> {
+  if (recipe || !blend.image) return null;
+  const seamless = seamlessFlakePath(blend.image);
+  const tex = (seamless ? await loadPixels(seamless) : null) ?? (await loadPixels(blend.image));
+  if (!tex) return null;
+  const source = await loadPixels(blend.image);
+  const texPxPerInch = (source?.width ?? tex.width) / SWATCH_INCHES;
+  return { tex, texPxPerInch };
+}
+
+function paintSample(
+  out: ImageData,
+  original: ImageData,
+  x: number,
+  y: number,
+  width: number,
+  coverage: number,
+  color: [number, number, number],
+  lighting: Lighting,
+  gloss: number,
+  blobs: SampleRoom["glossBlobs"],
+) {
+  if (coverage <= 0.01) return;
+  const p = y * width + x;
+  const i = p * 4;
+  let r = color[0] / 255;
+  let g = color[1] / 255;
+  let b = color[2] / 255;
+  const shade = lighting.shade[p]! * lighting.ao[p]!;
+  r *= shade;
+  g *= shade;
+  b *= shade;
+  const hp = lighting.highlight[p]! * (gloss / 0.16);
+  r = 1 - (1 - r) * (1 - hp * 0.35);
+  g = 1 - (1 - g) * (1 - hp * 0.35);
+  b = 1 - (1 - b) * (1 - hp * 0.35);
+  if (blobs) {
+    for (const [cx, cy, sx, sy, strength] of blobs) {
+      const blob = Math.exp(-(((x - cx) / sx) ** 2)) * Math.exp(-(((y - cy) / sy) ** 2));
+      r += strength * blob * (1 - r);
+      g += strength * blob * (1 - g);
+      b += strength * blob * (1 - b);
+    }
+  }
+  const coatedR = Math.max(0, Math.min(255, r * 255));
+  const coatedG = Math.max(0, Math.min(255, g * 255));
+  const coatedB = Math.max(0, Math.min(255, b * 255));
+  out.data[i] = Math.round(original.data[i]! * (1 - coverage) + coatedR * coverage);
+  out.data[i + 1] = Math.round(original.data[i + 1]! * (1 - coverage) + coatedG * coverage);
+  out.data[i + 2] = Math.round(original.data[i + 2]! * (1 - coverage) + coatedB * coverage);
+  out.data[i + 3] = 255;
+}
+
+function sampleMapped(tex: Pixels, inv: Mat3, x: number, y: number): [number, number, number] {
+  const uv = applyHomography(inv, x + 0.5, y + 0.5);
+  return sampleBilinear(tex, uv[0], uv[1]);
+}
+
+/** Instant client-side floor coat using real swatch photography, perspective, and room lighting. */
 export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: RenderTarget): Promise<void> {
   const width = target.image.naturalWidth || target.image.width;
   const height = target.image.naturalHeight || target.image.height;
   if (!width || !height) return;
   canvas.width = width;
   canvas.height = height;
+  canvas.dataset.ready = "0";
+  canvas.dataset.blend = target.blend.id;
+  canvas.dataset.room = target.uploadScene ? "upload" : target.room?.id ?? "";
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return;
   ctx.drawImage(target.image, 0, 0, width, height);
   const original = ctx.getImageData(0, 0, width, height);
   const out = ctx.createImageData(width, height);
   out.data.set(original.data);
-  const mask = target.room?.mask.length ? polygonMask(target.room, width, height) : uploadedFloorMask(original, width, height);
-  const seed = [...(target.recipe ? target.recipe.chips.map((chip) => chip.hex).join("") : target.blend.id)].reduce((sum, ch) => (sum * 33 + ch.charCodeAt(0)) >>> 0, 5381);
-  const flakeImage = !target.recipe && target.blend.image ? await loadFlake(target.blend.image) : null;
-  const flake = flakeImage ? flakePixels(flakeImage) : null;
-  const size = chipWorld(target.recipe?.chipSize, target.system);
-  const metallic = target.system === "metallic";
-  const solid = target.system === "solid" || target.system === "stain";
-  const horizon = floorHorizon(mask, width, height);
-  const cx = width * 0.5;
-  const focal = Math.max(height * 1.05, 420);
-  const tile = flake ? Math.max(flake.width, flake.height) * 0.085 : 1;
+
+  const room = target.room ?? null;
+  const upload = target.uploadScene ?? null;
+  let floorMask: Float32Array;
+  let stemMask: Float32Array | null = null;
+  let combined: Float32Array;
+  if (upload) {
+    floorMask = upload.mask;
+    combined = upload.mask;
+  } else if (room?.floorMaskImage && room.stemMaskImage) {
+    floorMask = (await loadPngMask(room.floorMaskImage, width, height)) ?? polygonMask(room, width, height);
+    stemMask = (await loadPngMask(room.stemMaskImage, width, height)) ?? new Float32Array(width * height);
+    combined = (room.maskImage ? await loadPngMask(room.maskImage, width, height) : null) ?? floorMask;
+  } else if (room?.maskImage) {
+    floorMask = (await loadPngMask(room.maskImage, width, height)) ?? polygonMask(room, width, height);
+    combined = floorMask;
+  } else if (room) {
+    floorMask = polygonMask(room, width, height);
+    combined = floorMask;
+  } else {
+    floorMask = luminanceMask(original, width, height);
+    combined = floorMask;
+  }
+
+  const quad = upload?.quad ?? room?.floorQuad ?? estimateFloorQuad(floorMask, width, height);
+  const gloss = room?.gloss ?? 0.14;
+  const shadeSigma = room?.shadeSigma ?? 12;
+  const blobs = room?.glossBlobs;
+  const region = room?.id === "garage-2" ? floorMask : combined;
+  const lightKey = `${target.image.src}|${room?.id ?? "upload"}|${width}x${height}|${upload ? "u" : "r"}`;
+  let lighting = lightingCache.get(lightKey);
+  if (!lighting) {
+    lighting = buildLighting(original, region, width, height, shadeSigma, stemMask);
+    lightingCache.set(lightKey, lighting);
+  }
+
+  const flake = target.system === "flake" || target.recipe ? await resolveFlake(target.blend, target.recipe) : null;
+  const solid = target.system === "solid" || target.system === "stain" || !flake;
+  const solidColor = parseHex(target.blend.colors[0] ?? "#888888");
+  const floorH = floorHomography(quad, flake?.texPxPerInch ?? 80);
+  const floorInv = invertMat3(floorH);
+  const walls = stemMask && flake ? garageWallMaps(floorH, flake.texPxPerInch) : null;
+  const leftMask = walls ? rasterPolygons(GARAGE_STEM_POLYGONS.left, width, height) : null;
+  const backMask = walls ? rasterPolygons(GARAGE_STEM_POLYGONS.back, width, height) : null;
+  const rightMask = walls ? rasterPolygons(GARAGE_STEM_POLYGONS.right, width, height) : null;
+  const leftInv = walls ? invertMat3(walls.left) : null;
+  const backInv = walls ? invertMat3(walls.back) : null;
+  const rightInv = walls ? invertMat3(walls.right) : null;
 
   for (let y = 0; y < height; y += 1) {
-    const depth = Math.max(14, y - horizon + 18);
-    const worldZ = focal / depth;
-    const footprint = flake ? Math.max(0.7, (tile * worldZ) / 38) : 1;
     for (let x = 0; x < width; x += 1) {
       const p = y * width + x;
-      const coverage = mask[p]!;
+      const coverage = combined[p]!;
       if (coverage <= 0.01) continue;
-      const i = p * 4;
-      const lum = luminance(original.data[i]!, original.data[i + 1]!, original.data[i + 2]!);
-      const worldX = ((x - cx) * worldZ) / focal;
-      let color: [number, number, number];
+      let color: [number, number, number] = solidColor;
       if (flake && !solid) {
-        color = sampleFiltered(flake, worldX * tile * 11.5, worldZ * tile * 11.5, footprint);
-      } else if (solid) {
-        color = parseHex(target.blend.colors[0] ?? "#888888");
-      } else {
-        const chip = nearestChip(worldX * 310, worldZ * 310, size, seed);
-        color = pickChipColor(target.recipe, target.blend, chip.id);
-        if (chip.edge < 0.55) {
-          color = [color[0] * 0.8, color[1] * 0.8, color[2] * 0.8];
+        const stem = stemMask?.[p] ?? 0;
+        if (stem > 0.2 && leftInv && backInv && rightInv && leftMask && backMask && rightMask) {
+          if (leftMask[p]! >= backMask[p]! && leftMask[p]! >= rightMask[p]! && leftMask[p]! > 0.2) color = sampleMapped(flake.tex, leftInv, x, y);
+          else if (rightMask[p]! >= backMask[p]! && rightMask[p]! > 0.2) color = sampleMapped(flake.tex, rightInv, x, y);
+          else color = sampleMapped(flake.tex, backInv, x, y);
+        } else {
+          color = sampleMapped(flake.tex, floorInv, x, y);
         }
+      } else if (target.recipe?.chips.length) {
+        color = parseHex(target.recipe.chips[0]!.hex);
       }
-      const shade = Math.max(0.38, Math.min(1.08, 0.62 + (lum - 0.48) * 0.92));
-      const joint = jointDarkness(original, width, height, x, y, lum);
-      const gloss = metallic ? (lum > 0.62 ? 26 : 8) : lum > 0.8 ? 16 : lum > 0.68 ? 7 : 2;
-      const coated: [number, number, number] = [
-        Math.max(0, Math.min(255, color[0] * shade * (1 - joint) + gloss)),
-        Math.max(0, Math.min(255, color[1] * shade * (1 - joint) + gloss)),
-        Math.max(0, Math.min(255, color[2] * shade * (1 - joint) + gloss)),
-      ];
-      out.data[i] = Math.round(original.data[i]! * (1 - coverage) + coated[0] * coverage);
-      out.data[i + 1] = Math.round(original.data[i + 1]! * (1 - coverage) + coated[1] * coverage);
-      out.data[i + 2] = Math.round(original.data[i + 2]! * (1 - coverage) + coated[2] * coverage);
-      out.data[i + 3] = 255;
+      paintSample(out, original, x, y, width, coverage, color, lighting, gloss, blobs);
     }
   }
   ctx.putImageData(out, 0, 0);
+  canvas.dataset.ready = "1";
 }
 
 export function canvasToPng(canvas: HTMLCanvasElement): string {
   return canvas.toDataURL("image/png");
+}
+
+export function clearVisualizerLightingCache(): void {
+  lightingCache.clear();
 }
