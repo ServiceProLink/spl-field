@@ -18,6 +18,15 @@ export type MeasureGeometry =
   | { type: "local"; units: "m"; points: LocalPoint[] }
   | { type: "none" };
 
+export type MeasureCutout = {
+  id: string;
+  label: string;
+  geometry: MeasureGeometry;
+};
+
+export const MAX_CUTOUTS = 12;
+export const CUTOUT_LABELS = ["Pool", "Island", "Planter", "Spa", "Other"] as const;
+
 export type MeasureAccuracy = {
   /** How the shape was captured, e.g. imagery, lidar, arkit_plane, arcore_plane, depth_api. */
   method: string;
@@ -42,6 +51,14 @@ export type MeasuredArea = {
   capturedWith?: string | null;
   createdAt?: string;
   updatedAt?: string;
+  /** Inner holes such as a pool, island, or planter. Subtracted from gross area. */
+  cutouts?: MeasureCutout[];
+  /** Outer polygon sq ft before cutouts. */
+  grossSqFt?: number;
+  /** Combined cutout sq ft. */
+  cutoutSqFt?: number;
+  /** Inner cutout edge length, e.g. pool coping. */
+  innerLinearFt?: number;
 };
 
 export const MEASURE_KINDS: { value: MeasureKind; label: string }[] = [
@@ -102,6 +119,39 @@ export function geometrySqFt(geometry: MeasureGeometry): number {
   return 0;
 }
 
+export function geometryLinearFt(geometry: MeasureGeometry, kind: MeasureKind = "other"): number {
+  if (geometry.type === "geo") return geoPerimeterFt(geometry.points);
+  if (geometry.type === "local") return kind === "stem_wall" ? localRunFt(geometry.points) : localPerimeterFt(geometry.points);
+  return 0;
+}
+
+export function cutoutSqFt(cutouts: MeasureCutout[] | null | undefined): number {
+  const sum = (cutouts ?? []).reduce((acc, cutout) => acc + geometrySqFt(cutout.geometry), 0);
+  return roundSqFt(sum);
+}
+
+export function cutoutLinearFt(cutouts: MeasureCutout[] | null | undefined): number {
+  const sum = (cutouts ?? []).reduce((acc, cutout) => acc + geometryLinearFt(cutout.geometry), 0);
+  return Math.round(sum * 10) / 10;
+}
+
+export function netCoatableSqFt(grossSqFt: number, subtractedSqFt: number): number {
+  return roundSqFt(Math.max(0, (Number(grossSqFt) || 0) - (Number(subtractedSqFt) || 0)));
+}
+
+export function areaBreakdown(area: Pick<MeasuredArea, "sqFt" | "grossSqFt" | "cutoutSqFt" | "cutouts" | "geometry" | "linearFt" | "innerLinearFt" | "kind">) {
+  const grossSqFt = area.grossSqFt ?? (geometrySqFt(area.geometry) || area.sqFt);
+  const subtracted = area.cutoutSqFt ?? cutoutSqFt(area.cutouts);
+  const netSqFt = area.cutouts?.length ? netCoatableSqFt(grossSqFt, subtracted) : area.sqFt;
+  return {
+    grossSqFt,
+    cutoutSqFt: subtracted,
+    netSqFt,
+    outerLinearFt: area.linearFt ?? geometryLinearFt(area.geometry, area.kind),
+    innerLinearFt: area.innerLinearFt ?? cutoutLinearFt(area.cutouts),
+  };
+}
+
 const FT_PER_M = 1 / 0.3048;
 
 const roundFt = (value: number) => Math.round(value * 10) / 10;
@@ -136,6 +186,10 @@ export type FloorPlan = {
   sides: FloorPlanSide[];
   sqFt: number;
   perimeterFt: number;
+  cutouts?: { label: string; points: LocalPoint[]; sqFt: number }[];
+  grossSqFt?: number;
+  cutoutSqFt?: number;
+  innerLinearFt?: number;
 };
 
 /** Top-down 2D plan from local floor-plane meters. Geo traces are projected around the first corner. */
@@ -164,6 +218,39 @@ export function floorPlanFromGeometry(geometry: MeasureGeometry): FloorPlan | nu
     sides,
     sqFt: geometrySqFt({ type: "local", units: "m", points }),
     perimeterFt: localPerimeterFt(points),
+  };
+}
+
+function projectGeometry(geometry: MeasureGeometry, origin?: GeoPoint | LocalPoint): LocalPoint[] {
+  if (geometry.type === "local") return geometry.points;
+  if (geometry.type !== "geo" || geometry.points.length < 3) return [];
+  const start = (origin && "lat" in origin ? origin : geometry.points[0]!) as GeoPoint;
+  const metersPerDegLat = 111_320;
+  const metersPerDegLng = 111_320 * Math.cos(rad(start.lat));
+  return geometry.points.map((point) => ({
+    x: (point.lng - start.lng) * metersPerDegLng,
+    y: (point.lat - start.lat) * metersPerDegLat,
+  }));
+}
+
+export function floorPlanFromArea(area: Pick<MeasuredArea, "geometry" | "cutouts" | "kind" | "sqFt" | "grossSqFt" | "cutoutSqFt" | "linearFt" | "innerLinearFt">): FloorPlan | null {
+  const plan = floorPlanFromGeometry(area.geometry);
+  if (!plan) return null;
+  const origin = area.geometry.type === "geo" ? area.geometry.points[0] : undefined;
+  const cutouts = (area.cutouts ?? []).map((cutout) => ({
+    label: cutout.label,
+    points: projectGeometry(cutout.geometry, origin),
+    sqFt: geometrySqFt(cutout.geometry),
+  })).filter((cutout) => cutout.points.length >= 3);
+  const breakdown = areaBreakdown(area);
+  return {
+    ...plan,
+    cutouts,
+    sqFt: breakdown.netSqFt,
+    grossSqFt: breakdown.grossSqFt,
+    cutoutSqFt: breakdown.cutoutSqFt,
+    innerLinearFt: breakdown.innerLinearFt,
+    perimeterFt: breakdown.outerLinearFt,
   };
 }
 
@@ -292,10 +379,44 @@ export function normalizeArea(input: unknown, fallbackId: () => string): { ok: t
   } else if (!(sqFt > 0)) {
     return { ok: false, error: "That area measures 0 sq ft. Add more corners." };
   }
+  const cutouts = normalizeCutouts(raw.cutouts, geometry.type, fallbackId);
+  if (!cutouts.ok) return cutouts;
+  const grossSqFt = sqFt;
+  const subtracted = cutoutSqFt(cutouts.cutouts);
+  if (kind !== "stem_wall" && cutouts.cutouts.length) sqFt = netCoatableSqFt(grossSqFt, subtracted);
   if (sqFt > MAX_AREA_SQFT) return { ok: false, error: "That area is too big to be one job area. Check the trace." };
   if (linearFt > 20000) return { ok: false, error: "That run is too long to be one job edge. Check the measurement." };
   const acc = raw.accuracy as Record<string, unknown> | null | undefined;
   const accuracy: MeasureAccuracy | null = acc && typeof acc.method === "string" ? { method: acc.method.slice(0, 40), ...(finite(acc.estErrorPct) ? { estErrorPct: Math.max(0, Math.min(100, acc.estErrorPct)) } : {}) } : null;
   const capturedWith = typeof raw.capturedWith === "string" && raw.capturedWith.trim() ? raw.capturedWith.trim().slice(0, 80) : null;
-  return { ok: true, area: { id, label, kind, source, geometry, sqFt, linearFt, heightFt, accuracy, capturedWith } };
+  return {
+    ok: true,
+    area: {
+      id, label, kind, source, geometry, sqFt, linearFt, heightFt, accuracy, capturedWith,
+      cutouts: cutouts.cutouts,
+      grossSqFt,
+      cutoutSqFt: subtracted,
+      innerLinearFt: cutoutLinearFt(cutouts.cutouts),
+    },
+  };
+}
+
+function normalizeCutouts(input: unknown, outerType: MeasureGeometry["type"], fallbackId: () => string): { ok: true; cutouts: MeasureCutout[] } | { ok: false; error: string } {
+  if (input == null) return { ok: true, cutouts: [] };
+  if (!Array.isArray(input)) return { ok: false, error: "Cutouts must be a list." };
+  if (input.length > MAX_CUTOUTS) return { ok: false, error: `Up to ${MAX_CUTOUTS} cutouts per area.` };
+  const cutouts: MeasureCutout[] = [];
+  for (const [index, item] of input.entries()) {
+    if (!item || typeof item !== "object") return { ok: false, error: `Cutout ${index + 1} must be an object.` };
+    const raw = item as Record<string, unknown>;
+    const nested = normalizeArea({ source: outerType === "geo" ? "satellite" : outerType === "local" ? "ar" : "manual", kind: "other", label: raw.label ?? "Pool", geometry: raw.geometry, id: raw.id }, fallbackId);
+    if (!nested.ok) return { ok: false, error: `Cutout ${index + 1}: ${nested.error}` };
+    if (outerType !== "none" && nested.area.geometry.type !== outerType) return { ok: false, error: `Cutout ${index + 1} must use the same corner type as the outer area.` };
+    cutouts.push({
+      id: nested.area.id,
+      label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim().slice(0, 40) : "Pool",
+      geometry: nested.area.geometry,
+    });
+  }
+  return { ok: true, cutouts };
 }

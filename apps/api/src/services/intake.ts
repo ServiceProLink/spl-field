@@ -12,6 +12,7 @@ import { paymentMode } from "./payments";
 import { PRICE_BOOK_UNITS, seedPriceBook, type SeedItem } from "./priceBook";
 import { TRIAL_DAYS, addDays, audit as platformAuditRow, ensureCompanyBasics, ensureSubscription, grantFreeAccess, hashToken, requirePlatformAdmin, uniqueSlug } from "./platform";
 import type { AppDeps, SessionUser } from "./types";
+import { syncFloorVisualizerForTrade } from "./features";
 
 /**
  * Customer onboarding intake.
@@ -924,6 +925,7 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
       );
     }
     ensureCompanyBasics(deps.db, companyId, now);
+    syncFloorVisualizerForTrade(deps.db, companyId, one<{ trade: string | null }>(deps.db, `SELECT trade FROM companies WHERE id = ?`, companyId)?.trade ?? "concrete_coatings");
     const officeId = one<{ default_office_id: string }>(deps.db, `SELECT default_office_id FROM companies WHERE id = ?`, companyId)?.default_office_id ?? null;
     if (officeId) {
       run(deps.db, `UPDATE offices SET address = ?, city = ?, state = ?, postal_code = ? WHERE id = ?`, workAddress.line1, workAddress.city, workAddress.state, workAddress.postalCode, officeId);

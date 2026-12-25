@@ -13,6 +13,7 @@ type Company = {
   id: string; name: string; slug: string; status: string; access: Access; createdAt: string; createdVia: string; suspendedReason: string | null; purgeAfter: string | null;
   plan: string | null; subscriptionStatus: string | null; trialEndsAt: string | null; currentPeriodEnd: string | null; users: number; jobs: number; estimates: number; ghlConnected: boolean; seats: number; monthlyCents: number; quoteLabel: string;
   freeAccess: { until: string | null; note: string | null; grantedAt: string | null; grantedBy: string | null } | null;
+  floorVisualizerAccess?: boolean;
   aiUsage: AiUsage | null;
 };
 type AuditEntry = { id: string; companyId: string | null; companyName: string | null; actorName: string; action: string; note: string | null; until: string | null; at: string };
@@ -210,6 +211,7 @@ export default function PlatformPage() {
                     {company.status === "active" ? <Button size="sm" variant="outline" type="button" onClick={() => { const reason = window.prompt("Reason for suspending (shown to the company)", "Unpaid balance"); if (reason !== null) void act(company, "suspend", { reason }); }}>Suspend</Button> : null}
                     {company.status === "suspended" ? <Button size="sm" type="button" onClick={() => void act(company, "unsuspend")}>Unsuspend</Button> : null}
                     {company.subscriptionStatus === "trialing" || company.access.code === "TRIAL_ENDED" ? <Button size="sm" variant="ghost" type="button" onClick={() => void act(company, "extend-trial", { days: 30 })}>+30 days of trial</Button> : null}
+                    {company.floorVisualizerAccess ? <Button size="sm" variant="ghost" type="button" onClick={() => void act(company, "revoke-visualizer")}>Revoke visualizer</Button> : <Button size="sm" variant="outline" type="button" onClick={() => void act(company, "grant-visualizer")}>Grant visualizer</Button>}
                     {company.status === "closed" ? <Button size="sm" variant="danger" type="button" onClick={() => { if (window.confirm(`Purge every record for ${company.name} now?`)) void act(company, "purge"); }}>Purge now</Button> : null}
                   </div>
                 </td>

@@ -99,8 +99,8 @@ function insertAreas(db: DB, companyId: string, estimateId: string, leadId: stri
     areas.forEach((area, index) => {
       run(
         db,
-        `INSERT INTO measured_areas (id, company_id, estimate_id, lead_id, position, label, kind, source, geometry_json, sq_ft, linear_ft, height_ft, accuracy_json, captured_with, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO measured_areas (id, company_id, estimate_id, lead_id, position, label, kind, source, geometry_json, sq_ft, linear_ft, height_ft, accuracy_json, captured_with, created_by, created_at, updated_at, cutouts_json, gross_sq_ft, cutout_sq_ft, inner_linear_ft)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         area.id,
         companyId,
         estimateId,
@@ -118,6 +118,10 @@ function insertAreas(db: DB, companyId: string, estimateId: string, leadId: stri
         "homeowner",
         now,
         now,
+        JSON.stringify(area.cutouts ?? []),
+        area.grossSqFt ?? area.sqFt,
+        area.cutoutSqFt ?? 0,
+        area.innerLinearFt ?? 0,
       );
     });
     run(

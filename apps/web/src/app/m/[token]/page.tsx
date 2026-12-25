@@ -2,7 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { geometrySqFt, localPerimeterFt, MEASURE_KINDS, type LocalPoint, type MeasureKind } from "@serviceprolink/shared";
+import { areaBreakdown, geometrySqFt, localPerimeterFt, MEASURE_KINDS, type LocalPoint, type MeasureCutout, type MeasureKind } from "@serviceprolink/shared";
 import { API_URL } from "@/lib/api";
 import { FloorPlanView } from "@/components/floor-plan";
 
@@ -15,6 +15,9 @@ export default function HomeownerMeasurePage() {
   const [done, setDone] = useState("");
   const [kind, setKind] = useState<MeasureKind>("garage");
   const [points, setPoints] = useState<LocalPoint[]>([]);
+  const [cutouts, setCutouts] = useState<MeasureCutout[]>([]);
+  const [drawingCutout, setDrawingCutout] = useState<LocalPoint[] | null>(null);
+  const [cutoutLabel, setCutoutLabel] = useState("Pool");
   const [lengthFt, setLengthFt] = useState("");
   const [widthFt, setWidthFt] = useState("");
   const [photo, setPhoto] = useState<string | null>(null);
@@ -35,13 +38,15 @@ export default function HomeownerMeasurePage() {
     const box = event.currentTarget.getBoundingClientRect();
     const x = ((event.clientX - box.left) / box.width) * 40 * 0.3048;
     const y = ((box.bottom - event.clientY) / box.height) * 28 * 0.3048;
-    setPoints((current) => [...current, { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 }]);
+    const point = { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+    if (drawingCutout) setDrawingCutout((current) => [...(current ?? []), point]);
+    else setPoints((current) => [...current, point]);
   }
 
   async function submit() {
     setError("");
     const areas = points.length >= 3
-      ? [{ label: MEASURE_KINDS.find((item) => item.value === kind)?.label ?? "Area", kind, source: "manual", geometry, sqFt: geometrySqFt(geometry), linearFt: localPerimeterFt(points) }]
+      ? [{ label: MEASURE_KINDS.find((item) => item.value === kind)?.label ?? "Area", kind, source: "manual", geometry, sqFt: geometrySqFt(geometry), linearFt: localPerimeterFt(points), cutouts }]
       : undefined;
     const response = await fetch(`${API_URL}/public/measure/${token}`, {
       method: "POST",
@@ -93,7 +98,17 @@ export default function HomeownerMeasurePage() {
           );
         })}
       </svg>
-      {points.length >= 3 ? <div className="mt-3"><FloorPlanView geometry={geometry} title="Your floor plan" /></div> : null}
+      {points.length >= 3 ? <div className="mt-3"><FloorPlanView geometry={geometry} title="Your floor plan" area={{ geometry, cutouts, kind, sqFt: geometrySqFt(geometry), linearFt: localPerimeterFt(points) }} /></div> : null}
+      {points.length >= 3 ? <p className="mt-2 text-xs text-muted">{(() => { const b = areaBreakdown({ geometry, cutouts, kind, sqFt: geometrySqFt(geometry), linearFt: localPerimeterFt(points) }); return `Gross ${b.grossSqFt} − Cutouts ${b.cutoutSqFt} = Net ${b.netSqFt} sq ft · ${b.outerLinearFt} outer lf · ${b.innerLinearFt} coping lf`; })()}</p> : null}
+      {points.length >= 3 && !drawingCutout ? <button type="button" className="mt-2 text-sm text-accent" data-testid="add-cutout" onClick={() => setDrawingCutout([])}>Add Cutout (Pool / Island)</button> : null}
+      {drawingCutout ? (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <input className="h-9 w-28 rounded border border-line px-2 text-sm" value={cutoutLabel} onChange={(event) => setCutoutLabel(event.target.value)} aria-label="Cutout label" />
+          <button type="button" className="text-sm" onClick={() => setDrawingCutout((current) => (current ?? []).slice(0, -1))}>Undo cutout point</button>
+          <button type="button" className="text-sm text-accent" data-testid="close-cutout" onClick={() => { if ((drawingCutout ?? []).length < 3) return; setCutouts((list) => [...list, { id: `cut_${Date.now().toString(36)}`, label: cutoutLabel.trim() || "Pool", geometry: { type: "local", units: "m", points: drawingCutout } }]); setDrawingCutout(null); }}>Close cutout</button>
+        </div>
+      ) : null}
+      {cutouts.map((cutout) => <p key={cutout.id} className="text-xs">{cutout.label} cutout <button type="button" className="text-attention" onClick={() => setCutouts((list) => list.filter((item) => item.id !== cutout.id))}>Remove cutout</button></p>)}
       <div className="mt-3 grid grid-cols-2 gap-2">
         <input className="h-10 rounded-lg border border-line px-2" placeholder="Length (ft)" value={lengthFt} onChange={(event) => setLengthFt(event.target.value)} />
         <input className="h-10 rounded-lg border border-line px-2" placeholder="Width (ft)" value={widthFt} onChange={(event) => setWidthFt(event.target.value)} />

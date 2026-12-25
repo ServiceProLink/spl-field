@@ -82,6 +82,26 @@ test("manual rectangle and stem wall keep linear feet", () => {
   }
 });
 
+test("pool deck cutout subtracts inner water from gross sq ft", () => {
+  const outer = rectangleFromFeet(40, 30);
+  const pool = rectangleFromFeet(20, 12).map((point) => ({ x: point.x + 2, y: point.y + 2 }));
+  const result = normalizeArea({
+    label: "Pool deck",
+    kind: "pool_deck",
+    source: "ar",
+    geometry: { type: "local", units: "m", points: outer },
+    cutouts: [{ id: "pool1", label: "Pool", geometry: { type: "local", units: "m", points: pool } }],
+  }, () => "deck1");
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.ok(Math.abs((result.area.grossSqFt ?? 0) - 1200) < 1);
+    assert.ok(Math.abs((result.area.cutoutSqFt ?? 0) - 240) < 1);
+    assert.ok(Math.abs(result.area.sqFt - 960) < 1);
+    assert.ok((result.area.innerLinearFt ?? 0) > 60);
+    assert.equal(result.area.cutouts?.[0]?.label, "Pool");
+  }
+});
+
 test("walk-around floor plan lists each side, sq ft, and perimeter", () => {
   const points = rectangleFromFeet(20, 24);
   const sides = localEdgeLengthsFt(points);

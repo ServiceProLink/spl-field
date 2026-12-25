@@ -1,4 +1,4 @@
-import { floorPlanFromGeometry, geometrySqFt, MEASURE_KINDS, rectangleFromFeet, type MeasureKind, type MeasuredArea } from "@serviceprolink/shared";
+import { areaBreakdown, floorPlanFromArea, floorPlanFromGeometry, geometrySqFt, MEASURE_KINDS, rectangleFromFeet, type MeasureCutout, type MeasureKind, type MeasuredArea } from "@serviceprolink/shared";
 import * as ImagePicker from "expo-image-picker";
 import { useState } from "react";
 import { Image, Pressable, ScrollView, View } from "react-native";
@@ -25,6 +25,7 @@ export function OnSiteMeasureScreen({ estimateId, onBack, onSaved }: { estimateI
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [planArea, setPlanArea] = useState<MeasuredArea | null>(null);
+  const [cutoutLabel, setCutoutLabel] = useState("Pool");
 
   const length = Number(lengthFt) || 0;
   const width = Number(widthFt) || 0;
@@ -128,9 +129,28 @@ export function OnSiteMeasureScreen({ estimateId, onBack, onSaved }: { estimateI
       )}
       {planArea ? (
         <View style={{ marginTop: 8, gap: 4 }} testID="ar-floor-plan">
-          <Text style={ui.body}>{planArea.sqFt} sq ft · {planArea.linearFt ?? floorPlanFromGeometry(planArea.geometry)?.perimeterFt ?? 0} linear ft</Text>
-          {(floorPlanFromGeometry(planArea.geometry)?.sides ?? []).map((side) => (
+          <Text style={ui.body}>{(() => { const b = areaBreakdown(planArea); return planArea.cutouts?.length ? `Gross ${b.grossSqFt} − Cutouts ${b.cutoutSqFt} = Net ${b.netSqFt} sq ft · ${b.outerLinearFt} outer lf · ${b.innerLinearFt} coping lf` : `${planArea.sqFt} sq ft · ${planArea.linearFt ?? floorPlanFromGeometry(planArea.geometry)?.perimeterFt ?? 0} linear ft`; })()}</Text>
+          {(floorPlanFromArea(planArea)?.sides ?? floorPlanFromGeometry(planArea.geometry)?.sides ?? []).map((side) => (
             <Text key={side.index} style={ui.meta}>{side.label}: {side.lengthFt} ft</Text>
+          ))}
+          <TextInput style={ui.input} value={cutoutLabel} onChangeText={setCutoutLabel} placeholder="Cutout label (Pool / Island)" />
+          <Pressable style={ui.secondary} disabled={busy} testID="add-ar-cutout" onPress={() => void (async () => {
+            const hole = await ar.start({ label: cutoutLabel.trim() || "Pool", kind: "other", mode: "tap" });
+            if (!hole) { setNotice("Cutout capture was cancelled."); return; }
+            const cutouts: MeasureCutout[] = [...(planArea.cutouts ?? []), { id: hole.id, label: cutoutLabel.trim() || "Pool", geometry: hole.geometry }];
+            const next = { ...planArea, cutouts };
+            const b = areaBreakdown(next);
+            setPlanArea({ ...next, sqFt: b.netSqFt, grossSqFt: b.grossSqFt, cutoutSqFt: b.cutoutSqFt, innerLinearFt: b.innerLinearFt });
+          })()}>
+            <Text style={ui.secondaryText}>Add Cutout (Pool / Island)</Text>
+          </Pressable>
+          {(planArea.cutouts ?? []).map((cutout) => (
+            <Pressable key={cutout.id} onPress={() => {
+              const cutouts = (planArea.cutouts ?? []).filter((item) => item.id !== cutout.id);
+              const next = { ...planArea, cutouts };
+              const b = areaBreakdown(next);
+              setPlanArea({ ...next, sqFt: b.netSqFt, grossSqFt: b.grossSqFt, cutoutSqFt: b.cutoutSqFt, innerLinearFt: b.innerLinearFt });
+            }}><Text style={ui.meta}>Remove {cutout.label} cutout</Text></Pressable>
           ))}
           <Pressable style={ui.primary} onPress={() => void savePlan()} disabled={busy} testID="save-ar-plan">
             <Text style={ui.primaryText}>{busy ? "Saving…" : "Save floor plan"}</Text>

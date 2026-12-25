@@ -7,7 +7,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app";
-import { many, migrate, one, openDatabase, run } from "./db";
+import { grantCoatingVisualizerAccess, many, migrate, one, openDatabase, run } from "./db";
 import { createGhlClient, ghlMode } from "./ghl/factory";
 import { IDS, fortressFromNumber, seedFortress } from "./seed";
 import { ensureNotifications, seedOfficeLayer } from "./seedOffice";
@@ -64,11 +64,13 @@ const db = openDatabase(databasePath);
 migrate(db);
 if (!one(db, `SELECT id FROM companies LIMIT 1`)) seedFortress(db);
 seedOfficeLayer(db);
+grantCoatingVisualizerAccess(db);
 // New notification rows (appointment reminders) reach every company, not only ones created after this release.
 for (const company of many<{ id: string }>(db, `SELECT id FROM companies`)) ensureNotifications(db, company.id);
 // Public no-signup demo company (GB-118): seeded once if missing (never touches any other company).
 try {
   if (ensurePublicDemoCompany(db)) console.log("Public demo company seeded (co_public_demo).");
+  grantCoatingVisualizerAccess(db);
 } catch (error) {
   console.error("Public demo seed failed", error instanceof Error ? error.message : error);
 }

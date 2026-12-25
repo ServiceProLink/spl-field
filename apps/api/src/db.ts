@@ -352,6 +352,7 @@ export function migrate(db: DB): void {
       FROM companies c
      WHERE (c.estimate_discount_enabled = 1 OR c.estimate_discount_label IS NOT NULL OR c.estimate_discount_percent IS NOT NULL OR c.estimate_discount_cap IS NOT NULL)
        AND NOT EXISTS (SELECT 1 FROM company_discount_types t WHERE t.company_id = c.id)`);
+  migrateFloorVisualizerAccess(db);
 }
 
 /** Child tables that only pointed at a parent row. Each now carries company_id, filled by a trigger. */
@@ -886,6 +887,21 @@ function migrateDispatchTracking(db: DB): void {
   ensureColumn(db, "companies", "unopened_estimate_followup", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "companies", "unopened_estimate_auto", "INTEGER NOT NULL DEFAULT 0");
   migrateFiveFeatureBatch(db);
+}
+
+function migrateFloorVisualizerAccess(db: DB): void {
+  ensureColumn(db, "companies", "floor_visualizer_access", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "companies", "floor_visualizer_grant", "TEXT");
+  ensureColumn(db, "measured_areas", "cutouts_json", "TEXT");
+  ensureColumn(db, "measured_areas", "gross_sq_ft", "REAL");
+  ensureColumn(db, "measured_areas", "cutout_sq_ft", "REAL");
+  ensureColumn(db, "measured_areas", "inner_linear_ft", "REAL");
+  grantCoatingVisualizerAccess(db);
+}
+
+/** Existing concrete-coating companies (Fortress and coating demo seeds) keep Floor Visualizer access. */
+export function grantCoatingVisualizerAccess(db: DB): void {
+  db.prepare(`UPDATE companies SET floor_visualizer_access = 1, floor_visualizer_grant = COALESCE(floor_visualizer_grant, 'setup') WHERE (trade = 'concrete_coatings' OR trade IS NULL OR trim(trade) = '') AND floor_visualizer_access = 0 AND (floor_visualizer_grant IS NULL OR floor_visualizer_grant = 'setup')`).run();
 }
 
 function migrateFiveFeatureBatch(db: DB): void {

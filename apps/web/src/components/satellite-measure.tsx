@@ -2,7 +2,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { areaLinearFt, calculateMaterials, geometrySqFt, MEASURE_KINDS, totalLinearFt, totalSqFt, type GeoPoint, type MeasureKind, type MeasuredArea } from "@serviceprolink/shared";
+import { areaLinearFt, calculateMaterials, cutoutSqFt, geometrySqFt, MEASURE_KINDS, netCoatableSqFt, totalLinearFt, totalSqFt, type GeoPoint, type MeasureKind, type MeasuredArea } from "@serviceprolink/shared";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { addressLine, type MapAddress } from "@/components/address-map";
@@ -13,7 +13,8 @@ type Located = { found: true; lat: number; lng: number; precision: string; sourc
 type SavedPin = { lat: number; lng: number; status: "confirmed" | "moved" } | null;
 type TargetLine = { name: string; unit?: string | null; qty: number };
 type BookItem = { id: string; name: string; unit: string; unitPrice: number };
-type Draft = { id: string; label: string; kind: MeasureKind; points: GeoPoint[] };
+type DraftCutout = { id: string; label: string; points: GeoPoint[] };
+type Draft = { id: string; label: string; kind: MeasureKind; points: GeoPoint[]; cutouts: DraftCutout[] };
 
 const COLORS = ["#ffcc00", "#00e5ff", "#ff5cf0", "#7CFF4F", "#ff8a3d", "#b18cff"];
 /** Esri World Imagery through the SPL Field API proxy. Tokens never reach the browser. */
@@ -30,6 +31,11 @@ function newId(): string {
 }
 function sq(points: GeoPoint[]): number {
   return points.length >= 3 ? geometrySqFt({ type: "geo", points }) : 0;
+}
+function netOf(area: Draft): number {
+  const gross = sq(area.points);
+  const holes = cutoutSqFt(area.cutouts.map((cutout) => ({ id: cutout.id, label: cutout.label, geometry: { type: "geo", points: cutout.points } })));
+  return netCoatableSqFt(gross, holes);
 }
 
 export function SatelliteMeasure({
@@ -78,6 +84,8 @@ export function SatelliteMeasure({
   const [includePrimer, setIncludePrimer] = useState(false);
   const [manualSqFt, setManualSqFt] = useState("");
   const [drawing, setDrawing] = useState<GeoPoint[] | null>(null);
+  const [cutoutFor, setCutoutFor] = useState<string | null>(null);
+  const [cutoutLabel, setCutoutLabel] = useState("Pool");
   const [newKind, setNewKind] = useState<MeasureKind>("driveway");
   const [editing, setEditing] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -89,7 +97,7 @@ export function SatelliteMeasure({
   drawingRef.current = drawing;
 
   const draftAreas = useMemo(() => [
-    ...areas.map((area) => ({ id: area.id, kind: area.kind, sqFt: sq(area.points), geometry: { type: "geo" as const, points: area.points } })),
+    ...areas.map((area) => ({ id: area.id, kind: area.kind, sqFt: netOf(area), geometry: { type: "geo" as const, points: area.points }, cutouts: area.cutouts.map((cutout) => ({ id: cutout.id, label: cutout.label, geometry: { type: "geo" as const, points: cutout.points } })) })),
     ...otherAreas,
   ], [areas, otherAreas]);
   const total = useMemo(() => totalSqFt(draftAreas), [draftAreas]);
@@ -110,7 +118,7 @@ export function SatelliteMeasure({
       const spot: Located = savedPin
         ? { found: true, lat: savedPin.lat, lng: savedPin.lng, precision: "address", source: "saved", confidence: "high", interpolated: false, warning: null }
         : line ? await api<Located>(`/geocode/locate?q=${encodeURIComponent(line)}`).catch(() => ({ found: false, reason: "lookup_failed" }) as Located) : { found: false, reason: "no_address" };
-      const drafts = saved.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points }));
+      const drafts = saved.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points, cutouts: (area.cutouts ?? []).filter((cutout) => cutout.geometry.type === "geo").map((cutout) => ({ id: cutout.id, label: cutout.label, points: (cutout.geometry as { points: GeoPoint[] }).points })) }));
       setAreas(drafts);
       setOtherAreas(saved.areas.filter((area) => area.geometry.type !== "geo"));
       setHistory(saved.history ?? []);
@@ -199,8 +207,12 @@ export function SatelliteMeasure({
     group.clearLayers();
     areas.forEach((area, index) => {
       const color = COLORS[index % COLORS.length];
-      const poly = L.polygon(area.points.map((p) => [p.lat, p.lng]), { color, weight: 3, fillOpacity: editing === area.id ? 0.35 : 0.22 });
-      poly.bindTooltip(`${area.label}: ${fmt(sq(area.points))} sq ft`, { permanent: true, direction: "center", className: "spl-measure-label" });
+      const rings = [area.points.map((p) => [p.lat, p.lng]), ...area.cutouts.map((cutout) => cutout.points.map((p) => [p.lat, p.lng]))];
+      const poly = L.polygon(rings, { color, weight: 3, fillOpacity: editing === area.id ? 0.35 : 0.22 });
+      poly.bindTooltip(`${area.label}: ${fmt(netOf(area))} sq ft`, { permanent: true, direction: "center", className: "spl-measure-label" });
+      area.cutouts.forEach((cutout) => {
+        L.polygon(cutout.points.map((p) => [p.lat, p.lng]), { color: "#c41e3a", weight: 2, dashArray: "6 4", fillOpacity: 0 }).bindTooltip(`${cutout.label} −${fmt(sq(cutout.points))} sq ft`, { permanent: true, direction: "center", className: "spl-measure-label" }).addTo(group);
+      });
       poly.on("click", () => { if (!drawingRef.current) setEditing(editing === area.id ? null : area.id); });
       poly.addTo(group);
       if (editing === area.id) {
@@ -269,7 +281,12 @@ export function SatelliteMeasure({
     if (!pts || pts.length < 3) { setStatus({ ok: false, text: "Tap at least 3 corners on the map first." }); return; }
     const label = MEASURE_KINDS.find((k) => k.value === newKind)!.label.replace(/ \(.*\)$/, "");
     const count = areas.filter((a) => a.kind === newKind).length;
-    setAreas((list) => [...list, { id: newId(), label: count ? `${label} ${count + 1}` : label, kind: newKind, points: pts }]);
+    if (cutoutFor) {
+      setAreas((list) => list.map((area) => area.id === cutoutFor ? { ...area, cutouts: [...area.cutouts, { id: newId(), label: cutoutLabel.trim() || "Pool", points: pts }] } : area));
+      setCutoutFor(null);
+    } else {
+      setAreas((list) => [...list, { id: newId(), label: count ? `${label} ${count + 1}` : label, kind: newKind, points: pts, cutouts: [] }]);
+    }
     setDrawing(null);
     setDirty(true);
   }
@@ -279,10 +296,10 @@ export function SatelliteMeasure({
     try {
       const result = await api<{ areas: MeasuredArea[]; history?: typeof history }>(measurePath, {
         method: "PUT",
-        body: JSON.stringify({ areas: [...areas.map((area) => ({ id: area.id, label: area.label, kind: area.kind, source: "satellite", geometry: { type: "geo", points: area.points }, accuracy: { method: "imagery", estErrorPct: 8 }, capturedWith: IMAGERY.name })), ...otherAreas] }),
+        body: JSON.stringify({ areas: [...areas.map((area) => ({ id: area.id, label: area.label, kind: area.kind, source: "satellite", geometry: { type: "geo", points: area.points }, cutouts: area.cutouts.map((cutout) => ({ id: cutout.id, label: cutout.label, geometry: { type: "geo", points: cutout.points } })), accuracy: { method: "imagery", estErrorPct: 8 }, capturedWith: IMAGERY.name })), ...otherAreas] }),
       });
       setOtherAreas(result.areas.filter((area) => area.geometry.type !== "geo"));
-      setAreas(result.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points })));
+      setAreas(result.areas.filter((area) => area.geometry.type === "geo").map((area) => ({ id: area.id, label: area.label, kind: area.kind, points: (area.geometry as { points: GeoPoint[] }).points, cutouts: (area.cutouts ?? []).filter((cutout) => cutout.geometry.type === "geo").map((cutout) => ({ id: cutout.id, label: cutout.label, points: (cutout.geometry as { points: GeoPoint[] }).points })) })));
       setHistory(result.history ?? []);
       setDirty(false);
       setStatus({ ok: true, text: `Saved ${result.areas.length} area${result.areas.length === 1 ? "" : "s"} with this ${leadId && !estimateId ? "lead" : "estimate"}.` });
@@ -397,11 +414,13 @@ export function SatelliteMeasure({
                   <div className="flex items-center gap-2">
                     <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: COLORS[index % COLORS.length] }} />
                     <input aria-label="Area name" className="h-7 min-w-0 flex-1 rounded border border-line px-2" value={area.label} maxLength={60} onChange={(event) => { setAreas(areas.map((item) => item.id === area.id ? { ...item, label: event.target.value } : item)); setDirty(true); }} />
-                    <b className="whitespace-nowrap" data-testid="area-sqft">{fmt(sq(area.points))} sq ft</b>
+                    <b className="whitespace-nowrap" data-testid="area-sqft">{fmt(netOf(area))} sq ft</b>
                   </div>
-                  <p className="mt-0.5 pl-5 text-[11px] text-muted" data-testid="area-linear">{fmt(areaLinearFt({ kind: area.kind, geometry: { type: "geo", points: area.points } }))} linear ft</p>
+                  <p className="mt-0.5 pl-5 text-[11px] text-muted" data-testid="area-linear">{area.cutouts.length ? `Gross ${fmt(sq(area.points))} − Cutouts ${fmt(sq(area.points) - netOf(area))} = Net ${fmt(netOf(area))} sq ft · ` : ""}{fmt(areaLinearFt({ kind: area.kind, geometry: { type: "geo", points: area.points } }))} outer lf{area.cutouts.length ? ` · ${fmt(area.cutouts.reduce((sum, cutout) => sum + areaLinearFt({ kind: "other", geometry: { type: "geo", points: cutout.points } }), 0))} coping lf` : ""}</p>
                   <div className="mt-1 flex gap-3 pl-5 text-[11px]">
                     <button type="button" className="text-accent" onClick={() => setEditing(editing === area.id ? null : area.id)}>{editing === area.id ? "Done editing" : "Edit corners"}</button>
+                    <button type="button" className="text-accent" onClick={() => { setCutoutFor(area.id); setDrawing([]); setStatus(null); }} data-testid="add-cutout">Add Cutout (Pool / Island)</button>
+                    {area.cutouts.map((cutout) => <button key={cutout.id} type="button" className="text-attention" onClick={() => { setAreas(areas.map((item) => item.id === area.id ? { ...item, cutouts: item.cutouts.filter((hole) => hole.id !== cutout.id) } : item)); setDirty(true); }}>Remove {cutout.label}</button>)}
                     <button type="button" className="text-attention" onClick={() => { setAreas(areas.filter((item) => item.id !== area.id)); setEditing(null); setDirty(true); }}>Delete</button>
                     {area.kind === "garage" ? <span className="text-[#8a5a00]">Confirm inside size on site</span> : null}
                   </div>

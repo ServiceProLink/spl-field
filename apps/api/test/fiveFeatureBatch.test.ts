@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { one } from "../src/db";
 import { auth, createContext, login } from "./helpers";
 
 const OWNER = "rickmauro1@hotmail.com";
@@ -58,6 +59,51 @@ test("walk-around and homeowner self-measure save onto a lead and estimate", asy
   assert.ok(measured.totalSqFt > 300);
   assert.ok(measured.totalLinearFt > 70);
   void owner;
+});
+
+test("pool deck cutouts save net coatable sq ft", async () => {
+  const ctx = createContext();
+  const dawn = await login(ctx.app, DAWN);
+  const estimate = await json<{ estimate: { id: string } }>(await send(ctx, "POST", "/estimates", dawn.token, { firstName: "Pool", lastName: "Deck", address1: "3 Main" }));
+  const put = await send(ctx, "PUT", `/estimates/${estimate.estimate.id}/measurements`, dawn.token, {
+    areas: [{
+      label: "Pool deck",
+      kind: "pool_deck",
+      source: "ar",
+      geometry: { type: "local", units: "m", points: [{ x: 0, y: 0 }, { x: 12.192, y: 0 }, { x: 12.192, y: 9.144 }, { x: 0, y: 9.144 }] },
+      cutouts: [{ id: "pool1", label: "Pool", geometry: { type: "local", units: "m", points: [{ x: 2, y: 2 }, { x: 8.096, y: 2 }, { x: 8.096, y: 5.658 }, { x: 2, y: 5.658 }] } }],
+    }],
+  });
+  assert.equal(put.status, 200);
+  const measured = await json<{ areas: { sqFt: number; grossSqFt: number; cutoutSqFt: number; innerLinearFt: number }[]; totalSqFt: number }>(put);
+  assert.ok(Math.abs(measured.areas[0]!.grossSqFt - 1200) < 2);
+  assert.ok(measured.areas[0]!.cutoutSqFt > 200);
+  assert.ok(measured.areas[0]!.sqFt < measured.areas[0]!.grossSqFt);
+  assert.ok(measured.areas[0]!.innerLinearFt > 50);
+  assert.equal(measured.totalSqFt, Math.ceil(measured.areas[0]!.sqFt));
+});
+
+test("non-coating companies cannot open the public visualizer or instant quote", async () => {
+  const ctx = createContext();
+  assert.equal((await ctx.app.request("/public/visualizer/fortress")).status, 200);
+  assert.equal((await ctx.app.request("/public/visualizer/fortress/quote?squareFeet=400&space=garage&system=flake")).status, 200);
+  const created = await json<{ token: string; companyId: string }>(await ctx.app.request("/public/signup", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ companyName: "Gulf HVAC", ownerName: "Pat HVAC", email: "pat.hvac@example.com", password: "correct horse battery", phone: "(850) 555-0100", city: "Mobile", state: "AL", postalCode: "36602", trade: "hvac", acceptTerms: true }),
+  }));
+  const slug = one<{ slug: string }>(ctx.db, `SELECT slug FROM companies WHERE id = ?`, created.companyId)!.slug;
+  assert.equal((await ctx.app.request(`/public/visualizer/${slug}`)).status, 404);
+  assert.equal((await ctx.app.request(`/public/visualizer/${slug}/quote?squareFeet=400&space=garage&system=flake`)).status, 404);
+  const features = await json<{ features: { publicFloorVisualizer: boolean; aiFloorVisualizer: boolean }; floorVisualizerAccess: boolean; groups: { items: { key: string }[] }[] }>(
+    await send(ctx, "GET", "/settings/features", created.token),
+  );
+  assert.equal(features.floorVisualizerAccess, false);
+  assert.equal(features.features.publicFloorVisualizer, false);
+  assert.equal(features.features.aiFloorVisualizer, false);
+  assert.equal(features.groups.some((group) => group.items.some((item) => item.key === "publicFloorVisualizer")), false);
+  const blocked = await send(ctx, "PATCH", "/settings/features", created.token, { features: { publicFloorVisualizer: true } });
+  assert.equal(blocked.status, 403);
 });
 
 test("instant quote widget returns ranges, Wisetack when configured, and a qualified lead", async () => {
