@@ -1,8 +1,10 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
+import { featureOn } from "./features";
 import { invoiceBalances } from "./payments";
 import { assertFinance, resolvePeriod } from "./profit";
+import { aiFeaturesAvailable } from "./ai/rep";
 import type { AppDeps, SessionUser } from "./types";
 
 /**
@@ -137,9 +139,62 @@ function present(deps: AppDeps, companyId: string, kind: AccountingProvider) {
   };
 }
 
+function qboOn(deps: AppDeps, companyId: string): boolean {
+  return featureOn(deps.db, companyId, "quickbooksSync");
+}
+
+function waveOn(): boolean {
+  return aiFeaturesAvailable();
+}
+
+function visibleProviders(deps: AppDeps, companyId: string): AccountingProvider[] {
+  return ACCOUNTING_PROVIDERS.filter((kind) => (kind === "quickbooks" ? qboOn(deps, companyId) : waveOn()));
+}
+
+function requireProviderVisible(deps: AppDeps, user: SessionUser, kind: AccountingProvider): void {
+  if (kind === "quickbooks" && !qboOn(deps, user.companyId)) {
+    throw new ApiError(403, "FEATURE_OFF", "QuickBooks Online sync is turned off for this company. The owner can turn it on in Settings > Features.");
+  }
+  if (kind === "wave" && !waveOn()) {
+    throw new ApiError(404, "NOT_AVAILABLE", "This feature is not turned on for this install.");
+  }
+}
+
+function requireAccountingVisible(deps: AppDeps, user: SessionUser): void {
+  if (!visibleProviders(deps, user.companyId).length) {
+    throw new ApiError(404, "NOT_AVAILABLE", "Accounting connectors are turned off for this company.");
+  }
+}
+
+function recordSyncRun(deps: AppDeps, companyId: string, provider: AccountingProvider, status: string, result: unknown, error: string | null, retryOf?: string | null) {
+  run(
+    deps.db,
+    `INSERT INTO accounting_sync_runs (id, company_id, provider, status, started_at, finished_at, result_json, error, retry_of)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `sync_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    companyId,
+    provider,
+    status,
+    deps.now().toISOString(),
+    deps.now().toISOString(),
+    result ? JSON.stringify(result) : null,
+    error,
+    retryOf ?? null,
+  );
+}
+
 export function listAccounting(deps: AppDeps, user: SessionUser) {
   assertFinance(deps.db, user);
-  return { connectors: ACCOUNTING_PROVIDERS.map((kind) => present(deps, user.companyId, kind)) };
+  requireAccountingVisible(deps, user);
+  const runs = many<{ id: string; provider: string; status: string; started_at: string; finished_at: string | null; error: string | null }>(
+    deps.db,
+    `SELECT id, provider, status, started_at, finished_at, error FROM accounting_sync_runs WHERE company_id = ? ORDER BY started_at DESC LIMIT 20`,
+    user.companyId,
+  );
+  return {
+    connectors: visibleProviders(deps, user.companyId).map((kind) => present(deps, user.companyId, kind)),
+    syncRuns: runs.map((row) => ({ id: row.id, provider: row.provider, status: row.status, startedAt: row.started_at, finishedAt: row.finished_at, error: row.error })),
+  };
 }
 
 
@@ -148,6 +203,7 @@ const OAUTH_STATE_TTL_MS = 15 * 60_000;
 export function connectAccounting(deps: AppDeps, user: SessionUser, kindRaw: string) {
   assertFinance(deps.db, user);
   const kind = provider(kindRaw);
+  requireProviderVisible(deps, user, kind);
   const config = liveConfig(kind);
   if (!config) {
     upsert(deps, user.companyId, kind, {
@@ -177,6 +233,7 @@ export function connectAccounting(deps: AppDeps, user: SessionUser, kindRaw: str
 export function disconnectAccounting(deps: AppDeps, user: SessionUser, kindRaw: string) {
   assertFinance(deps.db, user);
   const kind = provider(kindRaw);
+  requireProviderVisible(deps, user, kind);
   upsert(deps, user.companyId, kind, { status: "disconnected", tokens_enc: null, token_expires_at: null, oauth_state: null, external_company_id: null, external_company_name: null, connected_at: null });
   return { connector: present(deps, user.companyId, kind) };
 }
@@ -459,9 +516,10 @@ function syncSet(db: DB, companyId: string) {
 
 const syncing = new Set<string>();
 
-export async function syncAccounting(deps: AppDeps, user: SessionUser, kindRaw: string) {
+export async function syncAccounting(deps: AppDeps, user: SessionUser, kindRaw: string, retryOf?: string | null) {
   assertFinance(deps.db, user);
   const kind = provider(kindRaw);
+  requireProviderVisible(deps, user, kind);
   const row = connection(deps.db, user.companyId, kind);
   if (!row || row.status !== "connected") throw new ApiError(409, "NOT_CONNECTED", `Connect ${PROVIDER_INFO[kind].name} first.`);
   // One sync at a time per connection: two at once would both see a record as "not yet sent" and create it twice.
@@ -495,11 +553,40 @@ export async function syncAccounting(deps: AppDeps, user: SessionUser, kindRaw: 
     }
     // Refunds have no push yet (QuickBooks records them as refund receipts). Say so instead of silently leaving the books overstated.
     if (live && kind === "quickbooks") result.refundsNotPushed = set.refunds;
+    if (live && kind === "quickbooks") {
+      try {
+        const inbound = await pullQuickBooksStatus(deps, row);
+        (result as Result & { inbound?: typeof inbound }).inbound = inbound;
+      } catch (error) {
+        result.errors.push(error instanceof Error ? error.message : "QuickBooks inbound check failed.");
+      }
+    }
     upsert(deps, user.companyId, kind, { last_sync_at: deps.now().toISOString(), last_sync_json: JSON.stringify(result), last_error: result.errors[0] ?? null });
+    recordSyncRun(deps, user.companyId, kind, result.errors.length ? "error" : "ok", result, result.errors[0] ?? null, retryOf);
     return { connector: present(deps, user.companyId, kind), result };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Sync failed.";
+    recordSyncRun(deps, user.companyId, kind, "error", null, message, retryOf);
+    throw error;
   } finally {
     syncing.delete(lock);
   }
+}
+
+async function pullQuickBooksStatus(deps: AppDeps, row: ConnectionRow) {
+  const session: QboSession = {
+    token: await accessToken(deps, row),
+    refresh: (rejected) => accessToken(deps, row, rejected),
+  };
+  const realm = row.external_company_id ?? "";
+  const invoices = await qboQuery<{ Id: string; Balance?: number; TotalAmt?: number; DocNumber?: string }>(session, realm, "select Id, Balance, TotalAmt, DocNumber from Invoice maxresults 50");
+  const payments = await qboQuery<{ Id: string; TotalAmt?: number }>(session, realm, "select Id, TotalAmt from Payment maxresults 50");
+  return { invoices: invoices.length, payments: payments.length, openBalance: invoices.reduce((sum, invoice) => sum + (Number(invoice.Balance) || 0), 0) };
+}
+
+export async function retryAccountingSync(deps: AppDeps, user: SessionUser, kindRaw: string) {
+  const last = one<{ id: string }>(deps.db, `SELECT id FROM accounting_sync_runs WHERE company_id = ? AND provider = ? ORDER BY started_at DESC LIMIT 1`, user.companyId, provider(kindRaw));
+  return syncAccounting(deps, user, kindRaw, last?.id ?? null);
 }
 
 type SyncSet = ReturnType<typeof syncSet>;

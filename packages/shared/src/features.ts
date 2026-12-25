@@ -61,6 +61,8 @@ export const FEATURES = [
   { key: "routeDispatchTracker", label: "Smart route dispatch and On My Way tracker", description: "Optimize a day's stop order and share a live On My Way tracking link.", group: "Optional tools", defaultOn: true },
   { key: "unopenedEstimateFollowUp", label: "24-hour unopened estimate follow-up", description: "List estimates still unopened after 24 hours and send a reminder.", group: "Optional tools", defaultOn: false },
   { key: "publicFloorVisualizer", label: "Public Floor Visualizer", description: "Public white-label floor visualizer for homeowners, with lead capture into Leads.", group: "Optional tools", defaultOn: true },
+  { key: "changeOrders", label: "Change orders with customer e-sign", description: "Create job change orders, capture a customer signature, and update the job total.", group: "Optional tools", defaultOn: false },
+  { key: "quickbooksSync", label: "QuickBooks Online sync", description: "Connect QuickBooks Online and sync customers, estimates, invoices, and payments.", group: "Optional tools", defaultOn: false },
 ] as const satisfies readonly FeatureSpec[];
 
 export type FeatureKey = (typeof FEATURES)[number]["key"];

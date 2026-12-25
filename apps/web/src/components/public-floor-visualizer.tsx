@@ -26,6 +26,7 @@ import { detectUploadScene, estimateFloorQuad, type UploadScene } from "@/lib/pu
 import { prepareVisualizerPhoto, requestFloorSegment, sceneFromSegment } from "@/lib/public-visualizer-segment";
 import { validateVisualizerPhoto } from "@/lib/public-visualizer-upload";
 import { FloorVisualizerEngine, webglAvailable } from "@/lib/visualizer-engine/engine";
+import { InstantQuoteWidget } from "@/components/instant-quote-widget";
 import { buildFlakeTile, recipeFromBlend, type FlakeSwatch } from "@/lib/visualizer-engine/flake-tile";
 
 type Config = {
@@ -85,6 +86,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [picker, setPicker] = useState<null | { mode: "add" } | { mode: "swap"; index: number }>(null);
   const [split, setSplit] = useState(0);
   const [leadOpen, setLeadOpen] = useState(false);
+  const [quoteOpen, setQuoteOpen] = useState(false);
   const [done, setDone] = useState<{ leadNumber: string; blendName: string; roomLabel: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [uploadError, setUploadError] = useState("");
@@ -438,6 +440,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               <span className="lg:hidden">Download</span>
               <span className="hidden lg:inline">Download snapshot</span>
             </button>
+            <button type="button" className="min-h-11 flex-1 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold lg:flex-none lg:px-3" data-testid="open-instant-quote" onClick={() => setQuoteOpen(true)}>Instant quote</button>
             <button type="button" className="min-h-11 flex-1 rounded-lg px-2 py-2 text-[12px] font-bold text-white lg:flex-none lg:px-3" style={{ background: accent }} data-testid="save-design" onClick={() => setLeadOpen(true)}>
               <span className="lg:hidden">Free Estimate</span>
               <span className="hidden lg:inline">Save Design & Get Free Estimate</span>
@@ -731,6 +734,15 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
         onClose={() => setPicker(null)}
         onPick={applyPickedColor}
       />
+
+      {quoteOpen ? (
+        <div className="fixed inset-0 z-40 overflow-auto bg-ink/40 p-4" role="dialog" aria-modal="true">
+          <div className="mx-auto max-w-3xl">
+            <button type="button" className="mb-2 text-sm font-semibold text-white" onClick={() => setQuoteOpen(false)}>Close quote</button>
+            <InstantQuoteWidget slug={slug} blendName={selected?.name} system={tab === "customize" ? "flake" : system} />
+          </div>
+        </div>
+      ) : null}
 
       {leadOpen ? (
         <LeadModal

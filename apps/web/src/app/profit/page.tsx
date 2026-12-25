@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
 import { money } from "@/lib/palette";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 type JobFin = { jobId: string; number: string; title: string; status: string; customerName: string; earnedAt: string | null; revenue: number; revenueSource: string; materials: number; labor: number; otherCosts: number; totalCost: number; profit: number; margin: number | null; collected: number };
 type Report = {
@@ -32,6 +33,7 @@ type Report = {
 const PERIODS: [string, string][] = [["this_month", "This month"], ["last_month", "Last month"], ["this_week", "This week"], ["last_30", "Last 30 days"], ["this_year", "This year"], ["all", "All time"]];
 
 export default function ProfitPage() {
+  const companyFeatures = useCompanyFeatures();
   const [period, setPeriod] = useState("this_month");
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState("");
@@ -62,7 +64,7 @@ export default function ProfitPage() {
             {PERIODS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
           <Button type="button" variant="outline" onClick={() => void downloadCsv(`period=${period}`)}>Export CSV</Button>
-          <Button asChild variant="outline"><Link href="/settings/accounting">QuickBooks / Wave</Link></Button>
+          {companyFeatureOn(companyFeatures, "quickbooksSync") ? <Button asChild variant="outline"><Link href="/settings/accounting">QuickBooks / Wave</Link></Button> : null}
         </div>
       </div>
 

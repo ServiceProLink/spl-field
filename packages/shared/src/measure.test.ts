@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { areaLinearFt, geoAreaSqM, geoPerimeterFt, geometrySqFt, localAreaSqM, localPerimeterFt, normalizeArea, rectangleFromFeet, SQFT_PER_SQM, totalLinearFt, totalSqFt, type GeoPoint } from "./measure.js";
+import { areaLinearFt, floorPlanFromGeometry, geoAreaSqM, geoPerimeterFt, geometrySqFt, localAreaSqM, localEdgeLengthsFt, localPerimeterFt, normalizeArea, rectangleFromFeet, SQFT_PER_SQM, totalLinearFt, totalSqFt, type GeoPoint } from "./measure.js";
 
 // Sample spot (public, not a customer): a rectangle near downtown Pensacola, 24 ft x 30 ft.
 const FT = 0.3048;
@@ -80,6 +80,19 @@ test("manual rectangle and stem wall keep linear feet", () => {
     assert.ok(areaLinearFt(driveway.area) > 100);
     assert.ok(totalLinearFt([driveway.area]) > 100);
   }
+});
+
+test("walk-around floor plan lists each side, sq ft, and perimeter", () => {
+  const points = rectangleFromFeet(20, 24);
+  const sides = localEdgeLengthsFt(points);
+  assert.equal(sides.length, 4);
+  assert.ok(Math.abs(sides[0]! - 20) < 0.2);
+  assert.ok(Math.abs(sides[1]! - 24) < 0.2);
+  const plan = floorPlanFromGeometry({ type: "local", units: "m", points });
+  assert.ok(plan);
+  assert.equal(plan!.sides.length, 4);
+  assert.ok(Math.abs(plan!.sqFt - 480) < 0.2);
+  assert.ok(Math.abs(plan!.perimeterFt - 88) < 0.2);
 });
 
 test("normalizeArea rejects bad input", () => {

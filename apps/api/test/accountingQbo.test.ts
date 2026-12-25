@@ -107,8 +107,10 @@ function fakeIntuit(options: { expireFirstAccess?: boolean; throttleFirst?: bool
       if (sql.includes("'Expense'")) return json({ QueryResponse: { Account: [{ Id: "exp1", Name: "Job Materials" }, { Id: "exp2", Name: "Other" }] } });
       if (sql.includes("from Invoice")) {
         const doc = /DocNumber = '(.*)'/.exec(sql)?.[1];
-        return json({ QueryResponse: { Invoice: store.invoices.filter((i) => i.DocNumber === doc) } });
+        const invoices = doc ? store.invoices.filter((i) => i.DocNumber === doc) : store.invoices;
+        return json({ QueryResponse: { Invoice: invoices } });
       }
+      if (sql.includes("from Payment")) return json({ QueryResponse: { Payment: store.payments } });
     }
     assert.ok(body, `unexpected ${call.method} ${path}`);
     assert.ok(url.searchParams.get("requestid"), `${path} create must carry a requestid`);
@@ -140,6 +142,7 @@ function fakeIntuit(options: { expireFirstAccess?: boolean; throttleFirst?: bool
 }
 
 async function connect(ctx: Ctx, token: string) {
+  await ctx.app.request("/settings/features", { method: "PATCH", headers: auth(token), body: JSON.stringify({ features: { quickbooksSync: true } }) });
   const started = await ctx.app.request("/accounting/quickbooks/connect", { method: "POST", headers: auth(token) });
   assert.equal(started.status, 200);
   const body = (await started.json()) as { authorizeUrl: string };
@@ -149,6 +152,7 @@ async function connect(ctx: Ctx, token: string) {
   return { authorize, state, done };
 }
 
+const enableQbo = (ctx: Ctx, token: string) => ctx.app.request("/settings/features", { method: "PATCH", headers: auth(token), body: JSON.stringify({ features: { quickbooksSync: true } }) });
 const sync = async (ctx: Ctx, token: string) => ctx.app.request("/accounting/quickbooks/sync", { method: "POST", headers: auth(token) });
 const connectionRow = (ctx: Ctx) => ctx.db.prepare(`SELECT * FROM accounting_connections WHERE company_id = 'co_fortress' AND provider = 'quickbooks'`).get() as Record<string, string | null>;
 
@@ -220,7 +224,7 @@ test("QBO sync maps customer, invoice (discount + tax), payment and expense, and
   seedBooks(ctx);
 
   const first = (await (await sync(ctx, owner.token)).json()) as { result: Record<string, any> };
-  assert.deepEqual({ ...first.result, mode: undefined }, { customers: 1, invoices: 1, payments: 1, expenses: 1, matched: 0, updated: 0, conflicts: 0, skipped: 0, refundsNotPushed: 1, errors: [], mode: undefined });
+  assert.deepEqual({ ...first.result, mode: undefined, inbound: undefined }, { customers: 1, invoices: 1, payments: 1, expenses: 1, matched: 0, updated: 0, conflicts: 0, skipped: 0, refundsNotPushed: 1, errors: [], mode: undefined, inbound: undefined });
 
   assert.equal(books.customers[0].DisplayName, "Jane the Boss O'Neil", "colon stripped from the QuickBooks name");
   const invoice = books.invoices[0].body;
@@ -337,6 +341,7 @@ test("QBO production environment uses the production host; sandbox is the defaul
 test("Links made while mock are discarded when the connector goes live, so nothing is skipped", async () => {
   const ctx = createContext();
   const owner = await login(ctx.app, OWNER);
+  await enableQbo(ctx, owner.token);
   for (const key of Object.keys(ENV)) delete process.env[key];
   await ctx.app.request("/accounting/quickbooks/connect", { method: "POST", headers: auth(owner.token) });
   seedBooks(ctx);

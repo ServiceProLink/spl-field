@@ -91,8 +91,9 @@ export function AddressMap({ address, editHref, label = "Location", pin }: { add
   return (
     <section className="rounded-lg border border-line bg-white p-3 text-[12px]" data-testid="address-map">
       <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+      {/* Keep Leaflet panes in this stacking context so dialogs can cover the map. */}
       {spot?.found ? (
-        <div className="relative h-40 overflow-hidden rounded bg-[#e7efe4]">
+        <div className="relative isolate z-0 h-40 overflow-hidden rounded bg-[#e7efe4]">
           <div ref={host} className="h-full w-full" data-testid="address-map-canvas" />
           {note ? <p className="absolute bottom-1 left-1 z-[500] rounded bg-white px-2 py-0.5 text-[10px] shadow">{note}</p> : null}
         </div>

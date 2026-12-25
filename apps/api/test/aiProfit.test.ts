@@ -234,6 +234,7 @@ test("Expenses, job costs and profit: anyone logs a receipt, only owners see tot
   const bank = await (await ctx.app.request("/accounting/export.csv?period=all&format=bank", { headers: auth(owner.token) })).text();
   assert.equal(bank.split("\r\n")[0], "Date,Description,Amount");
 
+  assert.equal((await ctx.app.request("/settings/features", { method: "PATCH", headers: auth(owner.token), body: JSON.stringify({ features: { quickbooksSync: true } }) })).status, 200);
   for (const provider of ["quickbooks", "wave"]) {
     assert.equal((await ctx.app.request(`/accounting/${provider}/connect`, { method: "POST", headers: auth(dawn.token) })).status, 403);
     const connected = await json<{ connector: { status: string; mode: string }; authorizeUrl: string | null }>(await ctx.app.request(`/accounting/${provider}/connect`, { method: "POST", headers: auth(owner.token) }));
@@ -251,6 +252,7 @@ test("Expenses, job costs and profit: anyone logs a receipt, only owners see tot
 test("Accounting live path builds an Intuit authorize URL with state only when keys are set", async () => {
   const ctx = createContext();
   const owner = await login(ctx.app, OWNER);
+  await ctx.app.request("/settings/features", { method: "PATCH", headers: auth(owner.token), body: JSON.stringify({ features: { quickbooksSync: true } }) });
   process.env.QBO_CLIENT_ID = "test-client";
   process.env.QBO_CLIENT_SECRET = "test-secret";
   process.env.QBO_REDIRECT_URI = "https://api.example.test/integrations/accounting/quickbooks/callback";

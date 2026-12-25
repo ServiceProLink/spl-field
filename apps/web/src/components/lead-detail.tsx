@@ -7,6 +7,7 @@ import { AddressFieldsState } from "@/components/address-fields";
 import { DeleteButton } from "@/components/confirm-delete";
 import { CompletenessPill, MissingInfoDraftDialog } from "@/components/lead-completeness";
 import { MeasureHistory } from "@/components/measure-history";
+import { SelfMeasureShare } from "@/components/self-measure-share";
 import { SatelliteMeasure } from "@/components/satellite-measure";
 import { Button } from "@/components/ui/button";
 import { FloorVisualizer } from "@/components/floor-visualizer";
@@ -270,6 +271,7 @@ export function LeadDetailDrawer({
                 {companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? (
                 <div className="mt-1">
                   <MeasureHistory path={`/leads/${lead.id}/measurements`} title="Lead measurements" emptyText="No measurements on this lead yet." />
+                  <div className="mt-2"><SelfMeasureShare leadId={lead.id} /></div>
                 </div>
                 ) : null}
               </div>

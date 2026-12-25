@@ -475,7 +475,7 @@ const BASE_ARTICLES: HelpArticle[] = [
     whenOn: "Sync to QuickBooks or Wave and export your ledger as CSV.",
     keywords: ["quickbooks", "wave", "accounting", "export", "csv", "ledger", "sync"],
     steps: ["Go to Settings > \"Accounting\".", "Connect QuickBooks or Wave and click \"Sync now\".", "Under \"CSV export\", pick a period and download \"Full ledger CSV\", \"Expenses CSV\" or \"Bank-style CSV\"."],
-    notes: ["In the demo, QuickBooks and Wave are mock connectors: nothing reaches a real account. CSV export works for real."],
+    notes: ["In the demo, QuickBooks and Wave are mock connectors: nothing reaches a real account. CSV export works for real.", "QuickBooks Online stays hidden until the owner turns the sync toggle on in Settings > Features."],
   },
   {
     id: "reporting",
@@ -535,7 +535,7 @@ const BASE_ARTICLES: HelpArticle[] = [
 export const HELP_ARTICLES: HelpArticle[] = [...FEATURE_ARTICLES, ...BASE_ARTICLES];
 
 /** Screens that aren't staff features (public or customer pages) and need no article. */
-export const NON_HELP_ROUTES = ["/", "/e/[token]", "/pay/[token]", "/track/[token]", "/v/[slug]", "/privacy", "/privacy/california", "/terms", "/terms/[slug]", "/terms/[slug]/v/[version]", "/signup", "/delete-account", "/feedback", "/demo"];
+export const NON_HELP_ROUTES = ["/", "/e/[token]", "/pay/[token]", "/track/[token]", "/v/[slug]", "/v/[slug]/quote", "/m/[token]", "/co/[token]", "/privacy", "/privacy/california", "/terms", "/terms/[slug]", "/terms/[slug]/v/[version]", "/signup", "/delete-account", "/feedback", "/demo"];
 
 /** Common asks that aren't in the app, so Ask says so instead of inventing steps. */
 export const NOT_IN_APP: { keywords: string[]; answer: string }[] = [

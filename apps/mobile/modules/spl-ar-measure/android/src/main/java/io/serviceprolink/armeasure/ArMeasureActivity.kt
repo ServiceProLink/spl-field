@@ -36,7 +36,7 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
     super.onCreate(savedInstanceState)
     val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     readout = TextView(this).apply {
-      text = "${intent.getStringExtra("label")}: tap each floor corner"
+      text = if (intent.getStringExtra("mode") == "walk") "${intent.getStringExtra("label")}: walk to each corner, aim at the floor, tap Drop corner" else "${intent.getStringExtra("label")}: tap each floor corner"
       textSize = 16f
       setPadding(24, 24, 24, 24)
     }
@@ -53,6 +53,15 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
     val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
     bar.addView(Button(this).apply { text = "Cancel"; setOnClickListener { finishWith(null) } })
     bar.addView(Button(this).apply { text = "Undo"; setOnClickListener { if (points.isNotEmpty()) points.removeAt(points.lastIndex); refresh() } })
+    if (intent.getStringExtra("mode") == "walk") {
+      bar.addView(Button(this).apply {
+        text = "Drop corner"
+        setOnClickListener {
+          tapX = surface.width / 2f
+          tapY = surface.height / 2f
+        }
+      })
+    }
     bar.addView(Button(this).apply { text = "Close shape"; setOnClickListener { closeShape() } })
     root.addView(readout)
     root.addView(surface, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))

@@ -510,7 +510,10 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
                   <Text style={ui.secondaryText}>Measure from satellite</Text>
                 </Pressable>
                 <Pressable style={ui.secondary} onPress={() => { if (dirtyRef.current) { void save().then((ok) => { if (ok) setOnSite(true); }); return; } setOnSite(true); }} testID="open-onsite-measure">
-                  <Text style={ui.secondaryText}>Measure on site</Text>
+                  <Text style={ui.secondaryText}>Measure on site / walk-around</Text>
+                </Pressable>
+                <Pressable style={ui.secondary} onPress={() => void api<{ share: { url: string } }>("/measure-shares", { method: "POST", body: JSON.stringify({ estimateId: estimate.id }) }).then((data) => setNotice(`Self-measure link: ${data.share.url}`)).catch((err: Error) => setError(err.message))} testID="create-self-measure">
+                  <Text style={ui.secondaryText}>Homeowner self-measure link</Text>
                 </Pressable>
               </>
             ) : null}

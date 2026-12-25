@@ -44,11 +44,13 @@ private final class ArMeasureViewController: UIViewController, ARSCNViewDelegate
   private let onDone: ([String: Any]?) -> Void
   private let preferLidar: Bool
   private let titleText: String
+  private let walkMode: Bool
 
   init(options: [String: Any], onDone: @escaping ([String: Any]?) -> Void) {
     self.onDone = onDone
     self.preferLidar = (options["preferLidar"] as? Bool) ?? true
     self.titleText = (options["label"] as? String) ?? "Measure floor"
+    self.walkMode = (options["mode"] as? String) == "walk"
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -60,7 +62,9 @@ private final class ArMeasureViewController: UIViewController, ARSCNViewDelegate
     sceneView.delegate = self
     sceneView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(sceneView)
-    hint.text = "\(titleText): tap each floor corner. Tap the first corner to close."
+    hint.text = walkMode
+      ? "\(titleText): walk to each corner, aim the phone at the floor, then tap Drop corner. Close when you return to the start."
+      : "\(titleText): tap each floor corner. Tap the first corner to close."
     hint.textColor = .white
     hint.numberOfLines = 0
     hint.font = .systemFont(ofSize: 14, weight: .semibold)
@@ -72,10 +76,13 @@ private final class ArMeasureViewController: UIViewController, ARSCNViewDelegate
     let undo = UIButton(type: .system)
     undo.setTitle("Undo", for: .normal)
     undo.addTarget(self, action: #selector(undoTap), for: .touchUpInside)
+    let drop = UIButton(type: .system)
+    drop.setTitle("Drop corner", for: .normal)
+    drop.addTarget(self, action: #selector(dropTap), for: .touchUpInside)
     let close = UIButton(type: .system)
     close.setTitle("Close shape", for: .normal)
     close.addTarget(self, action: #selector(closeTap), for: .touchUpInside)
-    let bar = UIStackView(arrangedSubviews: [cancel, undo, close])
+    let bar = UIStackView(arrangedSubviews: walkMode ? [cancel, undo, drop, close] : [cancel, undo, close])
     bar.axis = .horizontal
     bar.distribution = .equalSpacing
     let stack = UIStackView(arrangedSubviews: [hint, readout, bar])
@@ -114,8 +121,16 @@ private final class ArMeasureViewController: UIViewController, ARSCNViewDelegate
     sceneView.session.pause()
   }
 
+  @objc private func dropTap() {
+    let center = CGPoint(x: sceneView.bounds.midX, y: sceneView.bounds.midY)
+    placeCorner(at: center)
+  }
+
   @objc private func tap(_ gesture: UITapGestureRecognizer) {
-    let loc = gesture.location(in: sceneView)
+    placeCorner(at: gesture.location(in: sceneView))
+  }
+
+  private func placeCorner(at loc: CGPoint) {
     guard let query = sceneView.raycastQuery(from: loc, allowing: .estimatedPlane, alignment: .horizontal),
           let hit = sceneView.session.raycast(query).first else { return }
     let t = hit.worldTransform.columns.3

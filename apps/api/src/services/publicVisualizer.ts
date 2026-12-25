@@ -161,6 +161,9 @@ export function visualizerSettings(db: DB, user: SessionUser, webUrl: string) {
     publicPath,
     publicUrl: `${base}${publicPath}`,
     embedSnippet: `<iframe src="${base}${publicPath}?embed=1" title="${"Floor visualizer"}" style="width:100%;min-height:720px;border:0;" loading="lazy" allow="camera"></iframe>`,
+    quotePath: `${publicPath}/quote`,
+    quoteUrl: `${base}${publicPath}/quote`,
+    quoteEmbedSnippet: `<iframe src="${base}${publicPath}/quote?embed=1" title="${"Instant quote"}" style="width:100%;min-height:760px;border:0;" loading="lazy"></iframe>`,
     customHost: row.visualizer_host,
     canEdit: user.role === "owner",
   };

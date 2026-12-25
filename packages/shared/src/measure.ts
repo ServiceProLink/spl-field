@@ -104,6 +104,69 @@ export function geometrySqFt(geometry: MeasureGeometry): number {
 
 const FT_PER_M = 1 / 0.3048;
 
+const roundFt = (value: number) => Math.round(value * 10) / 10;
+
+/** Each closed-ring side length in feet, in corner order. */
+export function localEdgeLengthsFt(points: LocalPoint[]): number[] {
+  if (points.length < 2) return [];
+  return points.map((point, index) => {
+    const next = points[(index + 1) % points.length]!;
+    return roundFt(Math.hypot(next.x - point.x, next.y - point.y) * FT_PER_M);
+  });
+}
+
+function geoSegmentFt(a: GeoPoint, b: GeoPoint): number {
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  const meters = 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(h)));
+  return roundFt(meters / 0.3048);
+}
+
+/** Each closed-ring geodesic side length in feet, in corner order. */
+export function geoEdgeLengthsFt(points: GeoPoint[]): number[] {
+  if (points.length < 2) return [];
+  return points.map((point, index) => geoSegmentFt(point, points[(index + 1) % points.length]!));
+}
+
+export type FloorPlanSide = { index: number; lengthFt: number; label: string };
+
+export type FloorPlan = {
+  points: LocalPoint[];
+  sides: FloorPlanSide[];
+  sqFt: number;
+  perimeterFt: number;
+};
+
+/** Top-down 2D plan from local floor-plane meters. Geo traces are projected around the first corner. */
+export function floorPlanFromGeometry(geometry: MeasureGeometry): FloorPlan | null {
+  let points: LocalPoint[] = [];
+  if (geometry.type === "local") points = geometry.points;
+  else if (geometry.type === "geo" && geometry.points.length >= 3) {
+    const origin = geometry.points[0]!;
+    const metersPerDegLat = 111_320;
+    const metersPerDegLng = 111_320 * Math.cos(rad(origin.lat));
+    points = geometry.points.map((point) => ({
+      x: (point.lng - origin.lng) * metersPerDegLng,
+      y: (point.lat - origin.lat) * metersPerDegLat,
+    }));
+  } else {
+    return null;
+  }
+  if (points.length < 3) return null;
+  const sides = localEdgeLengthsFt(points).map((lengthFt, index) => ({
+    index: index + 1,
+    lengthFt,
+    label: `Side ${index + 1}`,
+  }));
+  return {
+    points,
+    sides,
+    sqFt: geometrySqFt({ type: "local", units: "m", points }),
+    perimeterFt: localPerimeterFt(points),
+  };
+}
+
 /** Closed-ring perimeter of floor-plane points, in feet. */
 export function localPerimeterFt(points: LocalPoint[]): number {
   if (points.length < 2) return 0;

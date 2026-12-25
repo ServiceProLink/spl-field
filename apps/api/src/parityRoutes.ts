@@ -51,6 +51,8 @@ const FEATURE_PATHS: { pattern: RegExp; key: string }[] = [
   { pattern: /^\/(estimates|leads|jobs)\/[^/]+\/visualizations/, key: "aiFloorVisualizer" },
   { pattern: /^\/(estimates|leads|jobs)\/[^/]+\/measurements/, key: "satelliteArMeasuring" },
   { pattern: /^\/settings\/measure/, key: "satelliteArMeasuring" },
+  { pattern: /^\/measure-shares/, key: "satelliteArMeasuring" },
+  { pattern: /^\/(jobs\/[^/]+\/)?change-orders/, key: "changeOrders" },
   { pattern: /^\/estimates\/walk-and-talk/, key: "voiceToEstimate" },
   { pattern: /^\/jobs\/[^/]+\/(marketing|review-request)/, key: "beforeAfterMarketing" },
   { pattern: /^\/dispatch\/route/, key: "routeDispatchTracker" },

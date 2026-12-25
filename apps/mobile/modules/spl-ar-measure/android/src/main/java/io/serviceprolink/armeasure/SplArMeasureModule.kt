@@ -34,6 +34,7 @@ class SplArMeasureModule : Module() {
       val intent = Intent(activity, ArMeasureActivity::class.java)
       intent.putExtra("label", options["label"] as? String ?: "Measure floor")
       intent.putExtra("preferLidar", options["preferLidar"] as? Boolean ?: true)
+      intent.putExtra("mode", options["mode"] as? String ?: "tap")
       activity.startActivity(intent)
     }
   }

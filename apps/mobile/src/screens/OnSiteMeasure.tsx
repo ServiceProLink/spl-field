@@ -1,4 +1,4 @@
-import { geometrySqFt, MEASURE_KINDS, rectangleFromFeet, type MeasureKind, type MeasuredArea } from "@serviceprolink/shared";
+import { floorPlanFromGeometry, geometrySqFt, MEASURE_KINDS, rectangleFromFeet, type MeasureKind, type MeasuredArea } from "@serviceprolink/shared";
 import * as ImagePicker from "expo-image-picker";
 import { useState } from "react";
 import { Image, Pressable, ScrollView, View } from "react-native";
@@ -24,6 +24,7 @@ export function OnSiteMeasureScreen({ estimateId, onBack, onSaved }: { estimateI
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [planArea, setPlanArea] = useState<MeasuredArea | null>(null);
 
   const length = Number(lengthFt) || 0;
   const width = Number(widthFt) || 0;
@@ -63,17 +64,22 @@ export function OnSiteMeasureScreen({ estimateId, onBack, onSaved }: { estimateI
     }
   }
 
-  async function startAr() {
+  async function startAr(mode: "tap" | "walk" = "tap") {
     setError("");
-    const area = await ar.start({ label: label.trim() || "Area", kind, preferLidar: true });
+    const area = await ar.start({ label: label.trim() || "Area", kind, preferLidar: true, mode });
     if (!area) {
       setNotice(ar.lidar ? "AR capture was cancelled. You can type length and width instead." : "This phone has no LiDAR floor lock. Type length and width, or walk the space with a tape.");
       return;
     }
+    setPlanArea(area);
+  }
+
+  async function savePlan() {
+    if (!planArea) return;
     setBusy(true);
     try {
-      const saved = await saveArAreaToEstimate(estimateId, area);
-      onSaved(`Saved ${area.label} from ${area.accuracy?.method === "lidar" ? "LiDAR" : "AR"}: ${area.sqFt} sq ft. Total ${saved.totalSqFt} sq ft.`);
+      const saved = await saveArAreaToEstimate(estimateId, planArea);
+      onSaved(`Saved ${planArea.label}: ${planArea.sqFt} sq ft · ${planArea.linearFt ?? 0} linear ft. Total ${saved.totalSqFt} sq ft.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Didn't save.");
     } finally {
@@ -109,12 +115,28 @@ export function OnSiteMeasureScreen({ estimateId, onBack, onSaved }: { estimateI
       <Pressable style={ui.secondary} onPress={() => void capturePhoto()}><Text style={ui.secondaryText}>Photograph the space</Text></Pressable>
       {photo ? <Image source={{ uri: photo }} style={{ width: "100%", height: 160, borderRadius: 10, marginTop: 8 }} /> : null}
       {ar.available ? (
-        <Pressable style={ui.primary} onPress={() => void startAr()} disabled={busy} testID="start-ar-measure">
-          <Text style={ui.primaryText}>{ar.lidar ? "Measure with LiDAR" : "Measure with AR"}</Text>
-        </Pressable>
+        <>
+          <Pressable style={ui.primary} onPress={() => void startAr("tap")} disabled={busy} testID="start-ar-measure">
+            <Text style={ui.primaryText}>{ar.lidar ? "Measure with LiDAR" : "Measure with AR"}</Text>
+          </Pressable>
+          <Pressable style={ui.secondary} onPress={() => void startAr("walk")} disabled={busy} testID="start-walk-around">
+            <Text style={ui.secondaryText}>Walk-around perimeter</Text>
+          </Pressable>
+        </>
       ) : (
         <Text style={ui.hint}>{ar.fallbackHint} Length × width works on every phone.</Text>
       )}
+      {planArea ? (
+        <View style={{ marginTop: 8, gap: 4 }} testID="ar-floor-plan">
+          <Text style={ui.body}>{planArea.sqFt} sq ft · {planArea.linearFt ?? floorPlanFromGeometry(planArea.geometry)?.perimeterFt ?? 0} linear ft</Text>
+          {(floorPlanFromGeometry(planArea.geometry)?.sides ?? []).map((side) => (
+            <Text key={side.index} style={ui.meta}>{side.label}: {side.lengthFt} ft</Text>
+          ))}
+          <Pressable style={ui.primary} onPress={() => void savePlan()} disabled={busy} testID="save-ar-plan">
+            <Text style={ui.primaryText}>{busy ? "Saving…" : "Save floor plan"}</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {notice ? <Text style={ui.notice}>{notice}</Text> : null}
       <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void saveManual()} testID="save-manual-measure">

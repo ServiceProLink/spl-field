@@ -160,7 +160,7 @@ Not in this slice: customer portal, PDF completion packets (the share link is HT
 
 ## Company feature toggles
 
-The company owner turns optional tools on or off in **Settings > Features**. When a tool is off, its buttons, estimate panels, schedule controls, job sections, and customer estimate widgets stay hidden. Saved data stays in place if the tool is turned back on. **24-hour unopened estimate follow-up** starts off. The other optional tools start on.
+The company owner turns optional tools on or off in **Settings > Features**. When a tool is off, its buttons, estimate panels, schedule controls, job sections, and customer estimate widgets stay hidden. Saved data stays in place if the tool is turned back on. **24-hour unopened estimate follow-up**, **Change orders**, and **QuickBooks Online sync** start off. The other optional tools start on.
 
 ## Floor visualizer
 
@@ -179,9 +179,23 @@ Office users can open **Walk & Talk Voice Estimate** on a new estimate, an estim
 - `POST /estimates/walk-and-talk/apply` writes the reviewed lines. Price-book prices are re-read on the server. Unmatched items stay as editable custom lines.
 - With `OPENAI_API_KEY` unset, transcription is skipped and the local parser runs, so tests and demo mode do not need a live key.
 
+## Walk-around measuring and homeowner self-measure
+
+Alongside satellite tracing and on-site AR / LiDAR corner taps, estimators can use **Walk-around perimeter**. On the phone they walk each corner and drop a point; on the web they tap the 2D plan. SPL Field stores the polygon, each side length, square feet, and perimeter linear feet, and the office can apply that square footage to the estimate. **Homeowner self-measure** creates a share link (`/m/<token>`) from a lead or estimate. The homeowner traces the area or types dimensions (and can attach a photo). Submitted measurements land on that lead or estimate.
+
 ## Public Floor Visualizer
 
 Each company can share a white-label homeowner visualizer at `/v/<company-slug>` when Settings > Features > Public Floor Visualizer is on. The page uses that company's logo, name, and phone, a Torginol 1/4" flake catalog in three sections (stocked flakes, Premium Flakes, and All Torginol Blends), and sample rooms. Homeowners can upload a floor photo, compare before and after, build a custom flake mix, and submit Save Design & Get Free Estimate. That creates a Lead tagged Public Floor Visualizer for that company only. Settings > Features shows the public URL, website embed snippet, and an optional custom hostname. Turning the feature off hides the setup card and makes the public page unavailable. A Visualizer Only company can leave this on and turn the other optional tools off.
+
+The same visualizer is paired with an **Instant Quote Widget** at `/v/<company-slug>/quote` (also opened from the visualizer). The homeowner picks the space, square feet, and floor system, sees Good / Better / Best ranges from the company price book, can open the Wisetack prequal link when financing is configured, and submits a qualified lead tagged Instant Quote Widget. Settings > Features includes the quote URL and embed snippet.
+
+## Change orders
+
+When Settings > Features > **Change orders with customer e-sign** is on, the job page can create a change order with add / adjust / remove lines. The customer signs in person or on `/co/<token>`. SPL Field stores the signed PDF, updates the job lines and job total, and keeps the feature completely hidden when the toggle is off.
+
+## QuickBooks Online sync
+
+When Settings > Features > **QuickBooks Online sync** is on, Settings > Accounting can connect QuickBooks Online (OAuth when `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, and `QBO_REDIRECT_URI` are set; otherwise a local mock). Sync pushes customers, invoices, and payments, pulls a QuickBooks invoice and payment status check, and keeps a sync log with retry. The Accounting entry stays hidden while the toggle is off.
 
 ## Price book and payments (GB-3, GB-6)
 

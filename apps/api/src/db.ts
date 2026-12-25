@@ -885,6 +885,73 @@ function migrateDispatchTracking(db: DB): void {
   ensureColumn(db, "estimates", "unopened_followup_at", "TEXT");
   ensureColumn(db, "companies", "unopened_estimate_followup", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "companies", "unopened_estimate_auto", "INTEGER NOT NULL DEFAULT 0");
+  migrateFiveFeatureBatch(db);
+}
+
+function migrateFiveFeatureBatch(db: DB): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS measure_shares (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    lead_id TEXT,
+    estimate_id TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    submitted_at TEXT,
+    revoked_at TEXT
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS measure_shares_lead ON measure_shares(company_id, lead_id)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS measure_shares_estimate ON measure_shares(company_id, estimate_id)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS change_orders (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    job_id TEXT NOT NULL,
+    number TEXT NOT NULL,
+    status TEXT NOT NULL,
+    title TEXT NOT NULL,
+    notes TEXT,
+    public_token TEXT NOT NULL UNIQUE,
+    subtotal REAL NOT NULL DEFAULT 0,
+    total REAL NOT NULL DEFAULT 0,
+    previous_job_total REAL,
+    new_job_total REAL,
+    signature_data TEXT,
+    signer_name TEXT,
+    signed_at TEXT,
+    signed_via TEXT,
+    pdf_path TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS change_orders_job ON change_orders(company_id, job_id, created_at)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS change_order_lines (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    change_order_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'service',
+    name TEXT NOT NULL,
+    description TEXT,
+    unit TEXT,
+    qty REAL NOT NULL DEFAULT 1,
+    unit_price REAL NOT NULL DEFAULT 0,
+    action TEXT NOT NULL DEFAULT 'add'
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS change_order_lines_co ON change_order_lines(change_order_id, position)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS accounting_sync_runs (
+    id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    status TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    result_json TEXT,
+    error TEXT,
+    retry_of TEXT
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS accounting_sync_runs_company ON accounting_sync_runs(company_id, provider, started_at)`);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

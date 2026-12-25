@@ -1,6 +1,6 @@
 import { Platform } from "react-native";
 import { requireOptionalNativeModule } from "expo";
-import { geometrySqFt, type MeasuredArea } from "@serviceprolink/shared";
+import { geometrySqFt, localPerimeterFt, type MeasuredArea } from "@serviceprolink/shared";
 import { api } from "../api";
 import type { ArMeasureOptions, ArNativeResult, ArSupport, SplArMeasureNative } from "./types";
 
@@ -36,8 +36,9 @@ export function toMeasuredArea(result: ArNativeResult, options: ArMeasureOptions
     source: "ar",
     geometry,
     sqFt: geometrySqFt(geometry),
-    accuracy: { method: result.method, estErrorPct: result.estErrorPct },
-    capturedWith: result.device,
+    linearFt: localPerimeterFt(result.points),
+    accuracy: { method: options.mode === "walk" ? "walk_around" : result.method, estErrorPct: result.estErrorPct },
+    capturedWith: options.mode === "walk" ? `${result.device} · walk-around` : result.device,
   };
 }
 
