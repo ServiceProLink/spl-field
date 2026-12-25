@@ -102,7 +102,7 @@ def main() -> None:
     MASKS.mkdir(parents=True, exist_ok=True)
     save_jpg(commercial_bay(), ROOMS / "commercial-bay.jpg")
     save_mask([(0, 719), (1279, 719), (1279, 400), (1070, 318), (210, 318), (0, 400)], MASKS / "commercial-bay-mask.png")
-    save_mask([(0, 719), (1279, 719), (1279, 468), (1188, 408), (96, 408), (0, 468)], MASKS / "3car-garage-mask.png")
+    save_mask([(0, 719), (1279, 719), (1279, 477), (1049, 404), (219, 404), (0, 479)], MASKS / "3car-garage-mask.png")
     save_jpg(preview_3d("garage"), ROOMS / "garage-3d.jpg")
     save_jpg(preview_3d("warehouse"), ROOMS / "warehouse-3d.jpg")
     save_jpg(preview_3d("hangar"), ROOMS / "hangar-3d.jpg")

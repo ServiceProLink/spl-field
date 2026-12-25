@@ -129,10 +129,10 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     maskImage: "/visualizer/masks/3car-garage-mask.png",
     floorQuad: {
       quadImage: [
-        [96, 408],
-        [1188, 408],
-        [1360, 719],
-        [-80, 719],
+        [219, 404],
+        [1049, 404],
+        [2100, 719],
+        [-760, 719],
       ],
       worldInches: { width: 360, depth: 264 },
     },
@@ -141,10 +141,10 @@ export const SAMPLE_ROOMS: SampleRoom[] = [
     mask: normPoly([
       [0, 719],
       [1279, 719],
-      [1279, 468],
-      [1188, 408],
-      [96, 408],
-      [0, 468],
+      [1279, 477],
+      [1049, 404],
+      [219, 404],
+      [0, 479],
     ]),
   },
   {
