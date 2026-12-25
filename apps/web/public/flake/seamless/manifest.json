@@ -1,0 +1,278 @@
+{
+  "swatchInches": 7.5,
+  "tiles": {
+    "basil": {
+      "src": "/flake/basil.jpg",
+      "seamless": "/flake/seamless/basil.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "bluejay": {
+      "src": "/flake/bluejay.jpg",
+      "seamless": "/flake/seamless/bluejay.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "cabin-fever": {
+      "src": "/flake/cabin-fever.jpg",
+      "seamless": "/flake/seamless/cabin-fever.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "cardinal": {
+      "src": "/flake/cardinal.jpg",
+      "seamless": "/flake/seamless/cardinal.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "chestnut": {
+      "src": "/flake/chestnut.jpg",
+      "seamless": "/flake/seamless/chestnut.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 106.66666666666667
+    },
+    "cinnamon": {
+      "src": "/flake/cinnamon.jpg",
+      "seamless": "/flake/seamless/cinnamon.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "coffee-bean": {
+      "src": "/flake/coffee-bean.jpg",
+      "seamless": "/flake/seamless/coffee-bean.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "coyote": {
+      "src": "/flake/coyote.jpg",
+      "seamless": "/flake/seamless/coyote.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    },
+    "creekbed": {
+      "src": "/flake/creekbed.jpg",
+      "seamless": "/flake/seamless/creekbed.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    },
+    "cyberspace": {
+      "src": "/flake/cyberspace.jpg",
+      "seamless": "/flake/seamless/cyberspace.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "domino": {
+      "src": "/flake/domino.jpg",
+      "seamless": "/flake/seamless/domino.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "driftwood": {
+      "src": "/flake/driftwood.jpg",
+      "seamless": "/flake/seamless/driftwood.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "fog": {
+      "src": "/flake/fog.jpg",
+      "seamless": "/flake/seamless/fog.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "fortress": {
+      "src": "/flake/fortress.jpg",
+      "seamless": "/flake/seamless/fortress.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "granite": {
+      "src": "/flake/granite.jpg",
+      "seamless": "/flake/seamless/granite.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 106.66666666666667
+    },
+    "graphite": {
+      "src": "/flake/graphite.jpg",
+      "seamless": "/flake/seamless/graphite.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    },
+    "gravel": {
+      "src": "/flake/gravel.jpg",
+      "seamless": "/flake/seamless/gravel.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    },
+    "hog": {
+      "src": "/flake/hog.jpg",
+      "seamless": "/flake/seamless/hog.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "latte": {
+      "src": "/flake/latte.jpg",
+      "seamless": "/flake/seamless/latte.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "madras": {
+      "src": "/flake/madras.jpg",
+      "seamless": "/flake/seamless/madras.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "nightfall": {
+      "src": "/flake/nightfall.jpg",
+      "seamless": "/flake/seamless/nightfall.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 106.66666666666667
+    },
+    "nutmeg": {
+      "src": "/flake/nutmeg.jpg",
+      "seamless": "/flake/seamless/nutmeg.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "olive-grove": {
+      "src": "/flake/olive-grove.jpg",
+      "seamless": "/flake/seamless/olive-grove.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "orbit": {
+      "src": "/flake/orbit.jpg",
+      "seamless": "/flake/seamless/orbit.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    },
+    "outback": {
+      "src": "/flake/outback.jpg",
+      "seamless": "/flake/seamless/outback.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    },
+    "pebble-beach": {
+      "src": "/flake/pebble-beach.jpg",
+      "seamless": "/flake/seamless/pebble-beach.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "pecan": {
+      "src": "/flake/pecan.jpg",
+      "seamless": "/flake/seamless/pecan.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "river-rock": {
+      "src": "/flake/river-rock.jpg",
+      "seamless": "/flake/seamless/river-rock.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "sandstone": {
+      "src": "/flake/sandstone.jpg",
+      "seamless": "/flake/seamless/sandstone.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "sea-serpent": {
+      "src": "/flake/sea-serpent.jpg",
+      "seamless": "/flake/seamless/sea-serpent.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "shoreline": {
+      "src": "/flake/shoreline.jpg",
+      "seamless": "/flake/seamless/shoreline.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    },
+    "silver-bells": {
+      "src": "/flake/silver-bells.jpg",
+      "seamless": "/flake/seamless/silver-bells.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    },
+    "slatestone": {
+      "src": "/flake/slatestone.jpg",
+      "seamless": "/flake/seamless/slatestone.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "smoke": {
+      "src": "/flake/smoke.jpg",
+      "seamless": "/flake/seamless/smoke.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "stone": {
+      "src": "/flake/stone.jpg",
+      "seamless": "/flake/seamless/stone.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 106.66666666666667
+    },
+    "stonehenge": {
+      "src": "/flake/stonehenge.jpg",
+      "seamless": "/flake/seamless/stonehenge.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    },
+    "tidal-wave": {
+      "src": "/flake/tidal-wave.jpg",
+      "seamless": "/flake/seamless/tidal-wave.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 106.66666666666667
+    },
+    "twilight": {
+      "src": "/flake/twilight.jpg",
+      "seamless": "/flake/seamless/twilight.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 80.0
+    },
+    "wombat": {
+      "src": "/flake/wombat.jpg",
+      "seamless": "/flake/seamless/wombat.webp",
+      "width": 912,
+      "height": 912,
+      "texPxPerInch": 213.33333333333334
+    }
+  }
+}

@@ -20,7 +20,12 @@ test("default catalog covers every floor system and color filter", () => {
   for (const filter of COLOR_FILTERS) {
     assert.ok(catalog.some((item) => item.filters.includes(filter)), filter);
   }
-  assert.equal(SAMPLE_ROOMS.length, 6);
+  assert.equal(SAMPLE_ROOMS.length, 5);
+  assert.deepEqual(SAMPLE_ROOMS.map((item) => item.label), ["2-Car Garage", "Back Patio", "Pool Deck", "Front Porch", "Basement"]);
+  for (const room of SAMPLE_ROOMS) {
+    assert.ok(room.maskImage?.startsWith("/visualizer/masks/"), room.id);
+    assert.ok(room.floorQuad, room.id);
+  }
   const flake = catalog.filter((item) => item.system === "flake");
   const flakeNames = flake.map((item) => item.name);
   assert.equal(new Set(flakeNames).size, flakeNames.length);
@@ -39,14 +44,15 @@ test("default catalog covers every floor system and color filter", () => {
   assert.equal(stockedFlakesHeading("Bayou Floors", "bayou-floors"), "Bayou Floors Stocked Flakes");
 });
 
-test("basement floor mask cuts the left column out of the coating", () => {
+test("approved preset rooms keep pixel masks and the garage stem-wall maps", () => {
+  const garage = SAMPLE_ROOMS.find((item) => item.id === "garage-2");
   const basement = SAMPLE_ROOMS.find((item) => item.id === "basement");
-  assert.ok(basement);
-  const leftWall = basement.mask.filter((point) => point[0] <= 0.13 && point[1] < 0.9);
-  assert.ok(leftWall.some((point) => point[0] >= 0.10 && point[0] <= 0.12 && point[1] <= 0.57), "mask should meet the floor just right of the column");
-  assert.ok(leftWall.some((point) => point[0] >= 0.09 && point[0] <= 0.12 && point[1] >= 0.57), "mask should follow the column down to its base");
-  assert.ok(basement.mask.some((point) => point[0] === 0 && point[1] >= 0.61 && point[1] <= 0.63), "floor in front of the column stays inside the mask");
-  assert.equal(basement.mask.some((point) => point[0] === 0 && point[1] < 0.61), false);
+  const pool = SAMPLE_ROOMS.find((item) => item.id === "pool-deck");
+  assert.equal(garage?.floorMaskImage, "/visualizer/masks/2car-garage-floor-mask.png");
+  assert.equal(garage?.stemMaskImage, "/visualizer/masks/2car-garage-stem-baseboard-mask.png");
+  assert.equal(basement?.maskImage, "/visualizer/masks/basement-mask.png");
+  assert.equal(pool?.maskImage, "/visualizer/masks/pool-deck-mask.png");
+  assert.ok(pool?.holes?.length);
 });
 
 test("custom blend validation normalizes shares to 100 and rejects bad mixes", () => {

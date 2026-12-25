@@ -17,8 +17,8 @@ import {
   type SampleRoom,
 } from "@serviceprolink/shared";
 import { API_URL } from "@/lib/api";
-import { canvasToPng, renderVisualizerCanvas } from "@/lib/public-visualizer-render";
-import { publicPreviewRequestBody, validateVisualizerPhoto } from "@/lib/public-visualizer-upload";
+import { canvasToPng, clearVisualizerLightingCache, detectUploadScene, renderVisualizerCanvas, type UploadScene } from "@/lib/public-visualizer-render";
+import { validateVisualizerPhoto } from "@/lib/public-visualizer-upload";
 
 type Config = {
   company: { name: string; slug: string; phone: string | null; logoUrl: string | null; accent: string };
@@ -48,7 +48,6 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [room, setRoom] = useState<SampleRoom | null>(null);
   const [uploadSrc, setUploadSrc] = useState<string | null>(null);
   const [uploadFile, setUploadFile] = useState<string | null>(null);
-  const [aiAfterSrc, setAiAfterSrc] = useState<string | null>(null);
   const [system, setSystem] = useState<FloorSystemId>("flake");
   const [blendId, setBlendId] = useState("");
   const [tab, setTab] = useState<Tab>("blends");
@@ -63,7 +62,6 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [split, setSplit] = useState(0);
   const [leadOpen, setLeadOpen] = useState(false);
   const [done, setDone] = useState<{ leadNumber: string; blendName: string; roomLabel: string } | null>(null);
-  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [uploadError, setUploadError] = useState("");
   const [photoSize, setPhotoSize] = useState({ width: 0, height: 0 });
@@ -73,7 +71,12 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const afterRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
+  const uploadSceneRef = useRef<UploadScene | null>(null);
   const dragRef = useRef(false);
+  const [refineOpen, setRefineOpen] = useState(false);
+  const [refineMode, setRefineMode] = useState<"add" | "erase" | "quad">("add");
+  const quadDragRef = useRef<number | null>(null);
+  const paintSeq = useRef(0);
 
   const recipe = useMemo(() => (tab === "customize" ? normalizeCustomBlend({ chipSize, chips }) : null), [tab, chipSize, chips]);
   const blends = useMemo(() => (config?.blends ?? []).filter((item) => item.system === system && blendMatchesQuery(item, query, filter)), [config, system, query, filter]);
@@ -112,7 +115,10 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   async function paint() {
     const src = uploadFile || room?.image;
     if (!src || !selected) return;
+    const token = ++paintSeq.current;
+    if (afterRef.current) afterRef.current.dataset.ready = "0";
     const image = await loadImage(src);
+    if (token !== paintSeq.current) return;
     imageRef.current = image;
     setPhotoSize({ width: image.naturalWidth, height: image.naturalHeight });
     if (beforeRef.current) {
@@ -121,14 +127,23 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
     }
     if (afterRef.current) {
-      if (aiAfterSrc) {
-        const after = await loadImage(aiAfterSrc);
-        afterRef.current.width = after.naturalWidth;
-        afterRef.current.height = after.naturalHeight;
-        afterRef.current.getContext("2d")?.drawImage(after, 0, 0);
-      } else {
-        await renderVisualizerCanvas(afterRef.current, { image, room: uploadFile ? null : room, blend: selected, recipe, system: tab === "customize" ? "flake" : system });
-      }
+      if (uploadFile && !uploadSceneRef.current) uploadSceneRef.current = detectUploadScene(image);
+      const offscreen = document.createElement("canvas");
+      await renderVisualizerCanvas(offscreen, {
+        image,
+        room: uploadFile ? null : room,
+        blend: selected,
+        recipe,
+        system: tab === "customize" ? "flake" : system,
+        uploadScene: uploadFile ? uploadSceneRef.current : null,
+      });
+      if (token !== paintSeq.current || !afterRef.current) return;
+      afterRef.current.width = offscreen.width;
+      afterRef.current.height = offscreen.height;
+      afterRef.current.dataset.ready = offscreen.dataset.ready;
+      afterRef.current.dataset.blend = offscreen.dataset.blend;
+      afterRef.current.dataset.room = uploadFile ? "upload" : room?.id ?? "";
+      afterRef.current.getContext("2d")?.drawImage(offscreen, 0, 0);
     }
     measureStage();
   }
@@ -147,7 +162,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   useEffect(() => {
     void paint().catch((err: Error) => setNotice(err.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room, uploadFile, aiAfterSrc, selected, recipe, system, tab]);
+  }, [room, uploadFile, selected, recipe, system, tab]);
 
   useEffect(() => {
     const update = () => {
@@ -163,7 +178,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       window.removeEventListener("resize", update);
       observer?.disconnect();
     };
-  }, [room, uploadFile, aiAfterSrc, selected, recipe, system, tab, compactStage, photoSize.width, photoSize.height, config]);
+  }, [room, uploadFile, selected, recipe, system, tab, compactStage, photoSize.width, photoSize.height, config]);
 
   function splitFromClientX(clientX: number) {
     const stage = stageRef.current;
@@ -171,36 +186,6 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     const rect = stage.getBoundingClientRect();
     const x = clientX - rect.left - imageBox.left;
     setSplit(Math.max(0, Math.min(100, (x / imageBox.width) * 100)));
-  }
-
-  async function requestAiPreview(dataUrl: string) {
-    setBusy(true);
-    setNotice("");
-    try {
-      const response = await fetch(`${API_URL}/public/visualizer/${encodeURIComponent(slug)}/preview`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(publicPreviewRequestBody({
-          dataBase64: dataUrl,
-          blendId: selected?.id,
-          floorSystem: tab === "customize" ? "flake" : system,
-          customBlend: recipe,
-        })),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data.dataBase64 && data.mode === "openai") {
-        setAiAfterSrc(`data:image/png;base64,${data.dataBase64}`);
-        setNotice("Preview ready.");
-      } else {
-        setAiAfterSrc(null);
-        setNotice("Showing an instant coating preview of your photo.");
-      }
-    } catch {
-      setAiAfterSrc(null);
-      setNotice("Showing an instant coating preview of your photo.");
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function onUpload(fileList: FileList | null, input?: HTMLInputElement | null) {
@@ -220,19 +205,72 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       reader.onerror = () => reject(new Error("That photo couldn't be read."));
       reader.readAsDataURL(file);
     });
+    uploadSceneRef.current = null;
+    clearVisualizerLightingCache();
     setUploadFile(dataUrl);
     setUploadSrc(dataUrl);
-    setAiAfterSrc(null);
     setRoom(null);
     setRoomOpen(false);
+    setRefineOpen(false);
+    setNotice("Floor detected. Switch colors instantly, or refine the mask if an edge was missed.");
   }
 
-  useEffect(() => {
-    if (!uploadFile || !selected) return;
-    void requestAiPreview(uploadFile);
-    // Re-render the uploaded photo whenever the chosen floor changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uploadFile, selected?.id, recipe, system, tab, slug]);
+  function imagePoint(clientX: number, clientY: number) {
+    const canvas = afterRef.current;
+    const scene = uploadSceneRef.current;
+    if (!canvas || !scene) return null;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / rect.width) * scene.width,
+      y: ((clientY - rect.top) / rect.height) * scene.height,
+    };
+  }
+
+  function dragQuad(clientX: number, clientY: number, start: boolean) {
+    const scene = uploadSceneRef.current;
+    const point = imagePoint(clientX, clientY);
+    if (!scene || !point) return;
+    if (start) {
+      let best = 0;
+      let bestDist = Infinity;
+      scene.quad.quadImage.forEach((corner, index) => {
+        const dist = (corner[0] - point.x) ** 2 + (corner[1] - point.y) ** 2;
+        if (dist < bestDist) {
+          best = index;
+          bestDist = dist;
+        }
+      });
+      quadDragRef.current = bestDist < 40 ** 2 ? best : null;
+    }
+    const index = quadDragRef.current;
+    if (index == null) return;
+    const next = scene.quad.quadImage.map((corner) => [...corner] as [number, number]) as typeof scene.quad.quadImage;
+    next[index] = [point.x, point.y];
+    scene.quad = { ...scene.quad, quadImage: next };
+    void paint();
+  }
+
+  function paintBrush(clientX: number, clientY: number) {
+    const scene = uploadSceneRef.current;
+    const canvas = afterRef.current;
+    if (!scene || !canvas || !imageBox.width) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round(((clientX - rect.left) / rect.width) * scene.width);
+    const y = Math.round(((clientY - rect.top) / rect.height) * scene.height);
+    const radius = Math.max(8, Math.round(scene.width * 0.018));
+    const value = refineMode === "add" ? 1 : 0;
+    for (let oy = -radius; oy <= radius; oy += 1) {
+      for (let ox = -radius; ox <= radius; ox += 1) {
+        if (ox * ox + oy * oy > radius * radius) continue;
+        const px = x + ox;
+        const py = y + oy;
+        if (px < 0 || py < 0 || px >= scene.width || py >= scene.height) continue;
+        scene.mask[py * scene.width + px] = value;
+      }
+    }
+    clearVisualizerLightingCache();
+    void paint();
+  }
 
   function download() {
     const canvas = afterRef.current;
@@ -275,6 +313,11 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {uploadFile ? (
+              <button type="button" className="min-h-11 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold" data-testid="refine-floor" onClick={() => setRefineOpen((open) => !open)}>
+                {refineOpen ? "Done refining" : "Refine floor"}
+              </button>
+            ) : null}
             <button type="button" className="min-h-11 flex-1 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold lg:flex-none lg:px-3" data-testid="change-room" onClick={() => setRoomOpen(true)}>Change Room</button>
             <button type="button" className="min-h-11 flex-1 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold lg:flex-none lg:px-3" data-testid="download-snapshot" onClick={download}>
               <span className="lg:hidden">Download</span>
@@ -297,12 +340,23 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             ref={stageRef}
             className="absolute inset-0 touch-none"
             onPointerDown={(event) => {
+              if (refineOpen && uploadFile) {
+                dragRef.current = true;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                if (refineMode === "quad") dragQuad(event.clientX, event.clientY, true);
+                else paintBrush(event.clientX, event.clientY);
+                return;
+              }
               dragRef.current = true;
               event.currentTarget.setPointerCapture(event.pointerId);
               splitFromClientX(event.clientX);
             }}
             onPointerMove={(event) => {
-              if (dragRef.current) splitFromClientX(event.clientX);
+              if (!dragRef.current) return;
+              if (refineOpen && uploadFile) {
+                if (refineMode === "quad") dragQuad(event.clientX, event.clientY, false);
+                else paintBrush(event.clientX, event.clientY);
+              } else splitFromClientX(event.clientX);
             }}
             onPointerUp={() => {
               dragRef.current = false;
@@ -321,8 +375,14 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             <span className="absolute left-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">Before</span>
             <span className="absolute right-3 top-3 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">After</span>
           </div>
-          {busy ? <p className="absolute left-1/2 top-1/2 z-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/95 px-4 py-2 text-[13px] font-semibold shadow" data-testid="rendering-floor">Rendering your floor…</p> : null}
           {notice ? <p className="absolute left-3 top-10 rounded bg-white/90 px-2 py-1 text-[11px]">{notice}</p> : null}
+          {refineOpen && uploadFile ? (
+            <div className="absolute bottom-14 left-3 z-20 flex gap-2">
+              <button type="button" className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${refineMode === "add" ? "bg-white text-ink" : "bg-black/55 text-white"}`} onClick={() => setRefineMode("add")}>Add floor</button>
+              <button type="button" className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${refineMode === "erase" ? "bg-white text-ink" : "bg-black/55 text-white"}`} onClick={() => setRefineMode("erase")}>Erase</button>
+              <button type="button" className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${refineMode === "quad" ? "bg-white text-ink" : "bg-black/55 text-white"}`} onClick={() => setRefineMode("quad")}>Perspective</button>
+            </div>
+          ) : null}
         </section>
 
         <aside className="w-full border-t border-line bg-white lg:h-full lg:w-[360px] lg:overflow-y-auto lg:border-l lg:border-t-0" data-testid="visualizer-sidebar">
@@ -434,7 +494,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             <h3 className="mt-4 text-sm font-bold">Try a Sample Room</h3>
             <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
               {config.rooms.map((item) => (
-                <button key={item.id} type="button" className="overflow-hidden rounded-xl border border-line text-left" data-testid={`room-${item.id}`} onClick={() => { setRoom(item); setUploadSrc(null); setUploadFile(null); setAiAfterSrc(null); setRoomOpen(false); }}>
+                <button key={item.id} type="button" className="overflow-hidden rounded-xl border border-line text-left" data-testid={`room-${item.id}`} onClick={() => { setRoom(item); setUploadSrc(null); setUploadFile(null); uploadSceneRef.current = null; setRefineOpen(false); setRoomOpen(false); }}>
                   <img alt="" src={item.image} className="h-24 w-full object-cover" />
                   <span className="block px-2 py-1.5 text-[12px] font-semibold">{item.label}</span>
                 </button>

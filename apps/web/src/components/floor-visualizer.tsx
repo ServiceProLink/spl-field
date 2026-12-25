@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BeforeAfterSlider } from "@/components/before-after-slider";
 import { Button } from "@/components/ui/button";
 import { API_URL, api, getToken } from "@/lib/api";
+import { detectUploadScene, renderVisualizerCanvas, type UploadScene } from "@/lib/public-visualizer-render";
+import type { FloorBlend } from "@serviceprolink/shared";
 
 type Swatch = { id: string; name: string; colors: string[]; preset: boolean; image?: string };
 type Surface = { id: string; label: string };
@@ -56,7 +58,6 @@ export function FloorVisualizer({
   const [open, setOpen] = useState(false);
   const [swatches, setSwatches] = useState<Swatch[]>([]);
   const [surfaces, setSurfaces] = useState<Surface[]>([]);
-  const [mode, setMode] = useState<"openai" | "mock">("mock");
   const [surfaceType, setSurfaceType] = useState("garage");
   const [swatchId, setSwatchId] = useState("stock_fortress");
   const [file, setFile] = useState<{ name: string; contentType: string; dataBase64: string } | null>(null);
@@ -65,14 +66,16 @@ export function FloorVisualizer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const uploadSceneRef = useRef<UploadScene | null>(null);
+  const photoImageRef = useRef<HTMLImageElement | null>(null);
 
   const listPath = estimateId ? `/estimates/${estimateId}/visualizations` : leadId ? `/leads/${leadId}/visualizations` : jobId ? `/jobs/${jobId}/visualizations` : "";
 
   async function load() {
-    const catalog = await api<{ swatches: Swatch[]; surfaces: Surface[]; mode: "openai" | "mock" }>("/visualizer/swatches");
+    const catalog = await api<{ swatches: Swatch[]; surfaces: Surface[] }>("/visualizer/swatches");
     setSwatches(catalog.swatches);
     setSurfaces(catalog.surfaces);
-    setMode(catalog.mode);
     if (catalog.swatches[0] && !catalog.swatches.some((item) => item.id === swatchId)) setSwatchId(catalog.swatches[0].id);
     if (listPath) {
       const listed = await api<{ visualizations: Visualization[] }>(listPath);
@@ -102,8 +105,48 @@ export function FloorVisualizer({
       reader.readAsDataURL(next);
     });
     setFile({ name: next.name, contentType: next.type || "image/jpeg", dataBase64 });
+    uploadSceneRef.current = null;
+    photoImageRef.current = null;
+    setPreview(null);
     setError("");
+    setNotice("Floor detected. Switch flake colors instantly.");
   }
+
+  useEffect(() => {
+    if (!open || !file || !selected) return;
+    let cancelled = false;
+    void (async () => {
+      const image = photoImageRef.current ?? await new Promise<HTMLImageElement>((resolve, reject) => {
+        const next = new Image();
+        next.onload = () => resolve(next);
+        next.onerror = () => reject(new Error("That photo couldn't be loaded."));
+        next.src = file.dataBase64;
+      });
+      if (cancelled) return;
+      photoImageRef.current = image;
+      if (!uploadSceneRef.current) uploadSceneRef.current = detectUploadScene(image);
+      const canvas = previewCanvasRef.current;
+      if (!canvas) return;
+      const blend: FloorBlend = {
+        id: selected.id,
+        name: selected.name,
+        system: "flake",
+        colors: selected.colors,
+        filters: ["Neutral"],
+        image: selected.image,
+        preset: selected.preset,
+      };
+      const offscreen = document.createElement("canvas");
+      await renderVisualizerCanvas(offscreen, { image, blend, system: "flake", uploadScene: uploadSceneRef.current });
+      if (cancelled) return;
+      canvas.width = offscreen.width;
+      canvas.height = offscreen.height;
+      canvas.getContext("2d")?.drawImage(offscreen, 0, 0);
+    })().catch((err: Error) => setError(err.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [open, file, selected]);
 
   async function generate() {
     if (!file) {
@@ -155,7 +198,7 @@ export function FloorVisualizer({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="text-lg font-medium">Visualize Floor</h2>
-                <p className="text-[12px] text-muted">Snap or upload bare concrete, pick a Torginol 1/4&quot; flake blend, then compare before and after. {mode === "mock" ? "Local mock preview is on until OPENAI_API_KEY is set." : "Live AI preview is on."}</p>
+                <p className="text-[12px] text-muted">Snap or upload bare concrete, then switch Torginol 1/4&quot; flake blends instantly. Generate preview saves the coated photo to this estimate or job.</p>
               </div>
               <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
                 Close
@@ -196,10 +239,15 @@ export function FloorVisualizer({
             </div>
             {error ? <p className="mt-2 text-[12px] text-attention">{error}</p> : null}
             {notice ? <p className="mt-2 text-[12px]">{notice}</p> : null}
+            {file ? (
+              <div className="mt-3">
+                <canvas ref={previewCanvasRef} className="h-auto w-full rounded-lg border border-line" data-testid="field-visualizer-canvas" />
+                <p className="mt-1 text-[11px] text-muted">Illustrative preview · {selected?.name ?? "Flake"} · {surfaces.find((item) => item.id === surfaceType)?.label ?? "Floor"}. Existing expansion and control joints stay visible.</p>
+              </div>
+            ) : null}
             {preview ? (
               <div className="mt-3">
                 <BeforeAfterSlider beforeSrc={imageUrl(preview.id, "before")} afterSrc={imageUrl(preview.id, "after")} beforeAlt="Bare concrete" afterAlt={`${preview.swatchName} coated floor`} />
-                <p className="mt-1 text-[11px] text-muted">Illustrative preview · {preview.swatchName} · {preview.surfaceLabel}. Existing expansion and control joints stay visible.</p>
               </div>
             ) : null}
             {history.length ? (
