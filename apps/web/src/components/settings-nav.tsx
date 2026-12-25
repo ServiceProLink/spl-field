@@ -56,7 +56,7 @@ export function SettingsNav() {
       <Group title="Money" />
       <Item href="/settings/payments" path={path}>Payments{payDue ? <span className="ml-1 rounded-full bg-accent px-1.5 text-[10px] font-bold" data-testid="payments-nav-dot-mobile">set up</span> : null}</Item>
       <Item href="/settings/billing" path={path}>ServiceProLink plan</Item>
-      <Item href="/settings/accounting" path={path}>Accounting</Item>
+      {companyFeatureOn(companyFeatures, "quickbooksSync") ? <Item href="/settings/accounting" path={path}>Accounting</Item> : null}
       <Group title="People" />
       <Item href="/team" path={path}>Team members</Item>
       <Item href="/settings/roles" path={path}>Team and permissions</Item>
@@ -96,7 +96,7 @@ export function SettingsNav() {
       <Group title="Money" />
       <Item href="/settings/payments" path={path}>Payments{payDue ? <span className="ml-1 rounded-full bg-accent px-1.5 text-[10px] font-bold" data-testid="payments-nav-dot">set up</span> : null}</Item>
       <Item href="/settings/billing" path={path}>ServiceProLink plan</Item>
-      <Item href="/settings/accounting" path={path}>Accounting</Item>
+      {companyFeatureOn(companyFeatures, "quickbooksSync") ? <Item href="/settings/accounting" path={path}>Accounting</Item> : null}
       <Group title="People" />
       <Item href="/team" path={path}>Team members</Item>
       <Item href="/settings/roles" path={path}>Team and permissions</Item>

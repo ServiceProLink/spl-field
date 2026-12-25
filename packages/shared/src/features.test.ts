@@ -37,3 +37,11 @@ test("optional field tools default on except unopened estimate follow-up", () =>
   assert.equal(resolveFeatures({ unopenedEstimateFollowUp: true }).unopenedEstimateFollowUp, true);
   assert.equal(resolveFeatures({ goodBetterBest: false }).goodBetterBest, false);
 });
+
+test("change orders and QuickBooks sync start off until the owner turns them on", () => {
+  const d = defaultFeatures();
+  assert.equal(d.changeOrders, false);
+  assert.equal(d.quickbooksSync, false);
+  assert.equal(resolveFeatures({ changeOrders: true, quickbooksSync: true }).changeOrders, true);
+  assert.equal(resolveFeatures({ changeOrders: true, quickbooksSync: true }).quickbooksSync, true);
+});

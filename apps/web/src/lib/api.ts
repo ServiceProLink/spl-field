@@ -173,6 +173,8 @@ export function isPublicPath(path: string, host?: string | null): boolean {
     pathname.startsWith("/track/") ||
     pathname.startsWith("/terms/") ||
     pathname.startsWith("/v/") ||
+    pathname.startsWith("/m/") ||
+    pathname.startsWith("/co/") ||
     pathname.startsWith("/unsubscribe/")
   );
 }

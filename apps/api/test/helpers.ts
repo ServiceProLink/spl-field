@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { FORTRESS_GHL } from "@serviceprolink/shared";
 import { createApp } from "../src/app";
-import { migrate, one, openDatabase, type DB } from "../src/db";
+import { grantCoatingVisualizerAccess, migrate, one, openDatabase, type DB } from "../src/db";
 import { MockGhlClient } from "../src/ghl/mock";
 import type { GhlClient } from "../src/ghl/types";
 import { DAWN_EMAIL, IDS, LOCAL_DEMO_PASSWORD, seedFortress } from "../src/seed";
@@ -19,6 +19,7 @@ export function createContext(options?: { inProgressStageId?: string; corsOrigin
     now: now.value,
     webhookSecret: "test-webhook-secret",
   });
+  grantCoatingVisualizerAccess(db);
   // Existing tests turn on AI / auto-reply / automations. Production companies must certify first.
   db.prepare(`UPDATE companies SET consent_basis_certified = 1, consent_basis_certified_at = ? WHERE id = 'co_fortress'`).run(now.value.toISOString());
   // Custom clients are only for tests that talk to the app over HTTP. Callers that read

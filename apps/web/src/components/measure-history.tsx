@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
-type Area = { id: string; label: string; source: string; sqFt: number; linearFt?: number };
+type Area = { id: string; label: string; source: string; sqFt: number; linearFt?: number; grossSqFt?: number; cutoutSqFt?: number; innerLinearFt?: number };
 type History = { id: string; totalSqFt: number; totalLinearFt: number; areaCount: number; createdAt: string };
 type Payload = { areas: Area[]; totalSqFt: number; totalLinearFt?: number; history?: History[]; note?: string };
 
@@ -29,7 +29,7 @@ export function MeasureHistory({ path, title = "Saved measurements", emptyText }
         {data.areas.map((area) => (
           <li key={area.id} className="flex justify-between gap-2">
             <span>{area.label} <span className="text-muted">({area.source === "ar" ? "AR on site" : area.source === "manual" ? "typed in" : "satellite"})</span></span>
-            <b>{fmt(area.sqFt)} sq ft</b>
+            <b>{area.cutoutSqFt ? `Gross ${fmt(area.grossSqFt ?? area.sqFt)} − Cutouts ${fmt(area.cutoutSqFt)} = Net ${fmt(area.sqFt)} sq ft` : `${fmt(area.sqFt)} sq ft`}</b>
           </li>
         ))}
       </ul>

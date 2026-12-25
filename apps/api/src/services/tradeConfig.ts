@@ -16,6 +16,7 @@ import { id, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { assertPermission } from "./office";
 import type { AppDeps, SessionUser } from "./types";
+import { syncFloorVisualizerForTrade } from "./features";
 
 /**
  * Per-company trade settings (Dec 12, 2026). companies.trade picks the preset; companies.job_types_json and
@@ -130,6 +131,7 @@ export function updateTradeSettings(deps: AppDeps, user: SessionUser, input: Rec
     }
   }
   run(db, "UPDATE companies SET trade = ?, job_types_json = ?, service_types_json = ? WHERE id = ?", trade, jobJson, serviceJson, user.companyId);
+  syncFloorVisualizerForTrade(db, user.companyId, trade);
   run(
     db,
     "INSERT INTO platform_audit (id, company_id, actor_id, action, detail, created_at) VALUES (?, ?, ?, 'trade_settings', ?, ?)",

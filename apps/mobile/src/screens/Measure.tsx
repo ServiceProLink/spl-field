@@ -1,4 +1,4 @@
-import { geoAreaSqM, geoPerimeterFt, MEASURE_KINDS, roundSqFt, SQFT_PER_SQM, type GeoPoint, type MeasureKind } from "@serviceprolink/shared";
+import { cutoutSqFt, geoAreaSqM, geoPerimeterFt, MEASURE_KINDS, netCoatableSqFt, roundSqFt, SQFT_PER_SQM, type GeoPoint, type MeasureKind } from "@serviceprolink/shared";
 import { useEffect, useState } from "react";
 import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { Text } from "../i18n";
@@ -18,7 +18,8 @@ const MIN_ZOOM = 16;
 const MAX_ZOOM = 20;
 const COLORS = ["#ff7a1a", "#22c55e", "#3b82f6", "#e11d48", "#a855f7", "#eab308"];
 
-type Area = { id: string; label: string; kind: MeasureKind; points: GeoPoint[]; source?: string; sqFt?: number; geometry?: { type: string; points?: GeoPoint[] } };
+type Cutout = { id: string; label: string; points: GeoPoint[] };
+type Area = { id: string; label: string; kind: MeasureKind; points: GeoPoint[]; source?: string; sqFt?: number; geometry?: { type: string; points?: GeoPoint[] }; cutouts?: Cutout[] };
 type Located = { found: true; lat: number; lng: number; precision: string } | { found: false; reason: string };
 
 function worldPx(p: GeoPoint, z: number) {
@@ -44,6 +45,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
   const [areas, setAreas] = useState<Area[]>([]);
   const [other, setOther] = useState<Area[]>([]);
   const [drawing, setDrawing] = useState<GeoPoint[] | null>(null);
+  const [cutoutFor, setCutoutFor] = useState<string | null>(null);
   const [kind, setKind] = useState<MeasureKind>("driveway");
   const [saved, setSaved] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -59,7 +61,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
         api<{ areas: Area[] }>(`/estimates/${estimateId}/measurements`).catch(() => ({ areas: [] as Area[] })),
         address ? api<Located>(`/geocode/locate?q=${encodeURIComponent(address)}`).catch(() => ({ found: false, reason: "lookup_failed" }) as Located) : Promise.resolve({ found: false, reason: "no_address" } as Located),
       ]);
-      const sat = list.areas.filter((a) => a.source === "satellite" && a.geometry?.type === "geo").map((a) => ({ ...a, points: a.geometry?.points ?? [] }));
+      const sat = list.areas.filter((a) => a.source === "satellite" && a.geometry?.type === "geo").map((a) => ({ ...a, points: a.geometry?.points ?? [], cutouts: (((a as { cutouts?: { id: string; label: string; geometry?: { points?: GeoPoint[] }; points?: GeoPoint[] }[] }).cutouts) ?? []).map((cutout) => ({ id: cutout.id, label: cutout.label, points: cutout.points ?? cutout.geometry?.points ?? [] })) }));
       setAreas(sat);
       setOther(list.areas.filter((a) => !(a.source === "satellite" && a.geometry?.type === "geo")));
       const first = sat[0]?.points[0];
@@ -120,7 +122,12 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
     if (!drawing || drawing.length < 3) return setError("Tap at least 3 corners.");
     const label = MEASURE_KINDS.find((k) => k.value === kind)?.label.replace(/ \(.*\)$/, "") ?? "Area";
     const n = areas.filter((a) => a.kind === kind).length;
-    setAreas([...areas, { id: `area_new_${Date.now()}`, label: n ? `${label} ${n + 1}` : label, kind, points: drawing }]);
+    if (cutoutFor) {
+      setAreas(areas.map((area) => area.id === cutoutFor ? { ...area, cutouts: [...(area.cutouts ?? []), { id: `cut_${Date.now()}`, label: "Pool", points: drawing }] } : area));
+      setCutoutFor(null);
+    } else {
+      setAreas([...areas, { id: `area_new_${Date.now()}`, label: n ? `${label} ${n + 1}` : label, kind, points: drawing, cutouts: [] }]);
+    }
     setDrawing(null);
     setSaved(false);
     setError("");
@@ -131,12 +138,12 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
     try {
       const body = {
         areas: [
-          ...areas.map((a) => ({ id: a.id.startsWith("area_new_") ? undefined : a.id, label: a.label, kind: a.kind, source: "satellite", geometry: { type: "geo", points: a.points }, accuracy: { method: "imagery", estErrorPct: 8 }, capturedWith: "Esri World Imagery" })),
+          ...areas.map((a) => ({ id: a.id.startsWith("area_new_") ? undefined : a.id, label: a.label, kind: a.kind, source: "satellite", geometry: { type: "geo", points: a.points }, cutouts: (a.cutouts ?? []).map((cutout) => ({ id: cutout.id, label: cutout.label, geometry: { type: "geo", points: cutout.points } })), accuracy: { method: "imagery", estErrorPct: 8 }, capturedWith: "Esri World Imagery" })),
           ...other,
         ],
       };
       const result = await api<{ areas: Area[] }>(`/estimates/${estimateId}/measurements`, { method: "PUT", body: JSON.stringify(body) });
-      const sat = result.areas.filter((a) => a.source === "satellite" && a.geometry?.type === "geo").map((a) => ({ ...a, points: a.geometry?.points ?? [] }));
+      const sat = result.areas.filter((a) => a.source === "satellite" && a.geometry?.type === "geo").map((a) => ({ ...a, points: a.geometry?.points ?? [], cutouts: (((a as { cutouts?: { id: string; label: string; geometry?: { points?: GeoPoint[] }; points?: GeoPoint[] }[] }).cutouts) ?? []).map((cutout) => ({ id: cutout.id, label: cutout.label, points: cutout.points ?? cutout.geometry?.points ?? [] })) }));
       setAreas(sat);
       setSaved(true);
       setNotice("Areas saved.");
@@ -150,7 +157,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
   }
   async function apply(lineIndex: number) {
     if (!saved && !(await save())) return;
-    const total = areas.reduce((sum, a) => sum + sqFtOf(a.points), 0);
+    const total = areas.reduce((sum, a) => sum + netCoatableSqFt(sqFtOf(a.points), cutoutSqFt((a.cutouts ?? []).map((cutout) => ({ id: cutout.id, label: cutout.label, geometry: { type: "geo", points: cutout.points } })))), 0);
     const line = lines[lineIndex];
     if (!line) return;
     if (!(await confirmAction("Use this measurement?", `Set "${line.name}" to ${fmt(total)} sq ft.`, "Apply"))) return;
@@ -165,7 +172,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
     }
   }
 
-  const total = areas.reduce((sum, a) => sum + sqFtOf(a.points), 0);
+  const total = areas.reduce((sum, a) => sum + netCoatableSqFt(sqFtOf(a.points), cutoutSqFt((a.cutouts ?? []).map((cutout) => ({ id: cutout.id, label: cutout.label, geometry: { type: "geo", points: cutout.points } })))), 0);
   return (
     <ScrollView contentContainerStyle={ui.pad} keyboardShouldPersistTaps="handled">
       <Pressable onPress={onBack}><Text style={ui.back}>‹ Estimate</Text></Pressable>
@@ -183,6 +190,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
           ))}
           <Svg width={size} height={size} style={{ position: "absolute", left: 0, top: 0 }}>
             {areas.map((a, i) => (a.points.length >= 3 ? <Polygon key={a.id} points={pts(a.points)} fill={COLORS[i % COLORS.length]} fillOpacity={0.25} stroke={COLORS[i % COLORS.length]} strokeWidth={3} /> : null))}
+            {areas.flatMap((a) => (a.cutouts ?? []).map((cutout) => cutout.points.length >= 3 ? <Polygon key={cutout.id} points={pts(cutout.points)} fill="#fdecee" fillOpacity={0.7} stroke="#c41e3a" strokeWidth={2} strokeDasharray="6 4" /> : null))}
             {drawing && drawing.length >= 2 ? <Polyline points={pts(drawing.length >= 3 ? [...drawing, drawing[0]!] : drawing)} fill="none" stroke="#ffffff" strokeWidth={2} strokeDasharray="6 4" /> : null}
             {(drawing ?? []).map((p, i) => { const s = toScreen(p); return <Circle key={i} cx={s.x} cy={s.y} r={i === 0 ? 7 : 5} fill={i === 0 ? "#ffcc00" : "#ffffff"} stroke="#111" strokeWidth={2} />; })}
           </Svg>
@@ -205,7 +213,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
           <Text style={ui.cardTitle}>Tracing: tap each corner ({drawing.length} so far{drawing.length >= 3 ? ` · ${fmt(sqFtOf(drawing))} sq ft · ${fmt(geoPerimeterFt(drawing))} linear ft` : ""})</Text>
           <View style={[ui.row, { marginTop: 8 }]}>
             <Pressable style={[ui.secondary, { flex: 1 }]} onPress={() => setDrawing(drawing.slice(0, -1))} disabled={!drawing.length}><Text style={ui.secondaryText}>Undo point</Text></Pressable>
-            <Pressable style={[ui.secondary, { flex: 1 }]} onPress={() => setDrawing(null)}><Text style={ui.secondaryText}>Cancel</Text></Pressable>
+            <Pressable style={[ui.secondary, { flex: 1 }]} onPress={() => { setDrawing(null); setCutoutFor(null); }}><Text style={ui.secondaryText}>Cancel</Text></Pressable>
           </View>
           <Pressable style={[ui.primary, drawing.length < 3 && ui.disabled]} disabled={drawing.length < 3} onPress={finish} testID="measure-finish"><Text style={ui.primaryText}>Finish area</Text></Pressable>
         </View>
@@ -225,7 +233,8 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
       {areas.map((a, i) => (
         <View key={a.id} style={[ui.between, { paddingVertical: 8 }]}>
           <Text style={[ui.body, { color: COLORS[i % COLORS.length], flex: 1 }]}>■ <Text style={ui.body}>{a.label}</Text></Text>
-          <Text style={ui.body}>{fmt(sqFtOf(a.points))} sq ft  </Text>
+          <Text style={ui.body}>{fmt(netCoatableSqFt(sqFtOf(a.points), cutoutSqFt((a.cutouts ?? []).map((cutout) => ({ id: cutout.id, label: cutout.label, geometry: { type: "geo", points: cutout.points } })))))} sq ft  </Text>
+          <Pressable onPress={() => { setCutoutFor(a.id); setDrawing([]); }}><Text style={ui.link}>Add Cutout</Text></Pressable>
           <Pressable onPress={() => { setAreas(areas.filter((x) => x.id !== a.id)); setSaved(false); }}><Text style={ui.link}>Delete</Text></Pressable>
         </View>
       ))}

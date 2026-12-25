@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
 import { companyTz, useCompanyTimeZone, zoneLabel } from "@/lib/company-tz";
+import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
 
 type Connector = {
   provider: "quickbooks" | "wave";
@@ -26,18 +27,20 @@ const when = (iso: string | null) => (iso ? new Intl.DateTimeFormat("en-US", { m
 
 export default function AccountingSettingsPage() {
   useCompanyTimeZone(); // re-render in the company's own time zone once it loads
+  const companyFeatures = useCompanyFeatures();
   const [connectors, setConnectors] = useState<Connector[]>([]);
+  const [syncRuns, setSyncRuns] = useState<{ id: string; provider: string; status: string; startedAt: string; error: string | null }[]>([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
   const [period, setPeriod] = useState("this_year");
 
   useEffect(() => {
-    api<{ connectors: Connector[] }>("/accounting").then((data) => setConnectors(data.connectors)).catch((err) => setMessage(err instanceof Error ? err.message : "Didn't load."));
+    api<{ connectors: Connector[]; syncRuns?: { id: string; provider: string; status: string; startedAt: string; error: string | null }[] }>("/accounting").then((data) => { setConnectors(data.connectors); setSyncRuns(data.syncRuns ?? []); }).catch((err) => setMessage(err instanceof Error ? err.message : "Didn't load."));
     const result = new URLSearchParams(window.location.search).get("result");
     if (result) setMessage(result === "connected" ? "Connected." : `Connect did not finish (${result.replace(/_/g, " ")}).`);
   }, []);
 
-  async function run(provider: string, action: "connect" | "sync" | "disconnect") {
+  async function run(provider: string, action: "connect" | "sync" | "disconnect" | "retry") {
     setBusy(`${provider}:${action}`);
     setMessage("");
     try {
@@ -53,6 +56,15 @@ export default function AccountingSettingsPage() {
     } finally {
       setBusy("");
     }
+  }
+
+  if (!companyFeatureOn(companyFeatures, "quickbooksSync") && connectors.every((item) => item.provider !== "wave")) {
+    return (
+      <div className="grid gap-4 lg:grid-cols-[200px_1fr]">
+        <SettingsNav />
+        <p className="text-sm text-muted">QuickBooks Online sync is turned off. The owner can turn it on in Settings &gt; Features.</p>
+      </div>
+    );
   }
 
   return (
@@ -92,6 +104,7 @@ export default function AccountingSettingsPage() {
                 ) : (
                   <>
                     <Button type="button" disabled={Boolean(busy)} onClick={() => void run(item.provider, "sync")}>{busy === `${item.provider}:sync` ? "Syncing…" : "Sync now"}</Button>
+                    {item.lastError ? <Button type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void run(item.provider, "retry")}>Retry sync</Button> : null}
                     <Button type="button" variant="ghost" disabled={Boolean(busy)} onClick={() => void run(item.provider, "disconnect")}>Disconnect</Button>
                   </>
                 )}
@@ -99,6 +112,12 @@ export default function AccountingSettingsPage() {
             </section>
           ))}
         </div>
+        {syncRuns.length ? (
+          <section className="rounded-lg border border-line bg-white p-4 text-[12px]" data-testid="accounting-sync-log">
+            <h2 className="text-sm font-medium">Sync log</h2>
+            <ul className="mt-2 space-y-1">{syncRuns.slice(0, 8).map((run) => <li key={run.id}>{run.provider} · {run.status} · {when(run.startedAt)}{run.error ? ` · ${run.error}` : ""}</li>)}</ul>
+          </section>
+        ) : null}
         <section className="rounded-lg border border-line bg-white p-4 text-[12px]">
           <h2 className="text-sm font-medium">CSV export</h2>
           <p className="mt-1 text-[11px] text-muted">For bookkeepers, and for free Wave or any other software: the full ledger (invoices, payments, expenses), or a bank-style Date / Description / Amount file that QuickBooks and Wave can import.</p>

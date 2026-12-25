@@ -10,6 +10,8 @@ type Settings = {
   publicPath: string;
   publicUrl: string;
   embedSnippet: string;
+  quoteUrl?: string;
+  quoteEmbedSnippet?: string;
   customHost: string | null;
   canEdit: boolean;
 };
@@ -60,6 +62,17 @@ export function PublicVisualizerSettingsCard() {
             <textarea readOnly className="mt-1 min-h-20 w-full rounded-lg border border-line p-2 text-[11px]" value={data.embedSnippet} data-testid="visualizer-embed-snippet" />
             <button type="button" className="mt-2 rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold" data-testid="copy-visualizer-embed" onClick={() => void copy(data.embedSnippet, "Embed snippet")}>Copy embed code</button>
           </div>
+          {data.quoteUrl ? (
+            <div>
+              <p className="text-[12px] font-semibold">Instant Quote Widget</p>
+              <p className="mt-1 break-all text-sm" data-testid="quote-public-url">{data.quoteUrl}</p>
+              <textarea readOnly className="mt-1 min-h-16 w-full rounded-lg border border-line p-2 text-[11px]" value={data.quoteEmbedSnippet ?? ""} data-testid="quote-embed-snippet" />
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold" onClick={() => void copy(data.quoteUrl!, "Quote URL")}>Copy quote link</button>
+                <button type="button" className="rounded-lg border border-line px-3 py-1.5 text-[12px] font-semibold" onClick={() => void copy(data.quoteEmbedSnippet ?? "", "Quote embed")}>Copy quote embed</button>
+              </div>
+            </div>
+          ) : null}
           <label className="grid gap-1 text-[12px] font-semibold">
             Custom Subdomain
             <input className="h-9 rounded-lg border border-line px-2 font-normal" value={host} onChange={(event) => setHost(event.target.value)} placeholder="visualizer.yourcompany.com" disabled={!data.canEdit} data-testid="visualizer-custom-host" />

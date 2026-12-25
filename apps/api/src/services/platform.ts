@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { PRIVACY_VERSION, TERMS_VERSION, TEMPLATE_SEEDS, isTradeKey, normalizePhone, tradePreset, zonedTimeToUtc, type Role } from "@serviceprolink/shared";
 import { insertChecklistTemplate } from "./tradeConfig";
+import { grantFloorVisualizer, revokeFloorVisualizer, syncFloorVisualizerForTrade } from "./features";
 import { id, many, one, run, tx, type DB } from "../db";
 import { hashPassword, verifyPassword } from "../password";
 import { ensureCalendar, ensureNotifications } from "../seedOffice";
@@ -192,6 +193,8 @@ export function ensureCompanyBasics(db: DB, companyId: string, now = new Date())
   }
   ensureNotifications(db, companyId);
   ensureCalendar(db, companyId, [company.city || "Main area"]);
+  const trade = one<{ trade: string | null }>(db, `SELECT trade FROM companies WHERE id = ?`, companyId)?.trade ?? "concrete_coatings";
+  syncFloorVisualizerForTrade(db, companyId, trade);
   run(
     db,
     `INSERT INTO ghl_connections (
@@ -320,6 +323,7 @@ export function signup(deps: AppDeps, input: Record<string, unknown>, ip: string
       trade,
     );
     ensureCompanyBasics(deps.db, companyId, now);
+    syncFloorVisualizerForTrade(deps.db, companyId, trade);
     const officeId = one<{ default_office_id: string }>(deps.db, `SELECT default_office_id FROM companies WHERE id = ?`, companyId)?.default_office_id ?? null;
     run(
       deps.db,
@@ -658,6 +662,7 @@ export function platformCompanies(db: DB, now: Date) {
     estimates: row.estimates,
     ghlConnected: Boolean(row.location_id),
     freeAccess: normalizePlanKey(row.plan) === "partner" ? { until: row.free_until, note: row.free_note, grantedAt: row.free_granted_at, grantedBy: row.free_granted_by_name } : null,
+    floorVisualizerAccess: Boolean(one<{ floor_visualizer_access: number }>(db, `SELECT floor_visualizer_access FROM companies WHERE id = ?`, row.id)?.floor_visualizer_access),
     aiUsage: normalizePlanKey(row.plan) === "partner" ? summarizeAiUsage(db, row.id, now) : null,
     ...(() => {
       const seats = activeSeats(db, row.id);
@@ -686,6 +691,10 @@ export async function platformAction(deps: AppDeps, admin: SessionUser, companyI
     const detail = revokeFreeAccess(deps, companyId, now);
     audit(deps.db, companyId, admin.id, "platform_revoke-free", detail, now);
     return { companies: platformCompanies(deps.db, now), audit: platformAuditLog(deps.db) };
+  } else if (action === "grant-visualizer") {
+    grantFloorVisualizer(deps.db, companyId, "admin");
+  } else if (action === "revoke-visualizer") {
+    revokeFloorVisualizer(deps.db, companyId);
   } else if (action === "enable-texting") {
     if (company.status === "closed") throw new ApiError(409, "CLOSED", "That company is closed.");
     run(deps.db, `UPDATE companies SET ghl_direct_send = 1 WHERE id = ?`, companyId);

@@ -110,6 +110,9 @@ import {
   updateVisualizerSettings,
   visualizerSettings,
 } from "./services/publicVisualizer";
+import { publicInstantQuote, submitInstantQuoteLead } from "./services/instantQuote";
+import { createMeasureShare, listMeasureShares, publicMeasureShare, submitPublicMeasure } from "./services/selfMeasure";
+import { changeOrderPdf, createChangeOrder, listChangeOrders, publicChangeOrder, sendChangeOrder, signChangeOrderInPerson, signPublicChangeOrder, updateChangeOrder } from "./services/changeOrders";
 import { segmentFloorPhoto } from "./services/floorSegment";
 import { createPhotoIssue, getPhotoIssue, listPhotoIssueRecords, readPhotoIssueImage, resolvePhotoIssueRecord } from "./services/photoIssues";
 import { canDraftEstimate, draftEstimateProposal, saveEstimateProposal } from "./services/ai/estimateDraft";
@@ -134,7 +137,7 @@ import {
   takeOver,
   updateAiSettings,
 } from "./services/ai/rep";
-import { connectAccounting, disconnectAccounting, exportCsv, finishAccountingOAuth, listAccounting, syncAccounting } from "./services/accounting";
+import { connectAccounting, disconnectAccounting, exportCsv, finishAccountingOAuth, listAccounting, retryAccountingSync, syncAccounting } from "./services/accounting";
 import {
   addJobCost,
   createExpense,
@@ -341,6 +344,8 @@ export function createApp(deps: AppDeps) {
   app.use("/webhooks/web-form/*", cors({ origin: "*", allowMethods: ["POST", "OPTIONS"], allowHeaders: ["Content-Type", "X-Form-Token"] }));
   // Public visualizer pages (including custom hostnames and website embeds) call these routes from any origin.
   app.use("/public/visualizer/*", cors({ origin: "*", allowMethods: ["GET", "POST", "OPTIONS"], allowHeaders: ["Content-Type"] }));
+  app.use("/public/measure/*", cors({ origin: "*", allowMethods: ["GET", "POST", "OPTIONS"], allowHeaders: ["Content-Type"] }));
+  app.use("/public/change-orders/*", cors({ origin: "*", allowMethods: ["GET", "POST", "OPTIONS"], allowHeaders: ["Content-Type"] }));
   // Company logos are loaded from custom visualizer hosts and estimate emails.
   app.use("/public/companies/:slug/logo", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"], allowHeaders: ["Content-Type"] }));
   app.use("*", cors({ origin: corsOrigin, allowHeaders: ["Authorization", "Content-Type", "X-Webhook-Secret", "X-GHL-Delivery", "X-Lead-Signature", "X-Feedback-Key"], exposeHeaders: ["Content-Disposition"] }));
@@ -730,6 +735,27 @@ export function createApp(deps: AppDeps) {
   app.post("/public/visualizer/:slug/leads", async (c) => {
     const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
     return c.json(submitPublicVisualizerLead(deps, c.req.param("slug"), await readJson(c), ip), 201);
+  });
+  app.get("/public/visualizer/:slug/quote", (c) => c.json(publicInstantQuote(deps, c.req.param("slug"), {
+    squareFeet: c.req.query("squareFeet"),
+    space: c.req.query("space"),
+    system: c.req.query("system"),
+    blendName: c.req.query("blendName"),
+  })));
+  app.post("/public/visualizer/:slug/quote-leads", async (c) => {
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
+    return c.json(submitInstantQuoteLead(deps, c.req.param("slug"), await readJson(c), ip), 201);
+  });
+  app.get("/public/measure/:token", (c) => c.json(publicMeasureShare(deps, c.req.param("token"))));
+  app.post("/public/measure/:token", async (c) => {
+    const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
+    return c.json(submitPublicMeasure(deps, c.req.param("token"), await readJson(c), ip), 201);
+  });
+  app.get("/public/change-orders/:token", (c) => c.json(publicChangeOrder(deps, c.req.param("token"))));
+  app.post("/public/change-orders/:token/sign", async (c) => c.json(await signPublicChangeOrder(deps, c.req.param("token"), await readJson(c))));
+  app.get("/public/change-orders/:token/document.pdf", async (c) => {
+    const file = await changeOrderPdf(deps, null, c.req.param("token"), true);
+    return c.body(new Uint8Array(readFileSync(file.path)), 200, { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${file.number}.pdf"` });
   });
 
   app.get("/public/companies/:slug/logo", (c) => {
@@ -1133,7 +1159,7 @@ export function createApp(deps: AppDeps) {
   });
 
   // Phase 2 (GB-7/8/9) stays hidden unless DEMO_MODE=1 or FEATURE_PHASE2=1. FEATURE_PHASE2 is never set on live.
-  const PHASE2_PATHS = [/^\/profit/, /^\/expenses/, /^\/accounting/, /^\/jobs\/[^/]+\/(profit|costs)/, /^\/time\//, /^\/reports/, /^\/ai\//, /^\/ask/];
+  const PHASE2_PATHS = [/^\/profit/, /^\/expenses/, /^\/jobs\/[^/]+\/(profit|costs)/, /^\/time\//, /^\/reports/, /^\/ai\//, /^\/ask/];
   authed.use("*", async (c, next) => {
     // Ask can run in help-only mode (ASK_HELP=1) without the rest of Phase 2; its data tools stay off in that mode.
     if (/^\/ask/.test(c.req.path) && askMode() !== "off") return next();
@@ -2579,6 +2605,17 @@ export function createApp(deps: AppDeps) {
   authed.get("/jobs/:id/measurements", (c) => c.json(jobMeasurements(deps.db, c.get("user"), c.req.param("id"))));
   authed.get("/leads/:id/measurements", (c) => c.json(listLeadMeasurements(deps.db, c.get("user"), c.req.param("id"))));
   authed.put("/leads/:id/measurements", async (c) => c.json(saveLeadMeasurements(deps.db, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/measure-shares", async (c) => c.json(createMeasureShare(deps, c.get("user"), await readJson(c)), 201));
+  authed.get("/measure-shares", (c) => c.json(listMeasureShares(deps, c.get("user"), { leadId: c.req.query("leadId"), estimateId: c.req.query("estimateId") })));
+  authed.get("/jobs/:id/change-orders", (c) => c.json(listChangeOrders(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/jobs/:id/change-orders", async (c) => c.json(createChangeOrder(deps, c.get("user"), c.req.param("id"), await readJson(c)), 201));
+  authed.patch("/change-orders/:id", async (c) => c.json(updateChangeOrder(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.post("/change-orders/:id/send", (c) => c.json(sendChangeOrder(deps, c.get("user"), c.req.param("id"))));
+  authed.post("/change-orders/:id/sign", async (c) => c.json(await signChangeOrderInPerson(deps, c.get("user"), c.req.param("id"), await readJson(c))));
+  authed.get("/change-orders/:id/document.pdf", async (c) => {
+    const file = await changeOrderPdf(deps, c.get("user"), c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(file.path)), 200, { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${file.number}.pdf"` });
+  });
   authed.get("/settings/measure", (c) => c.json({ settings: companyMeasureSettings(deps.db, c.get("user").companyId) }));
   authed.patch("/settings/measure", async (c) => c.json({ settings: saveCompanyMeasureSettings(deps.db, c.get("user"), await readJson(c)) }));
   authed.get("/maps/esri/config", (c) => c.json({ allowed: esriImageryAllowed() && satelliteMeasureOn(), attribution: "Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community" }));
@@ -2781,6 +2818,7 @@ export function createApp(deps: AppDeps) {
   authed.post("/accounting/:provider/disconnect", (c) => c.json(disconnectAccounting(deps, c.get("user"), c.req.param("provider"))));
 
   authed.post("/accounting/:provider/sync", async (c) => c.json(await syncAccounting(deps, c.get("user"), c.req.param("provider"))));
+  authed.post("/accounting/:provider/retry", async (c) => c.json(await retryAccountingSync(deps, c.get("user"), c.req.param("provider"))));
 
   registerParityRoutes(authed, deps, readJson);
   registerRound2Routes(authed, deps, readJson);

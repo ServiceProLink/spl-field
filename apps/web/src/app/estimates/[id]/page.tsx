@@ -17,6 +17,8 @@ import { DeleteButton } from "@/components/confirm-delete";
 import { MarkWonButton, MoveBackDialog } from "@/components/mark-won";
 import { SatelliteMeasure } from "@/components/satellite-measure";
 import { MeasureHistory } from "@/components/measure-history";
+import { WalkAroundMeasure } from "@/components/walk-around-measure";
+import { SelfMeasureShare } from "@/components/self-measure-share";
 import { ColorTypeahead } from "@/components/color-typeahead";
 import { JobTypePicker } from "@/components/job-type-picker";
 import { OnMyWayDialog, sentLabel, useOnMyWay } from "@/components/on-my-way";
@@ -173,6 +175,7 @@ export default function EstimateDetailPage() {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; name: string } | null>(null);
   const [measuring, setMeasuring] = useState(false);
+  const [walkAround, setWalkAround] = useState(false);
   const [jobTypes, setJobTypes] = useState<string[]>([]);
   const [jobOther, setJobOther] = useState("");
 
@@ -423,8 +426,9 @@ export default function EstimateDetailPage() {
         </div>
       ) : null}
       {companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? (
-      <div className="mt-3">
+      <div className="mt-3 space-y-2">
         <MeasureHistory path={`/estimates/${estimate.id}/measurements`} />
+        <SelfMeasureShare estimateId={estimate.id} />
       </div>
       ) : null}
       {measuring && companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? (
@@ -439,6 +443,9 @@ export default function EstimateDetailPage() {
           onApplied={(text) => { setMeasuring(false); linesDirty.current = false; setLinesNote({ ok: true, text }); load(); }}
           onClose={() => setMeasuring(false)}
         />
+      ) : null}
+      {walkAround && companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? (
+        <WalkAroundMeasure estimateId={estimate.id} onSaved={() => { setWalkAround(false); load(); }} onClose={() => setWalkAround(false)} />
       ) : null}
       {movingBack ? <MoveBackDialog estimate={{ id: estimate.id, number: estimate.number }} onClose={(changed) => { setMovingBack(false); if (changed) load(); }} /> : null}
       <div className="mt-3 flex gap-1 overflow-x-auto">
@@ -617,6 +624,7 @@ export default function EstimateDetailPage() {
               <div className="flex items-center gap-2">
                 {/* Keyless Esri imagery is demo-only; live hides this until an ArcGIS token is set up (release checklist 10a). */}
                 {satellite && companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? <Button type="button" size="sm" variant="outline" onClick={() => setMeasuring(true)} data-testid="open-satellite-measure">Measure from satellite</Button> : null}
+                {companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? <Button type="button" size="sm" variant="outline" onClick={() => setWalkAround(true)} data-testid="open-walk-around">Walk-around perimeter</Button> : null}
                 {canEditJobs && companyFeatureOn(companyFeatures, "voiceToEstimate") ? <WalkAndTalkButton estimateId={estimate.id} onApplied={() => { linesDirty.current = false; load(); setMessage("Walk & Talk lines and notes are on this estimate. Nothing was sent."); }} /> : null}
                 <p className="text-[11px] text-muted">Estimator: {estimate.assignee?.name ?? "Unassigned"}</p>
               </div>

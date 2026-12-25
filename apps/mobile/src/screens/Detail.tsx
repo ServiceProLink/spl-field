@@ -26,6 +26,7 @@ import { ActivityCard, LineItemsCard, PaymentHistoryCard, type JobEvent, type Jo
 import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 import { featureOn } from "../features";
+import { ChangeOrdersCard } from "../office/ChangeOrders";
 
 
 type OnMyWayPreview = { to: string | null; customerName: string; body: string; draft?: string; footer?: string; maxLength?: number; blocked: string | null; lastSentAt: string | null; lastSentBy: string | null };
@@ -285,6 +286,7 @@ export function JobDetailScreen({
         </Text>
       </Pressable>
       <LineItemsCard lines={job.lines} canSeePrices={canSeePrices} jobId={job.id} canEdit={canSeePrices} onSaved={() => void load()} />
+      {featureOn("changeOrders") ? <ChangeOrdersCard jobId={jobId} onChanged={() => void load()} /> : null}
       {featureOn("aiFloorVisualizer") ? <FloorVisualizerCard jobId={jobId} /> : null}
       <PhotoSection target={{ kind: "job", id: jobId }} onQueued={onQueued} />
       {featureOn("beforeAfterMarketing") ? (() => {

@@ -24,6 +24,10 @@ type AreaRow = {
   captured_with: string | null;
   created_at: string;
   updated_at: string;
+  cutouts_json?: string | null;
+  gross_sq_ft?: number | null;
+  cutout_sq_ft?: number | null;
+  inner_linear_ft?: number | null;
 };
 
 type SaveRow = { id: string; areas_json: string; total_sq_ft: number; total_linear_ft: number; created_by: string | null; created_at: string };
@@ -43,6 +47,10 @@ function present(row: AreaRow): MeasuredArea {
     capturedWith: row.captured_with,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    cutouts: row.cutouts_json ? JSON.parse(row.cutouts_json) : [],
+    grossSqFt: row.gross_sq_ft != null ? Number(row.gross_sq_ft) : Number(row.sq_ft) || 0,
+    cutoutSqFt: row.cutout_sq_ft != null ? Number(row.cutout_sq_ft) : 0,
+    innerLinearFt: row.inner_linear_ft != null ? Number(row.inner_linear_ft) : 0,
   };
   if (!(area.linearFt && area.linearFt > 0)) area.linearFt = areaLinearFt(area);
   return area;
@@ -131,8 +139,8 @@ function replaceAreas(db: DB, user: SessionUser, estimateId: string, leadId: str
     clean.forEach((area, index) => {
       run(
         db,
-        `INSERT INTO measured_areas (id, company_id, estimate_id, lead_id, position, label, kind, source, geometry_json, sq_ft, linear_ft, height_ft, accuracy_json, captured_with, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO measured_areas (id, company_id, estimate_id, lead_id, position, label, kind, source, geometry_json, sq_ft, linear_ft, height_ft, accuracy_json, captured_with, created_by, created_at, updated_at, cutouts_json, gross_sq_ft, cutout_sq_ft, inner_linear_ft)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         previous.has(area.id) || !one(db, `SELECT id FROM measured_areas WHERE id = ?`, area.id) ? area.id : id("area"),
         user.companyId,
         estimateId,
@@ -150,6 +158,10 @@ function replaceAreas(db: DB, user: SessionUser, estimateId: string, leadId: str
         user.id,
         previous.get(area.id) ?? now,
         now,
+        JSON.stringify(area.cutouts ?? []),
+        area.grossSqFt ?? area.sqFt,
+        area.cutoutSqFt ?? 0,
+        area.innerLinearFt ?? 0,
       );
     });
     recordSave(db, user, estimateId || null, leadId, clean);

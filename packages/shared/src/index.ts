@@ -38,3 +38,4 @@ export * from "./consent";
 export * from "./jobMarketing";
 export * from "./flakeChipColors";
 export * from "./publicVisualizer";
+export * from "./instantQuote";

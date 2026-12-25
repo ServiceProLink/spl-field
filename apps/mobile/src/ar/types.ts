@@ -17,6 +17,8 @@ export type ArMeasureOptions = {
   kind: MeasuredArea["kind"];
   /** Ask for LiDAR depth when available (default true). */
   preferLidar?: boolean;
+  /** "tap" is the existing corner-tap flow. "walk" is walk-around perimeter: aim at each corner and drop it. */
+  mode?: "tap" | "walk";
 };
 
 /** Raw result from the native module: corners on the detected floor plane, in meters. */
