@@ -25,6 +25,8 @@ export type UploadScene = {
   width: number;
   height: number;
   lighting?: Float32Array;
+  contactAo?: Float32Array;
+  horizonY?: number;
 };
 
 export type RenderTarget = {

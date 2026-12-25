@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { decodeRaster, encodePng } from "../src/services/floorVisualizerImage";
 import { decodePng } from "../src/services/png";
+import { floorDepthModelPath } from "../src/services/floorDepth";
 import { estimateFloorQuad, floorSegmentModelPath, refineFloorMask, segmentFloorPhoto } from "../src/services/floorSegment";
 import { createContext, login } from "./helpers";
 
@@ -67,17 +68,24 @@ test("public and estimator segment-floor endpoints return an AI mask for a garag
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ dataBase64: photo }),
   });
-  const publicBody = JSON.parse(await publicRes.text()) as { mode: string; width: number; height: number; maskPngBase64: string; lightingPngBase64: string; quad: { quadImage: number[][] }; latencyMs: number };
+  const publicBody = JSON.parse(await publicRes.text()) as { mode: string; width: number; height: number; maskPngBase64: string; lightingPngBase64: string; aoPngBase64?: string; depthMode?: string; horizonY?: number; quad: { quadImage: number[][] }; latencyMs: number };
   assert.equal(publicRes.status, 200);
   assert.equal(publicBody.mode, "segformer");
   assert.equal(publicBody.width, 1280);
   assert.equal(publicBody.height, 720);
   assert.ok(publicBody.lightingPngBase64.length > 100);
   assert.equal(publicBody.quad.quadImage.length, 4);
+  assert.ok(floorDepthModelPath(), "Depth Anything model file must be present");
+  assert.equal(publicBody.depthMode, "depth-anything");
+  assert.ok((publicBody.aoPngBase64 ?? "").length > 100);
+  assert.ok(typeof publicBody.horizonY === "number");
+  const backWidth = (publicBody.quad.quadImage[1]?.[0] ?? 0) - (publicBody.quad.quadImage[0]?.[0] ?? 0);
+  const frontWidth = (publicBody.quad.quadImage[2]?.[0] ?? 0) - (publicBody.quad.quadImage[3]?.[0] ?? 0);
+  assert.ok(backWidth > 80 && frontWidth > backWidth * 0.9, `quad widths back=${backWidth} front=${frontWidth}`);
   const garage = coverage(publicBody.maskPngBase64);
   assert.ok(garage.cover > 0.22 && garage.cover < 0.55, `garage coverage ${garage.cover}`);
   assert.ok(garage.top > 280, `garage mask should start near the back wall, got y=${garage.top}`);
-  assert.ok(Date.now() - started < 20_000);
+  assert.ok(Date.now() - started < 25_000);
 
   const owner = await login(ctx.app, "rickmauro1@hotmail.com");
   const authed = await ctx.app.request("/visualizer/segment-floor", {

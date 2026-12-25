@@ -12,7 +12,21 @@ export type SegmentFloorResponse = {
   lightingPngBase64: string;
   quad: FloorQuad;
   latencyMs: number;
+  aoPngBase64?: string;
+  depthMode?: "depth-anything" | "none";
+  horizonY?: number;
+  depthLatencyMs?: number;
 };
+
+function scaleQuad(quad: FloorQuad, sw: number, sh: number, dw: number, dh: number): FloorQuad {
+  if (sw === dw && sh === dh) return quad;
+  const sx = dw / Math.max(1, sw);
+  const sy = dh / Math.max(1, sh);
+  return {
+    quadImage: quad.quadImage.map(([x, y]) => [x * sx, y * sy]) as FloorQuad["quadImage"],
+    worldInches: quad.worldInches,
+  };
+}
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -73,8 +87,14 @@ export async function sceneFromSegment(image: HTMLImageElement, result: SegmentF
   const height = image.naturalHeight || image.height;
   const mask = resampleMask(await grayFromPng(result.maskPngBase64, result.width, result.height), result.width, result.height, width, height);
   const lighting = resampleMask(await grayFromPng(result.lightingPngBase64, result.width, result.height), result.width, result.height, width, height);
-  const quad = estimateFloorQuad(mask, width, height);
-  return { mask, quad, width, height, lighting };
+  const contactAo = result.aoPngBase64
+    ? resampleMask(await grayFromPng(result.aoPngBase64, result.width, result.height), result.width, result.height, width, height)
+    : undefined;
+  const quad = result.quad?.quadImage?.length === 4
+    ? scaleQuad(result.quad, result.width, result.height, width, height)
+    : estimateFloorQuad(mask, width, height);
+  const horizonY = typeof result.horizonY === "number" ? result.horizonY * (height / Math.max(1, result.height)) : undefined;
+  return { mask, quad, width, height, lighting, contactAo, horizonY };
 }
 
 export async function requestFloorSegment(dataUrl: string, slug?: string): Promise<SegmentFloorResponse> {

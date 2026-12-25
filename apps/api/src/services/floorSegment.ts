@@ -4,6 +4,8 @@
  * Uses ADE20K SegFormer-B2 (ONNX, fp16) to find walkable floor, then edge-aware
  * post-processing so the mask hugs walls, columns, and corners. If the model is
  * missing, times out, or fails, a luminance fallback still returns a usable mask.
+ * Depth Anything V2 Small then fits a perspective floor quad and contact AO map.
+ * Depth failures keep the heuristic quad so older clients still get a coating.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -12,6 +14,8 @@ import { fileURLToPath } from "node:url";
 import type { FloorQuad } from "@serviceprolink/shared";
 import * as ort from "onnxruntime-node";
 import { ApiError } from "./errors";
+import { estimateFloorDepth } from "./floorDepth";
+import { buildContactAo, fitFloorQuadFromDepth } from "./floorPlane";
 import { decodeRaster, encodePng, sniffImage, type Raster } from "./floorVisualizerImage";
 
 const MAX_BYTES = 8_000_000;
@@ -35,6 +39,11 @@ export type FloorSegmentResult = {
   lightingPngBase64: string;
   quad: FloorQuad;
   latencyMs: number;
+  /** Contact AO: 0 = open floor, 1 = wall/object contact. */
+  aoPngBase64?: string;
+  depthMode?: "depth-anything" | "none";
+  horizonY?: number;
+  depthLatencyMs?: number;
 };
 
 type SessionState = { session: ort.InferenceSession; input: string; output: string };
@@ -108,6 +117,11 @@ function enqueue<T>(work: () => Promise<T>): Promise<T> {
     () => undefined,
   );
   return run;
+}
+
+/** Serialize SegFormer and depth so both ONNX sessions never peak together. */
+export function enqueueFloorVision<T>(work: () => Promise<T>): Promise<T> {
+  return enqueue(work);
 }
 
 function resizeRgb(src: Raster, width: number, height: number): Raster {
@@ -662,13 +676,38 @@ export async function segmentFloorPhoto(input: Record<string, unknown>): Promise
     mask = heuristicMask(raster);
   }
   const lighting = lightingMap(raster);
+  const fallbackQuad = estimateFloorQuad(mask, raster.width, raster.height);
+  let quad = fallbackQuad;
+  let contactAo = buildContactAo(mask, null, raster.width, raster.height);
+  let depthMode: FloorSegmentResult["depthMode"] = "none";
+  let horizonY = fallbackQuad.quadImage[0][1];
+  let depthLatencyMs = 0;
+  const depthStarted = Date.now();
+  try {
+    const depth = await enqueueFloorVision(() => estimateFloorDepth(raster));
+    depthLatencyMs = Date.now() - depthStarted;
+    if (depth) {
+      const fitted = fitFloorQuadFromDepth(mask, depth, raster.width, raster.height, fallbackQuad);
+      quad = fitted.quad;
+      contactAo = fitted.contactAo;
+      horizonY = fitted.horizonY;
+      depthMode = "depth-anything";
+    }
+  } catch (error) {
+    console.error("Floor depth fit failed; using heuristic quad.", error instanceof Error ? error.message : error);
+    depthLatencyMs = Date.now() - depthStarted;
+  }
   return {
     mode,
     width: raster.width,
     height: raster.height,
     maskPngBase64: encodeGrayPng(raster.width, raster.height, mask).toString("base64"),
     lightingPngBase64: encodeGrayPng(raster.width, raster.height, lighting).toString("base64"),
-    quad: estimateFloorQuad(mask, raster.width, raster.height),
+    quad,
     latencyMs: Date.now() - started,
+    aoPngBase64: encodeGrayPng(raster.width, raster.height, contactAo).toString("base64"),
+    depthMode,
+    horizonY,
+    depthLatencyMs,
   };
 }

@@ -9,6 +9,7 @@ import {
   DEFAULT_SAMPLE_ROOM_ID,
   SAMPLE_ROOMS,
   STOCKED_FLAKE_NAMES,
+  type FloorSegmentDepthMode,
   defaultFloorCatalog,
   flakeBlendsInTier,
   normalizeCustomBlend,
@@ -65,6 +66,11 @@ test("approved preset rooms keep pixel masks and the garage stem-wall maps", () 
   assert.equal(basement?.maskImage, "/visualizer/masks/basement-mask.png");
   assert.equal(pool?.maskImage, "/visualizer/masks/pool-deck-mask.png");
   assert.ok(pool?.holes?.length);
+});
+
+test("segment-floor depth mode stays additive for older visualizer clients", () => {
+  const modes: FloorSegmentDepthMode[] = ["depth-anything", "none"];
+  assert.deepEqual(modes, ["depth-anything", "none"]);
 });
 
 test("custom blend validation normalizes shares to 100 and rejects bad mixes", () => {

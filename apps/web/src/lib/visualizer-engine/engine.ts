@@ -14,6 +14,8 @@ export type EnginePhotoInput = {
   quad: FloorQuad;
   width: number;
   height: number;
+  contactAo?: Float32Array;
+  horizonY?: number;
 };
 
 export type EngineStatus = {
@@ -205,14 +207,21 @@ export class FloorVisualizerEngine {
     this.clearPhoto();
     this.mode = "photo";
     this.photoSize = { width: input.width, height: input.height };
-    this.photoTileRepeat = this.photoRepeats(input.quad);
+    // Uploaded masks often extend past a tight depth quad. Render a larger plane
+    // so flake still covers the segmented floor while the camera stays fitted to the quad.
+    const planeCover = 4;
+    const baseRepeat = this.photoRepeats(input.quad);
+    this.photoTileRepeat = [baseRepeat[0] * planeCover, baseRepeat[1] * planeCover];
     const pixels = pixelsFromImage(input.image, input.width, input.height);
-    this.photoMaps = extractPhotoMaps(pixels, input.width, input.height, input.mask);
+    this.photoMaps = extractPhotoMaps(pixels, input.width, input.height, input.mask, {
+      contactAo: input.contactAo,
+      horizon: input.horizonY,
+    });
     const fitted = fitCameraToFloorQuad(input.quad, input.width, input.height);
     this.photoCamera = fitted.camera;
     this.photoScene = new THREE.Scene();
     this.photoScene.background = new THREE.Color(0x000000);
-    const floorGeo = new THREE.PlaneGeometry(fitted.floorWidth, fitted.floorDepth, 1, 1);
+    const floorGeo = new THREE.PlaneGeometry(fitted.floorWidth * planeCover, fitted.floorDepth * planeCover, 1, 1);
     floorGeo.rotateX(-Math.PI / 2);
     floorGeo.setAttribute("uv2", floorGeo.getAttribute("uv")!.clone());
     const floorMat = this.flakeMap
@@ -312,6 +321,7 @@ export class FloorVisualizerEngine {
         uFloor: { value: this.photoTarget!.texture },
         uMask: { value: dataTexture(maps.mask, maps.width, maps.height) },
         uShadow: { value: dataTexture(maps.shadow, maps.width, maps.height) },
+        uContact: { value: dataTexture(maps.contact, maps.width, maps.height) },
         uHighlight: { value: dataTexture(maps.highlight, maps.width, maps.height) },
         uReflection: { value: rgbaTexture(maps.reflection, maps.width, maps.height, true) },
         uPhotoSize: { value: new THREE.Vector2(maps.width, maps.height) },
@@ -334,6 +344,7 @@ export class FloorVisualizerEngine {
         uniform sampler2D uFloor;
         uniform sampler2D uMask;
         uniform sampler2D uShadow;
+        uniform sampler2D uContact;
         uniform sampler2D uHighlight;
         uniform sampler2D uReflection;
         uniform vec2 uPhotoSize;
@@ -354,7 +365,8 @@ export class FloorVisualizerEngine {
             vec3 albedo = photo;
             if (uUseFlakeMap > 0.5) albedo = texture2D(uFloor, photoUv).rgb;
             float shadow = texture2D(uShadow, uv).r;
-            albedo *= shadow;
+            float contact = texture2D(uContact, uv).r;
+            albedo *= shadow * (1.0 - contact * 0.42);
             float highlight = texture2D(uHighlight, uv).r;
             vec3 hi = mix(vec3(1.0), albedo * 1.18, 0.82) * pow(highlight, 1.35);
             albedo = screenBlend(hi, albedo);
