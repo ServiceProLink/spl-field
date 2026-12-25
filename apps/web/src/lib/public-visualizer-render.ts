@@ -17,6 +17,7 @@ import {
   type Point,
   type Quad,
 } from "./visualizer-geometry";
+import { buildCustomFlakeTexture, customFlakeRecipeKey } from "./custom-flake-texture";
 
 export type UploadScene = {
   mask: Float32Array;
@@ -42,6 +43,7 @@ const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
 const pixelCache = new Map<string, Promise<Pixels | null>>();
 const maskCache = new Map<string, Promise<Float32Array | null>>();
 const lightingCache = new Map<string, Lighting>();
+const customFlakeCache = new Map<string, { tex: Pixels; texPxPerInch: number }>();
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   const cached = imageCache.get(src);
@@ -662,7 +664,16 @@ export function detectUploadScene(image: HTMLImageElement): UploadScene {
 }
 
 async function resolveFlake(blend: FloorBlend, recipe: CustomBlendRecipe | null | undefined): Promise<{ tex: Pixels; texPxPerInch: number } | null> {
-  if (recipe || !blend.image) return null;
+  if (recipe?.chips.length) {
+    const key = customFlakeRecipeKey(recipe);
+    const cached = customFlakeCache.get(key);
+    if (cached) return cached;
+    const built = buildCustomFlakeTexture(recipe);
+    const resolved = { tex: { width: built.width, height: built.height, data: built.data }, texPxPerInch: built.texPxPerInch };
+    customFlakeCache.set(key, resolved);
+    return resolved;
+  }
+  if (!blend.image) return null;
   const seamless = seamlessFlakePath(blend.image);
   const tex = (seamless ? await loadPixels(seamless) : null) ?? (await loadPixels(blend.image));
   if (!tex) return null;
@@ -773,6 +784,13 @@ export async function renderVisualizerCanvas(canvas: HTMLCanvasElement, target: 
 
   const flake = target.system === "flake" || target.recipe ? await resolveFlake(target.blend, target.recipe) : null;
   const solid = target.system === "solid" || target.system === "stain" || !flake;
+  if (target.recipe?.chips.length) {
+    canvas.dataset.custom = target.recipe.chips.map((chip) => `${chip.name}:${chip.hex}:${chip.percent}`).join("|");
+    canvas.dataset.chipSize = target.recipe.chipSize;
+  } else {
+    delete canvas.dataset.custom;
+    delete canvas.dataset.chipSize;
+  }
   const solidColor = parseHex(target.blend.colors[0] ?? "#888888");
   const floorH = floorHomography(quad, flake?.texPxPerInch ?? 80);
   const floorInv = invertMat3(floorH);

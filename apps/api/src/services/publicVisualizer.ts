@@ -6,6 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  FLAKE_CHIP_SIZES,
   FLOOR_SYSTEMS,
   PUBLIC_VISUALIZER_SOURCE,
   SAMPLE_ROOMS,
@@ -137,7 +138,7 @@ export function publicVisualizerConfig(deps: AppDeps, slug: string) {
     systems: FLOOR_SYSTEMS,
     blends: companyCatalog(deps.db, company.id),
     rooms: SAMPLE_ROOMS,
-    chipSizes: ['1/16"', '1/8"', '1/4"'],
+    chipSizes: [...FLAKE_CHIP_SIZES],
     stockedHeading: stockedFlakesHeading(company.name, company.slug),
     mode: visualizerLiveEnabled() ? "openai" : "mock",
   };
