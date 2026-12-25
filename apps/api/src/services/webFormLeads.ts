@@ -3,6 +3,7 @@ import { canDispatch, displayPhone, hasRealName, leadCompleteness, normalizePhon
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { loadCompany, recordCustomerSend, type OutboxStatus } from "./office";
+import { applyConsentCapture, parseConsentFields, requireAutomationConsent } from "./consentRecords";
 import { sendConversationMessage } from "./conversations";
 import { nextLeadNumber, recordIntake, rememberSource } from "./leads";
 import { startAiForNewLead } from "./ai/rep";
@@ -152,7 +153,7 @@ function presentWebForm(deps: AppDeps, row: WebFormRow) {
     urlWithToken: base + path + "?token=" + encodeURIComponent(row.web_form_token ?? ""),
     token: row.web_form_token ?? "",
     autoReplyEnabled: row.web_form_auto_reply_enabled === 1,
-    fields: ["name", "first_name", "last_name", "email", "phone", "address", "city", "state", "zip", "project_type", "notes", "source"],
+    fields: ["name", "first_name", "last_name", "email", "phone", "address", "city", "state", "zip", "project_type", "notes", "source", "sms_consent", "call_consent", "email_consent", "consent_disclosure", "consent_version"],
   };
 }
 
@@ -177,6 +178,7 @@ export function updateWebFormSettings(deps: AppDeps, user: SessionUser, input: R
   requireOffice(user);
   if (input.autoReplyEnabled !== undefined) {
     if (typeof input.autoReplyEnabled !== "boolean") throw new ApiError(400, "BAD_SETTING", "Send autoReplyEnabled as true or false.");
+    if (input.autoReplyEnabled) requireAutomationConsent(deps.db, user.companyId);
     run(deps.db, `UPDATE companies SET web_form_auto_reply_enabled = ? WHERE id = ?`, input.autoReplyEnabled ? 1 : 0, user.companyId);
   }
   return getWebFormSettings(deps, user);
@@ -355,7 +357,7 @@ export type WebFormResult = {
   auto_reply: { status: OutboxStatus | "skipped"; reason: string | null } | null;
 };
 
-export async function ingestWebForm(deps: AppDeps, companyId: string, fields: WebFormFields): Promise<WebFormResult> {
+export async function ingestWebForm(deps: AppDeps, companyId: string, fields: WebFormFields, meta?: { ip?: string | null; userAgent?: string | null }): Promise<WebFormResult> {
   const db = deps.db;
   const now = deps.now().toISOString();
   const form = parseWebForm(fields);
@@ -440,6 +442,15 @@ export async function ingestWebForm(deps: AppDeps, companyId: string, fields: We
     void pushNewLeadAlert(deps, companyId, leadId).catch((error: unknown) => console.error("new lead push failed", error instanceof Error ? error.message : error));
     await startAiForNewLead(deps, companyId, leadId);
   }
+  applyConsentCapture(db, companyId, parseConsentFields(fields), {
+    source: "web_form",
+    ip: meta?.ip ?? null,
+    userAgent: meta?.userAgent ?? null,
+    customerId,
+    leadId,
+    phone: form.phone,
+    email: form.email,
+  }, now);
   const autoReply = !deduped && !existing ? await maybeAutoReply(deps, companyId, leadId) : null;
   return { ok: true, customer_id: customerId, lead_id: leadId, lead_number: leadNumber, completeness: state.completeness, missing_fields: state.missingFields, deduped, existing_customer: Boolean(existing), auto_reply: autoReply };
 }

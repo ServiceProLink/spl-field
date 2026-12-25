@@ -1,6 +1,7 @@
 import { featureOn } from "../features";
 import { queueReviewDrafts, reviewDelayMs, reviewDraftSettings } from "../approvalDrafts";
-import { canDispatch, canManageWorkspace, isWithinSendWindow, zonedParts } from "@serviceprolink/shared";
+import { canDispatch, canManageWorkspace, isStopKeyword, isWithinSendWindow, zonedParts } from "@serviceprolink/shared";
+import { customerDoNotCall, requireAutomationConsent } from "../consentRecords";
 import { id, many, one, run, type DB } from "../../db";
 import { loadUser } from "../access";
 import { ghlDelivery, withStopFooter } from "../compliance";
@@ -188,6 +189,7 @@ export function updateAiSettings(deps: AppDeps, user: SessionUser, input: Record
   requireAvailable();
   if (!canManageWorkspace(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can change AI rep rules.");
   const current = loadAiSettings(deps.db, user.companyId);
+  if (input.enabled === true && !current.enabled) requireAutomationConsent(deps.db, user.companyId);
   const list = (value: unknown, fallback: string[]) =>
     Array.isArray(value) ? [...new Set(value.map((item) => String(item).trim()).filter(Boolean))].slice(0, 80) : fallback;
   const booking: Booking = { ...current.booking };
@@ -328,7 +330,7 @@ function wantsHuman(text: string): boolean {
 }
 
 function optedOut(text: string): boolean {
-  return /^\s*(stop|unsubscribe|cancel|quit|end|stop all)\s*$/i.test(text);
+  return isStopKeyword(text);
 }
 
 function pickSlot(text: string, slots: Slot[]): Slot | "other" | null {
@@ -488,6 +490,7 @@ export function startAiConversation(deps: AppDeps, companyId: string, leadId: st
     if (!lead) return null;
     const channel = channelHint ?? channelForLead(lead);
     if (!settings.channels[channel]) return null;
+    if (channel === "call" && customerDoNotCall(deps.db, companyId, lead.customer_id)) return null;
     const started = Date.now();
     const now = deps.now().toISOString();
     const conversationId = id("aic");
@@ -599,6 +602,9 @@ async function writeOutboxTo(
   extra: { live?: boolean; customerId?: string | null; lead?: LeadRow; holdReason?: string | null } = {},
 ): Promise<{ outboxId: string; status: string }> {
   const delivery = ghlDelivery(deps.db, companyId);
+  if (channel === "call" && customerDoNotCall(deps.db, companyId, extra.customerId ?? extra.lead?.customer_id ?? null)) {
+    return writeOutboxDraft(deps, companyId, estimateId, channel, to, text, kind, "Customer is on the do-not-call list.");
+  }
   const sendChannel: "text" | "email" | null =
     channel === "email" ? "email" : channel === "text" || channel === "call" ? "text" : extra.lead?.phone ? "text" : extra.lead?.email ? "email" : channel === "chat" || channel === "dm" ? (extra.lead?.phone ? "text" : extra.lead?.email ? "email" : null) : null;
   const resolvedChannel = sendChannel ?? sendChannelFor({ channel: channel as AiChannel }, extra.lead);
@@ -748,6 +754,11 @@ async function respond(deps: AppDeps, conversationId: string, options: { first?:
     set({ status: "closed", handoff_reason: "Lead opted out (STOP). AI rep stopped." });
     discardPendingDrafts(deps, row.id, null);
     if (row.customer_id) run(deps.db, `UPDATE customers SET sms_opted_out = 1 WHERE id = ?`, row.customer_id);
+    return;
+  }
+  if (row.channel === "call" && customerDoNotCall(deps.db, row.company_id, row.customer_id)) {
+    set({ status: "handed_off", handoff_reason: "Customer is on the do-not-call list." });
+    notifyOffice(deps, row.company_id, row.lead_id, `AI calling skipped for ${lead?.number ?? "a lead"}: do not call.`);
     return;
   }
   if (inbound && wantsHuman(inbound)) {

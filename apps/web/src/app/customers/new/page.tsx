@@ -1,16 +1,21 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AddressFieldsState } from "@/components/address-fields";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { api, ApiError } from "@/lib/api";
+import { ConsentFields, consentFromForm } from "@/components/consent-fields";
 
 export default function NewCustomerPage() {
   const router = useRouter();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [companyName, setCompanyName] = useState("this contractor");
+  useEffect(() => {
+    api<{ company: { name: string } }>("/settings/company").then((data) => setCompanyName(data.company.name)).catch(() => undefined);
+  }, []);
   return (
     <form
       className="mx-auto max-w-xl rounded-lg border border-line bg-white p-4"
@@ -32,6 +37,7 @@ export default function NewCustomerPage() {
             postalCode: text("postalCode"),
             areaType: "other",
             title: "Customer record",
+            ...consentFromForm(form),
           }),
         })
           .then((result) => router.push(`/customers/${result.job.customer.id}`))
@@ -49,6 +55,7 @@ export default function NewCustomerPage() {
         <div><Label htmlFor="phone">Phone</Label><Input id="phone" name="phone" /></div>
         <AddressFieldsState required />
       </div>
+      <div className="mt-3"><ConsentFields companyName={companyName} /></div>
       {error ? <p className="mt-2 text-xs text-attention" role="alert">{error}</p> : null}
       <Button className="mt-4" type="submit" disabled={saving}>{saving ? "Saving…" : "Save customer"}</Button>
     </form>

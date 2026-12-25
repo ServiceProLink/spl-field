@@ -4,6 +4,7 @@ import { ApiError } from "./errors";
 import { hasPermission } from "./office";
 import { invoiceBalances } from "./payments";
 import type { AppDeps, SessionUser } from "./types";
+import { applyConsentCapture, parseConsentFields } from "./consentRecords";
 
 /**
  * HCP-style customer record: the full create form (contact info, Homeowner/Business, company, extra phone, tags,
@@ -78,7 +79,7 @@ export function customerColumns(body: Body, creating: boolean): [string, string 
     if (list.some((tag) => tag.length > 40)) throw new ApiError(400, "TOO_LONG", "A tag is too long.");
     out.push(["tags", list.length ? [...new Set(list)].join(", ") : null]);
   }
-  for (const [key, column] of [["doNotService", "do_not_service"], ["smsOptedOut", "sms_opted_out"], ["emailOptedOut", "email_opted_out"]] as const) {
+  for (const [key, column] of [["doNotService", "do_not_service"], ["smsOptedOut", "sms_opted_out"], ["emailOptedOut", "email_opted_out"], ["doNotCall", "do_not_call"]] as const) {
     if (body[key] !== undefined) out.push([column, body[key] ? 1 : 0]);
   }
   return out;
@@ -92,6 +93,13 @@ export function createCustomer(deps: AppDeps, user: SessionUser, body: Body) {
   const all: [string, string | number | null][] = [["id", customerId], ["company_id", user.companyId], ...columns, ["updated_at", now]];
   if (!columns.some(([column]) => column === "sms_opted_out")) all.push(["sms_opted_out", 0]);
   run(deps.db, `INSERT INTO customers (${all.map(([column]) => column).join(", ")}) VALUES (${all.map(() => "?").join(", ")})`, ...all.map(([, value]) => value));
+  applyConsentCapture(deps.db, user.companyId, parseConsentFields(body), {
+    source: "office_customer",
+    actorId: user.id,
+    customerId,
+    phone: typeof body.phone === "string" ? body.phone : null,
+    email: typeof body.email === "string" ? body.email : null,
+  }, now);
   return { id: customerId };
 }
 
@@ -114,6 +122,9 @@ export function customerProfileFields(row: Record<string, unknown>) {
     notes: str("notes"),
     doNotService: Boolean(row.do_not_service),
     emailOptedOut: Boolean(row.email_opted_out),
+    doNotCall: Boolean(row.do_not_call),
+    smsConsent: Boolean(row.sms_consent),
+    callConsent: Boolean(row.call_consent),
   };
 }
 

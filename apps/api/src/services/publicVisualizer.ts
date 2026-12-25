@@ -27,6 +27,7 @@ import { ensureLeadSetup, nextLeadNumber, rememberSource } from "./leads";
 import { requireDispatch } from "./access";
 import { publicWebUrl } from "./payments";
 import type { AppDeps, SessionUser } from "./types";
+import { applyConsentCapture, parseConsentFields } from "./consentRecords";
 
 const MAX_BYTES = 8_000_000;
 const hits = new Map<string, number[]>();
@@ -326,6 +327,14 @@ export function submitPublicVisualizerLead(deps: AppDeps, slug: string, input: R
      VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'mobile', ?)`,
     customerId, company.id, first, last, phone, email, address1, city, now,
   );
+  applyConsentCapture(deps.db, company.id, parseConsentFields(input), {
+    source: "public_visualizer",
+    ip,
+    customerId,
+    leadId,
+    phone,
+    email,
+  }, now);
   const number = nextLeadNumber(deps.db, company.id);
   run(
     deps.db,

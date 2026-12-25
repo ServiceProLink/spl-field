@@ -60,17 +60,42 @@ export function renderTemplate(
   });
 }
 
-const STOP_WORDS = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"]);
+const STOP_WORDS = new Set(["STOP", "STOPALL", "STOP ALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPT OUT", "OPTOUT", "OPT-OUT"]);
 const START_WORDS = new Set(["START", "UNSTOP"]);
+const HELP_WORDS = new Set(["HELP", "INFO"]);
+
+/** Plain-English revocation. Kept specific so "please cancel my appointment" is not treated as STOP. */
+const PLAIN_STOP = [
+  /\bstop texting( me)?\b/i,
+  /\btake me off (your |the )?list\b/i,
+  /\bdon'?t text me( anymore| again)?\b/i,
+  /\bdo not text me( anymore| again)?\b/i,
+  /\bunsubscribe me\b/i,
+  /\bremove me from (your |the )?(list|texts?|messages?)\b/i,
+  /\bno more texts?\b/i,
+  /\bplease stop (texting|messaging)\b/i,
+  /\bopt[- ]?me[- ]?out\b/i,
+];
+
+function keywordToken(body: string): string {
+  return body.trim().toUpperCase().replace(/[.!?,]+$/g, "").replace(/\s+/g, " ");
+}
 
 export function isStopKeyword(body: string): boolean {
-  const token = body.trim().toUpperCase().replace(/[.!]+$/g, "");
-  return STOP_WORDS.has(token);
+  const token = keywordToken(body);
+  if (STOP_WORDS.has(token)) return true;
+  const text = body.trim();
+  if (!text || text.length > 240) return false;
+  return PLAIN_STOP.some((pattern) => pattern.test(text));
 }
 
 export function isStartKeyword(body: string): boolean {
-  const token = body.trim().toUpperCase().replace(/[.!]+$/g, "");
+  const token = keywordToken(body);
   return START_WORDS.has(token);
+}
+
+export function isHelpKeyword(body: string): boolean {
+  return HELP_WORDS.has(keywordToken(body));
 }
 
 export const SMS_OPT_OUT_FOOTER = "Reply STOP to opt out";

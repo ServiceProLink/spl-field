@@ -321,8 +321,9 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
       {tab === "tax" ? (
         <>
           <Text style={ui.meta}>The default tax percent is copied onto each new estimate. You can still change tax on the estimate itself.</Text>
-          <Text style={ui.label}>Default tax rate (%)</Text>
-          <TextInput testID="pb-tax-rate" style={ui.input} keyboardType="decimal-pad" value={taxRate} placeholder="No tax" placeholderTextColor={colors.muted} editable={canEditSettings} onChangeText={setTaxRate} />
+          <Text style={ui.label}>Default Tax Rate (%)</Text>
+          <TextInput testID="pb-tax-rate" style={ui.input} keyboardType="decimal-pad" value={taxRate} placeholder="0" placeholderTextColor={colors.muted} editable={canEditSettings} onChangeText={setTaxRate} />
+          <Text style={ui.hint}>0% is off. Use 0 for Florida service work that is not taxed. New estimates and invoices copy this rate when it is above 0.</Text>
           {canEditSettings ? (
             <Pressable testID="pb-tax-save" style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void saveTax()}>
               <Text style={ui.primaryText}>{busy ? "Saving…" : "Save tax rate"}</Text>

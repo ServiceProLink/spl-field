@@ -1,4 +1,4 @@
-import { isStopKeyword, normalizePhone } from "@serviceprolink/shared";
+import { isHelpKeyword, isStopKeyword, normalizePhone } from "@serviceprolink/shared";
 import { id, many, one, run } from "../db";
 import { normalizeGhlWebhookPayload } from "../services/ghlWebhookPayload";
 import type { AppDeps } from "../services/types";

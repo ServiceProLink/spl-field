@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { SettingsNav } from "@/components/settings-nav";
 import { OutboundWebhooksCard } from "@/components/outbound-webhooks";
+import { ConsentBasisCard } from "@/components/consent-basis-card";
 
 type Connector = { kind: string; enabled: boolean; secretMasked: string; webhookPath: string; webhookUrl?: string; authHint?: string; tokenHeader?: string; lastReceivedAt: string | null; lastError: string | null };
 type WebForm = { url: string; urlWithToken: string; token: string; autoReplyEnabled: boolean; fields: string[] };
@@ -82,6 +83,7 @@ export default function IntegrationsPage() {
       <div>
         <h1 className="text-2xl font-medium">Integrations</h1>
         <p className="text-xs text-muted">Every connector is off until you turn it on. A test lead is sample data and is not texted.</p>
+        <div className="mt-3"><ConsentBasisCard /></div>
         {webForm ? (
           <section className="mt-3 rounded-lg border border-line bg-white p-4" data-testid="web-form-settings">
             <h2 className="text-sm font-medium">Website form</h2>
@@ -106,7 +108,7 @@ export default function IntegrationsPage() {
               <button type="button" role="switch" aria-checked={webForm.autoReplyEnabled} aria-label="Auto-reply for missing info" data-testid="web-form-auto-reply" className={`mt-1 h-5 w-9 shrink-0 rounded-full ${webForm.autoReplyEnabled ? "bg-accent" : "bg-line"}`}
                 onClick={() => void saveWebForm("/settings/web-form", { method: "PATCH", body: JSON.stringify({ autoReplyEnabled: !webForm.autoReplyEnabled }) }, webForm.autoReplyEnabled ? "Auto-reply is off." : "Auto-reply is on for brand-new website leads.")} />
             </div>
-            <p className="mt-2 text-[11px] text-muted">Fields: {webForm.fields.join(", ")}. JSON or a normal HTML form both work. Leave a hidden &quot;_gotcha&quot; field empty to catch spam bots.</p>
+            <p className="mt-2 text-[11px] text-muted">Fields: {webForm.fields.join(", ")}. JSON or a normal HTML form both work. Leave a hidden &quot;_gotcha&quot; field empty to catch spam bots. Add unchecked sms_consent, call_consent and email_consent boxes plus the disclosure text.</p>
             <pre className="mt-2 overflow-auto rounded bg-paper p-2 text-[10px]">{`<form method="post" action="${showToken ? webForm.urlWithToken : webForm.url + "?token=YOUR_TOKEN"}">
   <input name="name" />
   <input name="email" type="email" />

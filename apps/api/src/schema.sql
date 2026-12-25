@@ -90,8 +90,51 @@ CREATE TABLE IF NOT EXISTS customers (
   state TEXT,
   postal_code TEXT,
   sms_opted_out INTEGER NOT NULL DEFAULT 0,
+  do_not_call INTEGER NOT NULL DEFAULT 0,
+  sms_consent INTEGER NOT NULL DEFAULT 0,
+  call_consent INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
+
+-- DSK Law NFL-82B-KRM: one row per consent capture (granted or declined) for SMS, call or email.
+CREATE TABLE IF NOT EXISTS consent_records (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  customer_id TEXT,
+  lead_id TEXT,
+  phone TEXT,
+  email TEXT,
+  channel TEXT NOT NULL,
+  granted INTEGER NOT NULL,
+  disclosure_text TEXT,
+  disclosure_version TEXT,
+  source TEXT NOT NULL,
+  ip_address TEXT,
+  user_agent TEXT,
+  actor_id TEXT,
+  opt_out_history TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS consent_records_company ON consent_records(company_id, created_at);
+CREATE INDEX IF NOT EXISTS consent_records_customer ON consent_records(customer_id, created_at);
+
+-- Per-contractor SMS / email / call suppression history (STOP, HELP, START, unsubscribe).
+CREATE TABLE IF NOT EXISTS opt_out_log (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  customer_id TEXT,
+  phone TEXT,
+  email TEXT,
+  channel TEXT NOT NULL,
+  action TEXT NOT NULL,
+  reason TEXT,
+  body TEXT,
+  confirmation_sent INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS opt_out_log_company ON opt_out_log(company_id, created_at);
 
 CREATE UNIQUE INDEX IF NOT EXISTS customers_ghl ON customers(company_id, ghl_contact_id) WHERE ghl_contact_id IS NOT NULL;
 

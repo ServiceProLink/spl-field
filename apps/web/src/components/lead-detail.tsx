@@ -140,6 +140,9 @@ export function LeadDetailDrawer({
           postalCode: field("postalCode"),
           notes: field("notes"),
           value: Number(field("value") || 0),
+          smsConsent: form.get("smsConsent") === "true",
+          callConsent: form.get("callConsent") === "true",
+          emailConsent: form.get("emailConsent") === "true",
         }),
       });
       setLead({ ...data.lead, ai: data.lead.ai ?? lead.ai ?? seed?.ai ?? null });
@@ -182,6 +185,9 @@ export function LeadDetailDrawer({
               <div className="sm:col-span-2"><AddressFieldsState streetLabel="Street" initial={{ address1: lead.address1 ?? "", city: lead.city ?? "", state: lead.state ?? "", postalCode: lead.postalCode ?? "" }} /></div>
               <label className="grid gap-1">Value ($)<input name="value" type="number" min={0} step="0.01" className="h-8 rounded-full border border-line px-3" defaultValue={lead.value} /></label>
               <label className="grid gap-1 sm:col-span-2">Notes<textarea name="notes" maxLength={4000} className="min-h-14 rounded-lg border border-line p-2" defaultValue={lead.notes ?? ""} /></label>
+              <label className="flex items-start gap-2 sm:col-span-2"><input type="checkbox" name="smsConsent" value="true" /> SMS consent</label>
+              <label className="flex items-start gap-2 sm:col-span-2"><input type="checkbox" name="callConsent" value="true" /> Call consent (Florida telephonic sales call disclosure: named caller, calling technology, authorized number, no purchase required)</label>
+              <label className="flex items-start gap-2 sm:col-span-2"><input type="checkbox" name="emailConsent" value="true" /> Email consent</label>
               <div className="flex gap-2 sm:col-span-2">
                 <Button type="submit" disabled={busy}>Save lead</Button>
                 <Button type="button" variant="outline" onClick={() => setEditing(false)}>Cancel</Button>

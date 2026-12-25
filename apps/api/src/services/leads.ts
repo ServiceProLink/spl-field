@@ -6,6 +6,7 @@ import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { IMAGE_TYPES } from "./jobs";
 import { recordCustomerSend } from "./office";
+import { applyConsentCapture, findCustomerForSend, parseConsentFields, requireAutomationConsent } from "./consentRecords";
 import { aiStatusByLead, startAiConversation } from "./ai/rep";
 import { assertPipelineStage } from "./pipelineStages";
 import { classifyService, cleanServiceType } from "./serviceTypes";
@@ -90,6 +91,11 @@ type LeadInput = {
   externalId?: string | null;
   ghlContactId?: string | null;
   value?: number | null;
+  smsConsent?: unknown;
+  callConsent?: unknown;
+  emailConsent?: unknown;
+  consentDisclosure?: unknown;
+  consentVersion?: unknown;
 };
 
 export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, connector: string): { leadId: string; deduped: boolean } {
@@ -212,6 +218,13 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
     console.error("AI rep start failed", error instanceof Error ? error.message : error);
   });
   emitWebhookEvent(deps.db, companyId, "lead.created", { kind: "lead", id: leadId });
+  applyConsentCapture(deps.db, companyId, parseConsentFields(input as unknown as Record<string, unknown>), {
+    source: connector,
+    customerId,
+    leadId,
+    phone,
+    email,
+  }, now);
   return { leadId, deduped: false };
 }
 
@@ -378,6 +391,14 @@ export function createLead(deps: AppDeps, user: SessionUser, input: Record<strin
   rememberSource(deps.db, user.companyId, source);
   if (serviceType) run(deps.db, `UPDATE leads SET service_type = ? WHERE id = ?`, serviceType, leadId);
   emitWebhookEvent(deps.db, user.companyId, "lead.created", { kind: "lead", id: leadId });
+  applyConsentCapture(deps.db, user.companyId, parseConsentFields(input), {
+    source: "office_lead",
+    actorId: user.id,
+    customerId,
+    leadId,
+    phone,
+    email,
+  }, now);
   const lead = one<Record<string, unknown>>(
     deps.db,
     `SELECT l.*, u.name AS assignee_name FROM leads l LEFT JOIN users u ON u.id = l.assignee_user_id WHERE l.id = ?`,
@@ -555,6 +576,7 @@ export function listAutomations(db: DB, companyId: string) {
 export function setAutomation(db: DB, user: SessionUser, automationId: string, enabled: boolean) {
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit automations.");
   if (!one(db, `SELECT id FROM pipeline_automations WHERE id = ? AND company_id = ?`, automationId, user.companyId)) throw new ApiError(404, "NOT_FOUND", "Automation not found.");
+  if (enabled) requireAutomationConsent(db, user.companyId);
   run(db, `UPDATE pipeline_automations SET enabled = ? WHERE id = ? AND company_id = ?`, enabled ? 1 : 0, automationId, user.companyId);
   return listAutomations(db, user.companyId);
 }
@@ -570,11 +592,15 @@ export async function runDueAutomations(deps: AppDeps, companyId: string): Promi
   let queued = 0;
   for (const row of rows) {
     if (row.type !== "send_and_update" || !row.action_message) continue;
-    const leads = many<{ id: string; phone: string | null }>(deps.db, `SELECT id, phone FROM leads WHERE company_id = ? AND status = ? AND archived = 0`, companyId, row.trigger_stage);
+    const leads = many<{ id: string; phone: string | null; email: string | null; customer_id: string | null }>(deps.db, `SELECT id, phone, email, customer_id FROM leads WHERE company_id = ? AND status = ? AND archived = 0`, companyId, row.trigger_stage);
     for (const lead of leads) {
+      const customer = findCustomerForSend(deps.db, companyId, { customerId: lead.customer_id, to: lead.phone, channel: "text" })
+        ?? findCustomerForSend(deps.db, companyId, { customerId: lead.customer_id, to: lead.email, channel: "email" });
+      if (customer?.sms_opted_out) continue;
       await recordCustomerSend(deps, {
         companyId,
         estimateId: null,
+        customerId: customer?.id ?? lead.customer_id,
         channel: "text",
         to: lead.phone,
         subject: null,
@@ -818,6 +844,15 @@ export function updateLeadDetails(db: DB, user: SessionUser, leadId: string, inp
     values.push(leadServiceType(serviceInput, companyServiceTypes(db, user.companyId)));
   }
   if (sets.length) run(db, `UPDATE leads SET ${sets.join(", ")} WHERE id = ?`, ...values, lead.id);
+  const customerId = one<{ customer_id: string | null }>(db, `SELECT customer_id FROM leads WHERE id = ?`, lead.id)?.customer_id ?? null;
+  applyConsentCapture(db, user.companyId, parseConsentFields(input), {
+    source: "office_lead_edit",
+    actorId: user.id,
+    customerId,
+    leadId: lead.id,
+    phone: typeof input.phone === "string" ? input.phone : null,
+    email: typeof input.email === "string" ? input.email : null,
+  }, now);
   return loadPresentLead(db, lead.id);
 }
 
