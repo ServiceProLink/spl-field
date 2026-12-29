@@ -145,12 +145,15 @@ export function companyZone(db: DB, companyId: string): string {
   return row?.timezone || "America/Chicago";
 }
 
+const LIGHTNING_SAFETY_KINDS = new Set(["lightning_stop_work", "lightning_all_clear"]);
+
 /** Should this alert be pushed to this person's phone? (Test alerts always go.) */
 export function pushAllowed(db: DB, userId: string, companyId: string, kind: string, now: Date): { ok: boolean; why: string | null } {
   if (kind === "test") return { ok: true, why: null };
   const prefs = loadPrefs(db, userId);
   if (ALERT_TYPES.some((item) => item.key === kind) && prefs.types[kind as AlertTypeKey] === false) return { ok: false, why: "Turned off in notification settings." };
-  if (inQuietHours(prefs.quiet, now, companyZone(db, companyId))) return { ok: false, why: "Quiet hours." };
+  // Lightning Stop Work / all-clear still reach a closed phone during quiet hours. The type switch can still mute them.
+  if (!LIGHTNING_SAFETY_KINDS.has(kind) && inQuietHours(prefs.quiet, now, companyZone(db, companyId))) return { ok: false, why: "Quiet hours." };
   return { ok: true, why: null };
 }
 

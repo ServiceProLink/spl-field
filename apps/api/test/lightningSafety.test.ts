@@ -4,6 +4,7 @@ import { evaluateJobStormStatus, milesBetween } from "@serviceprolink/shared";
 import { one } from "../src/db";
 import { resetMockStormData, setMockStormData } from "../src/services/lightning/provider";
 import { runLightningWatch } from "../src/services/lightning/engine";
+import { setPushTestTransport } from "../src/services/push";
 import { auth, createContext, login } from "./helpers";
 
 const OWNER = "rickmauro1@hotmail.com";
@@ -142,6 +143,57 @@ test("another company cannot read this company's lightning job state", async () 
   const board = await json<{ jobs: { jobId: string }[] }>(await send(ctx, "GET", "/lightning/status", otherOwner));
   assert.equal(board.jobs.some((row) => row.jobId === "job_sample_garage"), false);
   resetMockStormData();
+});
+
+test("closed-app crew phone gets Expo push for Stop Work and all-clear from the server watch", async () => {
+  resetMockStormData();
+  const sent: { to: string; title: string; body: string; data: Record<string, string>; priority?: string; channelId?: string; sound?: string }[][] = [];
+  setPushTestTransport(async (url, init) => {
+    assert.equal(url, "https://exp.host/--/api/v2/push/send");
+    const body = JSON.parse(init.body) as typeof sent[number];
+    sent.push(body);
+    return Response.json({ data: body.map((_, index) => ({ status: "ok", id: `t${index}` })) });
+  });
+  const saved = { PUSH_MODE: process.env.PUSH_MODE, DEMO_MODE: process.env.DEMO_MODE, PUSH_DEMO_INTERNAL: process.env.PUSH_DEMO_INTERNAL };
+  process.env.PUSH_MODE = "expo";
+  delete process.env.DEMO_MODE;
+  delete process.env.PUSH_DEMO_INTERNAL;
+  try {
+    const ctx = createContext();
+    const owner = await login(ctx.app, OWNER);
+    const adam = await login(ctx.app, ADAM);
+    await enable(ctx, owner.token);
+    const token = "ExponentPushToken[crewClosedAppAAAA1111]";
+    assert.equal((await ctx.app.request("/push/register", { method: "POST", headers: auth(adam.token), body: JSON.stringify({ token, platform: "android" }) })).status, 200);
+
+    setMockStormData({
+      flashes: [{ id: "closed-1", lat: 30.372, lng: -87.164, observedAt: ctx.now.value.toISOString(), source: "mock" }],
+    });
+    // Server watch only. No crew app session, no /alerts poll.
+    await runLightningWatch(depsOf(ctx), "co_fortress");
+
+    const stop = sent.flat().filter((message) => message.to === token && message.data.kind === "lightning_stop_work");
+    assert.ok(stop.length >= 1, "closed-app crew token received a Stop Work Expo push");
+    assert.match(stop[0]!.title, /Stop Work/);
+    assert.equal(stop[0]!.priority, "high");
+    assert.equal(stop[0]!.channelId, "spl-lightning");
+    assert.equal(stop[0]!.sound, "default");
+    assert.equal(one<{ status: string }>(ctx.db, `SELECT status FROM push_log WHERE user_id = ? AND kind = 'lightning_stop_work' ORDER BY created_at DESC`, adam.user.id)?.status, "sent");
+
+    ctx.now.value = new Date(ctx.now.value.getTime() + 31 * 60_000);
+    await runLightningWatch(depsOf(ctx), "co_fortress");
+    const clear = sent.flat().filter((message) => message.to === token && message.data.kind === "lightning_all_clear");
+    assert.ok(clear.length >= 1, "closed-app crew token received an all-clear Expo push");
+    assert.match(clear[0]!.title, /All clear/);
+    assert.equal(ctx.ghl.messages.filter((message) => /Stop Work|All clear|lightning/i.test(JSON.stringify(message))).length, 0);
+  } finally {
+    setPushTestTransport(null);
+    resetMockStormData();
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test("radius math helper matches the shared haversine used by the countdown", () => {
