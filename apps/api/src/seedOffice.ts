@@ -3,7 +3,7 @@ import { one, run, type DB } from "./db";
 import { FORTRESS_LOGO } from "./fortressLogo";
 import { seedDemoBoard } from "./seedDemoBoard";
 import { hashPassword } from "./password";
-import { IDS, resolveSeedPassword } from "./seed";
+import { IDS, copyDefaultChecklist, resolveSeedPassword } from "./seed";
 import { ESTIMATE_OMW_TEXT, JOB_OMW_TEXT, JOB_REMINDER_TEXT, LEGACY_JOB_REMINDER_TEXT, LEGACY_OMW_TEXT, NOTIFICATIONS_DEFAULT_OFF, NOTIFICATION_DEFAULTS, defaultHours, defaultPermissions } from "./services/office";
 
 const STARTER_TERMS =
@@ -312,6 +312,10 @@ export function seedOfficeLayer(db: DB, now = new Date()): void {
     );
     run(db, `INSERT INTO counters (company_id, name, value) VALUES (?, 'estimate', 1001) ON CONFLICT(company_id, name) DO NOTHING`, IDS.company);
     seedDemoBoard(db, now);
+    for (const jobId of ["job_board_1", "job_board_2", "job_board_3", "job_board_4", "job_board_5", "job_board_6", "job_board_7", "job_board_8"]) {
+      const existing = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM job_checklist_items WHERE job_id = ?`, jobId);
+      if (!existing?.n) copyDefaultChecklist(db, jobId);
+    }
     }
   }
 }

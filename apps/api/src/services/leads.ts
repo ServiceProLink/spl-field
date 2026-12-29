@@ -39,7 +39,12 @@ export function rememberSource(db: DB, companyId: string, name: string | null | 
   run(db, `INSERT INTO lead_sources (id, company_id, name, position) VALUES (?, ?, ?, ?)`, id("src"), companyId, clean, position);
 }
 
+const leadSetupReady = new WeakMap<DB, Set<string>>();
+
 export function ensureLeadSetup(db: DB, companyId: string): void {
+  const ready = leadSetupReady.get(db) ?? new Set<string>();
+  if (ready.has(companyId)) return;
+  leadSetupReady.set(db, ready);
   for (const source of DEFAULT_SOURCES) {
     const existing = one(db, `SELECT id FROM lead_sources WHERE company_id = ? AND name = ?`, companyId, source);
     if (!existing) run(db, `INSERT INTO lead_sources (id, company_id, name) VALUES (?, ?, ?)`, id("src"), companyId, source);
@@ -75,6 +80,7 @@ export function ensureLeadSetup(db: DB, companyId: string): void {
       );
     }
   }
+  ready.add(companyId);
 }
 
 type LeadInput = {

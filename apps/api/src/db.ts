@@ -1010,6 +1010,58 @@ function migrateFiveFeatureBatch(db: DB): void {
     retry_of TEXT
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS accounting_sync_runs_company ON accounting_sync_runs(company_id, provider, started_at)`);
+  migrateLightning(db);
+}
+
+/** Lightning & Storm Safety. Weather cache is global public data; settings and job state stay on company_id. */
+function migrateLightning(db: DB): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS lightning_settings (
+    company_id TEXT PRIMARY KEY,
+    radius_miles REAL NOT NULL DEFAULT 10,
+    all_clear_minutes INTEGER NOT NULL DEFAULT 30,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS lightning_flashes (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    observed_at TEXT NOT NULL,
+    energy REAL,
+    fetched_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS lightning_flashes_time ON lightning_flashes(observed_at)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS lightning_nws_alerts (
+    id TEXT PRIMARY KEY,
+    event TEXT NOT NULL,
+    headline TEXT,
+    onset TEXT,
+    ends TEXT,
+    polygons_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS lightning_glm_files (
+    key TEXT PRIMARY KEY,
+    fetched_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS lightning_fetch_state (
+    id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    flash_count INTEGER NOT NULL DEFAULT 0,
+    alert_count INTEGER NOT NULL DEFAULT 0
+  )`);
+  db.exec(`CREATE TABLE IF NOT EXISTS lightning_job_state (
+    job_id TEXT PRIMARY KEY,
+    company_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    last_strike_at TEXT,
+    all_clear_at TEXT,
+    entered_stop_at TEXT,
+    cleared_at TEXT,
+    updated_at TEXT NOT NULL
+  )`);
+  db.exec(`CREATE INDEX IF NOT EXISTS lightning_job_state_company ON lightning_job_state(company_id, status)`);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

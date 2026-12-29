@@ -13,6 +13,8 @@ import { NotifyCustomerPrompt } from "@/components/notify-customer-prompt";
 import { companyTz, useCompanyTimeZone, zoneName } from "@/lib/company-tz";
 import { useMyAccess } from "@/lib/my-access";
 import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
+import { LightningBadge } from "@/components/lightning-badge";
+import { statusForJob, useLightningBoard } from "@/lib/lightning";
 
 type View = "timeline" | "schedule" | "dispatch" | "day" | "workweek" | "week" | "month" | "list" | "threeday" | "scheduleweek";
 const VIEWS: { id: View; label: string }[] = [
@@ -568,6 +570,7 @@ function HourRow({ hour, columns, date, blocks, lookup, nowHour, settings, color
   onSlot: (slot: { personId: string; hour: number; day: string; x: number; y: number }) => void;
   onMove: (block: Block, day: string, personId: string | null, hour: number, duration?: number) => Promise<void>;
 }) {
+  const lightning = useLightningBoard();
   const label = hour === 12 ? "12p" : hour > 12 ? `${hour - 12}p` : `${hour}a`;
   const outside = hour < 7 || hour >= 17;
   return (
@@ -620,6 +623,7 @@ function HourRow({ hour, columns, date, blocks, lookup, nowHour, settings, color
                 >
                   {block.hold ? <span className="block truncate font-semibold uppercase text-[#8a4b00]">Pending confirmation</span> : null}
                   <span className="block truncate">{settings.fields.customer !== false ? block.name : block.kind}</span>
+                  {block.kind === "job" ? <LightningBadge status={statusForJob(lightning, block.id)} compact /> : null}
                   {settings.fields.arrivalWindow ? <span className="block truncate opacity-80">{windowText}</span> : null}
                   {settings.fields.cityState && block.city ? <span className="block truncate">{block.city}{block.state ? `, ${block.state}` : ""}</span> : null}
                   <span
@@ -651,6 +655,7 @@ function HourRow({ hour, columns, date, blocks, lookup, nowHour, settings, color
 
 
 function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person[]; hours: number[]; date: string; blocks: Block[]; nowHour: number | null }) {
+  const lightning = useLightningBoard();
   return (
     <div className="spl-table-wrap overflow-x-auto rounded-lg border border-line bg-white">
       <table className="min-w-[900px] border-collapse text-[11px]">
@@ -668,7 +673,7 @@ function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person
                 <td key={hour} className={`relative h-10 border-l border-t border-line ${hour < 7 || hour >= 17 ? "bg-paper" : ""}`}>
                   {nowHour === hour ? <span className="absolute inset-x-0 top-1/2 h-px bg-red-500" /> : null}
                   {blocks.filter((block) => peopleOn(block).includes(person.id) && hourOf(block.start) === hour).map((block, index, list) => (
-                    <Link key={block.id} href={block.href} title={block.name} className="absolute top-1 z-10 truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF", left: `calc(${(index * 100) / list.length}% + 2px)`, width: `calc(${100 / list.length}% - 4px)`, height: 28 }}>{block.name}</Link>
+                    <Link key={block.id} href={block.href} title={block.name} className="absolute top-1 z-10 truncate rounded px-1 text-[10px] text-white" style={{ background: person.color || "#0057FF", left: `calc(${(index * 100) / list.length}% + 2px)`, width: `calc(${100 / list.length}% - 4px)`, height: 28 }}>{block.name}{block.kind === "job" && statusForJob(lightning, block.id)?.status === "stop_work" ? " · Stop" : block.kind === "job" && statusForJob(lightning, block.id)?.status === "watch" ? " · Watch" : ""}</Link>
                   ))}
                 </td>
               ))}
@@ -682,11 +687,12 @@ function DispatchRows({ people, hours, date, blocks, nowHour }: { people: Person
 
 function DayList({ date, index }: { date: string; index: ScheduleIndex<Block> }) {
   const items = dayBlocksSorted(index, date);
+  const lightning = useLightningBoard();
   return (
     <div className="rounded-lg border border-line bg-white">
       {items.map((block) => (
         <Link key={block.id} href={block.href} className="flex items-center justify-between border-b border-line px-3 py-2 text-[12px]">
-          <span>{block.name}</span>
+          <span className="flex items-center gap-2">{block.name}{block.kind === "job" ? <LightningBadge status={statusForJob(lightning, block.id)} compact /> : null}</span>
           <span className="text-muted">{block.start ? formatTimeInZone(new Date(block.start), companyTz()) : ""} · {block.kind}</span>
         </Link>
       ))}
@@ -813,6 +819,7 @@ function WorkWeek({ date, index, people }: { date: string; index: ScheduleIndex<
 }
 
 function Agenda({ days, index, people }: { days: string[]; index: ScheduleIndex<Block>; people: Person[] }) {
+  const lightning = useLightningBoard();
   return (
     <div className="space-y-3">
       {days.map((day) => {
@@ -823,7 +830,7 @@ function Agenda({ days, index, people }: { days: string[]; index: ScheduleIndex<
           {items.map((block) => (
             <Link key={block.id} href={block.href} className="grid grid-cols-6 gap-2 border-b border-line px-3 py-2 text-[12px] last:border-0">
               <span>{block.start ? formatTimeInZone(new Date(block.start), companyTz()) : ""}</span>
-              <span className="truncate">{block.name}</span>
+              <span className="truncate">{block.name} {block.kind === "job" ? <LightningBadge status={statusForJob(lightning, block.id)} compact /> : null}</span>
               <span className="truncate text-muted">{[block.address, block.city].filter(Boolean).join(", ") || "No address"}</span>
               <span className="truncate">{peopleOn(block).map((id) => people.find((person) => person.id === id)?.name).filter(Boolean).join(", ") || "Unassigned"}</span>
               <span>{block.status || block.kind}</span>

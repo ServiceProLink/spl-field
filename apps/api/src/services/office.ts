@@ -4,13 +4,13 @@ import { matchesCustomerSearch } from "./search";
 import { carryEstimatePhotosToJob } from "./photos";
 import { autoCreateJobIfEnabled } from "./autoJob";
 import { moveVisit, VISIT_SEP, visitsByJob } from "./visits";
-import { canDispatch, cleanJobTypes, dateKeyInZone, isValidTimeZone, jobTypeLabel, parseIdList, type Role } from "@serviceprolink/shared";
+import { canDispatch, cleanJobTypes, dateKeyInZone, defaultIncludeFinancing, isValidTimeZone, jobTypeLabel, parseFlakeSwatches, parseIdList, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
 import { findCustomerForSend, unsubscribeUrl, withEmailUnsubscribe } from "./consentRecords";
 import { decodePngDataUrl } from "./png";
 import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
-import { featureOn } from "./features";
+import { companyFeatures, featureOn } from "./features";
 import { assertPipelineStage } from "./pipelineStages";
 import { copyDefaultChecklist, nextNumber } from "../seed";
 import type { AppDeps, SessionUser } from "./types";
@@ -18,7 +18,7 @@ import { canSeeCosts, priceBookLookup, priceBookUnitByName } from "./priceBook";
 import { rememberSource, resolveSourceName, syncLeadToWon } from "./leads";
 import { classifyService } from "./serviceTypes";
 import { companyJobTypes, companyServiceTypes } from "./tradeConfig";
-import { internalEstimatePayments, publicDeposit, publicPaymentOptions, publicWebUrl } from "./payments";
+import { internalEstimatePayments, internalEstimatePaymentsForList, publicDeposit, publicPaymentOptions, publicWebUrl } from "./payments";
 import {
   composeEstimateEmailText,
   composeEstimateText,
@@ -732,33 +732,182 @@ function priceBookUnit(db: DB, companyId: string, name: string): string | undefi
   return priceBookUnitByName(db, companyId, name);
 }
 
-export function presentEstimate(db: DB, row: EstimateRow) {
+type CustomerBrief = { first_name: string; last_name: string; phone: string | null; phone_type: string | null; sms_opted_out: number; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null };
+type UserBrief = { id: string; name: string; color: string | null };
+type OptionRow = { id: string; estimate_id: string; position: number; name: string; description: string | null; recommended?: number | null; highlights_json?: string | null };
+type LineRow = { id: string; option_id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number; unit: string | null; item_id: string | null; description: string | null; color: string | null; notes: string | null; optional?: number | null; optional_default?: number | null };
+type ActivityRow = { id: string; estimate_id: string; type: string; detail: string; created_at: string; actor_name: string | null };
+type ApprovalRow = { estimate_id: string; signer_name: string; ip_address: string | null; user_agent: string | null; signed_at: string; timezone: string; terms_version_id: string | null; consent_given: number | null; consent_text: string | null; option_id: string | null; option_ids?: string | null; selected_addon_ids?: string | null; flake_color?: string | null; approved_total?: number | null; approved_deposit?: number | null };
+type DeclineRow = { estimate_id: string; signer_name: string | null; reason: string | null; ip_address: string | null; user_agent: string | null; declined_at: string; timezone: string; terms_version_id: string | null };
+
+type EstimatePresentCache = {
+  customers: Map<string, CustomerBrief>;
+  users: Map<string, UserBrief>;
+  optionsByEstimate: Map<string, OptionRow[]>;
+  linesByOption: Map<string, LineRow[]>;
+  activityByEstimate: Map<string, ActivityRow[]>;
+  approvalByEstimate: Map<string, ApprovalRow>;
+  chosenApprovalByEstimate: Map<string, ApprovalRow>;
+  declineByEstimate: Map<string, DeclineRow>;
+  priceUnits: Map<string, string>;
+  features: ReturnType<typeof companyFeatures>;
+  financing: ReturnType<typeof companyFinancing>;
+  companyFlakes: ReturnType<typeof estimateFlakeSwatches>;
+  jobTypes: ReturnType<typeof companyJobTypes>;
+  termsSlug: string;
+  termsVersions: ReturnType<typeof listTermsVersions>;
+  paymentsByEstimate: Map<string, ReturnType<typeof internalEstimatePayments>>;
+};
+
+function manyIn<T>(db: DB, sql: string, ids: string[]): T[] {
+  if (!ids.length) return [];
+  const rows: T[] = [];
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400);
+    rows.push(...many<T>(db, `${sql} (${chunk.map(() => "?").join(",")})`, ...chunk));
+  }
+  return rows;
+}
+
+function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const row of rows) {
+    const id = key(row);
+    const list = map.get(id);
+    if (list) list.push(row);
+    else map.set(id, [row]);
+  }
+  return map;
+}
+
+function loadEstimatePresentCache(db: DB, rows: EstimateRow[]): EstimatePresentCache {
+  const companyId = rows[0]?.company_id ?? "";
+  const estimateIds = rows.map((row) => row.id);
+  const customerIds = [...new Set(rows.map((row) => row.customer_id))];
+  const assigneeIds = [...new Set(rows.map((row) => row.assignee_user_id).filter((id): id is string => Boolean(id)))];
+  const customers = new Map(manyIn<CustomerBrief & { id: string }>(db, `SELECT id, first_name, last_name, phone, phone_type, sms_opted_out, email, address1, city, state, postal_code FROM customers WHERE id IN`, customerIds).map((row) => [row.id, row]));
+  const users = new Map(manyIn<UserBrief>(db, `SELECT id, name, color FROM users WHERE id IN`, assigneeIds).map((row) => [row.id, row]));
+  const options = manyIn<OptionRow>(db, `SELECT id, estimate_id, position, name, description, recommended, highlights_json FROM estimate_options WHERE estimate_id IN`, estimateIds)
+    .sort((a, b) => a.position - b.position);
+  const optionsByEstimate = groupBy(options, (row) => row.estimate_id);
+  const lines = manyIn<LineRow>(db, `SELECT id, option_id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes, optional, optional_default FROM estimate_lines WHERE option_id IN`, options.map((row) => row.id))
+    .sort((a, b) => a.position - b.position);
+  const activity = manyIn<ActivityRow>(db, `SELECT a.id, a.estimate_id, a.type, a.detail, a.created_at, u.name AS actor_name FROM estimate_activity a LEFT JOIN users u ON u.id = a.actor_id WHERE a.estimate_id IN`, estimateIds)
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const approvals = manyIn<ApprovalRow>(db, `SELECT estimate_id, signer_name, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id, option_ids, selected_addon_ids, flake_color, approved_total, approved_deposit FROM estimate_approvals WHERE estimate_id IN`, estimateIds)
+    .sort((a, b) => b.signed_at.localeCompare(a.signed_at));
+  const approvalByEstimate = new Map<string, ApprovalRow>();
+  const chosenApprovalByEstimate = new Map<string, ApprovalRow>();
+  for (const row of approvals) {
+    if (!approvalByEstimate.has(row.estimate_id)) approvalByEstimate.set(row.estimate_id, row);
+    if (row.option_id && !chosenApprovalByEstimate.has(row.estimate_id)) chosenApprovalByEstimate.set(row.estimate_id, row);
+  }
+  const declines = manyIn<DeclineRow>(db, `SELECT estimate_id, signer_name, reason, ip_address, user_agent, declined_at, timezone, terms_version_id FROM estimate_declines WHERE estimate_id IN`, estimateIds)
+    .sort((a, b) => b.declined_at.localeCompare(a.declined_at));
+  const declineByEstimate = new Map<string, DeclineRow>();
+  for (const row of declines) if (!declineByEstimate.has(row.estimate_id)) declineByEstimate.set(row.estimate_id, row);
+  const priceUnits = new Map<string, string>();
+  if (companyId) {
+    for (const item of many<{ name: string; unit: string }>(db, `SELECT name, unit FROM price_book_items WHERE company_id = ? ORDER BY archived DESC`, companyId)) {
+      if (item.unit) priceUnits.set(item.name, item.unit);
+    }
+  }
+  const cache: EstimatePresentCache = {
+    customers,
+    users,
+    optionsByEstimate,
+    linesByOption: groupBy(lines, (row) => row.option_id),
+    activityByEstimate: groupBy(activity, (row) => row.estimate_id),
+    approvalByEstimate,
+    chosenApprovalByEstimate,
+    declineByEstimate,
+    priceUnits,
+    features: companyId ? companyFeatures(db, companyId) : companyFeatures(db, rows[0]?.company_id ?? ""),
+    financing: companyId ? companyFinancing(db, companyId) : companyFinancing(db, ""),
+    companyFlakes: companyId ? estimateFlakeSwatches(db, companyId, null) : [],
+    jobTypes: companyId ? companyJobTypes(db, companyId) : [],
+    termsSlug: companyId ? one<{ slug: string }>(db, `SELECT slug FROM companies WHERE id = ?`, companyId)?.slug ?? "" : "",
+    termsVersions: companyId ? listTermsVersions(db, companyId) : [],
+    paymentsByEstimate: new Map(),
+  };
+  cache.paymentsByEstimate = internalEstimatePaymentsForList(db, rows.map((row) => ({ id: row.id, depositDue: cachedDepositAmount(row, cache) })));
+  return cache;
+}
+
+function cachedAddonIds(row: EstimateRow, cache: EstimatePresentCache): string[] {
+  const approval = cache.approvalByEstimate.get(row.id);
+  if (approval) return parseIdList((row as EstimateRow & { selected_addon_ids?: string | null }).selected_addon_ids);
+  const ids: string[] = [];
+  for (const option of cache.optionsByEstimate.get(row.id) ?? []) {
+    for (const line of cache.linesByOption.get(option.id) ?? []) {
+      if (line.optional && line.optional_default) ids.push(line.id);
+    }
+  }
+  return ids;
+}
+
+function cachedChosenOptionId(row: EstimateRow, cache: EstimatePresentCache): string | null {
+  const options = cache.optionsByEstimate.get(row.id) ?? [];
+  const approval = cache.chosenApprovalByEstimate.get(row.id);
+  if (approval?.option_id && options.some((option) => option.id === approval.option_id)) return approval.option_id;
+  const recommended = options.find((option) => option.recommended);
+  return recommended?.id ?? options[0]?.id ?? null;
+}
+
+function cachedApprovedOptionIds(row: EstimateRow, cache: EstimatePresentCache): string[] {
+  const approval = cache.chosenApprovalByEstimate.get(row.id);
+  if (!approval?.option_id) return [];
+  const options = new Set((cache.optionsByEstimate.get(row.id) ?? []).map((option) => option.id));
+  return (approval.option_ids || approval.option_id || "").split(",").map((value) => value.trim()).filter((value) => options.has(value));
+}
+
+function cachedOptionSubtotal(optionId: string, cache: EstimatePresentCache, addonIds: string[]): number {
+  const selected = new Set(addonIds);
+  const lines = cache.linesByOption.get(optionId) ?? [];
+  return Math.round(lines.reduce((sum, line) => (lineCountsTowardTotal(line, selected) ? sum + Math.round((Number(line.qty) || 0) * (Number(line.unit_price) || 0) * 100) / 100 : sum), 0) * 100) / 100;
+}
+
+function cachedDepositAmount(row: EstimateRow, cache: EstimatePresentCache): number {
+  const storedAmount = row.deposit_amount;
+  if (row.deposit_percent == null || !Number.isFinite(Number(row.deposit_percent))) return Math.round((Number(storedAmount) || 0) * 100) / 100;
+  const approvedDeposit = (row as EstimateRow & { approved_deposit?: number | null }).approved_deposit;
+  if (approvedDeposit != null && Number.isFinite(Number(approvedDeposit))) return Math.round(Number(approvedDeposit) * 100) / 100;
+  const addons = cachedAddonIds(row, cache);
+  const approved = cachedApprovedOptionIds(row, cache);
   const rule = ruleFromRow(row);
-  const customer = one<{ first_name: string; last_name: string; phone: string | null; phone_type: string | null; sms_opted_out: number; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
-    db,
-    `SELECT first_name, last_name, phone, phone_type, sms_opted_out, email, address1, city, state, postal_code FROM customers WHERE id = ?`,
-    row.customer_id,
-  );
-  const assignee = row.assignee_user_id
-    ? one<{ id: string; name: string; color: string | null }>(db, `SELECT id, name, color FROM users WHERE id = ?`, row.assignee_user_id)
-    : null;
-  const addonIds = selectedAddonIds(db, row.id);
+  if (approved.length > 1) return priceOption(rule, Math.round(approved.reduce((sum, value) => sum + cachedOptionSubtotal(value, cache, addons), 0) * 100) / 100).deposit;
+  const optionId = cachedChosenOptionId(row, cache);
+  return priceOption(rule, optionId ? cachedOptionSubtotal(optionId, cache, addons) : 0).deposit;
+}
+
+function versionBriefFromCache(cache: EstimatePresentCache, versionId: string | null) {
+  if (!versionId) return null;
+  const version = cache.termsVersions.find((item) => item.id === versionId);
+  if (!version) return null;
+  const latest = cache.termsVersions.at(-1);
+  return { id: version.id, version: version.version, newer: Boolean(latest && latest.version > version.version) };
+}
+
+function financingFromCache(cache: EstimatePresentCache, includeFinancing: number | null | undefined, total: number) {
+  const company = cache.financing;
+  if (!company.available) return { ...company, enabled: false, includeFinancing: false };
+  const include = includeFinancing == null ? defaultIncludeFinancing(true, total, company.minAmount) : Boolean(includeFinancing);
+  return { ...company, enabled: include, includeFinancing: include };
+}
+
+export function presentEstimate(db: DB, row: EstimateRow, cache = loadEstimatePresentCache(db, [row])) {
+  const rule = ruleFromRow(row);
+  const customer = cache.customers.get(row.customer_id);
+  const assignee = row.assignee_user_id ? cache.users.get(row.assignee_user_id) ?? null : null;
+  const addonIds = cachedAddonIds(row, cache);
   const selectedAddons = new Set(addonIds);
-  const options = many<{ id: string; position: number; name: string; description: string | null; recommended?: number | null; highlights_json?: string | null }>(
-    db,
-    `SELECT id, position, name, description, recommended, highlights_json FROM estimate_options WHERE estimate_id = ? ORDER BY position`,
-    row.id,
-  ).map((option) => {
-    const lines = many<{ id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number; unit: string | null; item_id: string | null; description: string | null; color: string | null; notes: string | null; optional?: number | null; optional_default?: number | null }>(
-      db,
-      `SELECT id, position, kind, name, qty, unit_price, unit_cost, unit, item_id, description, color, notes, optional, optional_default FROM estimate_lines WHERE option_id = ? ORDER BY position`,
-      option.id,
-    ).map((line) => ({
+  const options = (cache.optionsByEstimate.get(row.id) ?? []).map((option) => {
+    const lines = (cache.linesByOption.get(option.id) ?? []).map((line) => ({
       id: line.id,
       position: line.position,
       kind: line.kind,
       name: line.name,
-      unit: line.unit || priceBookUnit(db, row.company_id, line.name) || null,
+      unit: line.unit || cache.priceUnits.get(line.name) || priceBookUnit(db, row.company_id, line.name) || null,
       itemId: line.item_id,
       description: line.description,
       color: line.color,
@@ -775,20 +924,17 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     return { id: option.id, position: option.position, name: option.name, description: option.description, recommended: Boolean(option.recommended), highlights: presentOptionHighlights(option.highlights_json), lines, subtotal, totals: { ...totals, monthly: null } };
   });
   // Money is about the approved option (or the first one before approval).
-  const chosenId = chosenOptionId(db, row.id);
+  const chosenId = cachedChosenOptionId(row, cache);
   const chosen = options.find((option) => option.id === chosenId) ?? options[0];
   const subtotal = chosen?.subtotal ?? 0;
   const discount = chosen?.totals.discount ?? 0;
   const tax = chosen?.totals.tax ?? 0;
   const total = chosen?.totals.total ?? 0;
   const cost = chosen?.lines.reduce((sum, line) => sum + line.qty * line.unitCost, 0) ?? 0;
-  const activity = many<{ id: string; type: string; detail: string; created_at: string; actor_name: string | null }>(
-    db,
-    `SELECT a.id, a.type, a.detail, a.created_at, u.name AS actor_name
-     FROM estimate_activity a LEFT JOIN users u ON u.id = a.actor_id
-     WHERE a.estimate_id = ? ORDER BY a.created_at`,
-    row.id,
-  );
+  const activity = cache.activityByEstimate.get(row.id) ?? [];
+  const financing = financingFromCache(cache, (row as EstimateRow & { include_financing?: number | null }).include_financing, total);
+  const parsedFlakes = parseFlakeSwatches((row as EstimateRow & { flake_swatches_json?: string | null }).flake_swatches_json);
+  const flakeSwatches = parsedFlakes.length ? parsedFlakes : cache.companyFlakes;
   return {
     id: row.id,
     companyId: row.company_id,
@@ -799,19 +945,19 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     expirationDate: row.expiration_date,
     customerCanApprove: row.customer_can_approve,
     layout: row.layout,
-    packageMode: featureOn(db, row.company_id, "goodBetterBest") && (row as EstimateRow & { package_mode?: string | null }).package_mode === "tiers" ? "tiers" : "single",
-    offerFlakePicker: featureOn(db, row.company_id, "flakeColorPicker") && Boolean((row as EstimateRow & { offer_flake_picker?: number | null }).offer_flake_picker),
-    flakeSwatches: estimateFlakeSwatches(db, row.company_id, (row as EstimateRow & { flake_swatches_json?: string | null }).flake_swatches_json),
+    packageMode: cache.features.goodBetterBest && (row as EstimateRow & { package_mode?: string | null }).package_mode === "tiers" ? "tiers" : "single",
+    offerFlakePicker: cache.features.flakeColorPicker && Boolean((row as EstimateRow & { offer_flake_picker?: number | null }).offer_flake_picker),
+    flakeSwatches,
     selectedFlakeColor: (row as EstimateRow & { selected_flake_color?: string | null }).selected_flake_color ?? null,
     selectedAddonIds: addonIds,
-    financing: estimateFinancing(db, row.company_id, (row as EstimateRow & { include_financing?: number | null }).include_financing, total),
-    includeFinancing: estimateFinancing(db, row.company_id, (row as EstimateRow & { include_financing?: number | null }).include_financing, total).includeFinancing,
-    financingAvailable: companyFinancing(db, row.company_id).available,
+    financing,
+    includeFinancing: financing.includeFinancing,
+    financingAvailable: cache.financing.available,
     summary: row.summary,
     /** Job / area types chosen on the estimate ("garage", "patio", ...), plus the typed text for Misc / Other. */
     jobTypes: parseJobTypes(row.job_types),
     jobTypeOther: row.job_type_other ?? null,
-    jobTypeLabel: jobTypeLabel(parseJobTypes(row.job_types), row.job_type_other, companyJobTypes(db, row.company_id)),
+    jobTypeLabel: jobTypeLabel(parseJobTypes(row.job_types), row.job_type_other, cache.jobTypes),
     /** Satellite pin the estimator confirmed or dragged (null until they do). */
     pin: row.pin_lat != null && row.pin_lng != null ? { lat: row.pin_lat, lng: row.pin_lng, status: row.pin_status ?? "confirmed", at: row.pin_at ?? null } : null,
     leadSource: row.lead_source,
@@ -827,7 +973,7 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     discountKind: rule.discountPercent !== null && rule.discountPercent > 0 ? "percent" as const : (Number(rule.discountAmount) > 0 ? "amount" as const : null),
     /** The flat discount stored on older estimates (used only when discountPercent is null). */
     discountFlatAmount: rule.discountAmount,
-    depositAmount: effectiveDepositAmount(db, row.id, row.deposit_amount),
+    depositAmount: cachedDepositAmount(row, cache),
     /** Set when the deposit is a percent of the chosen option total (copied from Settings when the estimate is created). */
     depositPercent: rule.depositPercent,
     chosenOptionId: chosen?.id ?? null,
@@ -865,14 +1011,20 @@ export function presentEstimate(db: DB, row: EstimateRow) {
     cost: Math.round(cost * 100) / 100,
     profit: Math.round((total - cost) * 100) / 100,
     activity: activity.map((item) => ({ id: item.id, type: item.type, detail: item.detail, createdAt: item.created_at, actorName: item.actor_name })),
-    termsSlug: one<{ slug: string }>(db, `SELECT slug FROM companies WHERE id = ?`, row.company_id)?.slug ?? "",
-    termsVersion: versionBrief(db, row.company_id, row.terms_version_id),
-    approvedTermsVersion: versionBrief(db, row.company_id, row.approved_terms_version_id),
-    approval: approvalBrief(db, row.id),
-    decline: declineBrief(db, row.id),
-    payments: internalEstimatePayments(db, row.id, row.deposit_amount),
+    termsSlug: cache.termsSlug,
+    termsVersion: versionBriefFromCache(cache, row.terms_version_id),
+    approvedTermsVersion: versionBriefFromCache(cache, row.approved_terms_version_id),
+    approval: approvalBriefFromRow(cache.approvalByEstimate.get(row.id) ?? null),
+    decline: declineBriefFromRow(cache.declineByEstimate.get(row.id) ?? null),
+    payments: cache.paymentsByEstimate.get(row.id) ?? internalEstimatePayments(db, row.id, row.deposit_amount),
     createdAt: row.created_at,
   };
+}
+
+export function presentEstimates(db: DB, rows: EstimateRow[]) {
+  if (!rows.length) return [];
+  const cache = loadEstimatePresentCache(db, rows);
+  return rows.map((row) => presentEstimate(db, row, cache));
 }
 
 function versionBrief(db: DB, companyId: string, versionId: string | null) {
@@ -883,12 +1035,7 @@ function versionBrief(db: DB, companyId: string, versionId: string | null) {
   return { id: version.id, version: version.version, newer: Boolean(latest && latest.version > version.version) };
 }
 
-function approvalBrief(db: DB, estimateId: string) {
-  const row = one<{ signer_name: string; ip_address: string | null; user_agent: string | null; signed_at: string; timezone: string; terms_version_id: string | null; consent_given: number | null; consent_text: string | null; option_id: string | null; selected_addon_ids?: string | null; flake_color?: string | null; approved_total?: number | null; approved_deposit?: number | null }>(
-    db,
-    `SELECT signer_name, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id, selected_addon_ids, flake_color, approved_total, approved_deposit FROM estimate_approvals WHERE estimate_id = ? ORDER BY signed_at DESC LIMIT 1`,
-    estimateId,
-  );
+function approvalBriefFromRow(row: ApprovalRow | null) {
   if (!row) return null;
   return {
     signerName: row.signer_name,
@@ -907,14 +1054,25 @@ function approvalBrief(db: DB, estimateId: string) {
   };
 }
 
-function declineBrief(db: DB, estimateId: string) {
-  const row = one<{ signer_name: string | null; reason: string | null; ip_address: string | null; user_agent: string | null; declined_at: string; timezone: string; terms_version_id: string | null }>(
-    db,
-    `SELECT signer_name, reason, ip_address, user_agent, declined_at, timezone, terms_version_id FROM estimate_declines WHERE estimate_id = ? ORDER BY declined_at DESC LIMIT 1`,
-    estimateId,
-  );
+function declineBriefFromRow(row: DeclineRow | null) {
   if (!row) return null;
   return { signerName: row.signer_name, reason: row.reason, ipAddress: row.ip_address, userAgent: row.user_agent, declinedAt: row.declined_at, timezone: row.timezone };
+}
+
+function approvalBrief(db: DB, estimateId: string) {
+  return approvalBriefFromRow(one<ApprovalRow>(
+    db,
+    `SELECT estimate_id, signer_name, ip_address, user_agent, signed_at, timezone, terms_version_id, consent_given, consent_text, option_id, option_ids, selected_addon_ids, flake_color, approved_total, approved_deposit FROM estimate_approvals WHERE estimate_id = ? ORDER BY signed_at DESC LIMIT 1`,
+    estimateId,
+  ) ?? null);
+}
+
+function declineBrief(db: DB, estimateId: string) {
+  return declineBriefFromRow(one<DeclineRow>(
+    db,
+    `SELECT estimate_id, signer_name, reason, ip_address, user_agent, declined_at, timezone, terms_version_id FROM estimate_declines WHERE estimate_id = ? ORDER BY declined_at DESC LIMIT 1`,
+    estimateId,
+  ) ?? null);
 }
 
 function loadEstimate(db: DB, companyId: string, estimateId: string): EstimateRow {
@@ -923,14 +1081,24 @@ function loadEstimate(db: DB, companyId: string, estimateId: string): EstimateRo
   return row;
 }
 
-export function listEstimates(db: DB, user: SessionUser, options: { q?: string } = {}) {
+export function listEstimates(db: DB, user: SessionUser, options: { q?: string; customerId?: string } = {}) {
   // Crew only see estimates assigned to them; the office sees all.
   // Field users with "See all estimates" (sales estimators) see every estimate too.
-  const rows = canDispatch(user.role) || hasPermission(db, user, "see_all_estimates")
-    ? many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? ORDER BY created_at DESC`, user.companyId)
-    : many<EstimateRow>(db, `SELECT * FROM estimates WHERE company_id = ? AND assignee_user_id = ? ORDER BY created_at DESC`, user.companyId, user.id);
+  const office = canDispatch(user.role) || hasPermission(db, user, "see_all_estimates");
+  const params: string[] = [user.companyId];
+  let sql = `SELECT * FROM estimates WHERE company_id = ?`;
+  if (!office) {
+    sql += ` AND assignee_user_id = ?`;
+    params.push(user.id);
+  }
+  if (options.customerId) {
+    sql += ` AND customer_id = ?`;
+    params.push(options.customerId);
+  }
+  sql += ` ORDER BY created_at DESC`;
+  const rows = many<EstimateRow>(db, sql, ...params);
   const q = options.q?.trim() ?? "";
-  if (!q) return rows.map((row) => presentEstimate(db, row));
+  if (!q) return presentEstimates(db, rows);
   // Search by the estimate's customer (name, address, phone, email) or the estimate number, before the heavier present step.
   const customers = new Map(
     many<{ id: string; first_name: string; last_name: string; phone: string | null; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
@@ -939,9 +1107,7 @@ export function listEstimates(db: DB, user: SessionUser, options: { q?: string }
       user.companyId,
     ).map((c) => [c.id, { firstName: c.first_name, lastName: c.last_name, phone: c.phone, email: c.email, address1: c.address1, city: c.city, state: c.state, postalCode: c.postal_code }]),
   );
-  return rows
-    .filter((row) => matchesCustomerSearch(customers.get(row.customer_id) ?? {}, q, [row.number]))
-    .map((row) => presentEstimate(db, row));
+  return presentEstimates(db, rows.filter((row) => matchesCustomerSearch(customers.get(row.customer_id) ?? {}, q, [row.number])));
 }
 
 export function getEstimate(db: DB, user: SessionUser, estimateId: string) {

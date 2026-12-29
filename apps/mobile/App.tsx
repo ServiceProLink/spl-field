@@ -316,13 +316,26 @@ export default function App() {
     if (access.view === "office") {
       setTodayJobs(0);
       void refreshFollowUps();
-      if (access.canUsePipeline) api<{ leads: { status: string }[] }>("/pipeline").then((data) => live && setNewLeads(data.leads.filter((lead) => lead.status === "New Lead").length)).catch(() => undefined);
+      if (access.canUsePipeline) api<{ leads: { status: string }[] }>("/leads").then((data) => live && setNewLeads(data.leads.filter((lead) => lead.status === "New Lead").length)).catch(() => undefined);
     } else {
       setNewLeads(0);
       void companyTimeZone().then((zone) => api<{ jobs: { status: string }[] }>(`/jobs?mine=1&date=${dateKeyInZone(new Date(), zone)}`)).then((data) => live && setTodayJobs(data.jobs.filter((job) => job.status !== "complete").length)).catch(() => undefined);
     }
     return () => { live = false; };
-  }, [signedIn, access.view, access.canUsePipeline, route.name, pending, features.team_chat]);
+  }, [signedIn, access.view, access.canUsePipeline, pending, features.team_chat]);
+
+  // Keep the tab badges fresh without reloading the whole pipeline on every screen change.
+  useEffect(() => {
+    if (!signedIn) return;
+    const timer = setInterval(() => {
+      api<{ unread: number }>("/alerts").then((data) => setAlertCount(data.unread)).catch(() => undefined);
+      if (features.team_chat) api<{ unread: number }>("/team-chat/unread").then((data) => setTeamUnread(data.unread)).catch(() => undefined);
+      if (access.view === "office" && access.canUsePipeline) {
+        api<{ leads: { status: string }[] }>("/leads").then((data) => setNewLeads(data.leads.filter((lead) => lead.status === "New Lead").length)).catch(() => undefined);
+      }
+    }, 30_000);
+    return () => clearInterval(timer);
+  }, [signedIn, access.view, access.canUsePipeline, features.team_chat]);
 
   async function syncNow(): Promise<void> {
     setSyncNote("Syncing…");

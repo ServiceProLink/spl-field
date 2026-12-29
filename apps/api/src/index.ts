@@ -25,6 +25,7 @@ import { runScheduledMessaging } from "./services/reminders";
 import { startConversationScheduler } from "./services/conversationScheduler";
 import { runAllAppointmentReminders } from "./services/appointmentReminders";
 import { runPushWatch } from "./services/push";
+import { runLightningWatch } from "./services/lightning/engine";
 import { backupDue, backupKey, lastBackupAt, runOffsiteBackup, s3BlobStore, s3ConfigFromEnv } from "./services/offsiteBackup";
 import { assertBillingConfigSafe } from "./services/stripeBilling";
 import { convertAllDueTrials } from "./services/trial";
@@ -183,6 +184,12 @@ const parityTimer = setInterval(() => {
   runMorningBriefingJob(deps).catch((error: unknown) => console.error("DealSteward morning briefing failed", error instanceof Error ? error.message : error));
 }, 5 * 60_000);
 parityTimer.unref?.();
+
+// Lightning & Storm Safety: refresh NOAA GLM + NWS and evaluate today's jobs about once a minute.
+const lightningTimer = setInterval(() => {
+  runLightningWatch(deps).catch((error: unknown) => console.error("Lightning watch failed", error instanceof Error ? error.message : error));
+}, 60_000);
+lightningTimer.unref?.();
 
 // Mock billing only: day-31 first bill (or cancel) for trials that ended. Stripe-billed companies are handled by Stripe's webhook.
 const trialTimer = setInterval(() => {

@@ -283,13 +283,24 @@ export class FloorVisualizerEngine {
     this.photoZoom = Math.max(1, Math.min(2, zoom));
   }
 
-  captureSnapshot(brand: SnapshotBrand): string {
+  capturePhotoCanvas(): HTMLCanvasElement {
     this.renderFrame();
+    const box = this.containRect();
+    const scaleX = this.canvas.width / Math.max(1, this.cssWidth);
+    const scaleY = this.canvas.height / Math.max(1, this.cssHeight);
+    const sx = Math.max(0, Math.round(box.x * scaleX));
+    const sy = Math.max(0, Math.round(box.y * scaleY));
+    const sw = Math.max(1, Math.round(box.w * scaleX));
+    const sh = Math.max(1, Math.round(box.h * scaleY));
     const source = document.createElement("canvas");
-    source.width = this.canvas.width;
-    source.height = this.canvas.height;
-    source.getContext("2d")?.drawImage(this.canvas, 0, 0);
-    return canvasToPng(stampBrandedFooter(source, brand));
+    source.width = this.mode === "photo" ? this.photoSize.width : sw;
+    source.height = this.mode === "photo" ? this.photoSize.height : sh;
+    source.getContext("2d")?.drawImage(this.canvas, sx, sy, sw, sh, 0, 0, source.width, source.height);
+    return source;
+  }
+
+  captureSnapshot(brand: SnapshotBrand): string {
+    return canvasToPng(stampBrandedFooter(this.capturePhotoCanvas(), brand));
   }
 
   captureRaw(): string {

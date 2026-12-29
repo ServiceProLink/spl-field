@@ -8,6 +8,8 @@ import { blocksOverlappingRange } from "@/lib/scheduleBoard";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { colorForName, initials } from "@/lib/palette";
+import { LightningBadge } from "@/components/lightning-badge";
+import { statusForJob, useLightningBoard } from "@/lib/lightning";
 
 // HCP-style dispatch timeline: one row per person, hours across, blocks placed by start/end time.
 export type TimelineBlock = {
@@ -108,6 +110,7 @@ export function DispatchTimeline({
   hourWidth: number;
   onMove: (block: TimelineBlock, personId: string | null, startIso: string, endIso: string, fromPersonId?: string | null) => Promise<string>;
 }) {
+  const lightning = useLightningBoard();
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
   const [dragging, setDragging] = useState<string | null>(null);
@@ -338,6 +341,7 @@ export function DispatchTimeline({
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-semibold">{segment.startsBefore ? "← " : ""}{segment.block.name}</span>
                           <span className="block truncate text-[10px] opacity-90">{startText}{endText ? `–${endText}` : ""}{segment.block.city ? ` · ${segment.block.city}` : ""}</span>
+                          {segment.block.kind === "job" ? <LightningBadge status={statusForJob(lightning, segment.block.id)} compact /> : null}
                         </span>
                         {assignee && width > 110 ? <span className="shrink-0 rounded-full bg-white/25 px-1 text-[9px] font-semibold">{initials(assignee.name)}</span> : null}
                       </Link>

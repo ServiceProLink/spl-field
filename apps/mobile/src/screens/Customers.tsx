@@ -24,7 +24,7 @@ export function CustomersScreen({ onOpen, onNew }: { onOpen: (customerId: string
   const [error, setError] = useState("");
 
   async function load(query = q) {
-    setLoading(true);
+    if (!customers.length) setLoading(true);
     try {
       const data = await api<{ customers: Customer[] }>(`/customers${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ""}`);
       setCustomers(data.customers);

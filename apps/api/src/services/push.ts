@@ -12,7 +12,7 @@ import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import type { AppDeps, SessionUser } from "./types";
 
-export type PushKind = "job_assigned" | "job_rescheduled" | "job_soon" | "estimate_approved" | "payment_received" | "customer_message" | "new_lead" | "lead_ready" | "customer_email" | "job_canceled" | "estimate_declined" | "crew_clock" | "daily_summary" | "task_assigned" | "task_due" | "team_message" | "delivery_failed" | "test";
+export type PushKind = "job_assigned" | "job_rescheduled" | "job_soon" | "estimate_approved" | "payment_received" | "customer_message" | "new_lead" | "lead_ready" | "customer_email" | "job_canceled" | "estimate_declined" | "crew_clock" | "daily_summary" | "task_assigned" | "task_due" | "team_message" | "delivery_failed" | "lightning_stop_work" | "lightning_all_clear" | "test";
 const HOUR = 3_600_000;
 
 function zoneOf(db: DB, companyId: string): string {
@@ -112,10 +112,21 @@ async function deliver(deps: AppDeps, logId: string, userId: string, title: stri
     const accessToken = process.env.EXPO_PUSH_ACCESS_TOKEN?.trim();
     if (accessToken) headers.authorization = `Bearer ${accessToken}`;
     const send = testTransport ?? ((url: string, init: Parameters<PushFetch>[1]) => fetch(url, init));
+    const lightning = kind === "lightning_stop_work" || kind === "lightning_all_clear";
     const response = await send("https://exp.host/--/api/v2/push/send", {
       method: "POST",
       headers,
-      body: JSON.stringify(tokens.map((to) => ({ to, title, body, data, sound: "default", priority: "high" }))),
+      // High priority + sound so Expo / FCM / APNs can wake a closed phone. Lightning uses the high-importance Android channel.
+      body: JSON.stringify(tokens.map((to) => ({
+        to,
+        title,
+        body,
+        data,
+        sound: "default",
+        priority: "high",
+        channelId: lightning ? "spl-lightning" : "spl-field",
+        ...(lightning ? { interruptionLevel: "time-sensitive" } : {}),
+      }))),
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) {

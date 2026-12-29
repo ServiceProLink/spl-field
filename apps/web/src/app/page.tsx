@@ -5,12 +5,15 @@ import { useEffect, useState } from "react";
 import { api, type Session } from "@/lib/api";
 import { EMPTY_HOME_SUMMARY, homePageModel, type HomeSummary } from "@/lib/homeDashboard";
 import { colorForName, initials } from "@/lib/palette";
+import { LightningBadge } from "@/components/lightning-badge";
+import { statusForJob, useLightningBoard } from "@/lib/lightning";
 
 export default function HomePage() {
   const [model, setModel] = useState(homePageModel(EMPTY_HOME_SUMMARY));
   const [name, setName] = useState("there");
   const [reports, setReports] = useState(false);
   const [unopened, setUnopened] = useState<HomeSummary["unopenedEstimates"]>();
+  const lightning = useLightningBoard();
 
   useEffect(() => {
     api<HomeSummary>("/home").then((home) => { setModel(homePageModel(home)); setUnopened(home.unopenedEstimates); }).catch(() => setModel(homePageModel(EMPTY_HOME_SUMMARY)));
@@ -64,7 +67,10 @@ export default function HomePage() {
                 <span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[10px] text-white" style={{ background: colorForName(job.who) }}>{initials(job.who)}</span>
                 {job.who} · {job.customerName}
               </span>
-              <Link href={`/jobs/${job.id}`} className="font-semibold text-accent">{job.number}</Link>
+              <span className="flex items-center gap-2">
+                <LightningBadge status={statusForJob(lightning, job.id)} compact />
+                <Link href={`/jobs/${job.id}`} className="font-semibold text-accent">{job.number}</Link>
+              </span>
             </li>
           ))}
         </ul>

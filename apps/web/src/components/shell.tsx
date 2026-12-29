@@ -9,6 +9,7 @@ import { API_URL, DEMO_MODE, PUBLIC_DEMO_SIGNUP_URL, api, browserPublicHost, ent
 import { isCustomVisualizerHostname } from "@/lib/public-visualizer-host";
 import { initials } from "@/lib/palette";
 import { isDemoSignedOut, signOutToLogin } from "@/lib/demo-sign-out";
+import { TeamAlertsBell } from "@/components/team-alerts";
 
 const NAV = [
   { href: "/", label: "Home" },
@@ -102,10 +103,24 @@ export function Shell({ children, host }: { children: React.ReactNode; host?: st
         if (me.user.mustChangePassword && path !== "/account/password") router.replace("/account/password");
       })
       .catch(() => router.replace(isDemoSignedOut() ? "/login?signedout=1" : "/login"));
-    api<{ jobs: Job[] }>("/jobs")
-      .then((data) => setJobs(data.jobs))
-      .catch(() => setJobs([]));
   }, [path, publicPage, router]);
+
+  // Search suggestions reuse the company job list. Refresh it on a timer, not on every page change.
+  useEffect(() => {
+    if (publicPage || !getToken()) return;
+    let live = true;
+    const loadJobs = () => {
+      api<{ jobs: Job[] }>("/jobs")
+        .then((data) => { if (live) setJobs(data.jobs); })
+        .catch(() => { if (live) setJobs([]); });
+    };
+    loadJobs();
+    const timer = window.setInterval(loadJobs, 30_000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [publicPage]);
 
   // The top bar is search + Ask in one: a question (or Enter / the Ask button) goes to Ask and gets answered.
   const looksLikeQuestion = /\?\s*$/.test(query.trim()) || /^(how|what|where|when|who|why|which|can|could|do|does|is|are|should|show|list|tell|help|feedback|suggestion|report|i )\b/i.test(query.trim()) || query.trim().split(/\s+/).length >= 4;
@@ -270,6 +285,7 @@ export function Shell({ children, host }: { children: React.ReactNode; host?: st
               <button type="button" onClick={askFromBar} className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-white" aria-label="Ask a question">Ask</button>
             ) : null}
           </form>
+          {session ? <TeamAlertsBell /> : null}
           {process.env.NEXT_PUBLIC_DEMO_HINT !== "0" ? (
             <span className="hidden rounded-full border border-accent px-3 py-1 text-[11px] font-semibold text-accent sm:inline">{session?.ghlMode === "live" ? "Live" : "Mock"} GoHighLevel</span>
           ) : null}
