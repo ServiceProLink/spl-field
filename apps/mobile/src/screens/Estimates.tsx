@@ -30,7 +30,7 @@ export function EstimatesScreen({ onOpen, onNew }: { onOpen: (estimateId: string
   }, []);
 
   async function load(query = q) {
-    setLoading(true);
+    if (!estimates.length) setLoading(true);
     try {
       const data = await api<{ estimates: Estimate[] }>(`/estimates?limit=200${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ""}`);
       setEstimates(data.estimates);

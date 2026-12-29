@@ -1546,7 +1546,7 @@ export function createApp(deps: AppDeps) {
   authed.get("/customers", (c) => {
     const user = c.get("user");
     const q = normalizeSearch(c.req.query("q"));
-    const params: (string | number)[] = [user.companyId];
+    const params: (string | number)[] = [user.companyId, user.companyId];
     let crewSql = "";
     // Field users see customers on their own jobs, unless "See and edit the customer list" is on for them.
     if (!canDispatch(user.role) && !hasPermission(deps.db, user, "edit_customers")) {
@@ -1556,9 +1556,14 @@ export function createApp(deps: AppDeps) {
     const rows = many<Record<string, unknown>>(
       deps.db,
       `SELECT c.*,
-        (SELECT COUNT(*) FROM jobs j WHERE j.customer_id = c.id) AS job_count,
-        (SELECT COUNT(*) FROM jobs j WHERE j.customer_id = c.id AND j.status = 'complete') AS complete_count
+        COALESCE(j.job_count, 0) AS job_count,
+        COALESCE(j.complete_count, 0) AS complete_count
        FROM customers c
+       LEFT JOIN (
+         SELECT customer_id, COUNT(*) AS job_count, SUM(CASE WHEN status = 'complete' THEN 1 ELSE 0 END) AS complete_count
+         FROM jobs WHERE company_id = ?
+         GROUP BY customer_id
+       ) j ON j.customer_id = c.id
        WHERE c.company_id = ?${crewSql}
        ORDER BY c.last_name, c.first_name`,
       ...params,
@@ -1609,8 +1614,7 @@ export function createApp(deps: AppDeps) {
       ...customerTabs(deps.db, user, String(customer.id), jobs.map((job) => job.id)),
       // Office only: the customer's estimates (customer-safe fields; no cost or profit) for "Mark as won job".
       estimates: canDispatch(user.role)
-        ? listEstimates(deps.db, user)
-            .filter((estimate) => estimate.customer?.id === customer.id)
+        ? listEstimates(deps.db, user, { customerId: String(customer.id) })
             .map((estimate) => ({ id: estimate.id, number: estimate.number, status: estimate.status, pipelineStage: estimate.pipelineStage, jobId: estimate.jobId, total: estimate.total, scheduledStart: estimate.scheduledStart, summary: estimate.summary, createdAt: estimate.createdAt }))
         : [],
     });

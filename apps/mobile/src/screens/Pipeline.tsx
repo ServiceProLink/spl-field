@@ -44,7 +44,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
   const [aiDraft, setAiDraft] = useState(false);
 
   async function load() {
-    setLoading(true);
+    if (!data) setLoading(true);
     try {
       const [next, team] = await Promise.all([
         api<{ leads: Lead[]; estimates: BoardEstimate[]; jobs: BoardJob[] }>("/pipeline"),

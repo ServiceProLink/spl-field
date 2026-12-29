@@ -571,6 +571,79 @@ export function internalEstimatePayments(db: DB, estimateId: string, depositAmou
   };
 }
 
+function presentPaymentCached(row: PaymentRow, userNames: Map<string, string>, refundedById: Map<string, number>) {
+  const recorder = row.recorded_by ? userNames.get(row.recorded_by) ?? null : null;
+  return {
+    id: row.id,
+    purpose: row.purpose,
+    purposeLabel: row.purpose === "deposit" ? "Deposit" : row.purpose === "refund" ? "Refund" : row.purpose === "plan" ? "Service plan" : "Invoice payment",
+    tipAmount: round2((row as PaymentRow & { tip_amount?: number }).tip_amount ?? 0),
+    signed: Boolean((row as PaymentRow & { signature_data?: string | null }).signature_data),
+    refundOf: (row as PaymentRow & { refund_of?: string | null }).refund_of ?? null,
+    refunded: round2(-(refundedById.get(row.id) ?? 0)),
+    method: row.method,
+    methodLabel: METHOD_LABEL[row.method] ?? row.method,
+    provider: row.provider,
+    amount: round2(row.amount),
+    processingFee: round2(row.processing_fee ?? 0),
+    totalCharged: round2(row.amount + (row.processing_fee ?? 0) + Number((row as PaymentRow & { tip_amount?: number }).tip_amount ?? 0)),
+    status: row.status,
+    createdAt: row.created_at,
+    payerName: row.payer_name,
+    note: row.note,
+    recordedBy: recorder,
+    applicationFee: round2(row.application_fee),
+    providerRef: row.provider_ref,
+    receiptSentAt: row.receipt_sent_at ?? null,
+    receiptSentBy: row.receipt_sent_by ? userNames.get(row.receipt_sent_by) ?? null : row.receipt_sent_at ? "Automatic" : null,
+  };
+}
+
+/** Same payment block as internalEstimatePayments, loaded once for a list of estimates. */
+export function internalEstimatePaymentsForList(db: DB, estimates: { id: string; depositDue: number }[]) {
+  const result = new Map<string, ReturnType<typeof internalEstimatePayments>>();
+  if (!estimates.length) return result;
+  const ids = estimates.map((item) => item.id);
+  const rows: PaymentRow[] = [];
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400);
+    rows.push(...many<PaymentRow>(db, `SELECT * FROM payments WHERE purpose = 'deposit' AND estimate_id IN (${chunk.map(() => "?").join(",")}) ORDER BY created_at`, ...chunk));
+  }
+  const paymentIds = rows.map((row) => row.id);
+  const refundedById = new Map<string, number>();
+  for (let i = 0; i < paymentIds.length; i += 400) {
+    const chunk = paymentIds.slice(i, i + 400);
+    for (const refund of many<{ refund_of: string; amount: number }>(db, `SELECT refund_of, amount FROM payments WHERE status = 'succeeded' AND refund_of IN (${chunk.map(() => "?").join(",")})`, ...chunk)) {
+      refundedById.set(refund.refund_of, (refundedById.get(refund.refund_of) ?? 0) + Number(refund.amount));
+    }
+  }
+  const userIds = [...new Set(rows.flatMap((row) => [row.recorded_by, row.receipt_sent_by].filter((id): id is string => Boolean(id))))];
+  const userNames = new Map<string, string>();
+  for (let i = 0; i < userIds.length; i += 400) {
+    const chunk = userIds.slice(i, i + 400);
+    for (const user of many<{ id: string; name: string }>(db, `SELECT id, name FROM users WHERE id IN (${chunk.map(() => "?").join(",")})`, ...chunk)) {
+      userNames.set(user.id, user.name);
+    }
+  }
+  const byEstimate = new Map<string, PaymentRow[]>();
+  for (const row of rows) {
+    if (!row.estimate_id) continue;
+    const list = byEstimate.get(row.estimate_id);
+    if (list) list.push(row);
+    else byEstimate.set(row.estimate_id, [row]);
+  }
+  for (const estimate of estimates) {
+    const depositRows = byEstimate.get(estimate.id) ?? [];
+    const paid = succeededSum(depositRows);
+    const amount = round2(estimate.depositDue);
+    result.set(estimate.id, {
+      deposit: { amount, paid, balance: round2(Math.max(0, amount - paid)), status: amount > 0 ? statusFor(amount, paid) : ("none" as const) },
+      history: depositRows.map((row) => presentPaymentCached(row, userNames, refundedById)),
+    });
+  }
+  return result;
+}
+
 // ---------------------------------------------------------------- invoices
 
 type InvoiceRow = {

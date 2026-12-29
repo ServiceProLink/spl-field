@@ -60,12 +60,17 @@ export function listJobs(db: DB, user: SessionUser, filters: ListFilters) {
       `SELECT j.*, c.first_name, c.last_name, c.phone, c.email, c.sms_opted_out, c.ghl_contact_id,
               (SELECT name FROM users WHERE id = j.assignee_user_id) AS assignee_name,
               cr.name AS crew_name, o.name AS office_name,
-              (SELECT COUNT(*) FROM job_checklist_items i WHERE i.job_id = j.id) AS check_total,
-              (SELECT COUNT(*) FROM job_checklist_items i WHERE i.job_id = j.id AND i.completed = 1) AS check_done
+              COALESCE(chk.check_total, 0) AS check_total,
+              COALESCE(chk.check_done, 0) AS check_done
        FROM jobs j
        JOIN customers c ON c.id = j.customer_id
        LEFT JOIN crews cr ON cr.id = j.crew_id
        LEFT JOIN offices o ON o.id = j.office_id
+       LEFT JOIN (
+         SELECT job_id, COUNT(*) AS check_total, SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) AS check_done
+         FROM job_checklist_items
+         GROUP BY job_id
+       ) chk ON chk.job_id = j.id
        WHERE j.company_id = ?${crewSql}
        ORDER BY j.scheduled_start IS NULL, j.scheduled_start, j.number`,
     )
