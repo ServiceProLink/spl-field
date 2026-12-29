@@ -12,7 +12,7 @@ import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import type { AppDeps, SessionUser } from "./types";
 
-export type PushKind = "job_assigned" | "job_rescheduled" | "job_soon" | "estimate_approved" | "payment_received" | "customer_message" | "new_lead" | "lead_ready" | "customer_email" | "job_canceled" | "estimate_declined" | "crew_clock" | "daily_summary" | "task_assigned" | "task_due" | "team_message" | "delivery_failed" | "test";
+export type PushKind = "job_assigned" | "job_rescheduled" | "job_soon" | "estimate_approved" | "payment_received" | "customer_message" | "new_lead" | "lead_ready" | "customer_email" | "job_canceled" | "estimate_declined" | "crew_clock" | "daily_summary" | "task_assigned" | "task_due" | "team_message" | "delivery_failed" | "lightning_stop_work" | "lightning_all_clear" | "test";
 const HOUR = 3_600_000;
 
 function zoneOf(db: DB, companyId: string): string {

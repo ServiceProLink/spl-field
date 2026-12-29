@@ -10,6 +10,8 @@ import { KeyboardScrollView } from "../office/KeyboardScroll";
 import type { SlotPrefill } from "../office/QuickAdd";
 import { NotifyCustomerPrompt } from "../office/NotifyCustomerPrompt";
 import { colors, listLayout } from "../theme";
+import { LightningBadge } from "../components/LightningBadge";
+import { statusForJob, useLightningBoard } from "../lightning";
 
 /**
  * Dispatch (owner / office staff): hourly timeline (one row per person, drag to move or reassign),
@@ -35,6 +37,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, onAdd, focusDay = nu
   const [crews, setCrews] = useState<Crew[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const lightning = useLightningBoard();
   const [notice, setNotice] = useState(flash);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ personIds: string[]; crewId: string | null; day: string; hour: number; minute: number } | null>(null);
@@ -212,6 +215,7 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, onAdd, focusDay = nu
           </View>
           <Text style={[ui.cardTitle, { marginTop: 4 }]}>{item.customerName}</Text>
           <Text style={ui.meta}>{[item.number, address || null].filter(Boolean).join(" · ")}</Text>
+          {item.kind === "job" ? <LightningBadge status={statusForJob(lightning, item.id)} /> : null}
           {item.kind === "job" && item.crewId ? <Text style={ui.hint}>Crew: {crews.find((crew) => crew.id === item.crewId)?.name ?? "—"}</Text> : null}
         </Pressable>
         <View style={[ui.row, { marginTop: 8, flexWrap: "wrap" }]}>

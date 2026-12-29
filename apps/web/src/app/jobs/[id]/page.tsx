@@ -26,6 +26,9 @@ import { FloorVisualizer } from "@/components/floor-visualizer";
 import { WalkAndTalkButton } from "@/components/walk-and-talk";
 import { JobMarketingPanel, JobPhotoBoard } from "@/components/job-marketing";
 import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
+import { LightningJobPanel } from "@/components/lightning-map";
+import { LightningBadge } from "@/components/lightning-badge";
+import { statusForJob, useLightningBoard } from "@/lib/lightning";
 
 const STEPS = ["Schedule", "OMW", "Start", "Finish", "Invoice", "Pay"] as const;
 
@@ -74,6 +77,7 @@ export default function JobPage() {
   // Team-page switches: a dispatcher whose "Add and edit jobs" / "Delete and cancel jobs" is off doesn't see those controls (Dec 10 2026).
   const myAccess = useMyAccess();
   const companyFeatures = useCompanyFeatures();
+  const lightning = useLightningBoard();
   const canEditJobs = office && (myAccess?.canEditEstimates ?? true);
   const canDeleteJobs = office && (myAccess?.canDeleteJobs ?? true);
   const [saved, setSaved] = useState("");
@@ -234,7 +238,8 @@ export default function JobPage() {
         </form>
       ) : null}
       <p className="mt-1 text-xs">
-        {job.number} · {job.title} <span className="rounded-full bg-tint px-2 py-0.5">{JOB_STATUS_LABEL[job.status]}</span>
+        {job.number} · {job.title} <span className="rounded-full bg-tint px-2 py-0.5">{JOB_STATUS_LABEL[job.status]}</span>{" "}
+        <LightningBadge status={statusForJob(lightning, job.id)} />
       </p>
       {error ? <p className="mt-2 text-xs text-attention">{error}</p> : null}
       {saved ? <p className="mt-2 text-xs text-accent">{saved}</p> : null}
@@ -264,6 +269,7 @@ export default function JobPage() {
             <Link className="mt-2 inline-block font-semibold text-accent" href={`/customers/${job.customer.id}`}>Customer profile</Link>
           </section>
           <AddressMap address={job} label="Job site" />
+          <LightningJobPanel jobId={job.id} />
           {job.address1 ? <HousePhoto className="mt-2" address={[job.address1, job.city, job.state, job.postalCode].filter(Boolean).join(", ")} /> : null}
           {companyFeatureOn(companyFeatures, "satelliteArMeasuring") ? <MeasureHistory path={`/jobs/${job.id}/measurements`} title="Job measurements" /> : null}
           {companyFeatureOn(companyFeatures, "changeOrders") ? <ChangeOrdersPanel jobId={job.id} onChanged={() => void load()} /> : null}

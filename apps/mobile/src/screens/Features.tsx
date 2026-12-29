@@ -5,6 +5,7 @@ import { api, ApiError } from "../api";
 import { setCompanyFeatures } from "../features";
 import { ui } from "../office/ui";
 import { colors } from "../theme";
+import { LightningSettingsCard } from "../office/LightningSettings";
 
 /**
  * Settings > Features: the owner turns parts of the app on or off for the whole company (save card, sign with
@@ -58,6 +59,7 @@ export function FeaturesScreen({ onBack, backLabel = "More" }: { onBack: () => v
       <Pressable onPress={onBack}><Text style={ui.back}>‹ {backLabel}</Text></Pressable>
       <Text style={ui.title}>Features</Text>
       <Text style={ui.meta}>Turn parts of SPL Field on or off for your whole company. When something is off, nobody sees it in the app or on the web.</Text>
+      <LightningSettingsCard />
       {!canEdit && groups.length ? <Text style={ui.hint}>Only the owner can change these.</Text> : null}
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {groups.map((group) => (

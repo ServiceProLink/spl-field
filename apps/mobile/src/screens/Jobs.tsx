@@ -5,6 +5,8 @@ import { FlatList, Pressable, RefreshControl, StyleSheet, useWindowDimensions, V
 import { Text, TextInput } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout, MAX_CONTENT_WIDTH } from "../theme";
+import { LightningBadge } from "../components/LightningBadge";
+import { statusForJob, useLightningBoard } from "../lightning";
 
 const CACHE = "spl.cache.jobs";
 
@@ -34,6 +36,7 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
   const [scope, setScope] = useState<JobListTab>("today");
   const [q, setQ] = useState("");
   const [zone, setZone] = useState("America/Chicago");
+  const lightning = useLightningBoard();
 
   async function load() {
     setLoading(true);
@@ -115,6 +118,7 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
                   {item.number} · {item.areaType?.replaceAll("_", " ") || "Floor"}
                 </Text>
                 <Text style={styles.meta}>{[item.address1, item.city].filter(Boolean).join(", ") || "No address yet"}</Text>
+                <LightningBadge status={statusForJob(lightning, item.id)} />
                 <Text style={styles.meta}>
                   Checklist {item.checklist.complete}/{item.checklist.total}
                 </Text>

@@ -25,7 +25,9 @@ export type AlertTypeKey =
   | "task_assigned"
   | "task_due"
   | "team_message"
-  | "delivery_failed";
+  | "delivery_failed"
+  | "lightning_stop_work"
+  | "lightning_all_clear";
 
 type Audience = "all" | "office";
 export const ALERT_TYPES: { key: AlertTypeKey; label: string; sub: string; audience: Audience }[] = [
@@ -46,6 +48,8 @@ export const ALERT_TYPES: { key: AlertTypeKey; label: string; sub: string; audie
   { key: "task_due", label: "Task due today", sub: "A morning reminder for tasks due today", audience: "all" },
   { key: "team_message", label: "Team chat", sub: "A new message in team chat", audience: "all" },
   { key: "delivery_failed", label: "Text or email didn't go through", sub: "A customer text or email couldn't be delivered", audience: "office" },
+  { key: "lightning_stop_work", label: "Lightning Stop Work", sub: "Lightning is within the safety radius of a job you're on", audience: "all" },
+  { key: "lightning_all_clear", label: "Lightning all-clear", sub: "The all-clear countdown finished for a job you're on", audience: "all" },
 ];
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;

@@ -9,6 +9,7 @@ import { API_URL, DEMO_MODE, PUBLIC_DEMO_SIGNUP_URL, api, browserPublicHost, ent
 import { isCustomVisualizerHostname } from "@/lib/public-visualizer-host";
 import { initials } from "@/lib/palette";
 import { isDemoSignedOut, signOutToLogin } from "@/lib/demo-sign-out";
+import { TeamAlertsBell } from "@/components/team-alerts";
 
 const NAV = [
   { href: "/", label: "Home" },
@@ -270,6 +271,7 @@ export function Shell({ children, host }: { children: React.ReactNode; host?: st
               <button type="button" onClick={askFromBar} className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-white" aria-label="Ask a question">Ask</button>
             ) : null}
           </form>
+          {session ? <TeamAlertsBell /> : null}
           {process.env.NEXT_PUBLIC_DEMO_HINT !== "0" ? (
             <span className="hidden rounded-full border border-accent px-3 py-1 text-[11px] font-semibold text-accent sm:inline">{session?.ghlMode === "live" ? "Live" : "Mock"} GoHighLevel</span>
           ) : null}
