@@ -20,6 +20,7 @@
     "@hono/node-server": "^1.19.0",
     "@serviceprolink/shared": "*",
     "@types/qrcode": "1.5.5",
+    "h5wasm": "^0.11.1",
     "hono": "^4.9.6",
     "jpeg-js": "^0.4.4",
     "onnxruntime-node": "^1.31.1",

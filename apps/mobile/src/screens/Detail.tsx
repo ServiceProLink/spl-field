@@ -27,6 +27,7 @@ import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 import { featureOn } from "../features";
 import { ChangeOrdersCard } from "../office/ChangeOrders";
+import { LightningCard } from "../office/LightningCard";
 
 
 type OnMyWayPreview = { to: string | null; customerName: string; body: string; draft?: string; footer?: string; maxLength?: number; blocked: string | null; lastSentAt: string | null; lastSentBy: string | null };
@@ -236,6 +237,7 @@ export function JobDetailScreen({
       </Text>
       <Text style={styles.meta}>{job.number}</Text>
       <JobProgress steps={jobProgressSteps(job, invoiceState, Boolean(onInvoice))} />
+      <LightningCard jobId={jobId} />
       <VisitsCard jobId={jobId} />
       {canSchedule ? <JobExtrasCard jobId={jobId} hasSchedule={Boolean(job.scheduledStart)} scheduledStart={job.scheduledStart} arrivalStart={(job as { arrivalStart?: string | null }).arrivalStart ?? null} arrivalEnd={(job as { arrivalEnd?: string | null }).arrivalEnd ?? null} onChanged={(message) => { setNotice(message); void load(); }} onError={setError} /> : null}
       <JobFieldsCard jobId={jobId} />

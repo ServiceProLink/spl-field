@@ -63,6 +63,7 @@ export const FEATURES = [
   { key: "publicFloorVisualizer", label: "Public Floor Visualizer", description: "Public white-label floor visualizer for homeowners, with lead capture into Leads. Concrete coating companies only.", group: "Optional tools", defaultOn: true },
   { key: "changeOrders", label: "Change orders with customer e-sign", description: "Create job change orders, capture a customer signature, and update the job total.", group: "Optional tools", defaultOn: false },
   { key: "quickbooksSync", label: "QuickBooks Online sync", description: "Connect QuickBooks Online and sync customers, estimates, invoices, and payments.", group: "Optional tools", defaultOn: false },
+  { key: "lightningStormSafety", label: "Lightning & Storm Safety", description: "Warn crews when lightning nears today's jobs, with a radius and 30-minute all-clear.", group: "Optional tools", defaultOn: false },
 ] as const satisfies readonly FeatureSpec[];
 
 export type FeatureKey = (typeof FEATURES)[number]["key"];

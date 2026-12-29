@@ -114,6 +114,9 @@ Local development seeds the password `pilot-demo` and requires a new password at
 | `SATELLITE_MEASURE` | `1` shows Measure from satellite when imagery is allowed. Demo (`DEMO_MODE=1`) always shows it. |
 | `OPENAI_TRANSCRIBE_MODEL` | Optional. Walk & Talk default `gpt-4o-mini-transcribe`, with `whisper-1` as the retry. `AI_AUDIO_MODEL` is also read. |
 | `OPENAI_MODEL` | Optional chat model for Walk & Talk extraction. Default `gpt-4o-mini`. `AI_MODEL` is also read. |
+| `LIGHTNING_PROVIDER` | `noaa` (default outside tests/demo) reads NOAA GOES GLM flashes and NWS alerts. `mock` is used in tests and `DEMO_MODE=1`. `xweather` and `vaisala` are reserved stubs for a later paid feed. |
+| `LIGHTNING_DEMO_STRIKE` | `1` with the mock provider places a sample strike near Gulf Breeze so Stop Work can be shown in the demo. |
+| `PUSH_MODE` | `expo` sends team alerts, including lightning Stop Work and all-clear, through Expo to FCM / APNs so a closed phone can still be notified. Unset logs the alert in the app only. |
 | `OPENAI_BASE_URL` | Optional OpenAI-compatible host. Default `https://api.openai.com/v1`. `AI_BASE_URL` is also read. Walk & Talk falls back to `AI_API_KEY` when `OPENAI_API_KEY` is empty. |
 
 ## What the pilot does
@@ -192,6 +195,14 @@ The same visualizer is paired with an **Instant Quote Widget** at `/v/<company-s
 ## Change orders
 
 When Settings > Features > **Change orders with customer e-sign** is on, the job page can create a change order with add / adjust / remove lines. The customer signs in person or on `/co/<token>`. SPL Field stores the signed PDF, updates the job lines and job total, and keeps the feature completely hidden when the toggle is off.
+
+## Lightning & Storm Safety
+
+When Settings > Features > **Lightning & Storm Safety** is on, SPL Field watches today's scheduled job sites. A strike inside the company radius (default 10 miles) puts the job in **Stop Work** and starts an all-clear countdown (default 30 minutes). Every new strike inside the radius resets the countdown. Strikes or a Severe Thunderstorm Warning / Special Weather Statement inside a wider ring show **Watch**. Assigned crew and office admins get a team push / in-app alert at Stop Work and again at all-clear. Customers are never texted or emailed.
+
+The v1 feed is free: NOAA GOES GLM lightning flashes from the public AWS buckets plus active alerts from `api.weather.gov`. The provider is pluggable (`LIGHTNING_PROVIDER=noaa|mock|xweather|vaisala`) so a paid feed can replace it later. GLM has about 8–14 km resolution and is incomplete, so the UI says the alerts are supplemental and crews still follow "When thunder roars, go indoors." The feature starts off.
+
+The 60-second server watch sends Stop Work and all-clear through the existing Expo push path (`PUSH_MODE=expo`), so a registered crew phone can be notified with the app closed. Those two safety alerts still respect the person's Lightning alert switches, and they are not held for quiet hours.
 
 ## QuickBooks Online sync
 

@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { api, type Job, type ListPage } from "@/lib/api";
 import { colorForName, initials } from "@/lib/palette";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
+import { LightningBadge } from "@/components/lightning-badge";
+import { statusForJob, useLightningBoard } from "@/lib/lightning";
 
 const PAGE_SIZE = 200;
 const TABS = ["all", "scheduled", "unscheduled", "in_progress", "complete"] as const;
@@ -19,6 +21,7 @@ export default function JobsPage() {
 
   const [page, setPage] = useState<ListPage | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const lightning = useLightningBoard();
 
   useEffect(() => {
     api<{ jobs: Job[]; page?: ListPage }>(`/jobs?limit=${PAGE_SIZE}`).then((data) => { setJobs(data.jobs); setPage(data.page ?? null); }).catch(() => setJobs([]));
@@ -78,7 +81,7 @@ export default function JobsPage() {
                 <td className="px-3 py-2"><Link className="font-semibold text-accent" href={`/jobs/${job.id}`}>{job.number}</Link></td>
                 <td className="px-3 py-2">{job.customer.firstName} {job.customer.lastName}</td>
                 <td className="px-3 py-2">{job.title}</td>
-                <td className="px-3 py-2"><span className="rounded-full bg-tint px-2 py-0.5 text-[10px]">{JOB_STATUS_LABEL[job.status as JobStatus]}</span></td>
+                <td className="px-3 py-2"><span className="rounded-full bg-tint px-2 py-0.5 text-[10px]">{JOB_STATUS_LABEL[job.status as JobStatus]}</span> <LightningBadge status={statusForJob(lightning, job.id)} compact /></td>
                 <td className="px-3 py-2">{[job.address1, job.city, job.state].filter(Boolean).join(", ")}</td>
                 <td className="px-3 py-2">{job.scheduledStart ? `${formatDateInZone(new Date(job.scheduledStart), companyTz())} ${formatTimeInZone(new Date(job.scheduledStart), companyTz())}` : "Not scheduled"}</td>
                 <td className="px-3 py-2"><span className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[10px] text-white" style={{ background: colorForName(job.crew?.name || "Unassigned") }}>{initials(job.crew?.name || "NA")}</span></td>

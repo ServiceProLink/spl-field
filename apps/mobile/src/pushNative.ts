@@ -13,6 +13,21 @@ Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: true }),
 });
 
+if (Platform.OS === "android") {
+  void Notifications.setNotificationChannelAsync("spl-field", {
+    name: "SPL Field alerts",
+    importance: Notifications.AndroidImportance.HIGH,
+    sound: "default",
+    vibrationPattern: [0, 250, 250, 250],
+  }).catch(() => undefined);
+  void Notifications.setNotificationChannelAsync("spl-lightning", {
+    name: "Lightning Stop Work",
+    importance: Notifications.AndroidImportance.MAX,
+    sound: "default",
+    vibrationPattern: [0, 400, 200, 400],
+  }).catch(() => undefined);
+}
+
 export async function getDevicePushToken(): Promise<{ token: string; platform: "ios" | "android" } | null> {
   if (!Device.isDevice) return null;
   const current = await Notifications.getPermissionsAsync();

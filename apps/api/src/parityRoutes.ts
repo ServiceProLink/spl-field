@@ -7,6 +7,7 @@ import type { Hono } from "hono";
 import { calendarFeed, calendarLink, deleteTeamMessage, handlePortalRequest, listPortalRequests, markTeamRead, portalLink, portalRequest, postTeamMessage, publicPortal, teamMessages, teamUnread } from "./services/community";
 import { presentKnowledge, saveKnowledge } from "./services/ai/companyKnowledge";
 import { companyFeatures, presentFeatures, updateFeatures } from "./services/features";
+import { lightningForJob, lightningStatusForUser, presentLightningSettings, updateLightningSettings } from "./services/lightning/engine";
 import { requireDispatch } from "./services/access";
 import { addCard, fieldCharge, fieldChargeQuote, listCards, refundPayment, removeCard, terminalConnectionToken } from "./services/fieldPay";
 import { applyMarkup, attachmentLink, deleteAttachment, jobStamps, listAttachments, markupRules, readAttachmentByToken, recordStamp, saveAttachment, saveMarkupRules, teamLocations } from "./services/files";
@@ -58,6 +59,8 @@ const FEATURE_PATHS: { pattern: RegExp; key: string }[] = [
   { pattern: /^\/dispatch\/route/, key: "routeDispatchTracker" },
   { pattern: /^\/(jobs|estimates)\/[^/]+\/tracking/, key: "routeDispatchTracker" },
   { pattern: /^\/estimates\/[^/]+\/unopened-follow-up/, key: "unopenedEstimateFollowUp" },
+  { pattern: /^\/lightning\/(settings|jobs|status)/, key: "lightningStormSafety" },
+  { pattern: /^\/jobs\/[^/]+\/lightning/, key: "lightningStormSafety" },
 ];
 
 /** Register right after the auth middleware so it runs before the older routes it guards. */
@@ -79,6 +82,11 @@ export function registerParityRoutes(authed: Hono, deps: AppDeps, readJson: Read
     return c.json(presentFeatures(deps.db, c.get("user")));
   });
   authed.patch("/settings/features", async (c) => c.json(updateFeatures(deps, c.get("user"), await readJson(c))));
+
+  authed.get("/lightning/settings", (c) => c.json(presentLightningSettings(deps.db, c.get("user"))));
+  authed.patch("/lightning/settings", async (c) => c.json(updateLightningSettings(deps, c.get("user"), await readJson(c))));
+  authed.get("/lightning/status", async (c) => c.json(await lightningStatusForUser(deps, c.get("user"), c.req.query("date") || undefined)));
+  authed.get("/jobs/:id/lightning", async (c) => c.json(await lightningForJob(deps, c.get("user"), c.req.param("id"))));
 
   // Cards on file, field checkout, Tap to Pay, refunds.
   authed.get("/customers/:id/cards", (c) => c.json(listCards(deps.db, c.get("user"), c.req.param("id"))));

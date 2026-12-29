@@ -45,3 +45,9 @@ test("change orders and QuickBooks sync start off until the owner turns them on"
   assert.equal(resolveFeatures({ changeOrders: true, quickbooksSync: true }).changeOrders, true);
   assert.equal(resolveFeatures({ changeOrders: true, quickbooksSync: true }).quickbooksSync, true);
 });
+
+test("Lightning & Storm Safety starts off until the owner turns it on", () => {
+  const d = defaultFeatures();
+  assert.equal(d.lightningStormSafety, false);
+  assert.equal(resolveFeatures({ lightningStormSafety: true }).lightningStormSafety, true);
+});

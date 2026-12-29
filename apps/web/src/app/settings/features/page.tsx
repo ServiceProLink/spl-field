@@ -5,6 +5,7 @@ import { SettingsNav } from "@/components/settings-nav";
 import { ApiError, api } from "@/lib/api";
 import { resetCompanyFeaturesCache } from "@/lib/company-features";
 import { PublicVisualizerSettingsCard } from "@/components/public-visualizer-settings";
+import { LightningSettingsCard } from "@/components/lightning-settings";
 
 type Item = { key: string; label: string; description: string; on: boolean; defaultOn: boolean };
 type Data = { canEdit: boolean; groups: { group: string; items: Item[] }[] };
@@ -72,6 +73,7 @@ export default function FeaturesPage() {
             ))}
           </section>
         ))}
+        <LightningSettingsCard />
       </div>
     </div>
   );

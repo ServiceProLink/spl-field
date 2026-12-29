@@ -189,6 +189,27 @@ export const FEATURE_ARTICLES: HelpArticle[] = [
     next: ["satellite-measure"],
   },
   {
+    id: "lightning-storm-safety",
+    title: "Lightning & Storm Safety for today's jobs",
+    area: "Jobs",
+    href: "/schedule",
+    alsoCovers: ["/jobs", "/jobs/[id]", "/settings/features"],
+    audience: "everyone",
+    whenOn: "Warn the office and the assigned crew when lightning is near today's job sites, with a Stop Work countdown.",
+    keywords: ["lightning", "storm", "stop work", "all clear", "thunder", "weather", "crew safety"],
+    steps: [
+      "The owner turns on \"Lightning & Storm Safety\" under Settings > Features. It starts off.",
+      "When it is on, Settings > Features shows \"Radius (miles)\" and \"All-clear minutes\". Defaults are 10 miles and 30 minutes.",
+      "Today's jobs on Home, Schedule, Dispatch, and the job page show \"Clear\", \"Watch\", or \"Stop Work\", plus the countdown.",
+      "Assigned crew and office admins get a team alert at Stop Work and again at all-clear. Customers are never texted.",
+    ],
+    notes: [
+      "Alerts are supplemental. NOAA GOES GLM lightning has about 8-14 km resolution and can miss strikes.",
+      "Crews still follow \"When thunder roars, go indoors.\" This feature does not guarantee detection.",
+    ],
+    next: ["features"],
+  },
+  {
     id: "estimate-discount-deposit",
     title: "Discount and deposit on one estimate",
     area: "Estimates",

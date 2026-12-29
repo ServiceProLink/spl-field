@@ -6,6 +6,8 @@ import { Text } from "../i18n";
 import { api, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout } from "../theme";
 import type { CrewJob } from "./Jobs";
+import { LightningBadge } from "../components/LightningBadge";
+import { statusForJob, useLightningBoard } from "../lightning";
 
 /** Uses the same GET /jobs?mine=1 the Jobs tab uses (already on the live API); the week is worked out on the phone. */
 const CACHE = "spl.cache.schedule";
@@ -23,6 +25,7 @@ export function ScheduleScreen({ onOpen, everyone = false }: { onOpen: (jobId: s
   const { width } = useWindowDimensions();
   const { maxWidth } = listLayout(width);
   const wide = width >= 1000;
+  const lightning = useLightningBoard();
 
   async function load() {
     setLoading(true);
@@ -150,6 +153,7 @@ export function ScheduleScreen({ onOpen, everyone = false }: { onOpen: (jobId: s
                       <Text style={styles.meta}>
                         {job.city || "No city"} · {job.areaType?.replaceAll("_", " ") || "Floor"} · {job.number}
                       </Text>
+                      <LightningBadge status={statusForJob(lightning, job.id)} />
                     </Pressable>
                   );
                 })

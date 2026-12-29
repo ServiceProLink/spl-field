@@ -7,6 +7,8 @@ import { api, ApiError, companyTimeZone } from "../api";
 import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";
 import { SystemSafeArea } from "../components/SystemSafeArea";
+import { LightningBadge } from "../components/LightningBadge";
+import { statusForJob, useLightningBoard } from "../lightning";
 
 export type CreateKind = "job" | "estimate" | "lead" | "customer";
 
@@ -80,6 +82,7 @@ export function HomeScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [menu, setMenu] = useState(false);
+  const lightning = useLightningBoard();
 
   async function load() {
     setLoading(true);
@@ -178,6 +181,7 @@ export function HomeScreen({
             </View>
             <Text style={ui.cardTitle}>{`${job.customer.firstName} ${job.customer.lastName}`.trim()}</Text>
             <Text style={ui.meta}>{[job.number, [job.address1, job.city].filter(Boolean).join(", ")].filter(Boolean).join(" · ")}</Text>
+            <LightningBadge status={statusForJob(lightning, job.id)} />
           </Pressable>
         ))}
         {data && data.activity.length ? (

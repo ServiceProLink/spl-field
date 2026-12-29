@@ -5,6 +5,7 @@ import { queueEstimateFollowups, queueInvoiceReminders } from "./approvalDrafts"
 import { runUnopenedAutoFollowUp } from "./unopenedEstimates";
 import { queueReviewRequests } from "./ai/rep";
 import { runPushWatch } from "./push";
+import { runLightningWatch } from "./lightning/engine";
 import type { AppDeps } from "./types";
 import { companyAccess, expireFreeAccess, purgeDueCompanies } from "./platform";
 import { syncAllSeats } from "./stripeBilling";
@@ -58,5 +59,7 @@ async function runCompany(deps: AppDeps, companyId: string): Promise<{ released:
   queueReviewRequests(deps, companyId);
   // Team alerts (assigned, moved, starts in an hour, estimate approved, payment in). Never customers.
   await runPushWatch(deps, companyId);
+  // Lightning Stop Work / all-clear for today's jobs. Team only; never customers.
+  await runLightningWatch(deps, companyId).catch((error: unknown) => console.error("Lightning watch failed", error instanceof Error ? error.message : error));
   return { released, remindersSent: reminders.sent, remindersMissed: reminders.skipped };
 }

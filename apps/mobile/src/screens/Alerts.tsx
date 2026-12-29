@@ -32,6 +32,8 @@ const KIND_ICON: Record<string, keyof typeof Ionicons.glyphMap> = {
   payment_received: "cash-outline",
   crew_clock: "time-outline",
   daily_summary: "today-outline",
+  lightning_stop_work: "thunderstorm-outline",
+  lightning_all_clear: "checkmark-circle-outline",
   test: "flask-outline",
 };
 
