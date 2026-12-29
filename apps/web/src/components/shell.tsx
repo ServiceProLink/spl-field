@@ -103,10 +103,24 @@ export function Shell({ children, host }: { children: React.ReactNode; host?: st
         if (me.user.mustChangePassword && path !== "/account/password") router.replace("/account/password");
       })
       .catch(() => router.replace(isDemoSignedOut() ? "/login?signedout=1" : "/login"));
-    api<{ jobs: Job[] }>("/jobs")
-      .then((data) => setJobs(data.jobs))
-      .catch(() => setJobs([]));
   }, [path, publicPage, router]);
+
+  // Search suggestions reuse the company job list. Refresh it on a timer, not on every page change.
+  useEffect(() => {
+    if (publicPage || !getToken()) return;
+    let live = true;
+    const loadJobs = () => {
+      api<{ jobs: Job[] }>("/jobs")
+        .then((data) => { if (live) setJobs(data.jobs); })
+        .catch(() => { if (live) setJobs([]); });
+    };
+    loadJobs();
+    const timer = window.setInterval(loadJobs, 30_000);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [publicPage]);
 
   // The top bar is search + Ask in one: a question (or Enter / the Ask button) goes to Ask and gets answered.
   const looksLikeQuestion = /\?\s*$/.test(query.trim()) || /^(how|what|where|when|who|why|which|can|could|do|does|is|are|should|show|list|tell|help|feedback|suggestion|report|i )\b/i.test(query.trim()) || query.trim().split(/\s+/).length >= 4;

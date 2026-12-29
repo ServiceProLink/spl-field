@@ -60,6 +60,7 @@ export async function getToken(): Promise<string | null> {
 export async function setToken(token: string | null): Promise<void> {
   // New sign-in or sign-out: the next company zone comes from that session.
   forgetCompanyTimeZone();
+  clearApiCache();
   if (token) await AsyncStorage.setItem(TOKEN_KEY, token);
   else {
     await AsyncStorage.removeItem(TOKEN_KEY);
@@ -75,6 +76,7 @@ export async function setToken(token: string | null): Promise<void> {
  */
 export async function clearDeviceData(): Promise<void> {
   forgetCompanyTimeZone();
+  clearApiCache();
   demoSession = false;
   publicDemoSession = false;
   const keys = await AsyncStorage.getAllKeys();
@@ -88,29 +90,51 @@ export class ApiError extends Error {
   }
 }
 
+const inflight = new Map<string, Promise<unknown>>();
+
+export function clearApiCache(): void {
+  inflight.clear();
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? "GET").toUpperCase();
   const token = await getToken();
-  let response: Response;
+  const cacheKey = `${apiUrl()}|${token ?? ""}|${path}`;
+  if (method === "GET") {
+    const pending = inflight.get(cacheKey);
+    if (pending) return pending as Promise<T>;
+  } else {
+    clearApiCache();
+  }
+  const request = (async () => {
+    let response: Response;
+    try {
+      response = await fetch(`${apiUrl()}${path}`, {
+        ...init,
+        headers: {
+          ...(init?.body ? { "content-type": "application/json" } : {}),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(init?.headers || {}),
+        },
+      });
+    } catch {
+      throw new ApiError("offline", 0);
+    }
+    const data = (await response.json().catch(() => ({}))) as {
+      error?: { message?: string };
+      message?: { error?: string };
+    };
+    if (!response.ok) {
+      throw new ApiError(data.error?.message || data.message?.error || "Request failed.", response.status);
+    }
+    return data as T;
+  })();
+  if (method === "GET") inflight.set(cacheKey, request);
   try {
-    response = await fetch(`${apiUrl()}${path}`, {
-      ...init,
-      headers: {
-        ...(init?.body ? { "content-type": "application/json" } : {}),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-        ...(init?.headers || {}),
-      },
-    });
-  } catch {
-    throw new ApiError("offline", 0);
+    return await request;
+  } finally {
+    if (method === "GET") inflight.delete(cacheKey);
   }
-  const data = (await response.json().catch(() => ({}))) as {
-    error?: { message?: string };
-    message?: { error?: string };
-  };
-  if (!response.ok) {
-    throw new ApiError(data.error?.message || data.message?.error || "Request failed.", response.status);
-  }
-  return data as T;
 }
 
 /**

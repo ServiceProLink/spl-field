@@ -195,32 +195,55 @@ export function getToken(): string | null {
   return localStorage.getItem("spl.token");
 }
 
+const inflight = new Map<string, Promise<unknown>>();
+
+export function clearApiCache(): void {
+  inflight.clear();
+}
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? "GET").toUpperCase();
   const token = getToken();
-  let response: Response;
-  try {
-    response = await fetchWithTimeout(`${API_URL}${path}`, {
-      ...init,
-      headers: {
-        ...(init?.body ? { "content-type": "application/json" } : {}),
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-        ...(init?.headers || {}),
-      },
-    }, 45000);
-  } catch {
-    throw new ApiError(DEMO_MODE ? WAKE_MESSAGE : "Can't reach the ServiceProLink API. Check your connection and try again.", 0);
+  const cacheKey = `${token ?? ""}|${path}`;
+  if (method === "GET") {
+    const pending = inflight.get(cacheKey);
+    if (pending) return pending as Promise<T>;
+  } else {
+    clearApiCache();
   }
-  const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
-  if (response.status === 401 && !path.startsWith("/auth/login")) {
-    localStorage.removeItem("spl.token");
-    // Demo: a dead session must not bounce straight back into the demo from /login.
-    if (DEMO_MODE) markDemoSignedOut();
-    if (!isPublicPath(window.location.pathname, window.location.hostname) && window.location.pathname !== "/login") {
-      window.location.href = DEMO_MODE ? "/login?signedout=1" : "/login";
+  const request = (async () => {
+    let response: Response;
+    try {
+      response = await fetchWithTimeout(`${API_URL}${path}`, {
+        ...init,
+        headers: {
+          ...(init?.body ? { "content-type": "application/json" } : {}),
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(init?.headers || {}),
+        },
+      }, 45000);
+    } catch {
+      throw new ApiError(DEMO_MODE ? WAKE_MESSAGE : "Can't reach the ServiceProLink API. Check your connection and try again.", 0);
     }
+    const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } };
+    if (response.status === 401 && !path.startsWith("/auth/login")) {
+      localStorage.removeItem("spl.token");
+      clearApiCache();
+      // Demo: a dead session must not bounce straight back into the demo from /login.
+      if (DEMO_MODE) markDemoSignedOut();
+      if (!isPublicPath(window.location.pathname, window.location.hostname) && window.location.pathname !== "/login") {
+        window.location.href = DEMO_MODE ? "/login?signedout=1" : "/login";
+      }
+    }
+    if (!response.ok) throw new ApiError(data.error?.message || "Request failed.", response.status);
+    return data as T;
+  })();
+  if (method === "GET") inflight.set(cacheKey, request);
+  try {
+    return await request;
+  } finally {
+    if (method === "GET") inflight.delete(cacheKey);
   }
-  if (!response.ok) throw new ApiError(data.error?.message || "Request failed.", response.status);
-  return data as T;
 }
 
 /** Whether public self-serve signup is open (API /public/plans). Live is invite-only; the demo is open. null while loading. */

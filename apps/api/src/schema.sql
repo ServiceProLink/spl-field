@@ -677,6 +677,16 @@ CREATE INDEX IF NOT EXISTS outbox_company ON outbox_messages(company_id, created
 
 CREATE INDEX IF NOT EXISTS jobs_company_start ON jobs(company_id, scheduled_start);
 CREATE INDEX IF NOT EXISTS jobs_crew ON jobs(crew_id);
+CREATE INDEX IF NOT EXISTS jobs_customer ON jobs(customer_id);
+CREATE INDEX IF NOT EXISTS customers_company ON customers(company_id, last_name, first_name);
+CREATE INDEX IF NOT EXISTS leads_company_created ON leads(company_id, created_at);
+CREATE INDEX IF NOT EXISTS job_checklist_items_job ON job_checklist_items(job_id, completed);
+CREATE INDEX IF NOT EXISTS estimate_options_estimate ON estimate_options(estimate_id, position);
+CREATE INDEX IF NOT EXISTS estimate_lines_option ON estimate_lines(option_id, position);
+CREATE INDEX IF NOT EXISTS estimate_activity_estimate ON estimate_activity(estimate_id, created_at);
+CREATE INDEX IF NOT EXISTS estimate_approvals_estimate ON estimate_approvals(estimate_id, signed_at);
+CREATE INDEX IF NOT EXISTS estimate_declines_estimate ON estimate_declines(estimate_id, declined_at);
+CREATE INDEX IF NOT EXISTS photos_company_issue ON photos(company_id, category);
 CREATE INDEX IF NOT EXISTS messages_job ON messages(job_id, created_at);
 CREATE INDEX IF NOT EXISTS sync_log_company ON sync_log(company_id, created_at);
 
