@@ -13,14 +13,31 @@ type JobLightning = {
   flashes: { lat: number; lng: number; observedAt: string; miles: number }[];
 };
 
+type LeafletMap = {
+  setView: (latlng: [number, number], zoom: number) => LeafletMap;
+  remove: () => void;
+};
+
+type LeafletLayer = {
+  addTo: (map: LeafletMap) => LeafletLayer;
+  bindPopup?: (text: string) => LeafletLayer;
+};
+
+type LeafletNamespace = {
+  map: (el: HTMLElement, opts: { scrollWheelZoom: boolean }) => LeafletMap;
+  tileLayer: (url: string, opts: { attribution: string; maxZoom: number }) => LeafletLayer;
+  circle: (latlng: [number, number], opts: { radius: number; color: string; weight: number; fillOpacity: number }) => LeafletLayer;
+  circleMarker: (latlng: [number, number], opts: { radius: number; color: string; fillColor: string; fillOpacity: number }) => LeafletLayer;
+};
+
 declare global {
   interface Window {
-    L?: any;
+    L?: LeafletNamespace;
   }
 }
 
-let leafletLoading: Promise<any> | null = null;
-function loadLeaflet(): Promise<any> {
+let leafletLoading: Promise<LeafletNamespace> | null = null;
+function loadLeaflet(): Promise<LeafletNamespace> {
   if (window.L) return Promise.resolve(window.L);
   if (leafletLoading) return leafletLoading;
   leafletLoading = new Promise((resolve, reject) => {
@@ -30,7 +47,10 @@ function loadLeaflet(): Promise<any> {
     document.head.appendChild(css);
     const script = document.createElement("script");
     script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
-    script.onload = () => resolve(window.L);
+    script.onload = () => {
+      if (window.L) resolve(window.L);
+      else reject(new Error("leaflet"));
+    };
     script.onerror = () => reject(new Error("leaflet"));
     document.body.appendChild(script);
   });
@@ -57,17 +77,17 @@ export function LightningJobPanel({ jobId }: { jobId: string }) {
 
   useEffect(() => {
     if (!data?.status.lat || !data.status.lng || !mapEl.current) return;
-    let map: any;
+    let map: LeafletMap | undefined;
     let cancelled = false;
     void loadLeaflet().then((L) => {
-      if (cancelled || !mapEl.current) return;
+      if (cancelled || !mapEl.current || data.status.lat == null || data.status.lng == null) return;
       map = L.map(mapEl.current, { scrollWheelZoom: false }).setView([data.status.lat, data.status.lng], 10);
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap", maxZoom: 18 }).addTo(map);
       L.circle([data.status.lat, data.status.lng], { radius: data.status.radiusMiles * 1609.34, color: "#b91c1c", weight: 1, fillOpacity: 0.06 }).addTo(map);
       L.circle([data.status.lat, data.status.lng], { radius: data.status.watchRadiusMiles * 1609.34, color: "#b45309", weight: 1, fillOpacity: 0.03 }).addTo(map);
-      L.circleMarker([data.status.lat, data.status.lng], { radius: 7, color: "#0d2b4e", fillColor: "#0057ff", fillOpacity: 1 }).addTo(map).bindPopup("Job site");
+      L.circleMarker([data.status.lat, data.status.lng], { radius: 7, color: "#0d2b4e", fillColor: "#0057ff", fillOpacity: 1 }).addTo(map).bindPopup?.("Job site");
       for (const flash of data.flashes) {
-        L.circleMarker([flash.lat, flash.lng], { radius: 4, color: "#f59e0b", fillColor: "#fbbf24", fillOpacity: 0.9 }).addTo(map).bindPopup(`${flash.miles} mi · ${new Date(flash.observedAt).toLocaleTimeString()}`);
+        L.circleMarker([flash.lat, flash.lng], { radius: 4, color: "#f59e0b", fillColor: "#fbbf24", fillOpacity: 0.9 }).addTo(map).bindPopup?.(`${flash.miles} mi · ${new Date(flash.observedAt).toLocaleTimeString()}`);
       }
     }).catch(() => undefined);
     return () => {

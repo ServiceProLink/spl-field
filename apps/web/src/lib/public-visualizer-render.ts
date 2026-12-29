@@ -437,7 +437,7 @@ function rgbToLab(r: number, g: number, b: number): [number, number, number] {
   const G = srgbToLinear(g);
   const B = srgbToLinear(b);
   let x = R * 0.4124564 + G * 0.3575761 + B * 0.1804375;
-  let y = R * 0.2126729 + G * 0.7151522 + B * 0.072175;
+  const y = R * 0.2126729 + G * 0.7151522 + B * 0.072175;
   let z = R * 0.0193339 + G * 0.119192 + B * 0.9503041;
   x /= 0.95047;
   z /= 1.08883;

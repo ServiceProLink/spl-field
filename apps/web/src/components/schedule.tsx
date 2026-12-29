@@ -134,7 +134,6 @@ export function ScheduleBoard() {
   const [compact, setCompact] = useState(false);
   // Must run on every render: it used to sit below the "Loading the schedule…" return, which crashed /schedule (React #310).
   const myAccess = useMyAccess();
-  const lightning = useLightningBoard();
 
   async function load() {
     try {

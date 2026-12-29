@@ -36,11 +36,7 @@ export function useLightningBoard(): LightningBoard | null {
   const on = companyFeatureOn(features, "lightningStormSafety");
   const [board, setBoard] = useState<LightningBoard | null>(null);
   useEffect(() => {
-    if (!features) return;
-    if (!on) {
-      setBoard({ enabled: false, jobs: [] });
-      return;
-    }
+    if (!features || !on) return;
     let live = true;
     const load = () => {
       api<LightningBoard>("/lightning/status")
@@ -58,6 +54,8 @@ export function useLightningBoard(): LightningBoard | null {
       window.clearInterval(timer);
     };
   }, [features, on]);
+  if (!features) return null;
+  if (!on) return { enabled: false, jobs: [] };
   return board;
 }
 

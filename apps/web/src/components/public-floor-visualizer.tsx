@@ -27,6 +27,7 @@ import { FlakeColorPicker } from "@/components/flake-color-picker";
 import { API_URL } from "@/lib/api";
 import { detectUploadScene, estimateFloorQuad, type UploadScene } from "@/lib/public-visualizer-render";
 import { prepareVisualizerPhoto, requestFloorSegment, sceneFromSegment } from "@/lib/public-visualizer-segment";
+import { downloadBrandedSnapshot, type SnapshotFinish } from "@/lib/public-visualizer-snapshot";
 import { validateVisualizerPhoto } from "@/lib/public-visualizer-upload";
 import { FloorVisualizerEngine, webglAvailable } from "@/lib/visualizer-engine/engine";
 import { InstantQuoteWidget } from "@/components/instant-quote-widget";
@@ -98,7 +99,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [engineReady, setEngineReady] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [photoSize, setPhotoSize] = useState({ width: 0, height: 0 });
-  const [compactStage, setCompactStage] = useState(false);
+  const [leadPreview, setLeadPreview] = useState("");
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const beforeRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -141,13 +142,6 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     const timer = window.setTimeout(() => setNotice(""), 4500);
     return () => window.clearTimeout(timer);
   }, [notice]);
-
-  useEffect(() => {
-    const update = () => setCompactStage(window.innerWidth < 1024);
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, []);
 
   useEffect(() => {
     fetch(`${API_URL}/public/visualizer/${encodeURIComponent(slug)}`)
@@ -484,7 +478,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               <span className="hidden lg:inline">{downloading ? "Saving snapshot…" : "Download snapshot"}</span>
             </button>
             <button type="button" className="min-h-11 flex-1 rounded-lg border border-line px-2 py-2 text-[12px] font-semibold lg:flex-none lg:px-3" data-testid="open-instant-quote" onClick={() => setQuoteOpen(true)}>Instant quote</button>
-            <button type="button" className="min-h-11 flex-1 rounded-lg px-2 py-2 text-[12px] font-bold text-white lg:flex-none lg:px-3" style={{ background: accent }} data-testid="save-design" onClick={() => setLeadOpen(true)}>
+            <button type="button" className="min-h-11 flex-1 rounded-lg px-2 py-2 text-[12px] font-bold text-white lg:flex-none lg:px-3" style={{ background: accent }} data-testid="save-design" onClick={() => { setLeadPreview(engineRef.current?.captureRaw() ?? ""); setLeadOpen(true); }}>
               <span className="lg:hidden">Free Estimate</span>
               <span className="hidden lg:inline">Save Design & Get Free Estimate</span>
             </button>
@@ -494,8 +488,8 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         <section
-          className={`relative w-full shrink-0 bg-[#2b3138] ${compactStage ? "max-h-[58dvh]" : "h-[42vh] min-h-[220px] md:h-[46vh]"} lg:h-auto lg:min-h-0 lg:max-h-none lg:flex-1`}
-          style={compactStage && photoSize.width && photoSize.height ? { aspectRatio: `${photoSize.width} / ${photoSize.height}` } : compactStage ? { minHeight: "42vh" } : undefined}
+          className="relative h-[42vh] min-h-[220px] w-full shrink-0 bg-[#2b3138] max-lg:h-auto max-lg:max-h-[58dvh] max-lg:[aspect-ratio:var(--viz-aspect)] md:h-[46vh] lg:h-auto lg:min-h-0 lg:max-h-none lg:flex-1"
+          style={photoSize.width && photoSize.height ? ({ ["--viz-aspect"]: `${photoSize.width} / ${photoSize.height}` } as React.CSSProperties) : undefined}
           data-testid="visualizer-stage"
         >
           <div
@@ -822,7 +816,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       {leadOpen ? (
         <LeadModal
           accent={accent}
-          preview={engineRef.current?.captureRaw() ?? ""}
+          preview={leadPreview}
           blendName={selected?.name ?? "Floor"}
           roomLabel={roomLabel}
           onClose={() => setLeadOpen(false)}
@@ -836,7 +830,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             floorSystem: tab === "customize" ? "flake" : system,
             blendId: tab === "customize" ? undefined : selected?.id,
             ...(recipe ? { customBlend: recipe } : {}),
-            previewBase64: engineRef.current?.captureRaw() ?? undefined,
+            previewBase64: leadPreview || undefined,
             photoBase64: uploadFile,
           }}
         />
