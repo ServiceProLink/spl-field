@@ -2,25 +2,25 @@ import { Platform } from "react-native";
 import { requireOptionalNativeModule } from "expo";
 import { geometrySqFt, localPerimeterFt, type MeasuredArea } from "@serviceprolink/shared";
 import { api } from "../api";
+import { waitForDefinitiveSupport } from "./arAvailability";
 import type { ArMeasureOptions, ArNativeResult, ArSupport, SplArMeasureNative } from "./types";
 
 /**
- * AR floor measuring (ARKit on iPhone, ARCore on Android). OFF unless EXPO_PUBLIC_FEATURE_AR_MEASURE=1
- * AND the native module is in the build. Expo Go, web, and builds without the module fall back to
- * typed sq ft or the office's satellite measure. See /workspace/spl-field-app-deploy/AR-MEASURE-PLAN.md.
+ * AR floor measuring (ARKit on iPhone, ARCore on Android). On unless EXPO_PUBLIC_FEATURE_AR_MEASURE=0.
+ * Expo Go and web still fall back to typed sq ft or satellite measure when the native module is absent.
  */
 export const AR_FEATURE_ON = process.env.EXPO_PUBLIC_FEATURE_AR_MEASURE !== "0";
 
 const native = requireOptionalNativeModule<SplArMeasureNative>("SplArMeasure");
 
-export const FALLBACK_HINT = "AR measuring isn't available on this phone. Type length and width, or use Measure from satellite.";
+export { FALLBACK_HINT, CHECKING_HINT, fallbackHintFor } from "./arAvailability";
 
 export async function arSupport(): Promise<ArSupport> {
   const platform = Platform.OS === "ios" || Platform.OS === "android" || Platform.OS === "web" ? Platform.OS : "unknown";
   if (!AR_FEATURE_ON) return { supported: false, lidar: false, platform, reason: "feature_off" };
   if (!native) return { supported: false, lidar: false, platform, reason: "module_missing" };
   try {
-    return await native.getSupport();
+    return await waitForDefinitiveSupport(() => native.getSupport());
   } catch {
     return { supported: false, lidar: false, platform, reason: "check_failed" };
   }

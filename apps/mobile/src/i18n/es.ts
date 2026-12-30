@@ -13,6 +13,8 @@ export const ES: Record<string, string> = {
   Cancel: "Cancelar", Save: "Guardar", Delete: "Borrar", Close: "Cerrar", Remove: "Quitar", Send: "Enviar", Open: "Abrir", Add: "Agregar", Done: "Listo", Edit: "Editar", Back: "Atrás",
   Approve: "Aprobar", Reject: "Rechazar", Record: "Registrar", Call: "Llamar", Text: "Mensaje", Email: "Correo", Navigate: "Navegar", Start: "Empezar", Complete: "Completar", Answer: "Responder",
   "Sign in": "Iniciar sesión", "Sign out": "Cerrar sesión", "Signing in…": "Iniciando sesión…", "Sign-in failed.": "No se pudo iniciar sesión.", Password: "Contraseña",
+  "Show password": "Mostrar contraseña", "Hide password": "Ocultar contraseña",
+  "Homeowner self-measure link": "Enlace para que el cliente mida", "Creating link…": "Creando enlace…", "Copy link": "Copiar enlace", Share: "Compartir",
   "Saving…": "Guardando…", "Loading…": "Cargando…", "Deleting…": "Borrando…", "Saving changes…": "Guardando cambios…", "All changes saved.": "Todos los cambios guardados.", "Changes save automatically.": "Los cambios se guardan solos.", "Changes aren't saved yet.": "Los cambios aún no se guardan.",
   Today: "Hoy", Tomorrow: "Mañana", "This week": "Esta semana", "Next week": "Próxima semana", "Earlier week": "Semana anterior", TODAY: "HOY", "THIS WEEK": "ESTA SEMANA", All: "Todos", Mine: "Míos", Everyone: "Todos",
   "Show details": "Ver detalles", "Hide details": "Ocultar detalles", "Show the whole week": "Ver toda la semana", Note: "Nota", "Save note": "Guardar nota", From: "De", Until: "Hasta", Due: "Vence",

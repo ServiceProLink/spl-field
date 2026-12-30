@@ -34,19 +34,14 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "tsx": "^4.20.3",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web --port 4312"
-  },
-  "expo": {
-    "autolinking": {
-      "exclude": [
-        "spl-ar-measure"
-      ]
-    }
+    "web": "expo start --web --port 4312",
+    "test": "node --import tsx --test src/ar/*.test.ts"
   }
 }

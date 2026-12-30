@@ -18,6 +18,7 @@ import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { EstimatePricing } from "./EstimatePricing";
 import { MeasureScreen } from "./Measure";
 import { OnSiteMeasureScreen } from "./OnSiteMeasure";
+import { SelfMeasureShare } from "../office/SelfMeasureShare";
 import { ShowCustomerCard } from "../office/ShowCustomer";
 import { FloorVisualizerCard } from "../office/FloorVisualizer";
 import { WalkAndTalkCard } from "../office/WalkAndTalk";
@@ -512,9 +513,7 @@ export function EstimateDetailScreen({ estimateId, onBack, backLabel = "Estimate
                 <Pressable style={ui.secondary} onPress={() => { if (dirtyRef.current) { void save().then((ok) => { if (ok) setOnSite(true); }); return; } setOnSite(true); }} testID="open-onsite-measure">
                   <Text style={ui.secondaryText}>Measure on site / walk-around</Text>
                 </Pressable>
-                <Pressable style={ui.secondary} onPress={() => void api<{ share: { url: string } }>("/measure-shares", { method: "POST", body: JSON.stringify({ estimateId: estimate.id }) }).then((data) => setNotice(`Self-measure link: ${data.share.url}`)).catch((err: Error) => setError(err.message))} testID="create-self-measure">
-                  <Text style={ui.secondaryText}>Homeowner self-measure link</Text>
-                </Pressable>
+                <SelfMeasureShare estimateId={estimate.id} />
               </>
             ) : null}
           </>

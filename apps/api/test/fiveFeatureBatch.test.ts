@@ -44,6 +44,19 @@ test("walk-around and homeowner self-measure save onto a lead and estimate", asy
   assert.ok(areas.areas[0]!.sqFt > 400);
 
   const estimate = await json<{ estimate: { id: string } }>(await send(ctx, "POST", "/estimates", dawn.token, { firstName: "Walk", lastName: "Around", address1: "1 Main" }));
+  const estimateShare = await json<{ share: { token: string; url: string } }>(await send(ctx, "POST", "/measure-shares", dawn.token, { estimateId: estimate.estimate.id }));
+  assert.match(estimateShare.share.url, /\/m\//);
+  const estimateOpen = await ctx.app.request(`/public/measure/${estimateShare.share.token}`);
+  assert.equal(estimateOpen.status, 200);
+  const estimateSubmit = await ctx.app.request(`/public/measure/${estimateShare.share.token}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ lengthFt: 20, widthFt: 22, kind: "garage" }),
+  });
+  assert.equal(estimateSubmit.status, 201);
+  const estimateAreas = await json<{ areas: { source: string; sqFt: number }[]; totalSqFt: number }>(await send(ctx, "GET", `/estimates/${estimate.estimate.id}/measurements`, dawn.token));
+  assert.equal(estimateAreas.areas.length, 1);
+  assert.equal(estimateAreas.totalSqFt, 440);
   const put = await send(ctx, "PUT", `/estimates/${estimate.estimate.id}/measurements`, dawn.token, {
     areas: [{
       label: "Walk-around garage",

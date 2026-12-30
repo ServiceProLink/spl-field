@@ -115,7 +115,9 @@ export function OnSiteMeasureScreen({ estimateId, onBack, onSaved }: { estimateI
       {previewSqFt > 0 ? <Text style={ui.body}>{previewSqFt} sq ft{kind === "stem_wall" ? ` · ${run} linear ft` : ` · ${Math.round((length + width) * 2 * 10) / 10} linear ft`}</Text> : null}
       <Pressable style={ui.secondary} onPress={() => void capturePhoto()}><Text style={ui.secondaryText}>Photograph the space</Text></Pressable>
       {photo ? <Image source={{ uri: photo }} style={{ width: "100%", height: 160, borderRadius: 10, marginTop: 8 }} /> : null}
-      {ar.available ? (
+      {ar.checking ? (
+        <Text style={ui.hint}>{ar.fallbackHint}</Text>
+      ) : ar.available ? (
         <>
           <Pressable style={ui.primary} onPress={() => void startAr("tap")} disabled={busy} testID="start-ar-measure">
             <Text style={ui.primaryText}>{ar.lidar ? "Measure with LiDAR" : "Measure with AR"}</Text>

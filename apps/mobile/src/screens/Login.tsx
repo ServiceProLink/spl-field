@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { Image, ImageBackground, Linking, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
+import { Image, ImageBackground, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { API_URL, ApiError, DEMO_API_URL, WEB_URL, setDemoSession, setPublicDemoSession } from "../api";
+import { PasswordField } from "../components/PasswordField";
+import { KeyboardScrollView, useRevealFocusedInput } from "../office/KeyboardScroll";
 import { colors, fonts } from "../theme";
 
 const showLocalHint = process.env.EXPO_PUBLIC_DEMO_HINT !== "0";
@@ -157,13 +159,14 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustCh
   }
 
   return (
-    <ScrollView contentContainerStyle={styles.loginScroll} keyboardShouldPersistTaps="handled" testID="login-screen">
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined} testID="login-screen">
+    <KeyboardScrollView contentContainerStyle={styles.loginScroll} keyboardShouldPersistTaps="handled">
       <LoginHero />
       <View style={styles.card} testID="login-card">
       <Text style={styles.label}>Email</Text>
       <TextInput testID="login-email" style={styles.input} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" textContentType="username" autoComplete="email" placeholder="you@company.com" placeholderTextColor={colors.muted} value={email} onChangeText={setEmail} />
       <Text style={styles.label}>Password</Text>
-      <TextInput testID="login-password" style={styles.input} secureTextEntry textContentType="password" autoComplete="password" value={password} onChangeText={setPassword} onSubmitEditing={() => void submit()} />
+      <LoginPassword value={password} onChangeText={setPassword} onSubmit={() => void submit()} />
       {error ? <Text style={styles.error}>{error}</Text> : null}
       <Pressable testID="login-submit" style={styles.button} onPress={() => void submit()} disabled={pending}>
         <Text style={styles.buttonText}>{pending ? "Signing in…" : "Sign in"}</Text>
@@ -192,7 +195,22 @@ export function LoginScreen({ onSignedIn }: { onSignedIn: (token: string, mustCh
       </View>
       {showLocalHint && !demoBuild ? <Text style={styles.hint}>Local test build: sign in with a seeded crew login. The first sign-in asks for a new password.</Text> : null}
       </View>
-    </ScrollView>
+    </KeyboardScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+/** Keeps the password field and Sign in button above the keyboard, including Fold cover and inner screens. */
+function LoginPassword({ value, onChangeText, onSubmit }: { value: string; onChangeText: (value: string) => void; onSubmit: () => void }) {
+  const reveal = useRevealFocusedInput();
+  return (
+    <PasswordField
+      testID="login-password"
+      value={value}
+      onChangeText={onChangeText}
+      onFocus={() => reveal(120)}
+      onSubmitEditing={onSubmit}
+    />
   );
 }
 
@@ -257,7 +275,8 @@ function SignupForm({ onBack, onSignedIn }: { onBack: () => void; onSignedIn: (t
 
   const closed = plans && plans.signupOpen === false;
   return (
-    <ScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled" testID="signup-screen">
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardScrollView contentContainerStyle={styles.wrap} keyboardShouldPersistTaps="handled" testID="signup-screen">
       <Pressable onPress={onBack} style={{ marginBottom: 8 }} testID="signup-back"><Text style={styles.link}>‹ Back to sign in</Text></Pressable>
       <Text style={styles.brand}>Create account</Text>
       {loadError ? <Text style={styles.error}>{loadError}</Text> : null}
@@ -282,7 +301,7 @@ function SignupForm({ onBack, onSignedIn }: { onBack: () => void; onSignedIn: (t
           <Text style={styles.label}>Phone (optional)</Text>
           <TextInput testID="signup-phone" style={styles.input} value={form.phone} onChangeText={set("phone")} keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel" />
           <Text style={styles.label}>Password (10+ characters)</Text>
-          <TextInput testID="signup-password" style={styles.input} value={form.password} onChangeText={set("password")} secureTextEntry textContentType="newPassword" autoComplete="password-new" />
+          <SignupPassword value={form.password} onChangeText={set("password")} />
           <View style={styles.acceptRow}>
             <Pressable testID="signup-accept" style={styles.acceptTap} onPress={() => setAccept((on) => !on)} accessibilityRole="checkbox" accessibilityState={{ checked: accept }} accessibilityLabel="I agree to the ServiceProLink terms and privacy policy" hitSlop={8}>
               <View style={[styles.box, accept && styles.boxOn]}>{accept ? <Text style={styles.boxTick}>✓</Text> : null}</View>
@@ -298,11 +317,27 @@ function SignupForm({ onBack, onSignedIn }: { onBack: () => void; onSignedIn: (t
           </Pressable>
         </View>
       ) : null}
-    </ScrollView>
+    </KeyboardScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+function SignupPassword({ value, onChangeText }: { value: string; onChangeText: (value: string) => void }) {
+  const reveal = useRevealFocusedInput();
+  return (
+    <PasswordField
+      testID="signup-password"
+      value={value}
+      onChangeText={onChangeText}
+      onFocus={() => reveal(120)}
+      textContentType="newPassword"
+      autoComplete="password-new"
+    />
   );
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1, backgroundColor: colors.paper },
   loginScroll: { flexGrow: 1, backgroundColor: colors.paper },
   hero: { width: "100%", justifyContent: "flex-end", backgroundColor: colors.navy, overflow: "hidden" },
   heroInner: { alignItems: "center", paddingBottom: 34, paddingHorizontal: 16 },
