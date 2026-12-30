@@ -54,7 +54,11 @@ export function OptionPicker({
   useEffect(() => {
     if (!open) return;
     const close = (event: MouseEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      // The "+ Add team member" dialog is portaled to document.body, so it is outside this root.
+      // A mousedown inside that dialog must not close the picker, which would unmount the dialog.
+      if (target instanceof Element && target.closest('[data-testid="add-team-dialog"]')) return;
+      if (!root.current?.contains(target)) setOpen(false);
     };
     const key = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
     window.addEventListener("mousedown", close);
