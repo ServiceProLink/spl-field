@@ -197,6 +197,7 @@ export async function runPushWatch(deps: AppDeps, companyId: string): Promise<nu
   const watch = one<{ since: string }>(db, `SELECT since FROM push_watch WHERE company_id = ?`, companyId);
   const first = !watch;
   if (first) run(db, `INSERT INTO push_watch (company_id, since) VALUES (?, ?)`, companyId, now.toISOString());
+  startLeadWatch(db, companyId, now.toISOString());
   const since = watch?.since ?? now.toISOString();
   let made = 0;
 
@@ -284,8 +285,8 @@ export async function runPushWatch(deps: AppDeps, companyId: string): Promise<nu
       }
     }
   }
+  made += await watchNewLeads(deps, companyId);
   if (!first) {
-    made += await watchNewLeads(deps, companyId, since);
     made += await watchDeclinedEstimates(deps, companyId, since);
     made += await watchCanceledJobs(deps, companyId, since);
     made += await watchCrewClock(deps, companyId, since);
@@ -296,19 +297,75 @@ export async function runPushWatch(deps: AppDeps, companyId: string): Promise<nu
 
 /* ---------------- Dec 9 2026: more alert types ---------------- */
 
-async function watchNewLeads(deps: AppDeps, companyId: string, since: string): Promise<number> {
-  const office = officeUsers(deps.db, companyId).map((row) => row.id);
-  if (!office.length) return 0;
-  const leads = many<{ id: string; number: string; first_name: string; last_name: string; source: string | null }>(
-    deps.db,
-    `SELECT id, number, first_name, last_name, source FROM leads WHERE company_id = ? AND created_at > ? ORDER BY created_at LIMIT 50`,
-    companyId,
-    since,
-  );
+type LeadCursor = { created_at: string; lead_id: string };
+type WatchedLead = { id: string; number: string; first_name: string; last_name: string; source: string | null; created_at: string };
+const leadWatchRuns = new WeakMap<DB, Map<string, Promise<number>>>();
+
+/** Called before the server accepts requests. Existing cursors survive restarts; old leads are never backfilled. */
+export function initializeLeadWatches(db: DB, now: Date): number {
+  const companies = many<{ id: string }>(db, `SELECT c.id FROM companies c WHERE NOT EXISTS (SELECT 1 FROM push_lead_watch w WHERE w.company_id = c.id)`);
+  for (const company of companies) startLeadWatch(db, company.id, now.toISOString());
+  return companies.length;
+}
+
+function startLeadWatch(db: DB, companyId: string, now: string): void {
+  if (one(db, `SELECT company_id FROM push_lead_watch WHERE company_id = ?`, companyId)) return;
+  // If a lead already exists at or after this instant, start after that lead too.
+  const latest = one<LeadCursor>(db, `SELECT created_at, id AS lead_id FROM leads WHERE company_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, companyId);
+  const cursor = latest && latest.created_at >= now ? latest : { created_at: now, lead_id: "" };
+  run(db, `INSERT OR IGNORE INTO push_lead_watch (company_id, created_at, lead_id) VALUES (?, ?, ?)`, companyId, cursor.created_at, cursor.lead_id);
+}
+
+function watchNewLeads(deps: AppDeps, companyId: string): Promise<number> {
+  let runs = leadWatchRuns.get(deps.db);
+  if (!runs) {
+    runs = new Map();
+    leadWatchRuns.set(deps.db, runs);
+  }
+  const previous = runs.get(companyId);
+  const task = (previous ? previous.catch(() => 0) : Promise.resolve(0)).then(() => processNewLeads(deps, companyId));
+  runs.set(companyId, task);
+  const current = runs;
+  void task.finally(() => {
+    if (current.get(companyId) === task) current.delete(companyId);
+  }).catch(() => undefined);
+  return task;
+}
+
+async function processNewLeads(deps: AppDeps, companyId: string): Promise<number> {
+  const db = deps.db;
+  let cursor = one<LeadCursor>(db, `SELECT created_at, lead_id FROM push_lead_watch WHERE company_id = ?`, companyId);
+  if (!cursor) {
+    startLeadWatch(db, companyId, deps.now().toISOString());
+    return 0;
+  }
+  // Stop at the newest lead present now; anything arriving later is picked up by the next sweep.
+  const end = one<LeadCursor>(db, `SELECT created_at, id AS lead_id FROM leads WHERE company_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`, companyId);
+  if (!end) return 0;
   let made = 0;
-  for (const lead of leads) {
-    const who = `${lead.first_name ?? ""} ${lead.last_name ?? ""}`.trim() || "New lead";
-    made += await notifyUsers(deps, { companyId, userIds: office, kind: "new_lead", refId: lead.id, title: `New lead: ${who}`, body: `${lead.number}${lead.source ? ` · from ${lead.source}` : ""}` });
+  for (;;) {
+    const leads: WatchedLead[] = many<WatchedLead>(
+      db,
+      `SELECT id, number, first_name, last_name, source, created_at FROM leads
+       WHERE company_id = ?
+         AND (created_at > ? OR (created_at = ? AND id > ?))
+         AND (created_at < ? OR (created_at = ? AND id <= ?))
+       ORDER BY created_at, id LIMIT 50`,
+      companyId,
+      cursor.created_at, cursor.created_at, cursor.lead_id,
+      end.created_at, end.created_at, end.lead_id,
+    );
+    if (!leads.length) break;
+    for (const lead of leads) {
+      const office = officeUsers(db, companyId).map((row) => row.id);
+      if (office.length) {
+        const name = [lead.first_name ?? "", lead.last_name ?? ""].join(" ").trim() || "New lead";
+        // Same ref id as direct intake alerts; notifyUsers and the unique index dedupe per person.
+        made += await notifyUsers(deps, { companyId, userIds: office, kind: "new_lead", refId: lead.id, title: `New lead: ${name}`, body: `${lead.number}${lead.source ? " · from " + lead.source : ""}` });
+      }
+      cursor = { created_at: lead.created_at, lead_id: lead.id };
+      run(db, `UPDATE push_lead_watch SET created_at = ?, lead_id = ? WHERE company_id = ?`, cursor.created_at, cursor.lead_id, companyId);
+    }
   }
   return made;
 }

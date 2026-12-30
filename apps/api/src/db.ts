@@ -763,6 +763,12 @@ function migrateHcpGaps(db: DB): void {
   )`);
   db.exec(`CREATE INDEX IF NOT EXISTS job_visits_job ON job_visits(job_id, scheduled_start)`);
   db.exec(`CREATE TABLE IF NOT EXISTS push_watch (company_id TEXT PRIMARY KEY, since TEXT NOT NULL)`);
+  // Separate cursor: push_watch.since is still used by the other alert watchers.
+  db.exec(`CREATE TABLE IF NOT EXISTS push_lead_watch (
+    company_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    lead_id TEXT NOT NULL DEFAULT ''
+  )`);
   db.exec(`CREATE TABLE IF NOT EXISTS push_job_state (job_id TEXT PRIMARY KEY, company_id TEXT NOT NULL, recipients TEXT NOT NULL, start TEXT)`);
   ensureColumn(db, "push_log", "read_at", "TEXT");
   // Notification settings (Dec 9 2026): per-person alert toggles and quiet hours, and a per-phone "push on this phone" switch.

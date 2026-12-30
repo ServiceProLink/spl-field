@@ -25,7 +25,7 @@ import { resolveCompanyGhl } from "./services/ghlResolve";
 import { runScheduledMessaging } from "./services/reminders";
 import { startConversationScheduler } from "./services/conversationScheduler";
 import { runAllAppointmentReminders } from "./services/appointmentReminders";
-import { runPushWatch } from "./services/push";
+import { initializeLeadWatches, runPushWatch } from "./services/push";
 import { runLightningWatch } from "./services/lightning/engine";
 import { backupDue, backupKey, lastBackupAt, runOffsiteBackup, s3BlobStore, s3ConfigFromEnv } from "./services/offsiteBackup";
 import { assertBillingConfigSafe } from "./services/stripeBilling";
@@ -146,10 +146,15 @@ if (isDemoMode() && freshDatabase) {
   seedDemoTimeReports(db, new Date());
 }
 
+const initializedLeadWatches = initializeLeadWatches(db, deps.now());
+console.log(`New-lead watcher: initialized ${initializedLeadWatches} company cursors; existing cursors retained.`);
+
 const app = createApp(deps);
 const conversationScheduler = startConversationScheduler(deps);
 const timer = isDemoMode() ? null : setInterval(() => {
-  runScheduledMessaging(deps).catch((error) => {
+  runScheduledMessaging(deps).then((result) => {
+    console.log(`Scheduled alerts sweep: ${result.companies} companies ran, ${result.failedCompanies.length} failed.`);
+  }).catch((error) => {
     console.error("Scheduled messaging failed", error instanceof Error ? error.message : error);
   });
 }, 60_000);
