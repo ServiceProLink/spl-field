@@ -22,8 +22,8 @@ type Common = {
   testID?: string;
   tone?: "light" | "dark";
   emptyLabel?: string;
-  /** Extra row at the bottom of the open list, for example + Add team member. */
-  footer?: ReactNode;
+  /** Extra row at the bottom of the open list, for example + Add team member. `close` dismisses this sheet first. */
+  footer?: ReactNode | ((sheet: { close: () => void }) => ReactNode);
   closedLabel?: string;
 };
 
@@ -171,7 +171,7 @@ export function OptionPicker(props: SingleProps | MultiProps) {
               );
             })}
             {shown.length === 0 ? <Text style={ui.empty}>No matches.</Text> : null}
-            {footer}
+            {typeof footer === "function" ? footer({ close: () => { setOpen(false); setQuery(""); } }) : footer}
           </ScrollView>
         </View>
       </Modal>

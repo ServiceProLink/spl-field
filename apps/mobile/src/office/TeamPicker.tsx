@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Modal, Pressable, View } from "react-native";
+import { Modal, Platform, Pressable, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { Text, TextInput } from "../i18n";
 import { api, ApiError } from "../api";
 import { colors } from "../theme";
@@ -63,20 +64,31 @@ export function TeamPicker({
   const options: PickerOption[] = list.map((person) => ({ id: person.id, label: person.name }));
 
   function added(person: Person) {
-    const next = [...list, person];
     setExtra((current) => [...current, person]);
     onPersonAdded?.(person);
     if (multiple) onChangeMany?.([...(values ?? []), person.id]);
     else onChange?.(person.id);
-    setAdding(false);
   }
+
+  function openAdd(close: () => void) {
+    // iOS will not present a second Modal while the picker sheet is still up.
+    close();
+    const delay = Platform.OS === "ios" ? 400 : 0;
+    setTimeout(() => setAdding(true), delay);
+  }
+
+  const addFooter = can ? ({ close }: { close: () => void }) => (
+    <Pressable onPress={() => openAdd(close)} testID={testID ? `${testID}-add` : "add-team-member"} style={{ paddingVertical: 14 }}>
+      <Text style={ui.link}>+ Add team member</Text>
+    </Pressable>
+  ) : null;
 
   return (
     <View>
       {multiple ? (
-        <OptionPicker multiple label={label} options={options} value={values ?? []} onChange={(ids) => onChangeMany?.(ids)} emptyLabel={emptyLabel} testID={testID} disabled={disabled} searchable footer={can ? <Pressable onPress={() => setAdding(true)} testID={testID ? `${testID}-add` : "add-team-member"} style={{ paddingVertical: 14 }}><Text style={ui.link}>+ Add team member</Text></Pressable> : null} />
+        <OptionPicker multiple label={label} options={options} value={values ?? []} onChange={(ids) => onChangeMany?.(ids)} emptyLabel={emptyLabel} testID={testID} disabled={disabled} searchable footer={addFooter} />
       ) : (
-        <OptionPicker label={label} options={options} value={value ?? null} onChange={(id) => onChange?.(id)} emptyLabel={emptyLabel} testID={testID} disabled={disabled} searchable footer={can ? <Pressable onPress={() => setAdding(true)} testID={testID ? `${testID}-add` : "add-team-member"} style={{ paddingVertical: 14 }}><Text style={ui.link}>+ Add team member</Text></Pressable> : null} />
+        <OptionPicker label={label} options={options} value={value ?? null} onChange={(id) => onChange?.(id)} emptyLabel={emptyLabel} testID={testID} disabled={disabled} searchable footer={addFooter} />
       )}
       {adding ? <AddTeamMemberSheet isOwner={isOwner} onClose={() => setAdding(false)} onAdded={added} /> : null}
     </View>
@@ -91,6 +103,7 @@ function AddTeamMemberSheet({ isOwner, onClose, onAdded }: { isOwner: boolean; o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [inviteUrl, setInviteUrl] = useState("");
+  const [copied, setCopied] = useState(false);
   const roles = ROLES.filter(([key]) => key !== "owner" || isOwner);
 
   async function save() {
@@ -102,12 +115,19 @@ function AddTeamMemberSheet({ isOwner, onClose, onAdded }: { isOwner: boolean; o
         body: JSON.stringify({ name, email, phone: phone.trim() || undefined, role }),
       });
       setInviteUrl(data.inviteUrl);
+      setCopied(false);
       onAdded({ id: data.userId, name: name.trim() });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : "The invite didn't save.");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function copyInvite() {
+    if (!inviteUrl) return;
+    await Clipboard.setStringAsync(inviteUrl);
+    setCopied(true);
   }
 
   return (
@@ -130,11 +150,22 @@ function AddTeamMemberSheet({ isOwner, onClose, onAdded }: { isOwner: boolean; o
           ))}
         </View>
         {error ? <Text style={ui.error} testID="add-team-error">{error}</Text> : null}
-        {inviteUrl ? <Text style={ui.notice} selectable>{inviteUrl}</Text> : null}
-        <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void save()} testID="add-team-save">
-          <Text style={ui.primaryText}>{busy ? "Saving…" : "Make invite and select"}</Text>
-        </Pressable>
-        <Pressable onPress={onClose}><Text style={[ui.link, { textAlign: "center", marginTop: 12 }]}>Cancel</Text></Pressable>
+        {inviteUrl ? (
+          <View testID="add-team-invite">
+            <Text style={ui.notice} selectable>{inviteUrl}</Text>
+            <Pressable onPress={() => void copyInvite()} testID="add-team-copy"><Text style={ui.link}>{copied ? "Copied" : "Copy invite link"}</Text></Pressable>
+          </View>
+        ) : null}
+        {inviteUrl ? (
+          <Pressable style={ui.primary} onPress={onClose} testID="add-team-done">
+            <Text style={ui.primaryText}>Done</Text>
+          </Pressable>
+        ) : (
+          <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void save()} testID="add-team-save">
+            <Text style={ui.primaryText}>{busy ? "Saving…" : "Make invite and select"}</Text>
+          </Pressable>
+        )}
+        <Pressable onPress={onClose}><Text style={[ui.link, { textAlign: "center", marginTop: 12 }]}>{inviteUrl ? "Close" : "Cancel"}</Text></Pressable>
       </View>
     </Modal>
   );

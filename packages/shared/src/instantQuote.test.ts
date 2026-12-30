@@ -39,6 +39,22 @@ test("instant quote ignores material prices and prefers the space being quoted",
   assert.ok(quote.tiers[0]!.unitPrice >= 6.5);
 });
 
+test("instant quote keeps the chosen floor system when a cheaper space match exists", () => {
+  const quote = buildInstantQuote({
+    squareFeet: 480,
+    space: "garage",
+    system: "quartz",
+    items: [
+      { id: "flake", name: "Garage floor coating", unit: "sq ft", unitPrice: 6.5, kind: "service", category: "flake" },
+      { id: "quartz", name: "Quartz garage coating", unit: "sq ft", unitPrice: 9.5, kind: "service", category: "quartz" },
+      { id: "patio", name: "Patio quartz", unit: "sq ft", unitPrice: 10, kind: "service", category: "quartz" },
+    ],
+  });
+  assert.equal(quote.tiers[0]!.itemName, "Quartz garage coating");
+  assert.ok(quote.tiers.every((tier) => tier.unitPrice >= 9.5));
+  assert.ok(quote.tiers.every((tier) => tier.itemName !== "Garage floor coating"));
+});
+
 test("instant quote can collapse to one range when Good Better Best is off", () => {
   const quote = buildInstantQuote({
     squareFeet: 200,

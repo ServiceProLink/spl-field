@@ -59,8 +59,8 @@ describe("SPL Field 1.4.1 AR native wiring", () => {
     const app = JSON.parse(readFileSync(join(root, "app.json"), "utf8")) as { expo: { version: string; ios: { buildNumber: string }; android: { versionCode: number }; runtimeVersion: { policy: string } } };
     assert.equal(pkg.expo?.autolinking?.exclude?.includes("spl-ar-measure") ?? false, false);
     assert.equal(app.expo.version, "1.4.1");
-    assert.equal(app.expo.ios.buildNumber, "21");
-    assert.equal(app.expo.android.versionCode, 11);
+    assert.equal(app.expo.ios.buildNumber, "23");
+    assert.equal(app.expo.android.versionCode, 13);
     assert.equal(app.expo.runtimeVersion.policy, "appVersion");
   });
 
@@ -72,6 +72,13 @@ describe("SPL Field 1.4.1 AR native wiring", () => {
     assert.match(moduleKt, /availability\.isUnknown/);
     assert.match(activityKt, /requestInstall/);
     assert.match(activityKt, /setDisplayGeometry/);
+    assert.match(activityKt, /setCameraTextureName/);
+    assert.match(activityKt, /setEGLContextClientVersion\(2\)/);
+    const background = readFileSync(join(root, "modules/spl-ar-measure/android/src/main/java/io/serviceprolink/armeasure/BackgroundRenderer.kt"), "utf8");
+    assert.match(background, /GL_TEXTURE_EXTERNAL_OES/);
+    assert.match(background, /samplerExternalOES/);
+    assert.match(background, /transformCoordinates2d/);
+    assert.match(background, /TEXTURE_NORMALIZED/);
     assert.match(activityKt, /onConfigurationChanged/);
     assert.match(activityKt, /display\?\.rotation/);
     assert.match(manifest, /android:name="com.google.ar.core" android:value="optional"/);

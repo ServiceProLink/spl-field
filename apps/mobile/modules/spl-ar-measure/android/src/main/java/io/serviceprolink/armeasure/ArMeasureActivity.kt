@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
@@ -48,6 +49,10 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
   private var viewportWidth = 0
   private var viewportHeight = 0
   private var surfaceResumed = false
+  private val background = BackgroundRenderer()
+  @Volatile private var textureBound = false
+  @Volatile private var sessionResumed = false
+  private var lastRotation = -1
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -58,7 +63,10 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
       setPadding(24, 24, 24, 24)
     }
     surface = GLSurfaceView(this).apply {
+      setEGLContextClientVersion(2)
+      setPreserveEGLContextOnPause(true)
       setRenderer(this@ArMeasureActivity)
+      renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
       setOnTouchListener { _, event ->
         if (event.action == MotionEvent.ACTION_UP) {
           tapX = event.x
@@ -92,11 +100,14 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
   }
 
   override fun onPause() {
+    // Pause the GL thread before the session so the next resume can bind the camera texture first.
     if (surfaceResumed) {
       surface.onPause()
       surfaceResumed = false
     }
     session?.pause()
+    sessionResumed = false
+    textureBound = false
     super.onPause()
   }
 
@@ -127,8 +138,17 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
   }
 
   override fun onDrawFrame(gl: GL10?) {
+    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
     val current = session ?: return
+    // Bind the camera texture on the GL thread before the first update after a resume.
+    if (!textureBound && background.textureId >= 0) {
+      current.setCameraTextureName(background.textureId)
+      textureBound = true
+    }
+    if (!sessionResumed) return
+    syncDisplayGeometry()
     val frame = try { current.update() } catch (_: Exception) { return }
+    background.draw(frame)
     if (tapX >= 0) {
       handleTap(frame, tapX, tapY)
       tapX = -1f
@@ -136,12 +156,19 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
   }
 
   override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+    GLES20.glViewport(0, 0, width, height)
     viewportWidth = width
     viewportHeight = height
     updateDisplayGeometry()
   }
 
-  override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {}
+  override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+    GLES20.glClearColor(0f, 0f, 0f, 1f)
+    background.createOnGlThread()
+    textureBound = false
+    // Texture exists now. Resume only after the camera texture name is set.
+    runOnUiThread { resumeSessionIfReady() }
+  }
 
   private fun ensureSession() {
     if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -159,11 +186,11 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
           }
         }
       }
-      session?.resume()
       if (!surfaceResumed) {
         surface.onResume()
         surfaceResumed = true
       }
+      resumeSessionIfReady()
       updateDisplayGeometry()
     } catch (_: UnavailableUserDeclinedInstallationException) {
       Toast.makeText(this, "Google Play Services for AR is needed to measure with AR.", Toast.LENGTH_LONG).show()
@@ -195,13 +222,42 @@ class ArMeasureActivity : Activity(), GLSurfaceView.Renderer {
     session = next
   }
 
+  /** Resume only after the GL camera texture exists, and set that texture name first. */
+  private fun resumeSessionIfReady() {
+    val current = session ?: return
+    if (background.textureId < 0 || sessionResumed) return
+    surface.queueEvent {
+      if (background.textureId >= 0) {
+        current.setCameraTextureName(background.textureId)
+        textureBound = true
+      }
+      runOnUiThread {
+        if (session !== current || sessionResumed || !surfaceResumed) return@runOnUiThread
+        try {
+          current.resume()
+          sessionResumed = true
+          updateDisplayGeometry()
+        } catch (_: Exception) {
+          finishWith(null)
+        }
+      }
+    }
+  }
+
   /** Cover screen, inner screen, fold, and rotation all change the viewport ARCore must match. */
   private fun updateDisplayGeometry() {
+    syncDisplayGeometry()
+  }
+
+  private fun syncDisplayGeometry() {
     val current = session ?: return
     val width = if (viewportWidth > 0) viewportWidth else surface.width
     val height = if (viewportHeight > 0) viewportHeight else surface.height
     if (width <= 0 || height <= 0) return
-    current.setDisplayGeometry(displayRotation(), width, height)
+    val rotation = displayRotation()
+    // Always send geometry. A Fold cover/inner swap can keep the same pixel size and still change the camera crop.
+    current.setDisplayGeometry(rotation, width, height)
+    lastRotation = rotation
   }
 
   private fun displayRotation(): Int {

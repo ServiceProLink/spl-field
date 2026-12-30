@@ -100,11 +100,17 @@ export function buildInstantQuote(input: {
     .map((item) => ({ item, score: scoreItem(item, input.space, input.system) }))
     .sort((a, b) => b.score - a.score || a.item.unitPrice - b.item.unitPrice);
   const spaceHint = SPACE_HINTS[input.space];
+  const systemHint = SYSTEM_HINTS[input.system];
+  const matchesSpace = (item: QuotePriceItem) => !spaceHint.length || spaceHint.some((hint) => haystack(item).includes(hint));
+  const matchesSystem = (item: QuotePriceItem) => systemHint.some((hint) => haystack(item).includes(hint));
+  // The chosen floor system wins. A cheaper item that only matches the space must not replace it.
+  const systemMatched = ranked.filter((row) => matchesSystem(row.item)).map((row) => row.item);
+  const systemAndSpace = systemMatched.filter((item) => matchesSpace(item));
   const spaceMatched = spaceHint
-    ? ranked.filter((row) => spaceHint.some((hint) => haystack(row.item).includes(hint))).map((row) => row.item)
+    ? ranked.filter((row) => matchesSpace(row.item)).map((row) => row.item)
     : [];
   const matched = ranked.filter((row) => row.score >= 4).map((row) => row.item);
-  const pool = (spaceMatched.length ? spaceMatched : matched.length ? matched : ranked.map((row) => row.item)).slice().sort((a, b) => a.unitPrice - b.unitPrice);
+  const pool = (systemAndSpace.length ? systemAndSpace : systemMatched.length ? systemMatched : spaceMatched.length ? spaceMatched : matched.length ? matched : ranked.map((row) => row.item)).slice().sort((a, b) => a.unitPrice - b.unitPrice);
   const unique: QuotePriceItem[] = [];
   for (const item of pool) {
     if (!unique.some((row) => row.id === item.id)) unique.push(item);
