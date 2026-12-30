@@ -89,6 +89,9 @@ export function AddTeamMember({ onAdded, testId = "add-team-member" }: { onAdded
           if (event.key !== "Enter") return;
           event.preventDefault();
           event.stopPropagation();
+          // Enter on a button (Cancel, or the save button itself) keeps that button's own action.
+          if ((event.target as HTMLElement).closest("button")) return;
+          if (busy) return;
           void save(event);
         }}
       >
