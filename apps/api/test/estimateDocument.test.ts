@@ -169,7 +169,7 @@ test("the recorded send uses the same email and text as the preview, stays block
   const sent = (await (await ctx.app.request("/estimates/est_casey/send", { method: "POST", headers: auth(owner.token), body: JSON.stringify({ email: true, text: true }) })).json()) as { outbound: string; messages: { status: string; body: string }[] };
   assert.equal(sent.outbound, "blocked");
   assert.ok(sent.messages.every((message) => message.status === "blocked"));
-  assert.equal(sent.messages.find((message) => message.body.startsWith("Hi Casey, your estimate"))?.body, preview.text.body);
+  assert.match(sent.messages.find((message) => message.body.startsWith("Hi Casey, your estimate"))?.body ?? "", /Sample Coatings Co: Reply STOP to opt out, HELP for help/);
   const outbox = (await (await ctx.app.request("/outbox", { headers: auth(owner.token) })).json()) as { messages: { channel: string; html: string | null }[] };
   assert.equal(outbox.messages.find((message) => message.channel === "email")?.html, preview.email.html);
   assert.equal(ctx.ghl.messages.length, 0);

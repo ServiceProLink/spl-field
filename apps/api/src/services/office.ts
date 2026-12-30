@@ -4,9 +4,10 @@ import { matchesCustomerSearch } from "./search";
 import { carryEstimatePhotosToJob } from "./photos";
 import { autoCreateJobIfEnabled } from "./autoJob";
 import { moveVisit, VISIT_SEP, visitsByJob } from "./visits";
-import { canDispatch, cleanJobTypes, dateKeyInZone, defaultIncludeFinancing, isValidTimeZone, jobTypeLabel, parseFlakeSwatches, parseIdList, type Role } from "@serviceprolink/shared";
+import { canDispatch, cleanJobTypes, dateKeyInZone, defaultIncludeFinancing, estimateContactNotice, isValidTimeZone, jobTypeLabel, parseFlakeSwatches, parseIdList, type Role } from "@serviceprolink/shared";
 import { ensureTermsHistory, ghlDelivery, listTermsVersions, saveTermsVersion, termsVersionByNumber, withStopFooter } from "./compliance";
-import { findCustomerForSend, unsubscribeUrl, withEmailUnsubscribe } from "./consentRecords";
+import { applyConsentCapture, findCustomerForSend, parseConsentFields, unsubscribeUrl, withEmailUnsubscribe } from "./consentRecords";
+import { textUpdatesBlockReason, withFirstSmsNotice, customerEmailUpdatesOn } from "./smsNotice";
 import { decodePngDataUrl } from "./png";
 import { id, many, one, run, tx, type DB } from "../db";
 import { ApiError } from "./errors";
@@ -528,6 +529,9 @@ export async function recordCustomerSend(
     transactional?: boolean;
   },
 ): Promise<{ id: string; status: OutboxStatus; body: string; reason: string | null }> {
+  if (input.channel === "text" && !input.team && !input.complianceReply) {
+    input = { ...input, body: withFirstSmsNotice(deps.db, input.companyId, input.to, input.body) };
+  }
   const delivery = ghlDelivery(deps.db, input.companyId);
   let status: OutboxStatus = input.forceStatus ?? (delivery === "direct" ? "sent" : delivery);
   let reason: string | null = input.reason ?? (status === "draft" ? "Stored as a draft. Direct GoHighLevel send is off for this company." : status === "blocked" ? "Outbound is off." : null);
@@ -582,7 +586,7 @@ export async function recordCustomerSend(
       deps.now().toISOString(),
     );
   }
-  return { id: messageId, status, body: input.body, reason };
+  return { id: messageId, status, body: storedBody, reason };
 }
 
 /** Sends through the company's own GoHighLevel location. Returns a failure/block outcome, or null when it went out. */
@@ -595,12 +599,13 @@ async function deliverCustomerMessage(
   // The mock client (tests / local) has no real contacts; it records the call against the customer id.
   // Checks that cost nothing come first, so a blocked message never creates anything in GoHighLevel.
   if (input.channel === "text") {
-    if (customer.sms_opted_out && !input.complianceReply) return { status: "blocked", reason: "This number is opted out. Texting stays off until they reply START." };
+    const updatesBlock = textUpdatesBlockReason(customer);
+    if (updatesBlock && !input.complianceReply) return { status: "blocked", reason: updatesBlock };
     if ((customer.phone_type ?? "mobile") !== "mobile" && !input.complianceReply) return { status: "blocked", reason: "Text is only sent to mobile numbers." };
   } else if (!(input.to ?? "").trim()) {
     return { status: "blocked", reason: "No email address on the customer." };
-  } else if (customer.email_opted_out && !input.complianceReply) {
-    return { status: "blocked", reason: "This email address is unsubscribed. Commercial email stays off until they opt back in." };
+  } else if (!customerEmailUpdatesOn(customer) && !input.complianceReply) {
+    return { status: "blocked", reason: customer.email_opted_out ? "This email address is unsubscribed. Commercial email stays off until they opt back in." : "Updates by text and email are turned off for this customer." };
   }
   let contactId = customer.ghl_contact_id || "";
   let mainEmail = (customer.email ?? "").trim().toLowerCase();
@@ -732,7 +737,7 @@ function priceBookUnit(db: DB, companyId: string, name: string): string | undefi
   return priceBookUnitByName(db, companyId, name);
 }
 
-type CustomerBrief = { first_name: string; last_name: string; phone: string | null; phone_type: string | null; sms_opted_out: number; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null };
+type CustomerBrief = { first_name: string; last_name: string; phone: string | null; phone_type: string | null; sms_opted_out: number; updates_enabled?: number | null; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null };
 type UserBrief = { id: string; name: string; color: string | null };
 type OptionRow = { id: string; estimate_id: string; position: number; name: string; description: string | null; recommended?: number | null; highlights_json?: string | null };
 type LineRow = { id: string; option_id: string; position: number; kind: string; name: string; qty: number; unit_price: number; unit_cost: number; unit: string | null; item_id: string | null; description: string | null; color: string | null; notes: string | null; optional?: number | null; optional_default?: number | null };
@@ -785,7 +790,7 @@ function loadEstimatePresentCache(db: DB, rows: EstimateRow[]): EstimatePresentC
   const estimateIds = rows.map((row) => row.id);
   const customerIds = [...new Set(rows.map((row) => row.customer_id))];
   const assigneeIds = [...new Set(rows.map((row) => row.assignee_user_id).filter((id): id is string => Boolean(id)))];
-  const customers = new Map(manyIn<CustomerBrief & { id: string }>(db, `SELECT id, first_name, last_name, phone, phone_type, sms_opted_out, email, address1, city, state, postal_code FROM customers WHERE id IN`, customerIds).map((row) => [row.id, row]));
+  const customers = new Map(manyIn<CustomerBrief & { id: string }>(db, `SELECT id, first_name, last_name, phone, phone_type, sms_opted_out, updates_enabled, email, address1, city, state, postal_code FROM customers WHERE id IN`, customerIds).map((row) => [row.id, row]));
   const users = new Map(manyIn<UserBrief>(db, `SELECT id, name, color FROM users WHERE id IN`, assigneeIds).map((row) => [row.id, row]));
   const options = manyIn<OptionRow>(db, `SELECT id, estimate_id, position, name, description, recommended, highlights_json FROM estimate_options WHERE estimate_id IN`, estimateIds)
     .sort((a, b) => a.position - b.position);
@@ -994,6 +999,7 @@ export function presentEstimate(db: DB, row: EstimateRow, cache = loadEstimatePr
           firstName: customer.first_name,
           phoneType: customer.phone_type || "mobile",
           smsOptedOut: Boolean(customer.sms_opted_out),
+          sendUpdates: customer.sms_opted_out ? false : customer.updates_enabled !== 0,
           lastName: customer.last_name,
           phone: customer.phone,
           email: customer.email,
@@ -1205,6 +1211,13 @@ export function createEstimate(deps: AppDeps, user: SessionUser, input: Record<s
     );
     saveJobTypes(deps.db, estimateId, input);
   });
+  applyConsentCapture(deps.db, user.companyId, parseConsentFields(input), {
+    source: "office_estimate",
+    actorId: user.id,
+    customerId,
+    phone: input.phone ? String(input.phone) : null,
+    email: input.email ? String(input.email) : null,
+  }, now);
   return getEstimate(deps.db, user, estimateId);
 }
 
@@ -1526,10 +1539,13 @@ export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId:
   if (input.text !== false && built.text.enabled) {
     const phoneType = estimate.customer?.phoneType ?? "mobile";
     const optedOut = Boolean(estimate.customer?.smsOptedOut);
+    const updatesOff = estimate.customer?.sendUpdates === false && !optedOut;
     const textBlock = !estimate.customer?.phone
       ? "No phone number on the customer."
       : optedOut
         ? "This number is opted out. Texting stays off until they reply START."
+        : updatesOff
+          ? "Updates by text and email are turned off for this customer."
         : phoneType !== "mobile"
           ? `Text is only sent to mobile numbers. This number is a ${phoneType}.`
           : null;
@@ -1923,9 +1939,10 @@ export function renderTermsPage(db: DB, slug: string, versionNumber?: number): s
   if (!shown) throw new ApiError(404, "NOT_FOUND", "That terms version was not found.");
   const newer = latest.version > shown.version ? `<p class="note">A newer version of these terms exists. <a href="/public/companies/${row.slug}/terms/v/${latest.version}">Read version ${latest.version}</a>.</p>` : "";
   const body = escapeHtml(shown.body || "No terms have been saved yet.").replace(/\n/g, "<br>");
+  const contactNotice = escapeHtml(estimateContactNotice(row.name));
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(row.name)} Terms and Conditions</title>
     <style>body{font-family:Manrope,Inter,sans-serif;margin:0;background:#fff;color:#1c2430}main{max-width:760px;margin:0 auto;padding:40px 20px}h1{font-size:22px;font-weight:500}p{font-size:14px;line-height:1.5}.note{background:#e0ebff;padding:8px 12px;border-radius:8px}</style></head>
-    <body><main><h1>${escapeHtml(row.name)} Terms and Conditions</h1><p>Version ${shown.version}</p>${newer}<p>${body}</p></main></body></html>`;
+    <body><main><h1>${escapeHtml(row.name)} Terms and Conditions</h1><p>Version ${shown.version}</p>${newer}<p>${body}</p><p class="note" data-testid="estimate-contact-notice">${contactNotice}</p></main></body></html>`;
 }
 
 export function renderEstimatePage(deps: AppDeps, token: string, layout = "simple", options: { embed?: boolean } = {}): string {

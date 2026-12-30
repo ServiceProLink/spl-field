@@ -4,6 +4,7 @@ import { addDaysKey, canDispatch, dateKeyInZone, formatDateInZone, formatTimeInZ
 import { id, many, one, run, type DB } from "../db";
 import { isDemoMode } from "../demo";
 import { ghlDelivery, withStopFooter } from "./compliance";
+import { withFirstSmsNotice } from "./smsNotice";
 import { ApiError } from "./errors";
 import { ghlFor } from "./ghlConnect";
 import { markEnRoute } from "./jobs";
@@ -49,7 +50,7 @@ type Appointment = {
   crewId: string | null;
 };
 
-type CustomerInfo = { id: string; first_name: string; last_name: string; phone: string | null; email: string | null; ghl_contact_id: string | null; sms_opted_out: number; phone_type: string | null };
+type CustomerInfo = { id: string; first_name: string; last_name: string; phone: string | null; email: string | null; ghl_contact_id: string | null; sms_opted_out: number; phone_type: string | null; updates_enabled?: number | null };
 
 export type ReminderSweep = { sent: number; skipped: number; checked: number };
 
@@ -191,7 +192,7 @@ function render(template: string, vars: Record<string, string>): string {
 }
 
 function loadCustomer(db: DB, customerId: string): CustomerInfo {
-  const customer = one<CustomerInfo>(db, `SELECT id, first_name, last_name, phone, email, ghl_contact_id, sms_opted_out, phone_type FROM customers WHERE id = ?`, customerId);
+  const customer = one<CustomerInfo>(db, `SELECT id, first_name, last_name, phone, email, ghl_contact_id, sms_opted_out, phone_type, updates_enabled FROM customers WHERE id = ?`, customerId);
   if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
   return customer;
 }
@@ -212,7 +213,7 @@ type TextResult = { status: "sent" | "queued" | "blocked" | "skipped" | "failed"
 /** Estimate text through the same GoHighLevel checks as job texts. Recorded in the Outbox and the estimate activity. */
 async function sendEstimateText(deps: AppDeps, appt: Appointment, customerIn: CustomerInfo, rawBody: string, opts: { automated: boolean; actorId: string | null }): Promise<TextResult> {
   const customer = demoContact(deps, customerIn);
-  const body = withStopFooter(rawBody);
+  const body = withFirstSmsNotice(deps.db, appt.companyId, customer.phone, withStopFooter(rawBody));
   const now = deps.now();
   const record = (status: TextResult["status"], error: string | null) => {
     const outId = id("out");
@@ -243,6 +244,7 @@ async function sendEstimateText(deps: AppDeps, appt: Appointment, customerIn: Cu
     return outId;
   };
   if (customer.sms_opted_out) return { status: "blocked", body, error: "Customer opted out – call instead.", messageId: record("blocked", "Customer opted out") };
+  if (customer.updates_enabled === 0) return { status: "blocked", body, error: "Updates by text and email are turned off for this customer.", messageId: record("blocked", "Updates turned off") };
   if ((customer.phone_type ?? "mobile") !== "mobile") return { status: "blocked", body, error: "Text is only sent to mobile numbers.", messageId: record("blocked", "Not a mobile number") };
   if (!customer.phone || !customer.ghl_contact_id) return { status: "skipped", body, error: "This customer has no GoHighLevel contact to text.", messageId: record("skipped", "No GoHighLevel contact phone") };
   if (deps.ghl.mode === "live" && ghlDelivery(deps.db, appt.companyId) !== "direct") {
@@ -520,6 +522,8 @@ export function onMyWayStatus(deps: AppDeps, user: SessionUser, kind: Kind, refI
   const by = log?.on_my_way_by ? one<{ name: string }>(deps.db, `SELECT name FROM users WHERE id = ?`, log.on_my_way_by)?.name ?? null : null;
   const blocked = customer.sms_opted_out
     ? "This customer opted out of texts. Call instead."
+    : customer.updates_enabled === 0
+      ? "Updates by text and email are turned off for this customer."
     : !customer.phone
       ? "No phone number on the customer."
       : (customer.phone_type ?? "mobile") !== "mobile"

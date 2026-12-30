@@ -1,41 +1,40 @@
 "use client";
 
-import { floridaCallConsentDisclosure, smsConsentDisclosure, emailConsentDisclosure } from "@serviceprolink/shared";
+import { SEND_UPDATES_LABEL } from "@serviceprolink/shared";
+import { useState } from "react";
 
-/** Unchecked SMS / call / email consent with the required disclosure text. */
+/** Staff switch for transactional texts and emails. On by default. Not a customer consent checkbox. */
 export function ConsentFields({
-  companyName,
-  showEmail = true,
+  defaultOn = true,
 }: {
-  companyName: string;
+  companyName?: string;
   showEmail?: boolean;
+  defaultOn?: boolean;
 }) {
+  const [on, setOn] = useState(defaultOn);
   return (
-    <fieldset className="grid gap-2 rounded-lg border border-line bg-paper p-3 text-[12px]" data-testid="consent-fields">
-      <legend className="px-1 text-[11px] font-semibold uppercase text-muted">Consent</legend>
-      <label className="flex items-start gap-2">
-        <input type="checkbox" name="smsConsent" value="true" className="mt-0.5" data-testid="sms-consent" />
-        <span>{smsConsentDisclosure(companyName)}</span>
-      </label>
-      <label className="flex items-start gap-2">
-        <input type="checkbox" name="callConsent" value="true" className="mt-0.5" data-testid="call-consent" />
-        <span>{floridaCallConsentDisclosure(companyName)}</span>
-      </label>
-      {showEmail ? (
-        <label className="flex items-start gap-2">
-          <input type="checkbox" name="emailConsent" value="true" className="mt-0.5" data-testid="email-consent" />
-          <span>{emailConsentDisclosure(companyName)}</span>
-        </label>
-      ) : null}
-      <p className="text-[11px] text-muted">Leave a box unchecked if the customer did not agree. Nothing is pre-checked.</p>
-    </fieldset>
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-paper p-3" data-testid="consent-fields">
+      <div>
+        <p className="text-sm font-semibold text-ink">{SEND_UPDATES_LABEL}</p>
+        <p className="mt-0.5 text-[12px] text-muted">Estimate, appointment, job, invoice, and payment updates. The customer can reply STOP to stop texts.</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        data-testid="send-updates"
+        onClick={() => setOn((value) => !value)}
+        className={`relative h-7 w-12 shrink-0 rounded-full transition ${on ? "bg-accent" : "bg-line"}`}
+      >
+        <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition ${on ? "left-5" : "left-0.5"}`} />
+      </button>
+      <input type="hidden" name="sendUpdates" value={on ? "true" : "false"} />
+    </div>
   );
 }
 
 export function consentFromForm(form: FormData) {
   return {
-    smsConsent: form.get("smsConsent") === "true",
-    callConsent: form.get("callConsent") === "true",
-    emailConsent: form.get("emailConsent") === "true",
+    sendUpdates: form.get("sendUpdates") !== "false",
   };
 }

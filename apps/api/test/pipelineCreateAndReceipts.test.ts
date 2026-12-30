@@ -104,9 +104,9 @@ test("recording a payment returns an editable receipt; send adds the opt-out foo
   assert.equal(sent.status, 200, await sent.clone().text());
   const sentBody = await body<{ messages: { status: string; body: string }[]; receipt: { alreadySent: boolean } }>(sent);
   assert.equal(sentBody.receipt.alreadySent, true);
-  assert.ok(sentBody.messages[0]!.body.endsWith(payload.receipt.text.footer), "opt-out footer added once on send");
+  assert.match(sentBody.messages[0]!.body, /Reply STOP to opt out/, "opt-out footer added once on send");
   assert.ok(sentBody.messages[0]!.body.includes(payload.receipt.payUrl));
-  assert.equal(sentBody.messages[0]!.body.split(payload.receipt.text.footer).length - 1, 1);
+  assert.equal(sentBody.messages[0]!.body.split("Reply STOP to opt out").length - 1, 1);
 
   const resend = await ctx.app.request(`/payments/${payload.receipt.paymentId}/receipt`, { method: "POST", headers: auth(dawn.token), body: JSON.stringify({ confirm: true, text: false }) });
   assert.equal(resend.status, 200);

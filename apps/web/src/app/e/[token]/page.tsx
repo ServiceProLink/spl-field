@@ -357,6 +357,9 @@ export default function PublicEstimatePage() {
               )}
               .
             </p>
+            <p className="mt-2 text-center text-[12px] text-muted" data-testid="estimate-contact-notice">
+              {company?.name ?? "This contractor"} will contact you by text, email, and phone about your estimate and project. You can reply STOP to stop texts. Msg & data rates may apply.
+            </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-line pt-3 text-[13px]">
               {company?.phone ? <a className="font-semibold text-ink" href={telHref(company.phone)}>Questions? Call {company.phone}</a> : null}
               <button className="text-muted underline" type="button" data-testid="decline-button" onClick={() => { setDeclining((value) => !value); setError(""); }}>Decline</button>

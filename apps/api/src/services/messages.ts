@@ -9,6 +9,7 @@ import {
   type MessageTemplateKey,
 } from "@serviceprolink/shared";
 import { ghlDelivery, withStopFooter } from "./compliance";
+import { withFirstSmsNotice } from "./smsNotice";
 import { id, many, one, run, type DB } from "../db";
 import { ApiError } from "./errors";
 import { logSync } from "./stageSync";
@@ -85,7 +86,7 @@ export async function sendJobMessage(
     : undefined;
   const raw = (input.body?.trim() || template?.body || "").trim();
   if (!raw) throw new ApiError(400, "EMPTY_MESSAGE", "Write a message or pick a template.");
-  const body = withStopFooter(renderTemplate(raw, varsFor(deps.db, input.job, customer, connection, input.eta)));
+  const body = withFirstSmsNotice(deps.db, input.job.company_id, customer.phone, withStopFooter(renderTemplate(raw, varsFor(deps.db, input.job, customer, connection, input.eta))));
 
   const insert = (status: SendResult["status"], extra: { scheduledFor?: string | null; error?: string; warning?: boolean; ghlMessageId?: string; ghlConversationId?: string; sentAt?: string | null }) => {
     const messageId = id("sms");
@@ -143,8 +144,8 @@ export async function sendJobMessage(
     return { id: messageId, status: "blocked", quietHoursWarning: false, scheduledFor: null, body, error: "Text is only sent to mobile numbers." };
   }
 
-  if (customer.sms_opted_out) {
-    const messageId = insert("blocked", { error: "Customer opted out" });
+  if (customer.sms_opted_out || customer.updates_enabled === 0) {
+    const messageId = insert("blocked", { error: customer.sms_opted_out ? "Customer opted out" : "Updates turned off" });
     logSync(deps.db, {
       companyId: input.job.company_id,
       jobId: input.job.id,
@@ -473,6 +474,7 @@ export function scheduledMessagePreview(deps: AppDeps, user: SessionUser, jobId:
   if (!job.scheduled_start) blocked = "This job isn't scheduled yet.";
   else if (!customer?.phone) blocked = "No phone number on file for this customer.";
   else if (customer.sms_opted_out) blocked = "This customer opted out of texts.";
+  else if (customer.updates_enabled === 0) blocked = "Updates by text and email are turned off for this customer.";
   else if ((one<{ phone_type: string | null }>(deps.db, `SELECT phone_type FROM customers WHERE id = ?`, customer.id)?.phone_type ?? "mobile") !== "mobile") blocked = "Text is only sent to mobile numbers.";
   const demo = deps.ghl.mode === "mock";
   return {

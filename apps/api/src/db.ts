@@ -458,6 +458,16 @@ function migrateTenancy(db: DB): void {
   ensureColumn(db, "customers", "do_not_call", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "customers", "sms_consent", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "customers", "call_consent", "INTEGER NOT NULL DEFAULT 0");
+  // Staff "Send updates by text and email" switch. NULL keeps legacy send rules (opt-out flags only).
+  ensureColumn(db, "customers", "updates_enabled", "INTEGER");
+  ensureColumn(db, "customers", "updates_set_by", "TEXT");
+  ensureColumn(db, "customers", "updates_set_at", "TEXT");
+  db.exec(`CREATE TABLE IF NOT EXISTS sms_first_notices (
+    company_id TEXT NOT NULL,
+    phone_last10 TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    PRIMARY KEY (company_id, phone_last10)
+  )`);
   ensureColumn(db, "companies", "consent_basis_certified", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "companies", "consent_basis_certified_at", "TEXT");
   ensureColumn(db, "companies", "consent_basis_certified_by", "TEXT");

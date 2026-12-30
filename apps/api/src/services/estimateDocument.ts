@@ -6,6 +6,7 @@
  * These renderers never receive unit cost, cost totals, profit, private notes, lead source or activity, so they
  * cannot print them. There is no signature line: approving online is the customer's acceptance of the terms.
  */
+import { estimateContactNotice } from "@serviceprolink/shared";
 import { priceOption, type OptionPricing } from "./estimatePricing";
 
 export type DocCompany = {
@@ -517,6 +518,7 @@ ${layout === "side" ? ".options .line .q,.options .line .p,.options .line.head .
     ${care}
     ${cta}
     <p class="terms">Approving this estimate online means you agree to the ${esc(company.name)} <a href="${esc(links.termsHref)}" target="_blank" rel="noopener">Terms and Conditions</a>${termsVersion ? ` (version ${termsVersion.version})` : ""}.${termsVersion?.newer ? " A newer version of these terms exists." : ""}</p>
+    <p class="terms" data-testid="estimate-contact-notice">${esc(estimateContactNotice(company.name))}</p>
   </div>
   <footer class="foot"><strong>${esc(company.footerMessage?.trim() || `Thank you for choosing ${company.name}!`)}</strong>Questions? ${company.phone ? `Call or text <a href="${telHref(company.phone)}">${esc(company.phone)}</a>` : `Reply to this message`}${company.email ? ` or email <a href="mailto:${esc(company.email)}">${esc(company.email)}</a>` : ""}.</footer>
 </main>${embedScript}</body></html>`;

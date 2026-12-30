@@ -14,6 +14,7 @@ export type ConsentCapture = {
   sms?: boolean;
   call?: boolean;
   email?: boolean;
+  sendUpdates?: boolean;
   disclosure?: string | null;
   version?: string | null;
 };
@@ -41,15 +42,56 @@ export function parseConsentFields(fields: Record<string, unknown>): ConsentCapt
   const smsRaw = pick(fields, ["smsConsent", "sms_consent", "sms_opt_in", "smsOptIn", "text_consent", "textConsent"]);
   const callRaw = pick(fields, ["callConsent", "call_consent", "phone_consent", "phoneConsent", "tcpa_consent", "tcpaConsent"]);
   const emailRaw = pick(fields, ["emailConsent", "email_consent", "email_opt_in", "emailOptIn"]);
+  const updatesRaw = pick(fields, ["sendUpdates", "send_updates", "updatesEnabled", "updates_enabled"]);
   const disclosure = pick(fields, ["consentDisclosure", "consent_disclosure", "disclosure", "disclosure_text"]);
   const version = pick(fields, ["consentVersion", "consent_version", "disclosure_version"]);
   return {
     sms: smsRaw === undefined ? undefined : consentFlag(smsRaw),
     call: callRaw === undefined ? undefined : consentFlag(callRaw),
     email: emailRaw === undefined ? undefined : consentFlag(emailRaw),
+    sendUpdates: updatesRaw === undefined ? undefined : consentFlag(updatesRaw),
     disclosure: disclosure == null ? null : String(disclosure).slice(0, 2000),
     version: version == null ? null : String(version).slice(0, 40),
   };
+}
+
+const UPDATES_DISCLOSURE_VERSION = "2026-12-30";
+
+function updatesDisclosure(company: string, on: boolean): string {
+  return on
+    ? `Staff turned on "${"Send updates by text and email"}" for ${company}.`
+    : `Staff turned off "${"Send updates by text and email"}" for ${company}.`;
+}
+
+/** Persist the staff updates switch, who set it, and when. Does not clear a customer STOP. */
+export function applyUpdatesSwitch(
+  db: DB,
+  companyId: string,
+  enabled: boolean,
+  meta: ConsentMeta,
+  now: string,
+): void {
+  const name = companyName(db, companyId);
+  recordConsent(db, companyId, "sms", enabled, meta, updatesDisclosure(name, enabled), UPDATES_DISCLOSURE_VERSION, now);
+  recordConsent(db, companyId, "email", enabled, meta, updatesDisclosure(name, enabled), UPDATES_DISCLOSURE_VERSION, now);
+  if (!meta.customerId) return;
+  const current = one<{ sms_opted_out: number }>(db, `SELECT sms_opted_out FROM customers WHERE id = ? AND company_id = ?`, meta.customerId, companyId);
+  run(
+    db,
+    `UPDATE customers SET updates_enabled = ?, updates_set_by = ?, updates_set_at = ?, sms_consent = ?, email_opted_out = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
+    enabled ? 1 : 0,
+    meta.actorId ?? null,
+    now,
+    enabled ? 1 : 0,
+    enabled ? 0 : 1,
+    now,
+    meta.customerId,
+    companyId,
+  );
+  // A customer STOP stays in place until they reply START. Turning the switch on does not override that.
+  if (enabled && current?.sms_opted_out === 1) {
+    run(db, `UPDATE customers SET sms_opted_out = 1, sms_consent = 0 WHERE id = ? AND company_id = ?`, meta.customerId, companyId);
+  }
 }
 
 function companyName(db: DB, companyId: string): string {
@@ -148,6 +190,16 @@ export function applyConsentCapture(
 ): void {
   const name = companyName(db, companyId);
   const version = capture.version || CONSENT_DISCLOSURE_VERSION;
+  if (capture.sendUpdates !== undefined) {
+    applyUpdatesSwitch(db, companyId, capture.sendUpdates, meta, now);
+    if (capture.call !== undefined) {
+      recordConsent(db, companyId, "call", capture.call, meta, capture.disclosure || floridaCallConsentDisclosure(name), version, now);
+      if (meta.customerId) {
+        run(db, `UPDATE customers SET call_consent = ?, do_not_call = ?, updated_at = ? WHERE id = ? AND company_id = ?`, capture.call ? 1 : 0, capture.call ? 0 : 1, now, meta.customerId, companyId);
+      }
+    }
+    return;
+  }
   const any = capture.sms !== undefined || capture.call !== undefined || capture.email !== undefined;
   if (!any && !capture.disclosure) return;
 
@@ -336,10 +388,10 @@ export function findCustomerForSend(
   db: DB,
   companyId: string,
   input: { customerId?: string | null; estimateId?: string | null; to?: string | null; channel: "text" | "email" },
-): { id: string; ghl_contact_id: string | null; phone: string | null; email: string | null; sms_opted_out: number; email_opted_out: number; phone_type: string | null; do_not_call: number } | undefined {
-  const cols = `id, ghl_contact_id, phone, email, sms_opted_out, COALESCE(email_opted_out, 0) AS email_opted_out, phone_type, COALESCE(do_not_call, 0) AS do_not_call`;
+): { id: string; ghl_contact_id: string | null; phone: string | null; email: string | null; sms_opted_out: number; email_opted_out: number; phone_type: string | null; do_not_call: number; updates_enabled: number | null } | undefined {
+  const cols = `id, ghl_contact_id, phone, email, sms_opted_out, COALESCE(email_opted_out, 0) AS email_opted_out, phone_type, COALESCE(do_not_call, 0) AS do_not_call, updates_enabled`;
   if (input.customerId) {
-    const row = one<{ id: string; ghl_contact_id: string | null; phone: string | null; email: string | null; sms_opted_out: number; email_opted_out: number; phone_type: string | null; do_not_call: number }>(
+    const row = one<{ id: string; ghl_contact_id: string | null; phone: string | null; email: string | null; sms_opted_out: number; email_opted_out: number; phone_type: string | null; do_not_call: number; updates_enabled: number | null }>(
       db,
       `SELECT ${cols} FROM customers WHERE id = ? AND company_id = ?`,
       input.customerId,
@@ -350,7 +402,7 @@ export function findCustomerForSend(
   if (input.estimateId) {
     const estimate = one<{ customer_id: string }>(db, `SELECT customer_id FROM estimates WHERE id = ? AND company_id = ?`, input.estimateId, companyId);
     if (estimate?.customer_id) {
-      const row = one<{ id: string; ghl_contact_id: string | null; phone: string | null; email: string | null; sms_opted_out: number; email_opted_out: number; phone_type: string | null; do_not_call: number }>(
+      const row = one<{ id: string; ghl_contact_id: string | null; phone: string | null; email: string | null; sms_opted_out: number; email_opted_out: number; phone_type: string | null; do_not_call: number; updates_enabled: number | null }>(
         db,
         `SELECT ${cols} FROM customers WHERE id = ? AND company_id = ?`,
         estimate.customer_id,

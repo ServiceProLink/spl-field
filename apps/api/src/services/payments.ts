@@ -697,9 +697,9 @@ function invoiceLedger(db: DB, row: InvoiceRow) {
 }
 
 function customerBrief(db: DB, customerId: string) {
-  return one<{ first_name: string; last_name: string; phone: string | null; phone_type: string | null; sms_opted_out: number; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
+  return one<{ first_name: string; last_name: string; phone: string | null; phone_type: string | null; sms_opted_out: number; updates_enabled: number | null; email: string | null; address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(
     db,
-    `SELECT first_name, last_name, phone, phone_type, sms_opted_out, email, address1, city, state, postal_code FROM customers WHERE id = ?`,
+    `SELECT first_name, last_name, phone, phone_type, sms_opted_out, updates_enabled, email, address1, city, state, postal_code FROM customers WHERE id = ?`,
     customerId,
   );
 }
@@ -976,6 +976,8 @@ function buildInvoiceMessages(deps: AppDeps, companyId: string, input: InvoiceMe
     ? "No phone number on the customer."
     : customer.sms_opted_out
       ? "This number is opted out. Texting stays off until they reply START."
+      : customer.updates_enabled === 0
+        ? "Updates by text and email are turned off for this customer."
       : phoneType !== "mobile"
         ? `Text is only sent to mobile numbers. This number is a ${phoneType}.`
         : null;
@@ -1356,6 +1358,8 @@ function receiptDraft(deps: AppDeps, ctx: ReceiptContext) {
     ? "No phone number on the customer."
     : ctx.customer.sms_opted_out
       ? "This number is opted out. Texting stays off until they reply START."
+      : ctx.customer.updates_enabled === 0
+        ? "Updates by text and email are turned off for this customer."
       : phoneType !== "mobile"
         ? `Text is only sent to mobile numbers. This number is a ${phoneType}.`
         : null;
