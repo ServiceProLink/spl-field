@@ -12,6 +12,7 @@ import { JobProfitPanel } from "@/components/job-profit";
 import { JobVisitsPanel } from "@/components/job-visits";
 import { JobExtrasPanel } from "@/components/p2-panels";
 import { MemberMultiSelect, ServiceTypeSelect, SourceSelect } from "@/components/pickers";
+import { OptionPicker } from "@/components/option-picker";
 import { DeleteButton } from "@/components/confirm-delete";
 import { AddressFields } from "@/components/address-fields";
 import { AddressMap } from "@/components/address-map";
@@ -344,12 +345,18 @@ export default function JobPage() {
           <section className="rounded-lg border border-line bg-white p-3 text-xs">
             <h2 className="text-sm font-medium">Schedule and crew</h2>
             {!canEditJobs ? <p className="mt-2" data-testid="job-crew-readonly">{job.crew?.name ?? "No crew set"}</p> : null}
-            <div className={canEditJobs ? "mt-2 flex flex-wrap gap-2" : "hidden"}>
-              {canEditJobs ? crews.map((crew) => (
-                <Button key={crew.id} size="sm" variant={job.crew?.id === crew.id ? "default" : "outline"} type="button" onClick={() => void api(`/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ crewId: crew.id }) }).then(load)}>
-                  {crew.name}
-                </Button>
-              )) : null}
+            <div className={canEditJobs ? "mt-2" : "hidden"}>
+              {canEditJobs ? (
+                <OptionPicker
+                  label="Crew"
+                  options={crews.map((crew) => ({ id: crew.id, label: crew.name }))}
+                  value={job.crew?.id ?? null}
+                  onChange={(id) => void api(`/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ crewId: id || null }) }).then(load)}
+                  emptyLabel="No crew"
+                  searchable={crews.length > 6}
+                  testId="job-crew"
+                />
+              ) : null}
             </div>
           </section>
           <section className="rounded-lg border border-line bg-white p-3 text-xs">

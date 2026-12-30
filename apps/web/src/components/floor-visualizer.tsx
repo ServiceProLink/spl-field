@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BeforeAfterSlider } from "@/components/before-after-slider";
 import { Button } from "@/components/ui/button";
+import { OptionPicker } from "@/components/option-picker";
 import { API_URL, api, getToken } from "@/lib/api";
 import { detectUploadScene, renderVisualizerCanvas, type UploadScene } from "@/lib/public-visualizer-render";
 import { prepareVisualizerPhoto, requestFloorSegment, sceneFromSegment } from "@/lib/public-visualizer-segment";
@@ -245,11 +246,18 @@ export function FloorVisualizer({
                 {file ? <span className="text-muted">{file.name}</span> : <span className="text-muted">JPEG, PNG, or WebP under 8 MB.</span>}
               </label>
             </div>
-            <p className="mt-3 text-[12px] font-medium">Flake blend</p>
-            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {swatches.map((swatch) => (
-                <SwatchChip key={swatch.id} swatch={swatch} selected={swatch.id === (selected?.id ?? swatchId)} onSelect={() => setSwatchId(swatch.id)} />
-              ))}
+            <div className="mt-3">
+              <OptionPicker
+                label="Flake blend"
+                options={swatches.map((swatch) => ({ id: swatch.id, label: swatch.name, swatch: swatch.colors[0] }))}
+                value={selected?.id ?? swatchId}
+                onChange={(id) => { if (id) setSwatchId(id); }}
+                allowEmpty={false}
+                emptyLabel="Flake blend"
+                searchable
+                testId="field-visualizer-swatch"
+              />
+              {selected ? <div className="mt-2"><SwatchChip swatch={selected} selected onSelect={() => undefined} /></div> : null}
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button type="button" disabled={busy} onClick={() => void generate()}>

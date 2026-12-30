@@ -10,6 +10,7 @@ import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";
 import { useFeatures } from "../features";
 import { contactsImportSupported, pickContact } from "../contactsImport";
+import { OptionPicker } from "../office/OptionPicker";
 
 export type CustomerProfile = {
   id: string;
@@ -168,16 +169,9 @@ export function CustomerFormScreen({ customer, onBack, onSaved }: { customer?: C
       <Text style={ui.section}>Details</Text>
       {field("Notes", "notes", { multiline: true, style: [ui.input, { minHeight: 80, textAlignVertical: "top" }] })}
       {field("Tags (comma separated)", "tags", { autoCapitalize: "none" })}
-      {field("Lead source", "leadSource")}
       {sources.length ? (
-        <View style={[ui.row, { flexWrap: "wrap", marginTop: 6 }]}>
-          {sources.map((name) => (
-            <Pressable key={name} onPress={() => set("leadSource", name)} style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 }}>
-              <Text style={ui.hint}>{name}</Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
+        <OptionPicker label="Lead source" options={sources.map((name) => ({ id: name, label: name }))} value={form.leadSource || null} onChange={(id) => set("leadSource", id ?? "")} emptyLabel="No source" testID="customer-lead-source" />
+      ) : field("Lead source", "leadSource")}
       {field("Referred by", "referredBy", { autoCapitalize: "words" })}
       <Text style={ui.section}>Notifications</Text>
       {toggle(SEND_UPDATES_LABEL, "sendUpdates", "Estimate, appointment, job, invoice, and payment updates. The customer can reply STOP to stop texts.")}

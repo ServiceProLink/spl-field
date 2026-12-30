@@ -12,6 +12,8 @@ import { NotifyCustomerPrompt } from "../office/NotifyCustomerPrompt";
 import { colors, listLayout } from "../theme";
 import { LightningBadge } from "../components/LightningBadge";
 import { statusForJob, useLightningBoard } from "../lightning";
+import { OptionPicker } from "../office/OptionPicker";
+import { TeamPicker } from "../office/TeamPicker";
 
 /**
  * Dispatch (owner / office staff): hourly timeline (one row per person, drag to move or reassign),
@@ -226,28 +228,12 @@ export function DispatchScreen({ onOpenJob, onOpenEstimate, onAdd, focusDay = nu
         </View>
         {open && draft ? (
           <View style={{ marginTop: 8 }}>
-            <Text style={ui.section}>Person</Text>
-            <View style={[ui.row, { flexWrap: "wrap", marginTop: 6 }]}>
-              {chip("Unassigned", draft.personIds.length === 0, () => setDraft({ ...draft, personIds: [] }), "person-none")}
-              {(data?.people ?? []).map((person) => chip(person.name, draft.personIds.includes(person.id), () => setDraft({ ...draft, personIds: draft.personIds.includes(person.id) ? draft.personIds.filter((id) => id !== person.id) : [...draft.personIds, person.id] }), `person-${person.id}`))}
-            </View>
+            <TeamPicker label="Person" people={data?.people ?? []} multiple values={draft.personIds} onChangeMany={(ids) => setDraft({ ...draft, personIds: ids })} testID="dispatch-person" />
             {item.kind === "job" && crews.length ? (
-              <>
-                <Text style={ui.section}>Crew</Text>
-                <View style={[ui.row, { flexWrap: "wrap", marginTop: 6 }]}>
-                  {chip("No crew", draft.crewId === null, () => setDraft({ ...draft, crewId: null }), "crew-none")}
-                  {crews.map((crew) => chip(crew.name, draft.crewId === crew.id, () => setDraft({ ...draft, crewId: crew.id }), `crew-${crew.id}`))}
-                </View>
-              </>
+              <OptionPicker label="Crew" options={crews.map((crew) => ({ id: crew.id, label: crew.name }))} value={draft.crewId} onChange={(id) => setDraft({ ...draft, crewId: id })} emptyLabel="No crew" testID="dispatch-crew" />
             ) : null}
-            <Text style={ui.section}>Day</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 6 }}>
-              {Array.from({ length: 14 }, (_, index) => addDaysKey(today, index - 1)).map((key) => chip(key === today ? "Today" : formatDayKey(key), draft.day === key, () => setDraft({ ...draft, day: key }), `day-${key}`))}
-            </ScrollView>
-            <Text style={ui.section}>Start time</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 6 }}>
-              {DISPATCH_TIMES.map((time) => chip(time.label, draft.hour === time.hour && draft.minute === time.minute, () => setDraft({ ...draft, hour: time.hour, minute: time.minute }), `time-${time.hour}-${time.minute}`))}
-            </ScrollView>
+            <OptionPicker label="Day" options={Array.from({ length: 14 }, (_, index) => addDaysKey(today, index - 1)).map((key) => ({ id: key, label: key === today ? "Today" : formatDayKey(key) }))} value={draft.day} onChange={(id) => { if (id) setDraft({ ...draft, day: id }); }} allowEmpty={false} emptyLabel="Day" testID="dispatch-day" />
+            <OptionPicker label="Start time" options={DISPATCH_TIMES.map((time) => ({ id: `${time.hour}:${time.minute}`, label: time.label }))} value={`${draft.hour}:${draft.minute}`} onChange={(id) => { if (!id) return; const [hour, minute] = id.split(":").map(Number); setDraft({ ...draft, hour: hour!, minute: minute! }); }} allowEmpty={false} emptyLabel="Start" testID="dispatch-time" />
             <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void saveEdit(item)} testID={`save-${item.id}`}>
               <Text style={ui.primaryText}>{busy ? "Saving…" : "Save change"}</Text>
             </Pressable>

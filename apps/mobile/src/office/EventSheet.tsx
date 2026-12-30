@@ -8,6 +8,8 @@ import { colors, fonts } from "../theme";
 import { KeyboardScrollView } from "./KeyboardScroll";
 import { prefillTimeLabel, type SlotPrefill } from "./QuickAdd";
 import { ui } from "./ui";
+import { OptionPicker } from "./OptionPicker";
+import { TeamPicker } from "./TeamPicker";
 
 /** Event types shown as chips. The name box below them takes anything else. */
 export const EVENT_TYPES = ["Time off", "Meeting", "Supply run"];
@@ -124,27 +126,12 @@ export function EventSheet({ visible, people: given, prefill, onDone, onClose }:
                 <Chip key={preset} label={preset} on={name === preset} onPress={() => setName(preset)} testID={`event-type-${preset}`} />
               ))}
             </View>
-            <Text style={[ui.label, { marginTop: 16 }]}>Who</Text>
-            <View style={[ui.row, { gap: 6, flexWrap: "wrap", marginTop: 8 }]}>
-              <Chip label="Everyone" on={person === null} onPress={() => { pickedWho.current = true; setPerson(null); }} testID="event-person-everyone" />
-              {people.map((item) => (
-                <Chip key={item.id} label={item.name || "Team member"} on={person === item.id} onPress={() => { pickedWho.current = true; setPerson(item.id); }} testID={`event-person-${item.id}`} />
-              ))}
+            <View style={{ marginTop: 16 }}>
+              <TeamPicker label="Who" people={people} value={person} onChange={(id) => { pickedWho.current = true; setPerson(id); }} onPersonAdded={(person) => setPeople((current) => current.some((item) => item.id === person.id) ? current : [...current, person])} emptyLabel="Everyone" testID="event-person" />
             </View>
-            <Text style={[ui.label, { marginTop: 16 }]}>Day</Text>
-            <ChipRow>
-              {(reveal) => days.map((key) => <Chip key={key} label={key === today ? "Today" : formatDayKey(key)} on={day === key} onPress={() => setDay(key)} onSelectedLayout={reveal} testID={`event-day-${key}`} />)}
-            </ChipRow>
-            <Text style={[ui.label, { marginTop: 16 }]}>From</Text>
-            <ChipRow>
-              {(reveal) => times.map((slot) => <Chip key={slot.label} label={slot.label} on={slot.hour === from.hour && slot.minute === from.minute} onPress={() => setFrom({ hour: slot.hour, minute: slot.minute })} onSelectedLayout={reveal} testID={`event-from-${slot.hour}-${slot.minute}`} />)}
-            </ChipRow>
-            <Text style={[ui.label, { marginTop: 16 }]}>How long</Text>
-            <View style={[ui.row, { gap: 6, flexWrap: "wrap", marginTop: 8 }]}>
-              {[1, 2, 4, 8, 10].map((value) => (
-                <Chip key={value} label={value === 8 ? "All day (8 hrs)" : `${value} hr${value > 1 ? "s" : ""}`} on={hours === value} onPress={() => setHours(value)} testID={`event-hours-${value}`} />
-              ))}
-            </View>
+            <OptionPicker label="Day" options={days.map((key) => ({ id: key, label: key === today ? "Today" : formatDayKey(key) }))} value={day || null} onChange={(id) => { if (id) setDay(id); }} allowEmpty={false} emptyLabel="Day" testID="event-day" />
+            <OptionPicker label="From" options={times.map((slot) => ({ id: `${slot.hour}:${slot.minute}`, label: slot.label }))} value={`${from.hour}:${from.minute}`} onChange={(id) => { if (!id) return; const [hour, minute] = id.split(":").map(Number); setFrom({ hour: hour!, minute: minute! }); }} allowEmpty={false} emptyLabel="From" testID="event-from" />
+            <OptionPicker label="How long" options={[1, 2, 4, 8, 10].map((value) => ({ id: String(value), label: value === 8 ? "All day (8 hrs)" : `${value} hr${value > 1 ? "s" : ""}` }))} value={String(hours)} onChange={(id) => { if (id) setHours(Number(id)); }} allowEmpty={false} emptyLabel="How long" searchable={false} testID="event-hours" />
             <Text style={[ui.label, { marginTop: 16 }]}>Note</Text>
             <TextInput style={ui.input} value={note} onChangeText={setNote} placeholder="Optional" placeholderTextColor={colors.muted} maxLength={500} testID="event-note" />
             {error ? <Text style={ui.error}>{error}</Text> : null}

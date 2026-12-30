@@ -6,6 +6,7 @@ import Svg, { Circle, Polygon, Polyline } from "react-native-svg";
 import { api, apiUrl, getToken } from "../api";
 import type { EstimateLine } from "../office/types";
 import { confirmAction, ui } from "../office/ui";
+import { OptionPicker } from "../office/OptionPicker";
 
 /**
  * Measure from satellite on the phone (step 5). Reuses the web's keyless Esri World Imagery tiles (no API key, no account)
@@ -219,11 +220,7 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
         </View>
       ) : (
         <>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 8 }}>
-            {MEASURE_KINDS.map((k) => (
-              <Pressable key={k.value} onPress={() => setKind(k.value)} style={[ui.chip, kind === k.value && ui.chipOn]}><Text style={kind === k.value ? ui.chipOnText : ui.secondaryText}>{k.label}</Text></Pressable>
-            ))}
-          </ScrollView>
+          <OptionPicker label="Area type" options={MEASURE_KINDS.map((item) => ({ id: item.value, label: item.label }))} value={kind} onChange={(id) => { if (id) setKind(id as MeasureKind); }} allowEmpty={false} emptyLabel="Area type" testID="satellite-measure-kind" />
           <Pressable style={ui.primary} onPress={() => { setDrawing([]); setNotice(""); }} testID="measure-trace"><Text style={ui.primaryText}>+ Trace area</Text></Pressable>
         </>
       )}

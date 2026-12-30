@@ -4,6 +4,7 @@ import { Image, Modal, Pressable, ScrollView, View } from "react-native";
 import { Text } from "../i18n";
 import { api, ApiError, apiUrl, getToken } from "../api";
 import { ui } from "./ui";
+import { OptionPicker } from "./OptionPicker";
 
 type Swatch = { id: string; name: string; colors: string[] };
 type Surface = { id: string; label: string };
@@ -100,13 +101,7 @@ export function FloorVisualizerCard({ estimateId, jobId }: { estimateId?: string
           </Pressable>
           <Text style={ui.title}>Visualize Floor</Text>
           <Text style={ui.meta}>Snap bare concrete, pick a flake blend, then compare before and after.</Text>
-          <View style={[ui.row, { flexWrap: "wrap", marginTop: 8 }]}>
-            {(surfaces.length ? surfaces : [{ id: "garage", label: "Garage" }]).map((item) => (
-              <Pressable key={item.id} onPress={() => setSurfaceType(item.id)} style={[ui.secondary, surfaceType === item.id && { borderColor: "#ff7a1a" }]}>
-                <Text style={ui.secondaryText}>{item.label}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <OptionPicker label="Surface" options={(surfaces.length ? surfaces : [{ id: "garage", label: "Garage" }]).map((item) => ({ id: item.id, label: item.label }))} value={surfaceType} onChange={(id) => { if (id) setSurfaceType(id); }} allowEmpty={false} emptyLabel="Surface" testID="visualizer-surface" />
           <View style={[ui.row, { marginTop: 8 }]}>
             <Pressable style={ui.secondary} onPress={() => void snap("camera")}>
               <Text style={ui.secondaryText}>Take photo</Text>
@@ -116,17 +111,22 @@ export function FloorVisualizerCard({ estimateId, jobId }: { estimateId?: string
             </Pressable>
           </View>
           {photo ? <Text style={ui.hint}>Photo ready.</Text> : <Text style={ui.hint}>JPEG, PNG, or WebP under 8 MB.</Text>}
-          <Text style={ui.label}>Flake blend</Text>
-          {swatches.map((swatch) => (
-            <Pressable key={swatch.id} onPress={() => setSwatchId(swatch.id)} style={[ui.card, swatchId === swatch.id && { borderColor: "#ff7a1a" }]}>
-              <View style={{ flexDirection: "row", height: 28, borderRadius: 6, overflow: "hidden" }}>
-                {swatch.colors.map((color) => (
-                  <View key={color} style={{ flex: 1, backgroundColor: color }} />
-                ))}
-              </View>
-              <Text style={ui.body}>{swatch.name}</Text>
-            </Pressable>
-          ))}
+          <OptionPicker
+            label="Flake blend"
+            options={swatches.map((swatch) => ({ id: swatch.id, label: swatch.name, swatch: swatch.colors[0] }))}
+            value={swatchId}
+            onChange={(id) => { if (id) setSwatchId(id); }}
+            allowEmpty={false}
+            emptyLabel="Flake blend"
+            testID="visualizer-swatch"
+          />
+          {swatches.find((swatch) => swatch.id === swatchId) ? (
+            <View style={{ flexDirection: "row", height: 28, borderRadius: 6, overflow: "hidden", marginTop: 8 }}>
+              {swatches.find((swatch) => swatch.id === swatchId)!.colors.map((color) => (
+                <View key={color} style={{ flex: 1, backgroundColor: color }} />
+              ))}
+            </View>
+          ) : null}
           <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void generate()}>
             <Text style={ui.primaryText}>{busy ? "Generating…" : "Generate preview"}</Text>
           </Pressable>

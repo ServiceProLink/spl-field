@@ -69,26 +69,13 @@ export function FlakeColorPicker({
             data-testid="flake-color-search"
             autoFocus
           />
-          <div className="flex flex-wrap gap-1" data-testid="flake-family-filters">
-            <button
-              type="button"
-              className={`shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-semibold ${family == null ? "border-ink bg-ink text-white" : "border-line"}`}
-              onClick={() => setFamily(null)}
-            >
-              All
-            </button>
-            {FLAKE_COLOR_FAMILIES.map((item) => (
-              <button
-                key={item}
-                type="button"
-                className={`shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-semibold ${family === item ? "border-ink bg-ink text-white" : "border-line"}`}
-                data-testid={`flake-family-${item.replace("/", "-")}`}
-                onClick={() => setFamily(family === item ? null : item)}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
+          <label className="grid gap-1 text-[12px] font-semibold" data-testid="flake-family-filters">
+            Color family
+            <select className="h-10 rounded-lg border border-line px-2 text-sm" value={family ?? ""} onChange={(event) => setFamily((event.target.value || null) as FlakeColorFamily | null)}>
+              <option value="">All</option>
+              {FLAKE_COLOR_FAMILIES.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           {matches.length === 0 ? (

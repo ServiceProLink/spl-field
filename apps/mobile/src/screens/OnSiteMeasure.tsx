@@ -7,6 +7,7 @@ import { api } from "../api";
 import { saveArAreaToEstimate } from "../ar/arMeasure";
 import { useArMeasure } from "../ar/useArMeasure";
 import { ui } from "../office/ui";
+import { OptionPicker } from "../office/OptionPicker";
 
 /**
  * On-site floor measure. Uses AR / LiDAR when the phone and native module can, otherwise length × width
@@ -93,13 +94,7 @@ export function OnSiteMeasureScreen({ estimateId, onBack, onSaved }: { estimateI
       <Pressable onPress={onBack}><Text style={ui.back}>‹ Estimate</Text></Pressable>
       <Text style={ui.title}>Measure on site</Text>
       <Text style={ui.meta}>Capture a room, garage, apron, or stem wall. AR and LiDAR run when this phone supports them; otherwise type the dimensions.</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 8 }}>
-        {MEASURE_KINDS.map((item) => (
-          <Pressable key={item.value} onPress={() => { setKind(item.value); setLabel(item.label.replace(/ \(.*\)$/, "")); }} style={[ui.chip, kind === item.value && ui.chipOn]}>
-            <Text style={kind === item.value ? ui.chipOnText : ui.secondaryText}>{item.label}</Text>
-          </Pressable>
-        ))}
-      </ScrollView>
+      <OptionPicker label="Area type" options={MEASURE_KINDS.map((item) => ({ id: item.value, label: item.label }))} value={kind} onChange={(id) => { if (!id) return; const item = MEASURE_KINDS.find((row) => row.value === id); if (!item) return; setKind(item.value); setLabel(item.label.replace(/ \(.*\)$/, "")); }} allowEmpty={false} emptyLabel="Area type" testID="measure-kind" />
       <TextInput style={ui.input} value={label} onChangeText={setLabel} placeholder="Area name" />
       {kind === "stem_wall" ? (
         <View style={{ gap: 8, marginTop: 8 }}>

@@ -15,7 +15,7 @@ import { matchesCustomerSearch, normalizeSearch } from "./services/search";
 import { globalSearch, homeSummary } from "./services/home";
 import { createCustomer, customerProfileFields, customerTabs, updateCustomerColumns } from "./services/customerProfile";
 import { cancelTrial, convertDueTrial, resumeTrial, saveDemoCard, startTrialWhenTextingEnabled, trialForSession } from "./services/trial";
-import { SEAT_PRICING, billingProvider, createBillingCheckout, createBillingPortal, handleBillingWebhook } from "./services/stripeBilling";
+import { SEAT_PRICING, billingProvider, createBillingCheckout, createBillingPortal, handleBillingWebhook, syncSeats } from "./services/stripeBilling";
 import {
   approveShifts,
   clockIn,
@@ -1944,7 +1944,12 @@ export function createApp(deps: AppDeps) {
     requireDispatch(c.get("user"));
     return c.json(markOnboarding(deps.db, c.get("user"), c.req.param("step")));
   });
-  authed.post("/team/invite", async (c) => c.json(inviteStaff(deps, c.get("user"), await readJson(c)), 201));
+  authed.post("/team/invite", async (c) => {
+    const invited = inviteStaff(deps, c.get("user"), await readJson(c));
+    // Same seat billing as the rest of the plan: extra active users raise the Stripe quantity. A failed sync does not undo the invite.
+    await syncSeats(deps, c.get("user").companyId).catch(() => undefined);
+    return c.json(invited, 201);
+  });
 
   authed.get("/billing", (c) => {
     requireDispatch(c.get("user"));

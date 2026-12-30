@@ -6,6 +6,7 @@ import { api, ApiError, companyTimeZone } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
+import { TeamPicker } from "../office/TeamPicker";
 
 /**
  * HCP-style Tasks (Dec 9 2026): to-dos with an assignee and a due date. The office sees everyone's; field techs see
@@ -109,14 +110,7 @@ export function TasksScreen({ onBack, backLabel, office, meId, onOpenJob }: { on
             ))}
           </View>
           {office && people.length ? (
-            <>
-              <Text style={ui.label}>Assign to</Text>
-              <View style={[ui.row, { flexWrap: "wrap", marginTop: 6 }]}>
-                {people.map((p) => (
-                  <Pressable key={p.id} style={[ui.chip, assignee === p.id && ui.chipOn]} onPress={() => setAssignee(p.id)}><Text style={assignee === p.id ? ui.chipOnText : ui.chipText}>{p.id === meId ? "Me" : p.name.split(" ")[0]}</Text></Pressable>
-                ))}
-              </View>
-            </>
+            <TeamPicker label="Assign to" people={people.map((p) => ({ id: p.id, name: p.id === meId ? "Me" : p.name }))} value={assignee} onChange={setAssignee} emptyLabel="Unassigned" testID="task-assignee" />
           ) : null}
           <Pressable style={[ui.primary, busy && ui.disabled]} disabled={busy} onPress={() => void add()} testID="task-save"><Text style={ui.primaryText}>{busy ? "Saving…" : "Add task"}</Text></Pressable>
         </View>

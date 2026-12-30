@@ -11,6 +11,7 @@ import { pipelineMatches } from "@serviceprolink/shared";
 import { useMyAccess } from "@/lib/my-access";
 import { COMPLETENESS_STYLE, CompletenessPill, MissingInfoDraftDialog } from "@/components/lead-completeness";
 import { LeadDetailDrawer, type LeadDetailRecord } from "@/components/lead-detail";
+import { StatusFilter } from "@/components/option-picker";
 import type { LeadCompleteness, LeadMissingField } from "@serviceprolink/shared";
 
 type Lead = LeadDetailRecord & { archived: boolean; archivedReason?: "manual" | "older_than_60_days" | null; lastActivityAt: string; completeness?: LeadCompleteness; missingFields?: LeadMissingField[] };
@@ -63,6 +64,7 @@ export default function PipelinePage() {
   const [picking, setPicking] = useState<string | null>(null);
   // Leads only: All / Missing info (red + yellow) / Ready (green).
   const [leadFilter, setLeadFilter] = useState<"all" | "missing" | "ready">("all");
+  const [statusFilter, setStatusFilter] = useState("");
   const [drafting, setDrafting] = useState<Card | null>(null);
   const [info, setInfo] = useState("");
   const [viewingLead, setViewingLead] = useState<Lead | null>(null);
@@ -492,9 +494,19 @@ export default function PipelinePage() {
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {(["leads", "estimates", "jobs"] as const).map((item) => (
-          <button key={item} className={`rounded-full px-3 py-1 text-[12px] ${tab === item ? "bg-tint font-semibold" : ""}`} type="button" onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>
+          <button key={item} className={`rounded-full px-3 py-1 text-[12px] ${tab === item ? "bg-tint font-semibold" : ""}`} type="button" onClick={() => { setTab(item); setStatusFilter(""); }}>{item[0].toUpperCase() + item.slice(1)}</button>
         ))}
         <input className="h-8 w-64 rounded-full border border-line px-3 text-[11px]" placeholder="Search name, phone, address or number" aria-label="Search the pipeline" data-testid="pipeline-search" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <StatusFilter
+          stages={stages}
+          counts={Object.fromEntries(stages.map((name) => [name, cards.filter((card) => card.stage === name).length]))}
+          value={statusFilter}
+          onChange={(stage) => {
+            setStatusFilter(stage);
+            if (stage) window.setTimeout(() => document.querySelector(`[data-stage="${CSS.escape(stage)}"]`)?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" }), 50);
+          }}
+          testId="pipeline-status"
+        />
         {tab === "leads" ? (
           <div className="flex items-center gap-1 rounded-full border border-line bg-white p-0.5 text-[11px]" role="radiogroup" aria-label="Filter leads by info" data-testid="lead-info-filter">
             {([["all", "All"], ["missing", "Missing info"], ["ready", "Ready"]] as const).map(([value, label]) => (
@@ -531,31 +543,15 @@ export default function PipelinePage() {
       ) : null}
       {mode === "board" ? (
         <div className="mt-3 flex min-h-0 flex-1 flex-col">
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" aria-label="Previous stage" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-white text-base disabled:opacity-40" disabled={active === 0} onClick={() => scrollToStage(active - 1)}>‹</button>
-            <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto pb-1 [scrollbar-width:none]" role="tablist" aria-label="Pipeline stages" data-testid="stage-tabs">
-              {stages.map((stage, index) => {
-                const count = cards.filter((card) => card.stage === stage).length;
-                return (
-                  <button key={stage} type="button" role="tab" data-stage={stage} aria-selected={active === index} onClick={() => scrollToStage(index)}
-                    onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}
-                    onDrop={(event) => { event.preventDefault(); endDrag(); void drop(cardPayload(event), stage); }}
-                    className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] ${active === index ? "border-accent bg-accent text-white" : stage === WON_STAGE ? "border-[#2e7d32] bg-[#e8f5e9] text-[#1b5e20]" : "border-line bg-white"}`}>
-                    {stage} <span className="opacity-80">{count}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <button type="button" aria-label="Next stage" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line bg-white text-base disabled:opacity-40" disabled={active >= stages.length - 1} onClick={() => scrollToStage(active + 1)}>›</button>
-          </div>
+          <p className="sr-only" data-testid="stage-tabs">Status filter is the Status dropdown next to search.</p>
           {office ? <p className="mt-1 hidden shrink-0 text-[11px] text-muted sm:block" data-testid="move-hint">Drag a card to another column, or click <span className="font-semibold text-accent">Move</span> on a card and pick the column.</p> : null}
-          <p className="mt-1 shrink-0 text-[10px] text-muted sm:hidden">Swipe sideways to see every stage, or drag a card onto a stage tab. Stage {active + 1} of {stages.length}.</p>
+          <p className="mt-1 shrink-0 text-[10px] text-muted sm:hidden">Swipe sideways to see every stage, or use Status to jump to one. Stage {active + 1} of {stages.length}.</p>
           <div ref={boardRef} onScroll={onBoardScroll} data-testid="pipeline-board"
             onDragOver={(event) => { event.preventDefault(); autoScrollAt(event.clientX); }}
             onDragLeave={(event) => { const related = event.relatedTarget as Node | null; if (related && event.currentTarget.contains(related)) return; stopAutoScroll(); }}
             onDrop={() => endDrag()}
             className="spl-pipeline-board mt-2 flex min-h-0 flex-1 items-stretch gap-3 overflow-x-auto overflow-y-hidden pb-4 [-webkit-overflow-scrolling:touch] snap-x snap-mandatory scroll-smooth">
-          {stages.map((stage) => {
+          {stages.filter((stage) => !statusFilter || stage === statusFilter).map((stage) => {
             const column = cards.filter((card) => card.stage === stage);
             const total = column.reduce((sum, card) => sum + card.value, 0);
             return (
@@ -653,7 +649,7 @@ export default function PipelinePage() {
           <table className="min-w-full text-left text-[12px]">
             <thead className="text-[10px] uppercase text-muted"><tr>{["Number", "Customer", "Description", "Lead source", "Status", "Tags", "Last activity", "Created", "Assignee", "Value"].map((heading) => <th key={heading} className="px-3 py-2">{heading}</th>)}</tr></thead>
             <tbody>
-              {cards.map((card) => (
+              {(statusFilter ? cards.filter((card) => card.stage === statusFilter) : cards).map((card) => (
                 <tr key={card.id} className={`border-t border-line ${tab === "leads" ? "cursor-pointer hover:bg-paper" : ""}`} onClick={() => { if (tab !== "leads") return; const full = leads.find((lead) => lead.id === card.id); if (full) setViewingLead(full); }}>
                   <td className="px-3 py-2">{tab === "leads" ? <button type="button" className="text-accent" onClick={(event) => { event.stopPropagation(); const full = leads.find((lead) => lead.id === card.id); if (full) setViewingLead(full); }}>{card.number}</button> : <Link className="text-accent" href={card.href}>{card.number}</Link>}</td>
                   <td className="px-3 py-2">{card.customer}</td>
@@ -667,7 +663,7 @@ export default function PipelinePage() {
                   <td className="px-3 py-2">{money(card.value)}</td>
                 </tr>
               ))}
-              {cards.length === 0 ? <tr><td className="px-3 py-6 text-center text-muted" colSpan={10}>No cards in this view.</td></tr> : null}
+              {(statusFilter ? cards.filter((card) => card.stage === statusFilter) : cards).length === 0 ? <tr><td className="px-3 py-6 text-center text-muted" colSpan={10}>No cards in this view.</td></tr> : null}
             </tbody>
           </table>
         </div>
