@@ -6,6 +6,7 @@ import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
+import { OptionPicker } from "../office/OptionPicker";
 
 /**
  * Price book on the phone (step 5). Office people with "Edit the price book" (dispatchers by default).
@@ -130,22 +131,8 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
         <TextInput testID="pb-name" style={ui.input} value={draft.name} onChangeText={(name) => setDraft({ ...draft, name })} />
         <Text style={ui.label}>Description (shows on estimates)</Text>
         <TextInput style={[ui.input, { minHeight: 70, textAlignVertical: "top" }]} multiline value={draft.description} onChangeText={(description) => setDraft({ ...draft, description })} />
-        <Text style={ui.label}>Category</Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 4 }}>
-          {(book?.categories ?? []).map((cat) => (
-            <Pressable key={cat.key} onPress={() => setDraft({ ...draft, category: cat.key })} style={[ui.chip, draft.category === cat.key && ui.chipOn]}>
-              <Text style={draft.category === cat.key ? ui.chipOnText : ui.secondaryText}>{cat.label}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <Text style={ui.label}>Unit</Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 4 }}>
-          {(book?.units ?? []).map((unit) => (
-            <Pressable key={unit} onPress={() => setDraft({ ...draft, unit })} style={[ui.chip, draft.unit === unit && ui.chipOn]}>
-              <Text style={draft.unit === unit ? ui.chipOnText : ui.secondaryText}>{unit}</Text>
-            </Pressable>
-          ))}
-        </View>
+        <OptionPicker label="Category" options={(book?.categories ?? []).map((cat) => ({ id: cat.key, label: cat.label }))} value={draft.category} onChange={(id) => { if (id) setDraft({ ...draft, category: id }); }} allowEmpty={false} emptyLabel="Category" testID="pb-draft-category" />
+        <OptionPicker label="Unit" options={(book?.units ?? []).map((unit) => ({ id: unit, label: unit }))} value={draft.unit} onChange={(id) => { if (id) setDraft({ ...draft, unit: id }); }} allowEmpty={false} emptyLabel="Unit" testID="pb-draft-unit" />
         <Text style={ui.label}>Customer price (per {draft.unit})</Text>
         <TextInput testID="pb-price" style={ui.input} keyboardType="decimal-pad" value={draft.unitPrice} onChangeText={(unitPrice) => setDraft({ ...draft, unitPrice })} />
         {canSeeCosts ? (
@@ -242,16 +229,15 @@ export function PriceBookScreen({ onBack, canSeeCosts, canEditSettings = false }
               </Pressable>
             ))}
           </View>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 8 }}>
-            <Pressable testID="pb-cat-all" onPress={() => setCategory("all")} style={chip(category === "all")}>
-              <Text style={chipText(category === "all")}>All categories ({live.length})</Text>
-            </Pressable>
-            {categoryCounts.filter((cat) => cat.count > 0 || cat.key === category).map((cat) => (
-              <Pressable key={cat.key} testID={`pb-cat-${cat.key}`} onPress={() => setCategory(cat.key)} style={chip(category === cat.key)}>
-                <Text style={chipText(category === cat.key)}>{cat.label} ({cat.count})</Text>
-              </Pressable>
-            ))}
-          </View>
+          <OptionPicker
+            label="Category"
+            options={[{ id: "all", label: "All categories", count: live.length }, ...categoryCounts.map((cat) => ({ id: cat.key, label: cat.label, count: cat.count, dim: cat.count === 0 }))]}
+            value={category}
+            onChange={(id) => { if (id) setCategory(id); }}
+            allowEmpty={false}
+            emptyLabel="All categories"
+            testID="pb-category"
+          />
           {!loading && items.length === 0 ? <Text style={ui.empty}>Nothing matches.</Text> : null}
           {items.map((item) => (
             <Pressable key={item.id} style={ui.card} onPress={() => edit(item)} testID={`pb-item-${item.id}`}>

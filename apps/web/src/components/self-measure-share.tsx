@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, DEMO_MODE } from "@/lib/api";
 
 type Share = { id: string; url: string; status: string; submittedAt: string | null };
 
@@ -20,7 +20,9 @@ export function SelfMeasureShare({ leadId, estimateId }: { leadId?: string; esti
       const data = await api<{ share: Share }>("/measure-shares", { method: "POST", body: JSON.stringify({ leadId, estimateId }) });
       setShares((current) => [data.share, ...current]);
       await navigator.clipboard.writeText(data.share.url).catch(() => undefined);
-      setMessage("Self-measure link copied. Send it to the homeowner.");
+      setMessage(DEMO_MODE
+        ? "Demo: link created. Nothing is sent. Preview the homeowner page below."
+        : "Self-measure link ready. Copy it or open the preview and send it to the homeowner.");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Couldn't create the link.");
     }
@@ -33,7 +35,7 @@ export function SelfMeasureShare({ leadId, estimateId }: { leadId?: string; esti
         <button type="button" className="font-semibold text-accent" data-testid="create-self-measure" onClick={() => void create()}>Create link</button>
       </div>
       <p className="mt-1 text-muted">The homeowner traces the garage or patio on their phone and the measurements land on this record.</p>
-      {message ? <p className="mt-1">{message}</p> : null}
+      {message ? <p className="mt-1" data-testid="self-measure-notice">{message}</p> : null}
       {shares.length ? (
         <ul className="mt-2 space-y-1">
           {shares.slice(0, 3).map((share) => (

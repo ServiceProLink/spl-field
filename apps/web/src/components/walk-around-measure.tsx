@@ -5,6 +5,7 @@ import { areaBreakdown, floorPlanFromArea, geometrySqFt, localPerimeterFt, MEASU
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { FloorPlanView } from "@/components/floor-plan";
+import { OptionPicker } from "@/components/option-picker";
 
 const SCALE = 8;
 const GRID_FT = { width: 40, height: 28 };
@@ -82,10 +83,8 @@ export function WalkAroundMeasure({ estimateId, leadId, onSaved, onClose }: { es
           </div>
           <button type="button" className="text-sm text-muted" onClick={onClose}>Close</button>
         </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {MEASURE_KINDS.map((item) => (
-            <button key={item.value} type="button" className={`rounded-full px-2 py-1 text-[11px] ${kind === item.value ? "bg-accent text-white" : "border border-line"}`} onClick={() => { setKind(item.value); setLabel(item.label.replace(/ \(.*\)$/, "")); }}>{item.label}</button>
-          ))}
+        <div className="mt-3">
+          <OptionPicker label="Area type" options={MEASURE_KINDS.map((item) => ({ id: item.value, label: item.label }))} value={kind} onChange={(id) => { const item = MEASURE_KINDS.find((row) => row.value === id); if (!item) return; setKind(item.value); setLabel(item.label.replace(/ \(.*\)$/, "")); }} allowEmpty={false} emptyLabel="Area type" testId="walk-around-kind" />
         </div>
         <input className="mt-2 h-9 w-full rounded border border-line px-2 text-sm" value={label} onChange={(event) => setLabel(event.target.value)} />
         <svg viewBox="0 0 320 224" className="mt-3 h-56 w-full cursor-crosshair rounded border border-line bg-[#f4f7fb]" onClick={addPoint} data-testid="walk-around-canvas">

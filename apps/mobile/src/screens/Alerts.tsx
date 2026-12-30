@@ -7,6 +7,7 @@ import { ui } from "../office/ui";
 import { colors, fonts } from "../theme";
 import { registerForPush } from "../push";
 import { askPushPermission, getPushPermission, PUSH_NATIVE_READY, type PushPermission } from "../pushNative";
+import { OptionPicker } from "../office/OptionPicker";
 
 /** HCP-style notification settings (Dec 9 2026) plus the recent alerts history. */
 type Alert = { id: string; kind: string; refId: string | null; title: string; body: string; createdAt: string; read: boolean; status?: string };
@@ -45,16 +46,7 @@ const QUIET_TIMES = Array.from({ length: 48 }, (_, index) => {
 
 function TimePicker({ value, onChange, testID }: { value: string; onChange: (value: string) => void; testID: string }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 6 }} testID={testID}>
-      {QUIET_TIMES.map((time) => {
-        const on = time.value === value;
-        return (
-          <Pressable key={time.value} onPress={() => onChange(time.value)} accessibilityRole="button" accessibilityState={{ selected: on }} style={[ui.chip, on && ui.chipOn]} testID={`${testID}-${time.value}`}>
-            <Text style={on ? ui.chipOnText : ui.chipText}>{time.label}</Text>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+    <OptionPicker options={QUIET_TIMES.map((time) => ({ id: time.value, label: time.label }))} value={value} onChange={(id) => { if (id) onChange(id); }} allowEmpty={false} emptyLabel="Time" testID={testID} closedLabel={QUIET_TIMES.find((time) => time.value === value)?.label ?? value} />
   );
 }
 

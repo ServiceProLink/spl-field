@@ -7,6 +7,7 @@ import { SignaturePad } from "../components/SignaturePad";
 import { useFeatures } from "../features";
 import { colors } from "../theme";
 import { confirmAction, ui } from "./ui";
+import { OptionPicker } from "./OptionPicker";
 
 /**
  * HCP-style card checkout on the phone (Dec 9 2026). Each piece is a company feature the owner switches on:
@@ -224,14 +225,16 @@ export function CheckoutCard({ invoiceId, customerId, balance, onPaid: onPaidOut
 
       {features.tips ? (
         <>
-          <Text style={ui.label}>Tip</Text>
-          <View style={[ui.row, { marginTop: 6, flexWrap: "wrap" }]}>
-            {([null, 10, 15, 20, "custom"] as const).map((pct) => (
-              <Pressable key={String(pct)} testID={`checkout-tip-${pct ?? "none"}`} onPress={() => setTipPct(pct)} style={[ui.chip, tipPct === pct && ui.chipOn]}>
-                <Text style={tipPct === pct ? ui.chipOnText : ui.chipText}>{pct === null ? "No tip" : pct === "custom" ? "Custom" : `${pct}%`}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <OptionPicker
+            label="Tip"
+            options={[{ id: "none", label: "No tip" }, { id: "10", label: "10%" }, { id: "15", label: "15%" }, { id: "20", label: "20%" }, { id: "custom", label: "Custom" }]}
+            value={tipPct === null ? "none" : String(tipPct)}
+            onChange={(id) => { if (!id) return; setTipPct(id === "none" ? null : id === "custom" ? "custom" : Number(id) as 10 | 15 | 20); }}
+            allowEmpty={false}
+            emptyLabel="No tip"
+            searchable={false}
+            testID="checkout-tip"
+          />
           {tipPct === "custom" ? <TextInput style={ui.input} keyboardType="decimal-pad" placeholder="Tip amount" value={customTip} onChangeText={setCustomTip} /> : null}
         </>
       ) : null}

@@ -96,6 +96,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [uploadError, setUploadError] = useState("");
   const [detectingFloor, setDetectingFloor] = useState(false);
   const [hintVisible, setHintVisible] = useState(true);
+  const [stageReady, setStageReady] = useState(false);
   const [engineReady, setEngineReady] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [photoSize, setPhotoSize] = useState({ width: 0, height: 0 });
@@ -226,6 +227,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     if (!engine || !engineReady) return;
     const token = ++paintSeq.current;
     canvasRef.current?.setAttribute("data-ready", "0");
+    setStageReady(false);
     void (async () => {
       try {
         if (uploadFile) {
@@ -237,6 +239,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
           }
           setPhotoSize({ width: image.naturalWidth || image.width, height: image.naturalHeight || image.height });
+          setStageReady(true);
           const scene = uploadSceneRef.current ?? detectUploadScene(image);
           uploadSceneRef.current = scene;
           await engine.showPhoto({
@@ -257,10 +260,12 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
           }
           setPhotoSize({ width: image.naturalWidth || image.width, height: image.naturalHeight || image.height });
+          setStageReady(true);
           await engine.showPhotoRoom(room);
           setHintVisible(true);
         }
         canvasRef.current?.setAttribute("data-ready", "1");
+        setStageReady(true);
         canvasRef.current?.setAttribute("data-room", uploadFile ? "upload" : room?.id ?? "");
         canvasRef.current?.setAttribute("data-blend", selected?.id ?? "");
       } catch (err) {
@@ -593,9 +598,12 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               </>
             ) : null}
             {photoCompare && hintVisible ? (
-              <p className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[12px] font-semibold text-white" data-testid="look-around-hint">
+              <p className="pointer-events-none absolute bottom-12 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[12px] font-semibold text-white" data-testid="look-around-hint">
                 Click & drag to pan
               </p>
+            ) : null}
+            {!stageReady && !webglError ? (
+              <p className="pointer-events-none absolute inset-0 z-20 grid place-items-center text-sm font-semibold text-white" data-testid="stage-loading">Loading floor…</p>
             ) : null}
           </div>
           {notice ? (
@@ -614,15 +622,14 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
         </section>
 
         <aside className="flex min-h-0 w-full flex-1 flex-col border-t border-line bg-white lg:h-full lg:w-[360px] lg:flex-none lg:overflow-y-auto lg:border-l lg:border-t-0" data-testid="visualizer-sidebar">
-          <div className="flex min-h-[6.75rem] shrink-0 gap-2 overflow-x-auto overflow-y-hidden border-b border-line px-3 py-2.5 lg:hidden" data-testid="mobile-swatch-strip">
-            {blends.slice(0, 16).map((blend) => (
-              <button key={blend.id} type="button" className={`flex w-[4.75rem] shrink-0 flex-col items-center gap-1 rounded-lg p-0.5 ${blend.id === selected?.id ? "ring-2 ring-ink/20" : ""}`} onClick={() => { setTab("blends"); setBlendId(blend.id); }}>
-                <span className={`block h-14 w-14 overflow-hidden rounded-lg border ${blend.id === selected?.id ? "border-ink" : "border-line"}`}>
-                  {blend.image ? <img alt="" src={blend.image} className="h-full w-full object-cover" /> : <span className="block h-full w-full" style={{ background: blend.colors[0] }} />}
-                </span>
-                <span className="w-full truncate text-center text-[10px] font-semibold leading-tight">{blend.name}</span>
-              </button>
-            ))}
+          <div className="shrink-0 border-b border-line px-3 py-2 lg:hidden" data-testid="mobile-swatch-strip">
+            <button type="button" className="flex w-full items-center gap-2 rounded-lg border border-line bg-white px-2 py-1.5 text-left" data-testid="mobile-swatch-open" onClick={() => { setTab("blends"); document.querySelector("[data-testid=blend-search]")?.scrollIntoView({ behavior: "smooth", block: "center" }); }}>
+              <span className="block h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-line">
+                {selected?.image ? <img alt="" src={selected.image} className="h-full w-full object-cover" /> : <span className="block h-full w-full" style={{ background: selected?.colors[0] ?? "#ccc" }} />}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{selected?.name ?? "Pick a color"}</span>
+              <span className="text-muted">▾</span>
+            </button>
           </div>
           <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto p-3">
             <label className="grid gap-1 text-[12px] font-semibold">
@@ -639,11 +646,13 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
                 </select>
               </label>
             ) : null}
-            <div className="flex flex-wrap gap-1">
-              {COLOR_FILTERS.map((item) => (
-                <button key={item} type="button" className={`rounded-full border px-2 py-0.5 text-[11px] ${filter === item ? "border-ink bg-ink text-white" : "border-line"}`} onClick={() => setFilter(filter === item ? null : item)}>{item}</button>
-              ))}
-            </div>
+            <label className="grid gap-1 text-[12px] font-semibold">
+              Color family
+              <select className="h-9 rounded-lg border border-line px-2" value={filter ?? ""} onChange={(event) => setFilter((event.target.value || null) as typeof filter)} data-testid="color-family">
+                <option value="">All colors</option>
+                {COLOR_FILTERS.map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
+            </label>
             <input className="h-9 rounded-lg border border-line px-2 text-sm" placeholder="Search blends" value={query} onChange={(event) => setQuery(event.target.value)} data-testid="blend-search" />
             <div className="flex gap-2">
               <button type="button" className={`flex-1 rounded-lg border px-2 py-1.5 text-[12px] font-bold ${tab === "blends" ? "border-ink" : "border-line"}`} onClick={() => setTab("blends")}>Blends</button>
@@ -805,9 +814,11 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       />
 
       {quoteOpen ? (
-        <div className="fixed inset-0 z-40 overflow-auto bg-ink/40 p-4" role="dialog" aria-modal="true">
-          <div className="mx-auto max-w-3xl">
-            <button type="button" className="mb-2 text-sm font-semibold text-white" onClick={() => setQuoteOpen(false)}>Close quote</button>
+        <div className="fixed inset-0 z-40 overflow-auto bg-ink/70 p-4 pt-6" role="dialog" aria-modal="true" data-testid="instant-quote-dialog">
+          <div className="mx-auto max-w-3xl rounded-2xl bg-white p-3 shadow-xl">
+            <div className="mb-2 flex justify-end">
+              <button type="button" className="min-h-11 rounded-lg border border-line px-3 text-sm font-semibold text-ink" data-testid="close-instant-quote" onClick={() => setQuoteOpen(false)}>Close quote</button>
+            </div>
             <InstantQuoteWidget slug={slug} blendName={selected?.name} system={tab === "customize" ? "flake" : system} />
           </div>
         </div>

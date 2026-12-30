@@ -7,6 +7,7 @@ import { api, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout, MAX_CONTENT_WIDTH } from "../theme";
 import { LightningBadge } from "../components/LightningBadge";
 import { statusForJob, useLightningBoard } from "../lightning";
+import { OptionPicker } from "../office/OptionPicker";
 
 const CACHE = "spl.cache.jobs";
 
@@ -78,12 +79,8 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
           <Text style={styles.title}>{scope === "today" ? "Today" : scope === "open" ? "Open jobs" : "Jobs"}</Text>
           <Text style={styles.date}>{dateLine}</Text>
           <TextInput testID="jobs-search" style={styles.search} placeholder="Search jobs" placeholderTextColor="rgba(255,255,255,0.55)" value={q} onChangeText={setQ} autoCapitalize="none" autoCorrect={false} clearButtonMode="while-editing" />
-          <View style={[styles.row, { flexWrap: "wrap" }]}>
-            {JOB_LIST_TABS.map((tab) => (
-              <Pressable key={tab.key} testID={`jobs-tab-${tab.key}`} accessibilityRole="button" accessibilityState={{ selected: scope === tab.key }} onPress={() => setScope(tab.key)} style={[styles.chip, scope === tab.key && styles.chipOn]}>
-                <Text style={scope === tab.key ? styles.chipOnText : styles.chipText}>{tab.label}</Text>
-              </Pressable>
-            ))}
+          <View style={{ marginTop: 8 }}>
+            <OptionPicker tone="dark" options={JOB_LIST_TABS.map((tab) => ({ id: tab.key, label: tab.label }))} value={scope} onChange={(id) => { if (id) setScope(id as JobListTab); }} allowEmpty={false} emptyLabel="Today" searchable={false} testID="jobs-status" closedLabel={JOB_LIST_TABS.find((tab) => tab.key === scope)?.label ?? "Today"} />
           </View>
         </View>
       </View>

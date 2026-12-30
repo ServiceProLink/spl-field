@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { fromZonedInput, toZonedInput } from "@/lib/zoned";
 import { RoutePlanner, RouteWhy, type RouteNote } from "@/components/route-planner";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
+import { OptionPicker } from "@/components/option-picker";
 
 type Summary = {
   id: string;
@@ -263,10 +264,8 @@ export default function AiRepPage() {
 
       <div className="mt-3 grid gap-3 lg:grid-cols-[320px_1fr]">
         <div className="rounded-lg border border-line bg-white">
-          <div className="flex flex-wrap gap-1 border-b border-line p-2">
-            {[["all", "All"], ["drafts", "Replies to approve"], ["pending_confirmation", "Holds"], ["active", "AI handling"], ["handed_off", "Needs office"], ["taken_over", "Taken over"], ["booked", "Booked"]].map(([value, label]) => (
-              <button key={value} type="button" className={`rounded-full px-2.5 py-1 text-[11px] ${filter === value ? "bg-tint font-semibold" : "text-muted hover:bg-search"}`} onClick={() => setFilter(value)}>{label}</button>
-            ))}
+          <div className="border-b border-line p-2">
+            <OptionPicker options={[["all", "All"], ["drafts", "Replies to approve"], ["pending_confirmation", "Holds"], ["active", "AI handling"], ["handed_off", "Needs office"], ["taken_over", "Taken over"], ["booked", "Booked"]].map(([id, label]) => ({ id: id!, label: label! }))} value={filter} onChange={(id) => { if (id) setFilter(id); }} allowEmpty={false} emptyLabel="All" searchable={false} testId="ai-rep-filter" />
           </div>
           <ul className="max-h-[640px] overflow-y-auto">
             {list.map((item) => (

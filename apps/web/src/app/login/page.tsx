@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { PasswordInput } from "@/components/password-input";
 import { API_URL, ApiError, DEMO_MODE, SIGNUP_CLOSED_TEXT, SUPPORT_EMAIL, SUPPORT_PHONE, SUPPORT_PHONE_TEL, enterDemo, fetchSignupOpen, fetchWithTimeout } from "@/lib/api";
 import { clearDemoSignedOut, isDemoSignedOut, markDemoSignedOut } from "@/lib/demo-sign-out";
 import { shouldAutoEnterDemo } from "@serviceprolink/shared";
@@ -123,7 +124,7 @@ export default function LoginPage() {
             </div>
             <div>
               <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+              <PasswordInput id="password" autoComplete="current-password" value={password} onChange={setPassword} required />
             </div>
             {error ? <p className="text-sm text-attention">{error}</p> : null}
             <Button className="w-full" type="submit" disabled={pending}>

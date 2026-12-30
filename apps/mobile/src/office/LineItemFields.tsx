@@ -1,10 +1,10 @@
-import { ARMORCOAT_FLAKE_COLORS, filterFlakeColors } from "@serviceprolink/shared";
-import { useMemo, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { ARMORCOAT_FLAKE_COLORS } from "@serviceprolink/shared";
+import { useState } from "react";
+import { View } from "react-native";
 import { Text, TextInput } from "../i18n";
-import { colors } from "../theme";
 import { useRevealFocusedInput } from "./KeyboardScroll";
 import { ui } from "./ui";
+import { OptionPicker } from "./OptionPicker";
 
 /** Description, color / flake, and notes for one existing line item. */
 export function LineItemFields({
@@ -24,9 +24,6 @@ export function LineItemFields({
 }) {
   const reveal = useRevealFocusedInput();
   const [colorQuery, setColorQuery] = useState(color);
-  // A saved color that is exactly a preset shouldn't hide the other choices.
-  const exact = ARMORCOAT_FLAKE_COLORS.some((name) => name.toLowerCase() === colorQuery.trim().toLowerCase());
-  const presets = useMemo(() => (exact ? [...ARMORCOAT_FLAKE_COLORS] : filterFlakeColors(colorQuery)), [colorQuery, exact]);
 
   return (
     <View style={{ marginTop: 8 }} testID={testID}>
@@ -55,28 +52,15 @@ export function LineItemFields({
         onFocus={() => reveal(120)}
       />
       {editable ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 6 }} keyboardShouldPersistTaps="handled">
-          {presets.map((name) => (
-            <Pressable
-              key={name}
-              onPress={() => {
-                setColorQuery(name);
-                onChange({ color: name });
-              }}
-              testID={`${testID}-preset-${name}`}
-              style={{
-                borderWidth: 1,
-                borderColor: color === name ? colors.accent : colors.line,
-                backgroundColor: color === name ? colors.tint : colors.panel,
-                borderRadius: 999,
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-              }}
-            >
-              <Text style={ui.hint}>{name}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+        <OptionPicker
+          label="Flake color"
+          options={ARMORCOAT_FLAKE_COLORS.map((name) => ({ id: name, label: name }))}
+          value={(ARMORCOAT_FLAKE_COLORS as readonly string[]).includes(color) ? color : null}
+          onChange={(name) => { if (!name) return; setColorQuery(name); onChange({ color: name }); }}
+          allowEmpty={false}
+          emptyLabel="Pick a flake color"
+          testID={`${testID}-preset`}
+        />
       ) : null}
       <Text style={ui.hint}>Notes</Text>
       <TextInput

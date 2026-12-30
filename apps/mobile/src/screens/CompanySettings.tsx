@@ -6,6 +6,7 @@ import { confirmAction, ui } from "../office/ui";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
 import { featureOn } from "../features";
+import { OptionPicker } from "../office/OptionPicker";
 
 /**
  * Company settings on the phone (step 5), for people with "Update company settings" (dispatchers by default).
@@ -290,15 +291,8 @@ export function CompanySettingsScreen({ onBack }: { onBack: () => void }) {
 
       <Text style={ui.section}>Invoice payment terms</Text>
       <Text style={ui.hint}>Sets the due date on new invoices. You can still change it on any invoice.</Text>
-      <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 8 }]} testID="co-terms">
-        {[0, 7, 14, 15, 30].map((days) => {
-          const on = (form.defaultPaymentTermsDays ?? 14) === days;
-          return (
-            <Pressable key={days} testID={`co-terms-${days}`} onPress={() => setForm({ ...form, defaultPaymentTermsDays: days })} style={on ? ui.chipOn : ui.chip}>
-              <Text style={on ? ui.chipOnText : ui.chipText}>{termsLabel(days)}</Text>
-            </Pressable>
-          );
-        })}
+      <View testID="co-terms">
+        <OptionPicker options={[0, 7, 14, 15, 30].map((days) => ({ id: String(days), label: termsLabel(days) }))} value={String(form.defaultPaymentTermsDays ?? 14)} onChange={(id) => { if (id) setForm({ ...form, defaultPaymentTermsDays: Number(id) }); }} allowEmpty={false} emptyLabel="Payment terms" searchable={false} testID="co-terms-picker" />
       </View>
 
       <Text style={ui.section}>Payment receipts</Text>

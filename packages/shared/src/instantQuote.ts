@@ -96,11 +96,15 @@ export function buildInstantQuote(input: {
 }): InstantQuote {
   const squareFeet = Math.max(0, Math.round((Number(input.squareFeet) || 0) * 10) / 10);
   const ranked = input.items
-    .filter((item) => isSqFt(item.unit) && Number(item.unitPrice) > 0)
+    .filter((item) => item.kind !== "material" && isSqFt(item.unit) && Number(item.unitPrice) > 0)
     .map((item) => ({ item, score: scoreItem(item, input.space, input.system) }))
     .sort((a, b) => b.score - a.score || a.item.unitPrice - b.item.unitPrice);
+  const spaceHint = SPACE_HINTS[input.space];
+  const spaceMatched = spaceHint
+    ? ranked.filter((row) => spaceHint.some((hint) => haystack(row.item).includes(hint))).map((row) => row.item)
+    : [];
   const matched = ranked.filter((row) => row.score >= 4).map((row) => row.item);
-  const pool = (matched.length ? matched : ranked.map((row) => row.item)).slice().sort((a, b) => a.unitPrice - b.unitPrice);
+  const pool = (spaceMatched.length ? spaceMatched : matched.length ? matched : ranked.map((row) => row.item)).slice().sort((a, b) => a.unitPrice - b.unitPrice);
   const unique: QuotePriceItem[] = [];
   for (const item of pool) {
     if (!unique.some((row) => row.id === item.id)) unique.push(item);

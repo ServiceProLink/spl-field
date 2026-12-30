@@ -9,6 +9,7 @@ import { colorForName, initials } from "@/lib/palette";
 import { companyTz, useCompanyTimeZone } from "@/lib/company-tz";
 import { LightningBadge } from "@/components/lightning-badge";
 import { statusForJob, useLightningBoard } from "@/lib/lightning";
+import { OptionPicker } from "@/components/option-picker";
 
 const PAGE_SIZE = 200;
 const TABS = ["all", "scheduled", "unscheduled", "in_progress", "complete"] as const;
@@ -56,11 +57,7 @@ export default function JobsPage() {
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         <input className="h-8 rounded-full border border-line px-3 text-xs" placeholder="Search jobs" value={q} onChange={(event) => setQ(event.target.value)} />
-        {TABS.map((item) => (
-          <button key={item} className={`rounded-full px-3 py-1 text-[11px] ${tab === item ? "bg-tint font-semibold" : "bg-white"}`} type="button" onClick={() => setTab(item)}>
-            {item.replace("_", " ")}
-          </button>
-        ))}
+        <OptionPicker className="w-44" options={TABS.map((item) => ({ id: item, label: item.replace("_", " ") }))} value={tab} onChange={(id) => { if (id) setTab(id as (typeof TABS)[number]); }} allowEmpty={false} emptyLabel="all" searchable={false} testId="jobs-filter" />
       </div>
       <div className="spl-table-wrap mt-3 overflow-x-auto rounded-lg border border-line bg-white">
         <table className="w-full text-left text-[12px]">

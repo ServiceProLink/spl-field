@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { AddTeamMember } from "@/components/add-team-member";
+import { OptionPicker } from "@/components/option-picker";
 
 export type LeadSource = { id: string; name: string; archived: boolean; position: number };
 type SourcesPayload = { sources: LeadSource[]; serviceTypes: string[] };
@@ -22,6 +24,10 @@ export function useLeadSources(): SourcesPayload {
 
 export function refreshLeadSources() {
   sourcesCache = null;
+}
+
+export function refreshTeamMembers() {
+  teamCache = null;
 }
 
 /** Active team members (office only; others get an empty list). */
@@ -46,13 +52,19 @@ export function SourceSelect({ value, onChange, label = "Lead source", className
   const { sources } = useLeadSources();
   const current = value ?? "";
   const known = sources.some((source) => source.name === current);
-  return (
-    <select aria-label={label} className={className} value={current} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-      <option value="">{emptyLabel}</option>
-      {current && !known ? <option value={current}>{current} (not on list)</option> : null}
-      {sources.map((source) => <option key={source.id} value={source.name}>{source.name}</option>)}
-    </select>
-  );
+  const options = [
+    ...(current && !known ? [{ id: current, label: `${current} (not on list)` }] : []),
+    ...sources.map((source) => ({ id: source.name, label: source.name })),
+  ];
+  if (options.length <= 4) {
+    return (
+      <select aria-label={label} className={className} value={current} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
+        <option value="">{emptyLabel}</option>
+        {options.map((source) => <option key={source.id} value={source.id}>{source.label}</option>)}
+      </select>
+    );
+  }
+  return <OptionPicker label={label} options={options} value={current || null} onChange={onChange} emptyLabel={emptyLabel} disabled={disabled} searchable testId="lead-source" />;
 }
 
 export function ServiceTypeSelect({ value, onChange, label = "Service type", className = BASE, disabled }: SelectProps) {
@@ -68,24 +80,44 @@ export function ServiceTypeSelect({ value, onChange, label = "Service type", cla
 
 export function MemberSelect({ value, onChange, label = "Team member", className = BASE, disabled, emptyLabel = "Unassigned" }: SelectProps) {
   const members = useTeamMembers();
+  const [extra, setExtra] = useState<Member[]>([]);
+  const list = [...members, ...extra.filter((person) => !members.some((member) => member.id === person.id))];
   return (
-    <select aria-label={label} className={className} value={value ?? ""} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
-      <option value="">{emptyLabel}</option>
-      {members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-    </select>
+    <div className={className.includes("w-full") ? "w-full" : undefined}>
+      <OptionPicker
+        label={label}
+        options={list.map((member) => ({ id: member.id, label: member.name }))}
+        value={value || null}
+        onChange={onChange}
+        emptyLabel={emptyLabel}
+        disabled={disabled}
+        searchable
+        testId={`member-${label.toLowerCase().replace(/\s+/g, "-")}`}
+        footer={<AddTeamMember onAdded={(person) => { refreshTeamMembers(); setExtra((current) => [...current, { id: person.id, name: person.name, role: "crew_member", active: true }]); onChange(person.id); }} />}
+      />
+    </div>
   );
 }
 
-/** Pick several team members (tap to toggle). "Unassigned" clears the list. */
+/** Pick several team members. "Unassigned" clears the list. */
 export function MemberMultiSelect({ value, onChange, disabled, label = "Assigned to" }: { value: string[]; onChange: (ids: string[]) => void; disabled?: boolean; label?: string }) {
   const members = useTeamMembers();
-  const chip = (text: string, on: boolean, onClick: () => void, key: string) => (
-    <button key={key} type="button" disabled={disabled} aria-pressed={on} onClick={onClick} className={`rounded-full border px-3 py-1 text-[12px] ${on ? "border-accent bg-accent text-white" : "border-line bg-white text-ink"}`}>{text}</button>
-  );
+  const [extra, setExtra] = useState<Member[]>([]);
+  const list = [...members, ...extra.filter((person) => !members.some((member) => member.id === person.id))];
   return (
-    <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
-      {chip("Unassigned", value.length === 0, () => onChange([]), "none")}
-      {members.map((member) => chip(member.name, value.includes(member.id), () => onChange(value.includes(member.id) ? value.filter((id) => id !== member.id) : [...value, member.id]), member.id))}
+    <div>
+      <OptionPicker
+        label={label}
+        multiple
+        options={list.map((member) => ({ id: member.id, label: member.name }))}
+        values={value}
+        onChangeMany={onChange}
+        emptyLabel="Unassigned"
+        disabled={disabled}
+        searchable
+        testId="member-multi"
+        footer={<AddTeamMember testId="add-team-member-multi" onAdded={(person) => { refreshTeamMembers(); setExtra((current) => [...current, { id: person.id, name: person.name, role: "crew_member", active: true }]); onChange([...value, person.id]); }} />}
+      />
     </div>
   );
 }

@@ -9,6 +9,8 @@ import { KeyboardScrollView } from "./KeyboardScroll";
 import { AuthImage } from "./Photos";
 import { ui } from "./ui";
 import { colors, fonts } from "../theme";
+import { OptionPicker } from "./OptionPicker";
+import { TeamPicker } from "./TeamPicker";
 
 /**
  * "Flag a photo issue" form (Dec 9 2026): pick a job (or it's fixed when opened from a job's photos), take or choose up to 3
@@ -191,14 +193,7 @@ export function FlagIssueSheet({
             </View>
           ) : null}
 
-          <Text style={ui.section}>Category</Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-            {options.categories.map((item) => (
-              <Pressable key={item.key} onPress={() => setCategory(item.key)} style={category === item.key ? [ui.chip, ui.chipOn] : ui.chip} testID={`flag-issue-category-${item.key}`}>
-                <Text style={category === item.key ? ui.chipOnText : ui.chipText}>{item.label}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <OptionPicker label="Category" options={options.categories.map((item) => ({ id: item.key, label: item.label }))} value={category} onChange={(id) => { if (id) setCategory(id); }} allowEmpty={false} emptyLabel="Category" testID="flag-issue-category" />
 
           <Text style={ui.section}>Urgency</Text>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
@@ -209,15 +204,7 @@ export function FlagIssueSheet({
             ))}
           </View>
 
-          <Text style={ui.section}>Assign to (optional)</Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
-            <Pressable onPress={() => setAssignee(null)} style={assignee === null ? [ui.chip, ui.chipOn] : ui.chip}><Text style={assignee === null ? ui.chipOnText : ui.chipText}>Nobody yet</Text></Pressable>
-            {options.people.map((person) => (
-              <Pressable key={person.id} onPress={() => setAssignee(person.id)} style={assignee === person.id ? [ui.chip, ui.chipOn] : ui.chip} testID={`flag-issue-person-${person.id}`}>
-                <Text style={assignee === person.id ? ui.chipOnText : ui.chipText}>{person.name}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <TeamPicker label="Assign to (optional)" people={options.people} value={assignee} onChange={setAssignee} emptyLabel="Nobody yet" testID="flag-issue-person" />
 
           <Text style={ui.section}>Note</Text>
           <TextInput value={note} onChangeText={setNote} placeholder="What's wrong? e.g. Cracks near the garage door need filling first" style={[ui.input, { minHeight: 80, textAlignVertical: "top" }]} multiline maxLength={1000} testID="flag-issue-note" />

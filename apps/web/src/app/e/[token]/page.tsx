@@ -6,6 +6,7 @@ import { API_URL } from "@/lib/api";
 import { money } from "@/lib/palette";
 import { PayBox, PaymentBadge, type PublicPaymentOptions } from "@/components/demo-pay-form";
 import { FinancingCallout } from "@/components/financing-callout";
+import { OptionPicker } from "@/components/option-picker";
 
 type OptionTotals = { subtotal: number; discount: number; tax: number; total: number; deposit: number; depositPercent: number | null; monthly?: number | null };
 type PublicLine = { id: string; name: string; description: string | null; qty: number; unitPrice: number; total: number; optional?: boolean; optionalDefault?: boolean };
@@ -319,19 +320,33 @@ export default function PublicEstimatePage() {
             {estimate.offerFlakePicker ? (
               <fieldset className="mt-4" data-testid="flake-picker">
                 <legend className="text-sm font-semibold">Pick your flake color</legend>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {(estimate.flakeSwatches ?? []).map((swatch) => (
-                    <button
-                      key={swatch.id}
-                      type="button"
-                      className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-[12px] ${flakeColor === swatch.name ? "border-accent bg-tint/40 ring-2 ring-accent/20" : "border-line"}`}
-                      onClick={() => setFlakeColor(swatch.name)}
-                    >
-                      <span className="h-4 w-4 rounded-full border border-black/10" style={{ background: swatch.hex }} />
-                      {swatch.name}
-                    </button>
-                  ))}
-                </div>
+                {(estimate.flakeSwatches ?? []).length > 4 ? (
+                  <div className="mt-2">
+                    <OptionPicker
+                      options={(estimate.flakeSwatches ?? []).map((swatch) => ({ id: swatch.name, label: swatch.name, swatch: swatch.hex }))}
+                      value={flakeColor || null}
+                      onChange={(name) => { if (name) setFlakeColor(name); }}
+                      allowEmpty={false}
+                      emptyLabel="Pick a flake color"
+                      searchable
+                      testId="public-flake-color"
+                    />
+                  </div>
+                ) : (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {(estimate.flakeSwatches ?? []).map((swatch) => (
+                      <button
+                        key={swatch.id}
+                        type="button"
+                        className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-[12px] ${flakeColor === swatch.name ? "border-accent bg-tint/40 ring-2 ring-accent/20" : "border-line"}`}
+                        onClick={() => setFlakeColor(swatch.name)}
+                      >
+                        <span className="h-4 w-4 rounded-full border border-black/10" style={{ background: swatch.hex }} />
+                        {swatch.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </fieldset>
             ) : null}
             <div className="mt-4 flex items-baseline justify-between border-t border-line pt-4">

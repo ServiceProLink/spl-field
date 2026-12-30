@@ -10,6 +10,7 @@ import { CheckoutCard, RefundButton } from "../office/Checkout";
 import { confirmAction, ui } from "../office/ui";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
+import { OptionPicker } from "../office/OptionPicker";
 
 /**
  * Invoices and payments on the phone (step 4). Same endpoints as the web:
@@ -116,12 +117,8 @@ export function InvoicesScreen({ onOpen, onOpenJobInvoice, onBack }: { onOpen: (
       <Pressable onPress={onBack}><Text style={ui.back}>‹ More</Text></Pressable>
       <Text style={ui.title}>Invoices</Text>
       <Text style={ui.meta}>{invoices.length} invoice{invoices.length === 1 ? "" : "s"} · {formatMoney(due)} due</Text>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingVertical: 10 }}>
-        {FILTERS.map((item) => (
-          <Pressable key={item.key} testID={`inv-filter-${item.key}`} onPress={() => setFilter(item.key)} style={{ borderWidth: 1, borderColor: filter === item.key ? colors.accent : colors.line, backgroundColor: filter === item.key ? colors.accent : colors.panel, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6 }}>
-            <Text style={filter === item.key ? ui.chipOnText : ui.secondaryText}>{item.label}</Text>
-          </Pressable>
-        ))}
+      <View style={{ paddingVertical: 10 }}>
+        <OptionPicker options={FILTERS.map((item) => ({ id: item.key, label: item.label }))} value={filter} onChange={(id) => { if (id) setFilter(id as typeof filter); }} allowEmpty={false} emptyLabel="All" searchable={false} testID="invoices-filter" closedLabel={FILTERS.find((item) => item.key === filter)?.label ?? "All"} />
       </View>
       {error ? <Text style={ui.error}>{error}</Text> : null}
       {!loading && !error && shown.length === 0 ? <Text style={ui.empty}>No {filter === "all" ? "" : `${FILTERS.find((f) => f.key === filter)?.label.toLowerCase()} `}invoices.</Text> : null}

@@ -1,10 +1,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.CAMERA" />
+  <!-- AR Optional: phones without ARCore can still install SPL Field and type measurements. -->
+  <queries>
+    <package android:name="com.google.ar.core" />
+    <intent>
+      <action android:name="android.intent.action.VIEW" />
+      <data android:scheme="market" />
+    </intent>
+  </queries>
   <application>
+    <meta-data android:name="com.google.ar.core" android:value="optional" />
     <activity
       android:name=".ArMeasureActivity"
       android:exported="false"
-      android:screenOrientation="portrait"
+      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode|keyboardHidden|layoutDirection"
+      android:screenOrientation="fullUser"
       android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
   </application>
 </manifest>

@@ -419,10 +419,14 @@ export function inviteStaff(deps: AppDeps, user: SessionUser, input: Record<stri
   if (user.role !== "owner" && user.role !== "dispatcher") throw new ApiError(403, "FORBIDDEN", "Only the office can invite staff.");
   const name = cleanText(input.name, 80);
   const email = cleanText(input.email, 160).toLowerCase();
+  const phoneRaw = cleanText(input.phone, 30);
+  const phone = phoneRaw ? normalizePhone(phoneRaw) : null;
   const role = (["dispatcher", "crew_lead", "crew_member", "owner"].includes(String(input.role)) ? String(input.role) : "crew_member") as Role;
   if (role === "owner" && user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can invite another owner.");
   if (name.length < 2) throw new ApiError(400, "BAD_NAME", "Enter the person's name.");
-  if (!validEmail(email)) throw new ApiError(400, "BAD_EMAIL", "Enter a valid email.");
+  if (!email && !phoneRaw) throw new ApiError(400, "BAD_EMAIL", "Enter an email or a phone number.");
+  if (!validEmail(email)) throw new ApiError(400, "BAD_EMAIL", "Enter a valid email so they can sign in. A phone number is saved on their profile.");
+  if (phoneRaw && !phone) throw new ApiError(400, "BAD_PHONE", "Enter a valid phone number.");
   if (one(deps.db, `SELECT id FROM users WHERE company_id = ? AND lower(email) = ?`, user.companyId, email)) {
     throw new ApiError(409, "EMAIL_TAKEN", "Someone on this team already uses that email.");
   }
@@ -436,12 +440,13 @@ export function inviteStaff(deps: AppDeps, user: SessionUser, input: Record<stri
     run(
       deps.db,
       `INSERT INTO users (id, company_id, office_id, name, email, phone, role, password_hash, active, must_change_password, notes, created_at, permissions_json)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 1, 1, 'Invited.', ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'Invited.', ?, ?)`,
       userId,
       user.companyId,
       office?.default_office_id ?? null,
       name,
       email,
+      phone,
       role,
       hashPassword(randomBytes(24).toString("hex")),
       now.toISOString(),

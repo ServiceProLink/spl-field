@@ -11,6 +11,7 @@ import { runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 import { confirmAction, ui } from "./ui";
 import { FlagIssueSheet } from "./FlagIssueSheet";
+import { OptionPicker } from "./OptionPicker";
 
 /**
  * Photos for every role. On a job: Before / Prep / Moisture Check / During / After / Issue. On an estimate: Site / Measurement / Issue.
@@ -224,13 +225,17 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
       {adding ? (
         <View style={ui.card} testID="photos-panel">
           <Text style={ui.cardTitle}>Add photos</Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-            {categories.map((item) => (
-              <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: category === item.key }} testID={`photo-cat-${item.key}`} onPress={() => setCategory(item.key)} style={[{ borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 14, alignItems: "center" }, category === item.key && { borderColor: colors.accent, backgroundColor: colors.tint }]}>
-                <Text style={ui.secondaryText}>{item.label}</Text>
-              </Pressable>
-            ))}
-          </View>
+          {categories.length > 4 ? (
+            <OptionPicker label="Photo category" options={categories.map((item) => ({ id: item.key, label: item.label }))} value={category} onChange={(id) => { if (id) setCategory(id as PhotoCategory); }} allowEmpty={false} emptyLabel="Category" searchable={false} testID="photo-category" />
+          ) : (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+              {categories.map((item) => (
+                <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: category === item.key }} testID={`photo-cat-${item.key}`} onPress={() => setCategory(item.key)} style={[{ borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.panel, borderRadius: 10, paddingVertical: 8, paddingHorizontal: 14, alignItems: "center" }, category === item.key && { borderColor: colors.accent, backgroundColor: colors.tint }]}>
+                  <Text style={ui.secondaryText}>{item.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           <View style={ui.row}>
             <Pressable accessibilityRole="button" style={ui.secondary} onPress={() => void pick("camera")} testID="photos-camera"><Text style={ui.secondaryText}>Take photo</Text></Pressable>
             <Pressable accessibilityRole="button" style={ui.secondary} onPress={() => void pick("library")} testID="photos-library"><Text style={ui.secondaryText}>Choose from library</Text></Pressable>

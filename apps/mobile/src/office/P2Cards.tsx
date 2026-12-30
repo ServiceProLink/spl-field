@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api } from "../api";
 import { ui } from "./ui";
+import { OptionPicker } from "./OptionPicker";
 
 /** HCP P2 gaps (Dec 8, 2026): estimate templates (11), add-on estimate (12), job tags (16), more addresses per customer (17). Office only; nothing here messages a customer. */
 const msg = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -115,7 +116,9 @@ export function JobTagsCard({ jobId, tags, onChanged }: { jobId: string; tags: s
         {list.map((tag) => (
           <Pressable key={tag} style={ui.chipOn} testID={`job-tag-${tag}`} onPress={() => void save(list.filter((value) => value !== tag))}><Text style={ui.chipOnText}>{tag} ✕</Text></Pressable>
         ))}
-        {suggestions.map((tag) => (
+        {suggestions.length > 4 ? (
+          <OptionPicker options={suggestions.map((tag) => ({ id: tag, label: tag }))} value={null} onChange={(tag) => { if (tag) void save([...list, tag]); }} allowEmpty={false} emptyLabel="Add a saved tag" testID="job-tag-pick" />
+        ) : suggestions.map((tag) => (
           <Pressable key={`s-${tag}`} style={ui.chip} onPress={() => void save([...list, tag])}><Text style={ui.chipText}>+ {tag}</Text></Pressable>
         ))}
       </View>

@@ -5,6 +5,8 @@ import { Text } from "../i18n";
 import { api, companyTimeZone } from "../api";
 import { colors } from "../theme";
 import { confirmAction, ui } from "./ui";
+import { OptionPicker } from "./OptionPicker";
+import { TeamPicker } from "./TeamPicker";
 
 /** HCP gap 3: a job with more than one visit (prep day, coating day, return trip...). Visit 1 is the job's own time. */
 type Visit = { id: string | null; calendarId: string; primary: boolean; label: string; scheduledStart: string | null; scheduledEnd: string | null; assigneeUserId: string | null; assigneeName: string | null; crewId: string | null; crewName: string | null; note: string | null };
@@ -124,26 +126,8 @@ export function VisitsCard({ jobId, onChanged }: { jobId: string; onChanged?: ()
       ) : null}
       {adding ? (
         <View style={{ marginTop: 10 }} testID="visit-form">
-          <Text style={ui.label}>Day</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
-            {days.map((key) => (
-              <Pressable key={key} onPress={() => setDay(key)} style={[day === key ? ui.chipOn : ui.chip, { marginRight: 6 }]} testID={`visit-day-${key}`}>
-                <Text style={day === key ? ui.chipOnText : ui.chipText}>{formatDayKey(key)}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-          <Text style={[ui.label, { marginTop: 8 }]}>Start</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 6 }}>
-            {DISPATCH_TIMES.map((slot) => {
-              const on = slot.hour === time.hour && slot.minute === time.minute;
-              return (
-                <Pressable key={slot.label} onPress={() => setTime({ hour: slot.hour, minute: slot.minute })} style={[on ? ui.chipOn : ui.chip, { marginRight: 6 }]}>
-                  <Text style={on ? ui.chipOnText : ui.chipText}>{slot.label}</Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-          <Text style={[ui.label, { marginTop: 8 }]}>Length</Text>
+          <OptionPicker label="Day" options={days.map((key) => ({ id: key, label: formatDayKey(key) }))} value={day || null} onChange={(id) => { if (id) setDay(id); }} allowEmpty={false} emptyLabel="Day" testID="visit-day" />
+          <OptionPicker label="Start" options={DISPATCH_TIMES.map((slot) => ({ id: `${slot.hour}:${slot.minute}`, label: slot.label }))} value={`${time.hour}:${time.minute}`} onChange={(id) => { if (!id) return; const [hour, minute] = id.split(":").map(Number); setTime({ hour: hour!, minute: minute! }); }} allowEmpty={false} emptyLabel="Start" testID="visit-start" />
           <View style={[ui.row, { gap: 6, marginTop: 6, flexWrap: "wrap" }]}>
             {LENGTHS.map((value) => (
               <Pressable key={value} onPress={() => setHours(value)} style={hours === value ? ui.chipOn : ui.chip}>
@@ -152,30 +136,10 @@ export function VisitsCard({ jobId, onChanged }: { jobId: string; onChanged?: ()
             ))}
           </View>
           {people.length ? (
-            <>
-              <Text style={[ui.label, { marginTop: 8 }]}>Who</Text>
-              <View style={[ui.row, { gap: 6, marginTop: 6, flexWrap: "wrap" }]}>
-                <Pressable onPress={() => setAssignee(undefined)} style={assignee === undefined ? ui.chipOn : ui.chip}><Text style={assignee === undefined ? ui.chipOnText : ui.chipText}>Same as job</Text></Pressable>
-                {people.map((person) => (
-                  <Pressable key={person.id} onPress={() => setAssignee(person.id)} style={assignee === person.id ? ui.chipOn : ui.chip}>
-                    <Text style={assignee === person.id ? ui.chipOnText : ui.chipText}>{person.name}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </>
+            <TeamPicker label="Who" people={people} value={assignee ?? null} onChange={(id) => setAssignee(id ?? undefined)} onPersonAdded={(person) => setPeople((current) => current.some((item) => item.id === person.id) ? current : [...current, { ...person, role: "crew_member" }])} emptyLabel="Same as job" testID="visit-who" />
           ) : null}
           {crews.length ? (
-            <>
-              <Text style={[ui.label, { marginTop: 8 }]}>Crew</Text>
-              <View style={[ui.row, { gap: 6, marginTop: 6, flexWrap: "wrap" }]}>
-                <Pressable onPress={() => setCrew(undefined)} style={crew === undefined ? ui.chipOn : ui.chip}><Text style={crew === undefined ? ui.chipOnText : ui.chipText}>Same as job</Text></Pressable>
-                {crews.map((item) => (
-                  <Pressable key={item.id} onPress={() => setCrew(item.id)} style={crew === item.id ? ui.chipOn : ui.chip}>
-                    <Text style={crew === item.id ? ui.chipOnText : ui.chipText}>{item.name}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </>
+            <OptionPicker label="Crew" options={crews.map((item) => ({ id: item.id, label: item.name }))} value={crew ?? null} onChange={(id) => setCrew(id ?? undefined)} emptyLabel="Same as job" testID="visit-crew" />
           ) : null}
           <View style={[ui.row, { gap: 8, marginTop: 10 }]}>
             <Pressable disabled={busy || !day} onPress={() => void save()} style={[ui.primary, { flex: 1 }, busy ? ui.disabled : null]} testID="visit-save">

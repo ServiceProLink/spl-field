@@ -6,6 +6,8 @@ import { SystemSafeArea } from "../components/SystemSafeArea";
 import { api, companyTimeZone } from "../api";
 import { colors } from "../theme";
 import { ui } from "./ui";
+import { OptionPicker } from "./OptionPicker";
+import { TeamPicker } from "./TeamPicker";
 
 type Person = { id: string; name: string; role: string };
 type Crew = { id: string; name: string };
@@ -212,44 +214,33 @@ export function ScheduleJobSheet({
           ) : null}
           {savedMessage ? null : !ready ? <Text style={ui.meta}>Loading…</Text> : (
             <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
-              <Text style={ui.section}>Day</Text>
-              {row(days.map((key) => chip(key === today ? "Today" : formatDayKey(key), day === key, () => setDay(key), `schedule-day-${key}`)))}
-
-              <Text style={ui.section}>Start time</Text>
-              {row(DISPATCH_TIMES.map((time) => chip(time.label, start.hour === time.hour && start.minute === time.minute, () => setStart({ hour: time.hour, minute: time.minute }), `schedule-start-${time.hour}-${time.minute}`)))}
-
-              <Text style={ui.section}>How long</Text>
-              <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
-                {DURATIONS.map((d) => chip(d.label, mode === "duration" && hours === d.hours, () => { setMode("duration"); setHours(d.hours); }, `schedule-duration-${d.hours}`))}
-                {chip("Multi-day / set end", mode === "end", () => { setMode("end"); if (endDayOffset === 0 && (end.hour < start.hour || (end.hour === start.hour && end.minute <= start.minute))) setEnd({ hour: Math.min(start.hour + 4, 18), minute: start.minute }); }, "schedule-mode-end")}
-              </View>
+              <OptionPicker label="Day" options={days.map((key) => ({ id: key, label: key === today ? "Today" : formatDayKey(key) }))} value={day || null} onChange={(id) => { if (id) setDay(id); }} allowEmpty={false} emptyLabel="Pick a day" testID="schedule-day" />
+              <OptionPicker label="Start time" options={DISPATCH_TIMES.map((time) => ({ id: `${time.hour}:${time.minute}`, label: time.label }))} value={`${start.hour}:${start.minute}`} onChange={(id) => { if (!id) return; const [hour, minute] = id.split(":").map(Number); setStart({ hour: hour!, minute: minute! }); }} allowEmpty={false} emptyLabel="Start" testID="schedule-start" />
+              <OptionPicker
+                label="How long"
+                options={[...DURATIONS.map((d) => ({ id: `h${d.hours}`, label: d.label })), { id: "end", label: "Multi-day / set end" }]}
+                value={mode === "end" ? "end" : `h${hours}`}
+                onChange={(id) => {
+                  if (!id) return;
+                  if (id === "end") { setMode("end"); if (endDayOffset === 0 && (end.hour < start.hour || (end.hour === start.hour && end.minute <= start.minute))) setEnd({ hour: Math.min(start.hour + 4, 18), minute: start.minute }); }
+                  else { setMode("duration"); setHours(Number(id.slice(1))); }
+                }}
+                allowEmpty={false}
+                emptyLabel="How long"
+                testID="schedule-duration"
+              />
               {mode === "end" ? (
                 <>
-                  <Text style={ui.section}>Ends on</Text>
-                  {row([0, 1, 2, 3, 4, 5, 6].map((offset) => chip(offset === 0 ? "Same day" : offset === 1 ? "Next day" : `${offset} days later`, endDayOffset === offset, () => setEndDayOffset(offset), `schedule-endday-${offset}`)))}
-                  <Text style={ui.section}>End time</Text>
-                  {row(DISPATCH_TIMES.map((time) => chip(time.label, end.hour === time.hour && end.minute === time.minute, () => setEnd({ hour: time.hour, minute: time.minute }), `schedule-end-${time.hour}-${time.minute}`)))}
+                  <OptionPicker label="Ends on" options={[0, 1, 2, 3, 4, 5, 6].map((offset) => ({ id: String(offset), label: offset === 0 ? "Same day" : offset === 1 ? "Next day" : `${offset} days later` }))} value={String(endDayOffset)} onChange={(id) => { if (id) setEndDayOffset(Number(id)); }} allowEmpty={false} emptyLabel="Ends on" testID="schedule-endday" />
+                  <OptionPicker label="End time" options={DISPATCH_TIMES.map((time) => ({ id: `${time.hour}:${time.minute}`, label: time.label }))} value={`${end.hour}:${end.minute}`} onChange={(id) => { if (!id) return; const [hour, minute] = id.split(":").map(Number); setEnd({ hour: hour!, minute: minute! }); }} allowEmpty={false} emptyLabel="End time" testID="schedule-end" />
                 </>
               ) : null}
 
               {people.length ? (
-                <>
-                  <Text style={ui.section}>Assigned to</Text>
-                  <Text style={ui.hint}>Tap each person who is on this job. Tap again to remove.</Text>
-                  <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
-                    {chip("Unassigned", personIds.length === 0, () => setPersonIds([]), "schedule-person-none")}
-                    {people.map((person) => chip(person.name, personIds.includes(person.id), () => togglePerson(person.id), `schedule-person-${person.id}`))}
-                  </View>
-                </>
+                <TeamPicker label="Assigned to" people={people} multiple values={personIds} onChangeMany={setPersonIds} onPersonAdded={(person) => setPeople((current) => current.some((item) => item.id === person.id) ? current : [...current, { ...person, role: "crew_member" }])} testID="schedule-person" />
               ) : null}
               {crews.length ? (
-                <>
-                  <Text style={ui.section}>Crew</Text>
-                  <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
-                    {chip("No crew", crew === null, () => setCrew(null), "schedule-crew-none")}
-                    {crews.map((c) => chip(c.name, crew === c.id, () => setCrew(c.id), `schedule-crew-${c.id}`))}
-                  </View>
-                </>
+                <OptionPicker label="Crew" options={crews.map((c) => ({ id: c.id, label: c.name }))} value={crew} onChange={setCrew} emptyLabel="No crew" testID="schedule-crew" />
               ) : null}
 
               <View style={[ui.card, { marginTop: 12 }]} testID="schedule-summary">

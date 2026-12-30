@@ -10,6 +10,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { dateKeyInZone, displayPhone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
 import { api } from "@/lib/api";
+import { OptionPicker } from "@/components/option-picker";
 import { companyTz } from "@/lib/company-tz";
 
 type Row = {
@@ -431,7 +432,13 @@ function InboxInner() {
                     {suggestError ? (
                       <div className="mb-2 rounded-lg border border-line p-2 text-[12px]"><span className="text-red-700">{suggestError}</span> <button type="button" onClick={() => void suggest()} className="ml-1 font-semibold text-muted hover:text-ink">↻ Try again</button></div>
                     ) : null}
-                    {composeMode === "sms" && (showQuick || !thread.aiSuggest) ? <div className="mb-2 flex flex-wrap gap-1">{thread.templates.map((t) => <button key={t.key} type="button" onClick={() => setBody(t.body)} className="rounded-full bg-search px-2.5 py-1 text-[11px] font-semibold">{t.label}</button>)}</div> : null}
+                    {composeMode === "sms" && (showQuick || !thread.aiSuggest) ? (
+                      thread.templates.length > 4 ? (
+                        <div className="mb-2">
+                          <OptionPicker options={thread.templates.map((t) => ({ id: t.key, label: t.label }))} value={null} onChange={(key) => { const picked = thread.templates.find((t) => t.key === key); if (picked) setBody(picked.body); }} allowEmpty={false} emptyLabel="Quick reply" searchable testId="inbox-quick-reply" />
+                        </div>
+                      ) : <div className="mb-2 flex flex-wrap gap-1">{thread.templates.map((t) => <button key={t.key} type="button" onClick={() => setBody(t.body)} className="rounded-full bg-search px-2.5 py-1 text-[11px] font-semibold">{t.label}</button>)}</div>
+                    ) : null}
                     {photos.length ? <div className="mb-2 flex gap-2 text-[11px]">{photos.map((p, i) => <button key={i} type="button" onClick={() => setPhotos((list) => list.filter((_, j) => j !== i))} className="rounded border border-line px-2 py-1">{p.name} ✕</button>)}</div> : null}
                     {composeMode === "sms" && scheduleOpen ? (
                       <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-search/40 p-2" data-testid="web-inbox-schedule-panel">

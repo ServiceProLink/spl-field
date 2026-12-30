@@ -12,6 +12,7 @@ import { Text, TextInput } from "../i18n";
 import { displayPhone, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
 import { api, ApiError } from "../api";
 import { confirmAction } from "../office/ui";
+import { OptionPicker } from "../office/OptionPicker";
 import { colors, fonts } from "../theme";
 import { personName } from "./Inbox";
 
@@ -474,6 +475,27 @@ export function ConversationScreen({
               </View>
             ) : null}
             {showQuick || !thread.aiSuggest ? (
+              (thread.templates.length + (jobId ? 2 : 0)) > 4 ? (
+                <OptionPicker
+                  options={[
+                    ...(jobId ? [{ id: "on_my_way", label: "On my way" }, { id: "job_complete", label: "Job finished" }] : []),
+                    ...thread.templates.map((item) => ({ id: item.key, label: item.label })),
+                  ]}
+                  value={null}
+                  onChange={(id) => {
+                    if (!id) return;
+                    if (id === "on_my_way") void sendJobTemplate("on_my_way", "On my way");
+                    else if (id === "job_complete") void sendJobTemplate("job_complete", "Job finished");
+                    else {
+                      const picked = thread.templates.find((item) => item.key === id);
+                      if (picked) setBody(picked.body);
+                    }
+                  }}
+                  allowEmpty={false}
+                  emptyLabel="Quick reply"
+                  testID="conversation-quick"
+                />
+              ) : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 6, paddingVertical: 6 }}>
               {jobId ? (
                 <>
@@ -487,6 +509,7 @@ export function ConversationScreen({
                 </Pressable>
               ))}
             </ScrollView>
+              )
             ) : null}
             {photos.length ? (
               <View style={{ flexDirection: "row", gap: 8, marginBottom: 6 }}>

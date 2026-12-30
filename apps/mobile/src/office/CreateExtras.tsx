@@ -6,6 +6,8 @@ import { api, companyTimeZone } from "../api";
 import { colors } from "../theme";
 import type { PriceItem } from "./types";
 import { ui } from "./ui";
+import { OptionPicker } from "./OptionPicker";
+import { TeamPicker } from "./TeamPicker";
 
 export type DraftLine = { itemId: string | null; name: string; kind: string; unit: string | null; description: string | null; qty: number; unitPrice: number };
 export type CreateExtrasValue = {
@@ -106,20 +108,19 @@ export function CreateExtras({ kind, value, onChange, testID = "create-extras" }
       </View>
       {value.schedule ? (
         <>
-          <Text style={ui.label}>Day</Text>
-          {row(days.map((key) => chip(key === today ? "Today" : formatDayKey(key), value.day === key, () => set({ day: key }), `${testID}-day-${key}`)))}
-          <Text style={ui.label}>Start</Text>
-          {row(DISPATCH_TIMES.map((time) => chip(time.label, value.hour === time.hour && value.minute === time.minute, () => set({ hour: time.hour, minute: time.minute }), `${testID}-start-${time.hour}-${time.minute}`)))}
-          <Text style={ui.label}>How long</Text>
-          <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
-            {HOURS.map((h) => chip(`${h} hr${h > 1 ? "s" : ""}`, value.days === 1 && value.hours === h, () => set({ days: 1, hours: h }), `${testID}-hours-${h}`))}
-            {[2, 3, 4, 5].map((d) => chip(`${d} days`, value.days === d, () => set({ days: d }), `${testID}-days-${d}`))}
-          </View>
+          <OptionPicker label="Day" options={days.map((key) => ({ id: key, label: key === today ? "Today" : formatDayKey(key) }))} value={value.day || null} onChange={(id) => { if (id) set({ day: id }); }} allowEmpty={false} emptyLabel="Pick a day" testID={`${testID}-day`} />
+          <OptionPicker label="Start" options={DISPATCH_TIMES.map((time) => ({ id: `${time.hour}:${time.minute}`, label: time.label }))} value={`${value.hour}:${value.minute}`} onChange={(id) => { if (!id) return; const [hour, minute] = id.split(":").map(Number); set({ hour: hour!, minute: minute! }); }} allowEmpty={false} emptyLabel="Pick a time" testID={`${testID}-start`} />
+          <OptionPicker
+            label="How long"
+            options={[...HOURS.map((h) => ({ id: `h${h}`, label: `${h} hr${h > 1 ? "s" : ""}` })), ...[2, 3, 4, 5].map((d) => ({ id: `d${d}`, label: `${d} days` }))]}
+            value={value.days > 1 ? `d${value.days}` : `h${value.hours}`}
+            onChange={(id) => { if (!id) return; if (id.startsWith("d")) set({ days: Number(id.slice(1)) }); else set({ days: 1, hours: Number(id.slice(1)) }); }}
+            allowEmpty={false}
+            emptyLabel="How long"
+            testID={`${testID}-length`}
+          />
           {value.days > 1 ? (
-            <>
-              <Text style={ui.label}>Last day ends at</Text>
-              {row(DISPATCH_TIMES.map((time) => chip(time.label, value.endHour === time.hour, () => set({ endHour: time.hour }), `${testID}-end-${time.hour}-${time.minute}`)))}
-            </>
+            <OptionPicker label="Last day ends at" options={DISPATCH_TIMES.map((time) => ({ id: `${time.hour}:${time.minute}`, label: time.label }))} value={`${value.endHour}:0`} onChange={(id) => { if (!id) return; set({ endHour: Number(id.split(":")[0]) }); }} allowEmpty={false} emptyLabel="End time" testID={`${testID}-end`} />
           ) : null}
           {times ? (
             <Text style={ui.hint} testID={`${testID}-when`}>
@@ -130,35 +131,14 @@ export function CreateExtras({ kind, value, onChange, testID = "create-extras" }
       ) : null}
 
       {people.length ? (
-        <>
-          <Text style={ui.section}>{kind === "job" ? "Assigned to" : "Estimator"}</Text>
-          {kind === "job" ? <Text style={ui.hint}>Tap each person who is on this job. Tap again to remove.</Text> : null}
-          <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
-            {kind === "job" ? (
-              <>
-                {chip("Unassigned", picked.length === 0, () => set({ assigneeUserIds: [], assigneeUserId: null }), `${testID}-person-none`)}
-                {people.map((person) => chip(person.name, picked.includes(person.id), () => {
-                  const next = picked.includes(person.id) ? picked.filter((id) => id !== person.id) : [...picked, person.id];
-                  set({ assigneeUserIds: next, assigneeUserId: next[0] ?? null });
-                }, `${testID}-person-${person.id}`))}
-              </>
-            ) : (
-              <>
-                {chip("Unassigned", value.assigneeUserId === null, () => set({ assigneeUserId: null }), `${testID}-person-none`)}
-                {people.map((person) => chip(person.name, value.assigneeUserId === person.id, () => set({ assigneeUserId: person.id }), `${testID}-person-${person.id}`))}
-              </>
-            )}
-          </View>
-        </>
+        kind === "job" ? (
+          <TeamPicker label="Assigned to" people={people} multiple values={picked} onChangeMany={(ids) => set({ assigneeUserIds: ids, assigneeUserId: ids[0] ?? null })} onPersonAdded={(person) => setPeople((current) => current.some((item) => item.id === person.id) ? current : [...current, person])} testID={`${testID}-person`} />
+        ) : (
+          <TeamPicker label="Estimator" people={people} value={value.assigneeUserId} onChange={(id) => set({ assigneeUserId: id })} onPersonAdded={(person) => setPeople((current) => current.some((item) => item.id === person.id) ? current : [...current, person])} testID={`${testID}-person`} />
+        )
       ) : null}
       {kind === "job" && crews.length ? (
-        <>
-          <Text style={ui.section}>Crew</Text>
-          <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
-            {chip("No crew", value.crewId === null, () => set({ crewId: null }), `${testID}-crew-none`)}
-            {crews.map((crew) => chip(crew.name, value.crewId === crew.id, () => set({ crewId: crew.id }), `${testID}-crew-${crew.id}`))}
-          </View>
-        </>
+        <OptionPicker label="Crew" options={crews.map((crew) => ({ id: crew.id, label: crew.name }))} value={value.crewId} onChange={(id) => set({ crewId: id })} emptyLabel="No crew" testID={`${testID}-crew`} />
       ) : null}
 
       {book ? (

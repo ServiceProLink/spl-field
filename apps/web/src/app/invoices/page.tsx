@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { PaymentBadge } from "@/components/demo-pay-form";
 import { api } from "@/lib/api";
 import { money, prettyDate } from "@/lib/palette";
+import { OptionPicker } from "@/components/option-picker";
 
 type InvoiceRow = {
   id: string;
@@ -49,10 +50,8 @@ export default function InvoicesPage() {
     <div>
       <h1 className="text-2xl font-medium">Invoices <span className="text-sm text-muted">{invoices.length} · {money(outstanding)} outstanding</span></h1>
       <p className="mt-1 text-xs text-muted">Send a Pay now link by text and email, take card or bank payments online, or record cash and checks.</p>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {(["all", "unsent", "unpaid", "partial", "paid"] as const).map((item) => (
-          <button key={item} className={`rounded-full px-3 py-1 text-[11px] ${tab === item ? "bg-tint font-semibold" : "bg-white"}`} type="button" onClick={() => setTab(item)}>{item}</button>
-        ))}
+      <div className="mt-3">
+        <OptionPicker className="w-44" options={(["all", "unsent", "unpaid", "partial", "paid"] as const).map((item) => ({ id: item, label: item }))} value={tab} onChange={(id) => { if (id) setTab(id as typeof tab); }} allowEmpty={false} emptyLabel="all" searchable={false} testId="invoices-filter" />
       </div>
       <div className="spl-table-wrap mt-3 overflow-x-auto rounded-lg border border-line bg-white">
         <table className="w-full text-left text-[12px]">

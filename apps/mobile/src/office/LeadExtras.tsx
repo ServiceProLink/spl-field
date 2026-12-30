@@ -7,6 +7,7 @@ import { colors } from "../theme";
 import { ui } from "./ui";
 import { WalkAndTalkCard } from "./WalkAndTalk";
 import { featureOn } from "../features";
+import { TeamPicker } from "./TeamPicker";
 
 type Member = { id: string; name: string };
 type Attachment = { id: string; caption: string | null; createdAt: string };
@@ -84,17 +85,7 @@ export function LeadExtras({ lead, members, onUpdated, onOpenEstimate }: { lead:
     <View style={{ marginTop: 8 }} testID={`lead-extras-${lead.id}`}>
       {lead.notes ? <Text style={ui.body}>{lead.notes}</Text> : null}
       {onOpenEstimate && featureOn("voiceToEstimate") ? <WalkAndTalkCard leadId={lead.id} onApplied={onOpenEstimate} /> : null}
-      <Text style={[ui.label, { marginTop: 8 }]}>Assigned to</Text>
-      <View style={[ui.row, { flexWrap: "wrap", marginTop: 4 }]}>
-        <Pressable testID={`lead-assignee-none-${lead.id}`} disabled={busy} onPress={() => void save({ assigneeUserId: null })} style={{ borderWidth: 1, borderColor: assignee === null ? colors.accent : colors.line, backgroundColor: assignee === null ? colors.accent : colors.panel, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}>
-          <Text style={assignee === null ? ui.chipOnText : ui.secondaryText}>Unassigned</Text>
-        </Pressable>
-        {members.map((member) => (
-          <Pressable key={member.id} testID={`lead-assignee-${member.id}`} disabled={busy} onPress={() => void save({ assigneeUserId: member.id })} style={{ borderWidth: 1, borderColor: assignee === member.id ? colors.accent : colors.line, backgroundColor: assignee === member.id ? colors.accent : colors.panel, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}>
-            <Text style={assignee === member.id ? ui.chipOnText : ui.secondaryText}>{member.name}</Text>
-          </Pressable>
-        ))}
-      </View>
+      <TeamPicker label="Assigned to" people={members} value={assignee} disabled={busy} onChange={(id) => void save({ assigneeUserId: id })} testID={`lead-assignee-${lead.id}`} />
       <Text style={[ui.label, { marginTop: 8 }]}>Tags</Text>
       <View style={[ui.row, { flexWrap: "wrap", marginTop: 4 }]}>
         {(lead.tags ?? []).map((tag) => (
@@ -134,17 +125,7 @@ export function LeadCreateFields({
 }) {
   return (
     <View>
-      <Text style={ui.label}>Assigned to</Text>
-      <View style={[ui.row, { flexWrap: "wrap", marginTop: 4 }]}>
-        <Pressable testID="new-lead-assignee-none" onPress={() => onAssignee(null)} style={{ borderWidth: 1, borderColor: assigneeUserId === null ? colors.accent : colors.line, backgroundColor: assigneeUserId === null ? colors.accent : colors.panel, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}>
-          <Text style={assigneeUserId === null ? ui.chipOnText : ui.secondaryText}>Unassigned</Text>
-        </Pressable>
-        {members.map((member) => (
-          <Pressable key={member.id} testID={`new-lead-assignee-${member.id}`} onPress={() => onAssignee(member.id)} style={{ borderWidth: 1, borderColor: assigneeUserId === member.id ? colors.accent : colors.line, backgroundColor: assigneeUserId === member.id ? colors.accent : colors.panel, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 }}>
-            <Text style={assigneeUserId === member.id ? ui.chipOnText : ui.secondaryText}>{member.name}</Text>
-          </Pressable>
-        ))}
-      </View>
+      <TeamPicker label="Assigned to" people={members} value={assigneeUserId} onChange={onAssignee} testID="new-lead-assignee" />
       <Text style={ui.label}>Tags</Text>
       <TextInput testID="new-lead-tags" value={tags} onChangeText={onTags} placeholder="garage, follow-up" style={ui.input} />
     </View>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { OptionPicker } from "@/components/option-picker";
 
 /** HCP P2 gaps on the web (Dec 8, 2026): templates (11), add-on estimate (12), job tags (16), more addresses per customer (17). Office only; nothing messages a customer. */
 const msg = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -78,7 +79,9 @@ export function JobExtrasPanel({ jobId, customerId, tags, onChanged }: { jobId: 
       <h2 className="text-sm font-medium">Tags and add-ons</h2>
       <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="job-tags">
         {list.map((t) => <button key={t} type="button" className="rounded-full bg-tint px-2 py-0.5 font-semibold" onClick={() => void save(list.filter((v) => v !== t))} title="Remove tag" data-testid={`job-tag-${t}`}>{t} ✕</button>)}
-        {suggestions.map((t) => <button key={`s-${t}`} type="button" className="rounded-full border border-line px-2 py-0.5 text-muted" onClick={() => void save([...list, t])}>+ {t}</button>)}
+        {suggestions.length > 4 ? (
+          <OptionPicker options={suggestions.map((tag) => ({ id: tag, label: tag }))} value={null} onChange={(tag) => { if (tag) void save([...list, tag]); }} emptyLabel="Add a saved tag" allowEmpty={false} searchable testId="job-tag-pick" className="w-44" />
+        ) : suggestions.map((t) => <button key={`s-${t}`} type="button" className="rounded-full border border-line px-2 py-0.5 text-muted" onClick={() => void save([...list, t])}>+ {t}</button>)}
         <input className="h-7 w-40 rounded border border-line px-2" placeholder="New tag" maxLength={30} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && text.trim()) void save([...list, text.trim()]); }} data-testid="job-tag-input" />
         <button type="button" className={btn} disabled={!text.trim()} onClick={() => void save([...list, text.trim()])}>Add tag</button>
       </div>

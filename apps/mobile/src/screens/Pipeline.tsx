@@ -8,6 +8,7 @@ import { api, ApiError } from "../api";
 import { confirmAction, ui } from "../office/ui";
 import { ScheduleJobSheet } from "../office/ScheduleJobSheet";
 import { LeadExtras } from "../office/LeadExtras";
+import { OptionPicker, StatusFilter } from "../office/OptionPicker";
 import { colors, fonts, listLayout } from "../theme";
 
 /**
@@ -103,11 +104,11 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
 
   const stages = PIPELINE_STAGES[board] as readonly string[];
   const counts = useMemo(() => Object.fromEntries(stages.map((name) => [name, cards.filter((card) => card.stage === name).length])), [cards, stages]);
-  // Open on the first column that has cards.
+  // Empty stage means All. A stage left over from another board falls back to All.
   useEffect(() => {
-    if (!stages.includes(stage)) setStage(stages.find((name) => counts[name]) ?? stages[0] ?? "");
-  }, [stage, stages, counts]);
-  const visible = cards.filter((card) => card.stage === stage);
+    if (stage && !stages.includes(stage)) setStage("");
+  }, [stage, stages]);
+  const visible = stage ? cards.filter((card) => card.stage === stage) : cards;
 
   async function convertLead(leadId: string, target: "estimate" | "job") {
     setBusy(true);
@@ -279,14 +280,8 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
           />
         </View>
       ) : null}
-      <View style={{ backgroundColor: colors.navySoft, display: query.trim().length >= 2 ? "none" : "flex" }}>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}>
-          {stages.map((name) => (
-            <Pressable key={name} testID={`stage-${name}`} accessibilityRole="button" accessibilityState={{ selected: stage === name }} onPress={() => setStage(name)} style={[ui.chipDark, stage === name && ui.chipOn]}>
-              <Text style={stage === name ? ui.chipOnText : ui.chipDarkText}>{name} · {counts[name] ?? 0}</Text>
-            </Pressable>
-          ))}
-        </View>
+      <View style={{ backgroundColor: colors.navySoft, display: query.trim().length >= 2 ? "none" : "flex", paddingHorizontal: 12, paddingBottom: 10 }}>
+        <StatusFilter stages={stages} counts={counts} value={stage} onChange={setStage} testID="pipeline-status" />
       </View>
       <View style={{ flex: 1, width: "100%", maxWidth, alignSelf: "center", paddingHorizontal: 16, display: query.trim().length >= 2 ? "none" : "flex" }}>
         {error ? <Text style={ui.error}>{error}</Text> : null}
@@ -318,7 +313,7 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
           data={visible}
           keyExtractor={(item) => `${item.kind}:${item.id}`}
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
-          ListEmptyComponent={loading ? undefined : <Text style={ui.empty}>Nothing in {stage}.</Text>}
+          ListEmptyComponent={loading ? undefined : <Text style={ui.empty}>{stage ? `Nothing in ${stage}.` : "Nothing on this board."}</Text>}
           contentContainerStyle={{ paddingBottom: 110 }}
           renderItem={({ item }) => (
             <View style={ui.card}>
@@ -352,13 +347,17 @@ export function PipelineScreen({ onOpenEstimate, onOpenJob, canSeePrices = true,
                 </View>
               ) : null}
               {moving?.id === item.id ? (
-                <View style={{ marginTop: 8, flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-                  {stages.filter((name) => name !== item.stage).map((name) => (
-                    <Pressable key={name} testID={`move-to-${name}`} onPress={() => void move(item, name)} style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: name === WON_JOB_STAGE ? colors.tint : colors.panel }}>
-                      <Text style={{ fontFamily: fonts.semibold, color: colors.ink }}>{name}</Text>
-                    </Pressable>
-                  ))}
-                  <Pressable onPress={() => setMoving(null)} style={{ paddingHorizontal: 10, paddingVertical: 6 }}><Text style={ui.link}>Cancel</Text></Pressable>
+                <View style={{ marginTop: 8 }}>
+                  <OptionPicker
+                    label="Move to"
+                    options={stages.filter((name) => name !== item.stage).map((name) => ({ id: name, label: name }))}
+                    value={null}
+                    onChange={(name) => { if (name) void move(item, name); }}
+                    allowEmpty={false}
+                    emptyLabel="Pick a status"
+                    testID={`move-to-${item.id}`}
+                  />
+                  <Pressable onPress={() => setMoving(null)} style={{ paddingVertical: 6 }}><Text style={ui.link}>Cancel</Text></Pressable>
                 </View>
               ) : (
                 <Pressable testID={`move-${item.id}`} disabled={busy} onPress={() => setMoving(item)} style={{ marginTop: 8, alignSelf: "flex-start" }}>
