@@ -96,6 +96,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
   const [uploadError, setUploadError] = useState("");
   const [detectingFloor, setDetectingFloor] = useState(false);
   const [hintVisible, setHintVisible] = useState(true);
+  const [stageReady, setStageReady] = useState(false);
   const [engineReady, setEngineReady] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [photoSize, setPhotoSize] = useState({ width: 0, height: 0 });
@@ -226,6 +227,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
     if (!engine || !engineReady) return;
     const token = ++paintSeq.current;
     canvasRef.current?.setAttribute("data-ready", "0");
+    setStageReady(false);
     void (async () => {
       try {
         if (uploadFile) {
@@ -237,6 +239,7 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
           }
           setPhotoSize({ width: image.naturalWidth || image.width, height: image.naturalHeight || image.height });
+          setStageReady(true);
           const scene = uploadSceneRef.current ?? detectUploadScene(image);
           uploadSceneRef.current = scene;
           await engine.showPhoto({
@@ -257,10 +260,12 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
             beforeRef.current.getContext("2d")?.drawImage(image, 0, 0);
           }
           setPhotoSize({ width: image.naturalWidth || image.width, height: image.naturalHeight || image.height });
+          setStageReady(true);
           await engine.showPhotoRoom(room);
           setHintVisible(true);
         }
         canvasRef.current?.setAttribute("data-ready", "1");
+        setStageReady(true);
         canvasRef.current?.setAttribute("data-room", uploadFile ? "upload" : room?.id ?? "");
         canvasRef.current?.setAttribute("data-blend", selected?.id ?? "");
       } catch (err) {
@@ -593,9 +598,12 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
               </>
             ) : null}
             {photoCompare && hintVisible ? (
-              <p className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[12px] font-semibold text-white" data-testid="look-around-hint">
+              <p className="pointer-events-none absolute bottom-12 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-[12px] font-semibold text-white" data-testid="look-around-hint">
                 Click & drag to pan
               </p>
+            ) : null}
+            {!stageReady && !webglError ? (
+              <p className="pointer-events-none absolute inset-0 z-20 grid place-items-center text-sm font-semibold text-white" data-testid="stage-loading">Loading floor…</p>
             ) : null}
           </div>
           {notice ? (
@@ -806,9 +814,11 @@ export function PublicFloorVisualizer({ slug, embed }: { slug: string; embed?: b
       />
 
       {quoteOpen ? (
-        <div className="fixed inset-0 z-40 overflow-auto bg-ink/40 p-4" role="dialog" aria-modal="true">
-          <div className="mx-auto max-w-3xl">
-            <button type="button" className="mb-2 text-sm font-semibold text-white" onClick={() => setQuoteOpen(false)}>Close quote</button>
+        <div className="fixed inset-0 z-40 overflow-auto bg-ink/70 p-4 pt-6" role="dialog" aria-modal="true" data-testid="instant-quote-dialog">
+          <div className="mx-auto max-w-3xl rounded-2xl bg-white p-3 shadow-xl">
+            <div className="mb-2 flex justify-end">
+              <button type="button" className="min-h-11 rounded-lg border border-line px-3 text-sm font-semibold text-ink" data-testid="close-instant-quote" onClick={() => setQuoteOpen(false)}>Close quote</button>
+            </div>
             <InstantQuoteWidget slug={slug} blendName={selected?.name} system={tab === "customize" ? "flake" : system} />
           </div>
         </div>

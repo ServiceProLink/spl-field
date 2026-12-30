@@ -22,6 +22,23 @@ test("instant quote builds Good Better Best ranges from sq-ft price book items",
   assert.ok(quote.tiers[0]!.high < quote.tiers[2]!.low + 500);
 });
 
+test("instant quote ignores material prices and prefers the space being quoted", () => {
+  const quote = buildInstantQuote({
+    squareFeet: 480,
+    space: "garage",
+    system: "flake",
+    items: [
+      { id: "mat", name: "Flake broadcast", unit: "sq ft", unitPrice: 1.25, kind: "material", category: "flake" },
+      { id: "g", name: "Garage floor coating", unit: "sq ft", unitPrice: 6.5, kind: "service", category: "flake" },
+      { id: "p", name: "Patio coating", unit: "sq ft", unitPrice: 7, kind: "service", category: "flake" },
+      { id: "d", name: "Pool deck coating", unit: "sq ft", unitPrice: 8, kind: "service", category: "flake" },
+    ],
+  });
+  assert.equal(quote.tiers[0]!.itemName, "Garage floor coating");
+  assert.ok(quote.tiers.every((tier) => tier.itemName !== "Flake broadcast"));
+  assert.ok(quote.tiers[0]!.unitPrice >= 6.5);
+});
+
 test("instant quote can collapse to one range when Good Better Best is off", () => {
   const quote = buildInstantQuote({
     squareFeet: 200,

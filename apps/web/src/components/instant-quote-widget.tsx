@@ -24,14 +24,15 @@ export function InstantQuoteWidget({ slug, embed, blendName, system: initialSyst
     const squareFeet = Number(sqft);
     if (!(squareFeet > 0)) return;
     const params = new URLSearchParams({ squareFeet: String(squareFeet), space, system, ...(blendName ? { blendName } : {}) });
-    fetch(`${API_URL}/public/visualizer/${slug}/quote?${params}`)
-      .then(async (response) => {
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error?.message || "Quote unavailable.");
-        setData(body as Quote);
-        setError("");
-      })
-      .catch((err: Error) => setError(err.message));
+    const load = () => fetch(`${API_URL}/public/visualizer/${slug}/quote?${params}`).then(async (response) => {
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error?.message || "Quote unavailable.");
+      return body as Quote;
+    });
+    load()
+      .catch(() => load())
+      .then((body) => { setData(body); setError(""); })
+      .catch((err: Error) => setError(err.message === "Failed to fetch" ? "The quote didn't load. Check the connection and try again." : err.message));
   }, [slug, sqft, space, system, blendName]);
 
   async function submit(event: React.FormEvent) {
