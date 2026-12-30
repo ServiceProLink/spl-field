@@ -5,6 +5,7 @@ import { api } from "../api";
 import { ui } from "../office/ui";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
 import { colors } from "../theme";
+import { OptionPicker } from "../office/OptionPicker";
 
 type Tab = "dashboard" | "campaigns" | "reviews" | "booking" | "website" | "sources";
 
@@ -289,12 +290,8 @@ export function MarketingScreen({ onBack }: { onBack: () => void }) {
       <Text style={ui.title}>Marketing</Text>
       <Text style={ui.meta}>Reviews, campaigns, online booking, website and lead sources. Campaigns stay as drafts until they are approved. Nothing is sent from this screen.</Text>
 
-      <View style={[ui.row, { flexWrap: "wrap", marginTop: 14, gap: 8 }]}>
-        {TABS.map((item) => (
-          <Pressable key={item.key} testID={item.testID} onPress={() => { setTab(item.key); setNotice(""); setError(""); setPreview(""); }} style={chip(tab === item.key)}>
-            <Text style={chipText(tab === item.key)}>{item.label}</Text>
-          </Pressable>
-        ))}
+      <View style={{ marginTop: 14 }}>
+        <OptionPicker options={TABS.map((item) => ({ id: item.key, label: item.label }))} value={tab} onChange={(id) => { if (!id) return; setTab(id as Tab); setNotice(""); setError(""); setPreview(""); }} allowEmpty={false} emptyLabel="Marketing" searchable={false} testID="marketing-section" closedLabel={TABS.find((item) => item.key === tab)?.label ?? "Marketing"} />
       </View>
 
       {error ? <Text style={ui.error} testID="mkt-error">{error}</Text> : null}

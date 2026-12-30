@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { areaBreakdown, geometrySqFt, localPerimeterFt, MEASURE_KINDS, type LocalPoint, type MeasureCutout, type MeasureKind } from "@serviceprolink/shared";
 import { API_URL } from "@/lib/api";
 import { FloorPlanView } from "@/components/floor-plan";
+import { OptionPicker } from "@/components/option-picker";
 
 export default function HomeownerMeasurePage() {
   const params = useParams<{ token: string }>();
@@ -77,10 +78,8 @@ export default function HomeownerMeasurePage() {
       <p className="text-sm text-muted">Trace your garage, patio, or room, or type the dimensions. {company.phone ? `Questions: ${company.phone}` : ""}</p>
       {status === "submitted" ? <p className="mt-3 rounded-lg bg-white p-3 text-sm" data-testid="measure-already-sent">These measurements were already sent. Ask the contractor for a new link if you need to change them.</p> : (
       <>
-      <div className="mt-3 flex flex-wrap gap-2">
-        {MEASURE_KINDS.map((item) => (
-          <button key={item.value} type="button" className={`rounded-full px-2 py-1 text-[11px] ${kind === item.value ? "bg-accent text-white" : "border border-line bg-white"}`} onClick={() => setKind(item.value)}>{item.label}</button>
-        ))}
+      <div className="mt-3">
+        <OptionPicker label="Area type" options={MEASURE_KINDS.map((item) => ({ id: item.value, label: item.label }))} value={kind} onChange={(id) => { if (id) setKind(id as MeasureKind); }} allowEmpty={false} emptyLabel="Area type" testId="homeowner-measure-kind" />
       </div>
       <p className="mt-3 text-xs text-muted">Tap each corner of the space on the grid (about 40 ft by 28 ft), or type length and width below.</p>
       <svg viewBox="0 0 320 224" className="mt-2 h-56 w-full cursor-crosshair rounded-xl border border-line bg-white" onClick={addPoint} data-testid="homeowner-trace">

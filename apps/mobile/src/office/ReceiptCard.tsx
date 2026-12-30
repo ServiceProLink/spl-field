@@ -4,6 +4,7 @@ import { Image, Pressable, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { api } from "../api";
 import { ui } from "./ui";
+import { OptionPicker } from "./OptionPicker";
 
 /** Gap 18: log a material/fuel receipt against this job from the phone (same /expenses the web uses; it feeds job profit). */
 const CATEGORIES = ["Materials", "Fuel", "Equipment", "Subcontractor", "Other"];
@@ -60,11 +61,7 @@ export function ReceiptCard({ jobId, onSaved }: { jobId: string; onSaved?: () =>
         <View style={{ marginTop: 8 }}>
           <TextInput style={ui.input} placeholder="Store or vendor" value={vendor} onChangeText={setVendor} maxLength={120} testID="receipt-vendor" />
           <TextInput style={ui.input} placeholder="Amount ($)" keyboardType="decimal-pad" value={amount} onChangeText={setAmount} testID="receipt-amount" />
-          <View style={[ui.row, { flexWrap: "wrap", gap: 6, marginTop: 6 }]}>
-            {CATEGORIES.map((item) => (
-              <Pressable key={item} onPress={() => setCategory(item)} style={category === item ? ui.chipOn : ui.chip}><Text style={category === item ? ui.chipOnText : ui.chipText}>{item}</Text></Pressable>
-            ))}
-          </View>
+          <OptionPicker options={CATEGORIES.map((item) => ({ id: item, label: item }))} value={category} onChange={(id) => { if (id) setCategory(id); }} allowEmpty={false} emptyLabel="Category" searchable={false} testID="receipt-category" />
           <TextInput style={[ui.input, { marginTop: 6 }]} placeholder="What was it? (optional)" value={note} onChangeText={setNote} maxLength={500} />
           <Pressable style={[ui.secondary, { marginTop: 6 }]} onPress={() => void snap()} testID="receipt-photo"><Text style={ui.secondaryText}>{photo ? "Retake receipt photo" : "Snap the receipt"}</Text></Pressable>
           {photo ? <Image source={{ uri: photo.uri }} style={{ width: 120, height: 120, marginTop: 6, borderRadius: 6 }} /> : null}
