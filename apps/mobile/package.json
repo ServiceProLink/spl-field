@@ -42,6 +42,6 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web --port 4312",
-    "test": "node --import tsx --test src/ar/*.test.ts"
+    "test": "node --import tsx --test src/ar/*.test.ts src/office/*.test.ts"
   }
 }
