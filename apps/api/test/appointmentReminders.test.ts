@@ -79,7 +79,7 @@ test("estimate day-before reminder texts once at 5 PM with company, date, window
   assert.equal((await runAppointmentReminders(deps(ctx), IDS.company)).sent, 1);
   assert.equal(
     ctx.ghl.messages.at(-1)?.message,
-    "Hi Morgan, reminder from Fortress Floor Coatings: your estimate is tomorrow, Wednesday, Nov 4, between 9:00 AM and 10:00 AM, at 42 Bayview Ln, Pensacola, FL 32507. Questions? Call (850) 860-1181.\n\nReply STOP to opt out",
+    "Hi Morgan, reminder from Fortress Floor Coatings: your estimate is tomorrow, Wednesday, Nov 4, between 9:00 AM and 10:00 AM, at 42 Bayview Ln, Pensacola, FL 32507. Questions? Call (850) 860-1181.\n\nFortress Floor Coatings: Reply STOP to opt out, HELP for help. Msg & data rates may apply.",
   );
   assert.equal(ctx.ghl.messages.at(-1)?.contactId, "contact_morgan");
   assert.doesNotMatch(ctx.ghl.messages.at(-1)?.message ?? "", /\$/);
@@ -210,7 +210,10 @@ test("On my way: estimator confirms, customer gets their first name, time is log
   const sent = await ctx.app.request(`/estimates/${estimate.id}/on-my-way`, { method: "POST", headers: auth(adam.token), body: JSON.stringify({ confirm: true }) });
   assert.equal(sent.status, 201);
   assert.equal(ctx.ghl.messages.length, 1);
-  assert.equal(ctx.ghl.messages[0]?.message, preview.onMyWay.body);
+  assert.equal(
+    ctx.ghl.messages[0]?.message,
+    `Hi Morgan, ${adamFirst} from Fortress Floor Coatings is on the way for your estimate at 42 Bayview Ln, Pensacola, FL 32507. Questions? Call (850) 860-1181.\n\nFortress Floor Coatings: Reply STOP to opt out, HELP for help. Msg & data rates may apply.`,
+  );
   const row = one<{ on_my_way_at: string; on_my_way_by: string; status: string }>(ctx.db, `SELECT on_my_way_at, on_my_way_by, status FROM estimates WHERE id = ?`, estimate.id)!;
   assert.deepEqual(row, { on_my_way_at: "2026-11-04T14:40:00.000Z", on_my_way_by: IDS.adam, status: "on_my_way" });
   // The day-before reminder isn't sent for a visit that's already under way.

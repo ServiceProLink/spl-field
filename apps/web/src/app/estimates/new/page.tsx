@@ -11,6 +11,7 @@ import { api } from "@/lib/api";
 import { HousePhoto } from "@/components/house-photo";
 import { WalkAndTalkButton } from "@/components/walk-and-talk";
 import { companyFeatureOn, useCompanyFeatures } from "@/lib/company-features";
+import { ConsentFields, consentFromForm } from "@/components/consent-fields";
 
 type Found = { id: string; firstName: string; lastName: string; phone: string | null; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null };
 const fullName = (c: Found) => `${c.firstName} ${c.lastName}`.trim();
@@ -76,7 +77,7 @@ function Form() {
         void save().then(() => api<{ estimate: { id: string } }>("/estimates", {
           method: "POST",
           body: JSON.stringify({
-            ...(mode === "existing" && picked ? { customerId: picked.id, firstName: picked.firstName, lastName: picked.lastName } : { firstName: form.get("firstName"), lastName: form.get("lastName"), phone: form.get("phone"), email: form.get("email") }),
+            ...(mode === "existing" && picked ? { customerId: picked.id, firstName: picked.firstName, lastName: picked.lastName } : { firstName: form.get("firstName"), lastName: form.get("lastName"), phone: form.get("phone"), email: form.get("email"), ...consentFromForm(form) }),
             address1: address.address1,
             city: address.city,
             state: address.state,
@@ -150,6 +151,7 @@ function Form() {
             <div><Label htmlFor="lastName">Last name</Label><Input id="lastName" name="lastName" defaultValue={names.lastName} key={`l-${names.lastName}`} /></div>
             <div><Label htmlFor="phone">Phone</Label><Input id="phone" name="phone" type="tel" inputMode="tel" autoComplete="off" placeholder="(850) 555-0123" /></div>
             <div><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" inputMode="email" autoComplete="off" placeholder="customer@example.com" /></div>
+            <div className="sm:col-span-2"><ConsentFields /></div>
           </>
         )}
         {mode === "new" || picked ? <AddressFields value={address} onChange={setAddress} /> : null}

@@ -74,6 +74,7 @@ export type CustomerRow = {
   state: string | null;
   postal_code: string | null;
   sms_opted_out: number;
+  updates_enabled?: number | null;
   updated_at: string;
 };
 

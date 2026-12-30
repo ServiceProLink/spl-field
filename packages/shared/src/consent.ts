@@ -38,9 +38,52 @@ export function emailConsentDisclosure(companyName: string): string {
   return `I agree to receive emails from ${name} about my project. I can unsubscribe at any time.`;
 }
 
-export function helpReplyText(companyName: string): string {
+export function helpReplyText(companyName: string, companyPhone?: string | null): string {
   const name = companyName.trim() || "this contractor";
-  return `${name}: For help with these messages, email ${LEGAL_CONTACT_EMAIL} or call ${LEGAL_CONTACT_PHONE}. Reply STOP to opt out.`;
+  const phone = (companyPhone ?? "").trim() || LEGAL_CONTACT_PHONE;
+  return `${name}: For help with these messages, call ${phone} or email ${LEGAL_CONTACT_EMAIL}. Reply STOP to opt out.`;
+}
+
+/** First text to a customer number. Company name is the contractor, never hardcoded. */
+export function firstSmsNotice(companyName: string): string {
+  const name = companyName.trim() || "this contractor";
+  return `${name}: Reply STOP to opt out, HELP for help. Msg & data rates may apply.`;
+}
+
+/** Customer-facing estimate terms. No checkbox: this is a notice, not a consent capture. */
+export function estimateContactNotice(companyName: string): string {
+  const name = companyName.trim() || "This contractor";
+  return `${name} will contact you by text, email, and phone about your estimate and project. You can reply STOP to stop texts. Msg & data rates may apply.`;
+}
+
+export const SEND_UPDATES_LABEL = "Send updates by text and email";
+
+const CARRIER_SMS_KEYWORDS = new Set([
+  "STOP",
+  "STOPALL",
+  "STOP ALL",
+  "UNSUBSCRIBE",
+  "CANCEL",
+  "END",
+  "QUIT",
+  "REVOKE",
+  "OPTOUT",
+  "OPT OUT",
+  "OPT-OUT",
+  "START",
+  "UNSTOP",
+  "YES",
+  "HELP",
+  "INFO",
+]);
+
+/**
+ * Exact keywords the carrier / GoHighLevel already auto-replies to.
+ * Plain-English requests such as "please stop texting me" are not in this set.
+ */
+export function isCarrierSmsKeyword(body: string): boolean {
+  const token = body.trim().toUpperCase().replace(/[.!?,]+$/g, "").replace(/\s+/g, " ");
+  return CARRIER_SMS_KEYWORDS.has(token);
 }
 
 export function optOutConfirmText(companyName: string): string {
@@ -63,6 +106,8 @@ export const WEB_FORM_CONSENT_FIELDS = [
   "callConsent",
   "email_consent",
   "emailConsent",
+  "sendUpdates",
+  "send_updates",
   "consent_disclosure",
   "consentDisclosure",
   "consent_version",

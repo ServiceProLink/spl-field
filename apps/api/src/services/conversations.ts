@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { canDispatch, displayPhone, isHelpKeyword, isStartKeyword, isStopKeyword, normalizePhone, renderTemplate, SMS_OPT_OUT_FOOTER } from "@serviceprolink/shared";
 import { handleInboundSmsKeywords } from "./smsCompliance";
+import { withFirstSmsNotice } from "./smsNotice";
 import { id, many, one, run, tx, type DB } from "../db";
 import { assigneeMatchSql, jobAssigneeIds } from "./assignees";
 import { ghlDelivery } from "./compliance";
@@ -47,6 +48,7 @@ type CustomerBits = {
   ghl_contact_id: string | null;
   sms_opted_out: number;
   phone_type: string | null;
+  updates_enabled?: number | null;
 };
 
 export function isDemoTexting(deps: AppDeps): boolean {
@@ -80,7 +82,7 @@ export function assertCustomerVisible(db: DB, user: SessionUser, customerId: str
   const scope = customerScope(user);
   const customer = one<CustomerBits>(
     db,
-    `SELECT c.id, c.company_id, c.first_name, c.last_name, c.phone, c.ghl_contact_id, c.sms_opted_out, c.phone_type
+    `SELECT c.id, c.company_id, c.first_name, c.last_name, c.phone, c.ghl_contact_id, c.sms_opted_out, c.phone_type, c.updates_enabled
      FROM customers c WHERE c.id = ? AND c.company_id = ?${scope.sql}`,
     customerId,
     user.companyId,
@@ -891,6 +893,7 @@ function quickReplies(db: DB, user: SessionUser, customer: CustomerBits, company
 
 function sendBlockReason(deps: AppDeps, customer: CustomerBits): string | null {
   if (customer.sms_opted_out) return "This customer replied STOP. Call them instead.";
+  if (customer.updates_enabled === 0) return "Updates by text and email are turned off for this customer.";
   if (!customer.phone) return "No phone number on file for this customer.";
   if ((customer.phone_type ?? "mobile") !== "mobile") return "Texts only go to mobile numbers.";
   // Demo inboxes skip the contact link and the A2P switch. Opt-out, missing phone, and landlines still block.
@@ -990,7 +993,8 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
   const media = saveMedia(deps, user, customer.id, input.media);
   if (!typed && media.length === 0) throw new ApiError(400, "EMPTY_MESSAGE", "Write a message or add a photo.");
   const earlier = one<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM messages WHERE company_id = ? AND customer_id = ? AND direction = 'outbound' AND status = 'sent'`, user.companyId, customer.id)?.n ?? 0;
-  const body = earlier === 0 && typed && !typed.includes(SMS_OPT_OUT_FOOTER) ? `${typed}\n\n${SMS_OPT_OUT_FOOTER}` : typed;
+  const drafted = earlier === 0 && typed && !typed.includes(SMS_OPT_OUT_FOOTER) ? `${typed}\n\n${SMS_OPT_OUT_FOOTER}` : typed;
+  const body = typed ? withFirstSmsNotice(deps.db, user.companyId, customer.phone, drafted) : drafted;
   const now = deps.now();
   // Public Bayshore demo, Sample Coatings, Demo Floors, and the whole DEMO_MODE server: always simulated, even if this
   // process's GoHighLevel client is live. A real company falls through and uses its own client.
@@ -1063,7 +1067,7 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
 
 /** Find the customer a text came from, inside one company only: GoHighLevel contact id first, then phone number. */
 export function matchInboundCustomer(db: DB, companyId: string, input: { contactId?: string | null; phone?: string | null }): CustomerBits | undefined {
-  const cols = `id, company_id, first_name, last_name, phone, ghl_contact_id, sms_opted_out, phone_type`;
+  const cols = `id, company_id, first_name, last_name, phone, ghl_contact_id, sms_opted_out, phone_type, updates_enabled`;
   if (input.contactId) {
     const byContact = one<CustomerBits>(db, `SELECT ${cols} FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, companyId, input.contactId);
     if (byContact) return byContact;

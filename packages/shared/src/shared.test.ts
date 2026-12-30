@@ -6,7 +6,7 @@ import { badgeText, pipelineMatches, invoiceIsPastDue, JOB_LIST_TABS, jobMatches
 import { ESTIMATE_PHOTO_CATEGORIES, JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL } from "./types.js";
 import { draftMarketingPosts, marketingCopyIssues, photoCompleteness } from "./jobMarketing.js";
 import { JOB_COMPLETE_TEXT, TEMPLATE_SEEDS, isHelpKeyword, isStartKeyword, isStopKeyword, renderTemplate } from "./templates.js";
-import { helpReplyText, smsConsentDisclosure } from "./consent.js";
+import { estimateContactNotice, firstSmsNotice, helpReplyText, isCarrierSmsKeyword, smsConsentDisclosure } from "./consent.js";
 import {
   addDaysKey,
   dateKeyInZone,
@@ -306,6 +306,11 @@ test("STOP keywords and plain-English revocation opt a number out; HELP is separ
   assert.match(helpReplyText("Fortress Floor Coatings"), /Fortress Floor Coatings/);
   assert.match(helpReplyText("Fortress Floor Coatings"), /admin@serviceprolink\.io/);
   assert.match(helpReplyText("Fortress Floor Coatings"), /\(844\) 484-3800/);
+  assert.match(helpReplyText("Fortress Floor Coatings", "(850) 860-1181"), /\(850\) 860-1181/);
   assert.doesNotMatch(helpReplyText("Fortress Floor Coatings"), /support@serviceprolink\.io/);
   assert.match(smsConsentDisclosure("Fortress Floor Coatings"), /not a condition of purchase/);
+  assert.equal(firstSmsNotice("Fortress Floor Coatings of NWFL"), "Fortress Floor Coatings of NWFL: Reply STOP to opt out, HELP for help. Msg & data rates may apply.");
+  assert.match(estimateContactNotice("Sample Coatings Co"), /Sample Coatings Co will contact you by text, email, and phone/);
+  assert.equal(isCarrierSmsKeyword("STOP"), true);
+  assert.equal(isCarrierSmsKeyword("please stop texting me"), false);
 });

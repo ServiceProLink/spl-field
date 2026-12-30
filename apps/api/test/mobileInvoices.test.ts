@@ -47,7 +47,7 @@ test("office: create from a job (lines carry), edit while draft, preview + edite
   assert.equal(sent.status, 200);
   const outbox = many<{ body: string; channel: string }>(ctx.db, `SELECT body, channel FROM outbox_messages WHERE invoice_id = ? ORDER BY created_at`, inv.id);
   assert.equal(outbox.length, 1);
-  assert.equal(outbox[0]!.body, `Hi! Thanks for choosing us, here's your invoice.\nPay now: ${preview.payUrl}\n\n${preview.text.footer}`, "edited text, pay link kept, opt-out line once");
+  assert.equal(outbox[0]!.body, `Hi! Thanks for choosing us, here's your invoice.\nPay now: ${preview.payUrl}\n\nFortress Floor Coatings: Reply STOP to opt out, HELP for help. Msg & data rates may apply.`, "edited text, pay link kept, first-text notice once");
 
   const partial = await body<{ invoice: Inv }>(await ctx.app.request(`/invoices/${inv.id}/payments`, { method: "POST", headers: auth(dawn.token), body: JSON.stringify({ method: "cash", amount: 400 }) }));
   assert.equal(partial.invoice.status, "partial");

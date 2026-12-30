@@ -125,6 +125,9 @@ export function customerProfileFields(row: Record<string, unknown>) {
     doNotCall: Boolean(row.do_not_call),
     smsConsent: Boolean(row.sms_consent),
     callConsent: Boolean(row.call_consent),
+    sendUpdates: row.sms_opted_out ? false : row.updates_enabled !== 0,
+    updatesSetBy: row.updates_set_by ? String(row.updates_set_by) : null,
+    updatesSetAt: row.updates_set_at ? String(row.updates_set_at) : null,
   };
 }
 

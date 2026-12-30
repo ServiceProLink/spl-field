@@ -62,7 +62,7 @@ test("plain-English STOP opts out, sends one confirmation, and HELP names the co
   const helpRow = ctx.db.prepare(`SELECT body FROM outbox_messages WHERE body LIKE '%admin@serviceprolink.io%' ORDER BY created_at DESC LIMIT 1`).get() as { body: string } | undefined;
   assert.ok(helpRow);
   assert.match(helpRow.body, /Fortress Floor Coatings/);
-  assert.match(helpRow.body, /\(844\) 484-3800/);
+  assert.match(helpRow.body, /\(850\) 860-1181/);
   assert.doesNotMatch(helpRow.body, /support@serviceprolink\.io/);
 });
 

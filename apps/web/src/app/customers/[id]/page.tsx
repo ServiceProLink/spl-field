@@ -16,7 +16,7 @@ import { AddressMap } from "@/components/address-map";
 import { HousePhoto } from "@/components/house-photo";
 
 type CustomerEstimate = { id: string; number: string; status: string; pipelineStage: string | null; jobId: string | null; total: number; scheduledStart: string | null; summary: string | null; createdAt: string };
-type Customer = { id: string; firstName: string; lastName: string; phone: string | null; phoneType?: string; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null; smsOptedOut: boolean; emailOptedOut?: boolean; doNotCall?: boolean };
+type Customer = { id: string; firstName: string; lastName: string; phone: string | null; phoneType?: string; email: string | null; address1: string | null; city: string | null; state: string | null; postalCode: string | null; smsOptedOut: boolean; emailOptedOut?: boolean; doNotCall?: boolean; sendUpdates?: boolean; updatesSetAt?: string | null };
 
 export default function CustomerPage() {
   const params = useParams<{ id: string }>();
@@ -66,7 +66,7 @@ export default function CustomerPage() {
               event.preventDefault();
               setError("");
               const form = new FormData(event.currentTarget);
-              const body = { ...Object.fromEntries(["firstName", "lastName", "phone", "email", "address1", "city", "state", "postalCode"].map((key) => [key, String(form.get(key) ?? "")])), smsConsent: form.get("smsConsent") === "true", callConsent: form.get("callConsent") === "true", emailConsent: form.get("emailConsent") === "true" };
+              const body = { ...Object.fromEntries(["firstName", "lastName", "phone", "email", "address1", "city", "state", "postalCode"].map((key) => [key, String(form.get(key) ?? "")])), sendUpdates: form.get("sendUpdates") === "true" };
               void api(`/customers/${customer.id}`, { method: "PATCH", body: JSON.stringify(body) })
                 .then(() => { setEditing(false); setSaved("Customer saved. Nothing was sent to the customer."); load(); })
                 .catch((err) => setError(err instanceof ApiError ? err.message : "That didn't save."));
@@ -80,10 +80,12 @@ export default function CustomerPage() {
               <div><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" defaultValue={customer.email ?? ""} maxLength={200} /></div>
               <AddressFieldsState initial={{ address1: customer.address1 ?? "", city: customer.city ?? "", state: customer.state ?? "", postalCode: customer.postalCode ?? "" }} />
             </div>
-            <div className="mt-3 grid gap-2">
-              <label className="flex items-start gap-2"><input type="checkbox" name="smsConsent" value="true" defaultChecked={!customer.smsOptedOut} /> SMS consent on file</label>
-              <label className="flex items-start gap-2"><input type="checkbox" name="callConsent" value="true" defaultChecked={!customer.doNotCall} /> Call consent on file</label>
-              <label className="flex items-start gap-2"><input type="checkbox" name="emailConsent" value="true" defaultChecked={!customer.emailOptedOut} /> Email consent on file</label>
+            <div className="mt-3">
+              <label className="flex items-center justify-between gap-3 rounded-lg border border-line p-3">
+                <span>Send updates by text and email</span>
+                <input type="checkbox" name="sendUpdates" value="true" defaultChecked={customer.sendUpdates !== false && !customer.smsOptedOut} data-testid="send-updates" />
+              </label>
+              {customer.smsOptedOut ? <p className="mt-2 text-attention">This customer replied STOP. Texts stay off until they reply START.</p> : null}
             </div>
             {error ? <p className="mt-2 text-attention" role="alert">{error}</p> : null}
             <div className="mt-3 flex gap-2">
@@ -98,7 +100,7 @@ export default function CustomerPage() {
             <p>{customer.email || "No email"}</p>
             <p>{[customer.address1, customer.city, customer.state, customer.postalCode].filter(Boolean).join(", ")}</p>
             <p className="mt-2">Phone type {customer.phoneType || "mobile"}</p>
-            <p>{customer.smsOptedOut ? "Text consent: opted out" : "Text consent: can be texted"}</p>
+            <p>{customer.smsOptedOut ? "Texts: opted out · STOP" : customer.sendUpdates === false ? "Updates by text and email: off" : "Updates by text and email: on"}</p>
             <p>{customer.emailOptedOut ? "Email: unsubscribed" : "Email: can be emailed"}</p>
             <p>{customer.doNotCall ? "Calls: do not call" : "Calls: allowed unless the customer asks otherwise"}</p>
             {office ? <button className="mt-2 rounded-full border border-line px-3 py-1" type="button" onClick={() => void api(`/customers/${customer.id}`, { method: "PATCH", body: JSON.stringify({ smsOptedOut: !customer.smsOptedOut }) }).then(() => setCustomer({ ...customer, smsOptedOut: !customer.smsOptedOut }))}>{customer.smsOptedOut ? "Clear opt-out" : "Mark opted out"}</button> : null}

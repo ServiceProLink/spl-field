@@ -13,7 +13,8 @@ import { CreateExtras, extrasTimes, linesPayload, prefillExtras } from "../offic
 import { prefillSummary, type SlotPrefill } from "../office/QuickAdd";
 import { NotifyCustomerPrompt } from "../office/NotifyCustomerPrompt";
 import { companyTimeZone } from "../api";
-import { floridaCallConsentDisclosure, smsConsentDisclosure } from "@serviceprolink/shared";
+import { SEND_UPDATES_LABEL } from "@serviceprolink/shared";
+import { Switch } from "react-native";
 
 export type PipelineCreateKind = "lead" | "estimate" | "job";
 
@@ -61,14 +62,10 @@ export function NewPipelineItemScreen({
   const [tags, setTags] = useState("");
   const [extras, setExtras] = useState(() => prefillExtras(kind, prefill));
   const [scheduledJob, setScheduledJob] = useState<string | null>(null);
-  const [smsConsent, setSmsConsent] = useState(false);
-  const [callConsent, setCallConsent] = useState(false);
-  const [emailConsent, setEmailConsent] = useState(false);
-  const [companyName, setCompanyName] = useState("this contractor");
+  const [sendUpdates, setSendUpdates] = useState(true);
 
   useEffect(() => {
     api<{ members: { id: string; name: string; active?: boolean }[] }>("/team").then((data) => setMembers(data.members.filter((member) => member.active !== false))).catch(() => setMembers([]));
-    api<{ company: { name: string } }>("/settings/company").then((data) => setCompanyName(data.company.name)).catch(() => undefined);
   }, []);
 
   useEffect(() => {
@@ -90,7 +87,7 @@ export function NewPipelineItemScreen({
     if (mode === "existing" && picked) {
       return { customerId: picked.id, firstName: picked.firstName, lastName: picked.lastName, phone: picked.phone, email: picked.email, address1: picked.address1, city: picked.city, state: picked.state, postalCode: picked.postalCode, ...extra };
     }
-    return { ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim() || undefined])), smsConsent, callConsent, emailConsent, ...extra };
+    return { ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim() || undefined])), sendUpdates, ...extra };
   }
 
   async function create() {
@@ -185,9 +182,13 @@ export function NewPipelineItemScreen({
             testID="pipeline-address"
           />
           <HousePhoto address={[form.address1, form.city, form.state, form.postalCode].filter(Boolean).join(", ")} />
-          <Pressable onPress={() => setSmsConsent(!smsConsent)} testID="pipeline-sms-consent"><Text style={ui.body}>{smsConsent ? "☑" : "☐"} {smsConsentDisclosure(companyName)}</Text></Pressable>
-          <Pressable onPress={() => setCallConsent(!callConsent)} testID="pipeline-call-consent"><Text style={ui.body}>{callConsent ? "☑" : "☐"} {floridaCallConsentDisclosure(companyName)}</Text></Pressable>
-          <Pressable onPress={() => setEmailConsent(!emailConsent)} testID="pipeline-email-consent"><Text style={ui.body}>{emailConsent ? "☑" : "☐"} Email consent for project updates. Unsubscribe anytime.</Text></Pressable>
+          <View style={[ui.between, { marginTop: 16 }]} testID="pipeline-send-updates">
+            <View style={{ flex: 1, paddingRight: 12 }}>
+              <Text style={ui.body}>{SEND_UPDATES_LABEL}</Text>
+              <Text style={ui.hint}>Estimate, appointment, job, invoice, and payment updates. The customer can reply STOP to stop texts.</Text>
+            </View>
+            <Switch value={sendUpdates} onValueChange={setSendUpdates} testID="pipeline-send-updates-switch" />
+          </View>
         </>
       )}
 
