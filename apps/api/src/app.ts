@@ -1,3 +1,4 @@
+import { LoginLimiter } from "./loginLimiter";
 import { createWebhook, deleteWebhook, listWebhookDeliveries, listWebhooks, revealWebhookSecret, rotateOutboundWebhookSecret, sendWebhookTest, updateWebhook } from "./services/outboundWebhooks";
 import { PUBLIC_DEMO_COMPANY_ID, PUBLIC_DEMO_OWNER_ID, ensurePublicDemoCompany, isPublicDemoCompany, publicDemoBlockedReason, publicDemoEnabled, publicDemoFetch, publicDemoInboundPath, publicDemoInfo } from "./publicDemo";
 import { dealStewardDemoEnabled, ensureDealStewardDemo, resolveDealStewardDemoPersona } from "./dealsteward/demo";
@@ -987,15 +988,14 @@ export function createApp(deps: AppDeps) {
     const now = deps.now().getTime();
     const keys = [`${ip}|${email.toLowerCase()}`, ip];
     const limits = process.env.NODE_ENV === "test" ? [1000, 1000] : [10, 40];
-    const recent = keys.map((key) => (loginMisses.get(key) ?? []).filter((at) => now - at < 15 * 60_000));
+    const recent = keys.map((key) => loginMisses.recent(key, now));
     if (recent.some((list, index) => list.length >= limits[index]!)) {
       return c.json({ error: { code: "SLOW_DOWN", message: "Too many sign-in attempts. Wait 15 minutes and try again, or reset your password." } }, 429);
     }
     const matches = email && password ? matchingMemberships(deps.db, email, password) : [];
     const chosen = typeof body?.companyId === "string" && body.companyId ? matches.filter((item) => item.companyId === body.companyId) : matches;
     if (!chosen.length) {
-      keys.forEach((key, index) => loginMisses.set(key, [...recent[index]!, now]));
-      if (loginMisses.size > 5000) loginMisses.clear();
+      keys.forEach((key, index) => loginMisses.record(key, [...recent[index]!, now], now, limits[index]!));
       return c.json({ error: { code: "BAD_LOGIN", message: "That email and password didn't match an active user." } }, 401);
     }
     if (chosen.length > 1) {
@@ -2894,7 +2894,7 @@ function publicUser(user: SessionUser) {
   };
 }
 
-const loginMisses = new Map<string, number[]>();
+const loginMisses = new LoginLimiter();
 
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
   const body = await c.req.json().catch(() => null);
