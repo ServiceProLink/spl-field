@@ -166,7 +166,7 @@ export default function MilitaryMoveAgentPage() {
             <li key={s.id} className="border-b border-line last:border-b-0">
               <button type="button" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left" onClick={() => setOpen(open === s.id ? null : s.id)}>
                 <span>
-                  <span className="block text-sm font-medium">{s.contact?.name || "Anonymous homeowner"} · {s.propertyAddress}</span>
+                  <span className="block text-sm font-medium">{s.contact?.name || (s.contact ? "Homeowner (no name given)" : "No contact shared")} · {s.propertyAddress}</span>
                   <span className="block text-xs text-muted">{s.source} · {new Date(s.createdAt).toLocaleString()} · {s.contact ? (s.smsConsent ? "Call/text consent given" : "No call/text consent") : "No contact shared"}</span>
                 </span>
                 <span className="rounded-full bg-sand px-2 py-0.5 text-xs font-semibold text-teal">Move {s.moveDate}</span>

@@ -351,7 +351,7 @@ export default function MilitaryMovePublicPage() {
                 <input className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" value={website} onChange={(e) => setWebsite(e.target.value)} name="website" />
                 <label className="flex items-start gap-2 text-xs text-muted">
                   <input type="checkbox" className="mt-0.5" checked={smsConsent} onChange={(e) => setSmsConsent(e.target.checked)} data-testid="military-move-consent" />
-                  <span>{consentText}</span>
+                  <span>{consentText} See <a className="underline" href="/sms-terms" target="_blank" rel="noreferrer">SMS terms</a> and <a className="underline" href="/privacy" target="_blank" rel="noreferrer">privacy</a>.</span>
                 </label>
                 {error ? <p className="text-sm text-coral" role="alert">{error}</p> : null}
                 <div className="flex flex-wrap gap-2">
