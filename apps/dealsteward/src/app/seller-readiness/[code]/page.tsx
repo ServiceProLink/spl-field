@@ -282,7 +282,7 @@ export default function SellerReadinessPublicPage() {
           <div className="mt-4 rounded-xl border border-line bg-panel p-4" data-testid="readiness-sent">
             <h3 className="font-semibold">{sentToAgent ? "Your report was sent." : "Thanks for using the report."}</h3>
             <p className="mt-1 text-sm text-muted">
-              {sentToAgent ? `${branding.agentName || branding.displayName} will follow up with you.` : "Nothing was sent to the agent."}
+              {sentToAgent ? `${branding.agentName || branding.displayName} will follow up with you.` : "Your contact details were not sent. The property address and your answers are saved for the agent to review."}
               {branding.contactPhone ? ` Questions? Call ${branding.contactPhone}.` : ""}
             </p>
           </div>

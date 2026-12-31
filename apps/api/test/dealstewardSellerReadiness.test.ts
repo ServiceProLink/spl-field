@@ -287,3 +287,31 @@ test("review fixes: STOP stays opted out, duplicates reuse the lead, other broke
     assert.equal(limited, true);
   });
 });
+
+test("repeat send adds a phone and consent to the existing lead, and flag-off public posts answer 404", async () => {
+  await withFlag("1", async () => {
+    const ctx = createContext();
+    const broker = await signUp(ctx, "repeat-readiness@example.com", "Repeat Realty");
+    const mine = await call(ctx, broker.token, "GET", "/dealsteward/seller-readiness/link");
+    const code = mine.data.link.code as string;
+    await call(ctx, broker.token, "PATCH", "/dealsteward/seller-readiness/link", { enabled: true });
+    const first = await call(ctx, null, "POST", `/dealsteward/seller-readiness/public/${code}/submit`, { ...answers, name: "Robin Seller", email: "robin@example.com" });
+    assert.equal(first.status, 201, first.text);
+    const second = await call(ctx, null, "POST", `/dealsteward/seller-readiness/public/${code}/submit`, { ...answers, name: "Robin Seller", email: "robin@example.com", phone: "8505550177", smsConsent: true });
+    assert.equal(second.status, 201, second.text);
+    const deals = ctx.db.prepare(`SELECT id FROM deals WHERE company_id = ? AND lead_source = 'Seller Readiness Report'`).all(broker.companyId) as { id: string }[];
+    assert.equal(deals.length, 1);
+    const party = ctx.db.prepare(`SELECT phone, sms_consent_status FROM deal_parties WHERE deal_id = ? AND role = 'seller'`).get(deals[0].id) as { phone: string | null; sms_consent_status: string };
+    assert.ok(party.phone && party.phone.includes("8505550177"), String(party.phone));
+    assert.equal(party.sms_consent_status, "granted");
+
+    const spaced = scoreReadiness(parseAnswers({ ...answers, county: "Miami Dade" }));
+    const dashed = scoreReadiness(parseAnswers({ ...answers, county: "Miami-Dade" }));
+    assert.deepEqual(spaced.netSheet?.lines, dashed.netSheet?.lines);
+  });
+  await withFlag(undefined, async () => {
+    const ctx = createContext();
+    const bad = await ctx.app.request("/dealsteward/seller-readiness/public/abcdefgh/submit", { method: "POST", headers: { "content-type": "application/json" }, body: "{not json" });
+    assert.equal(bad.status, 404);
+  });
+});

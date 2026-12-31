@@ -1,3 +1,4 @@
+import type { MiddlewareHandler } from "hono";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { ApiError } from "../services/errors";
@@ -9,6 +10,7 @@ import {
   previewSellerReadiness,
   publicSellerReadinessConfig,
   sellerReadinessQrSvg,
+  sellerReadinessFeatureOn,
   submitSellerReadiness,
   updateSellerReadinessLink,
 } from "./sellerReadiness";
@@ -39,6 +41,12 @@ function clientIp(c: { req: { header: (name: string) => string | undefined } }):
   return c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 }
 
+/** With the feature off, every public route answers 404 before the body is read. */
+const featureGate: MiddlewareHandler = async (c, next) => {
+  if (!sellerReadinessFeatureOn()) return c.json({ error: { code: "NOT_FOUND", message: "Not found." } }, 404);
+  await next();
+};
+
 const smallBody = bodyLimit({
   maxSize: 16 * 1024,
   onError: (c) => c.json({ error: { code: "BODY_TOO_LARGE", message: "That report is too large." } }, 413),
@@ -46,9 +54,9 @@ const smallBody = bodyLimit({
 
 /** Public homeowner routes. Registered from registerDealStewardPublic. */
 export function registerSellerReadinessPublic(app: Hono, deps: AppDeps): void {
-  app.get("/dealsteward/seller-readiness/public/:code", (c) => c.json(publicSellerReadinessConfig(deps, c.req.param("code"))));
-  app.post("/dealsteward/seller-readiness/public/:code/preview", smallBody, async (c) => c.json(previewSellerReadiness(deps, c.req.param("code"), await readJson(c), clientIp(c))));
-  app.post("/dealsteward/seller-readiness/public/:code/submit", smallBody, async (c) =>
+  app.get("/dealsteward/seller-readiness/public/:code", featureGate, (c) => c.json(publicSellerReadinessConfig(deps, c.req.param("code"))));
+  app.post("/dealsteward/seller-readiness/public/:code/preview", featureGate, smallBody, async (c) => c.json(previewSellerReadiness(deps, c.req.param("code"), await readJson(c), clientIp(c))));
+  app.post("/dealsteward/seller-readiness/public/:code/submit", featureGate, smallBody, async (c) =>
     c.json(submitSellerReadiness(deps, c.req.param("code"), await readJson(c), { ip: clientIp(c), userAgent: c.req.header("user-agent") ?? "" }), 201),
   );
 }

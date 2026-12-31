@@ -291,6 +291,35 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
       if (duplicate && one(deps.db, `SELECT id FROM deals WHERE id = ? AND company_id = ?`, duplicate.deal_id, link.company_id)) {
         dealId = duplicate.deal_id;
         listingId = duplicate.listing_id;
+        // Carry newer contact details and consent onto the existing seller party, never undoing an opt-out.
+        const party = one<{ id: string; phone: string | null; email: string | null; sms_consent_status: string }>(
+          deps.db,
+          `SELECT id, phone, email, sms_consent_status FROM deal_parties WHERE deal_id = ? AND company_id = ? AND role = 'seller' ORDER BY rowid LIMIT 1`,
+          dealId,
+          link.company_id,
+        );
+        if (party) {
+          const stopped = Boolean(one(deps.db, `SELECT id FROM deal_parties WHERE company_id = ? AND phone IN (?, ?) AND phone IS NOT NULL AND sms_consent_status = 'opted_out' LIMIT 1`, link.company_id, phone ?? '', party.phone ?? ''));
+          const nextPhone = party.phone || phone;
+          const grant = consent && Boolean(nextPhone) && !stopped && party.sms_consent_status !== 'opted_out';
+          const status = stopped || party.sms_consent_status === 'opted_out' ? 'opted_out' : grant ? 'granted' : party.sms_consent_status;
+          run(
+            deps.db,
+            `UPDATE deal_parties SET phone = ?, email = COALESCE(email, ?), sms_consent_status = ?,
+               sms_consent_source = CASE WHEN ? THEN ? ELSE sms_consent_source END,
+               sms_consent_at = CASE WHEN ? THEN ? ELSE sms_consent_at END
+             WHERE id = ? AND company_id = ?`,
+            nextPhone,
+            email || null,
+            status,
+            grant ? 1 : 0,
+            SELLER_READINESS_SOURCE + ' form /seller-readiness/' + link.code,
+            grant ? 1 : 0,
+            stamp,
+            party.id,
+            link.company_id,
+          );
+        }
       } else {
       const created = createDeal(deps, agent, {
         side: "seller",
@@ -383,8 +412,8 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
       consent ? consentTextFor(deps, link) : null,
       consent ? stamp : null,
       consent ? `public form /seller-readiness/${link.code}` : null,
-      consent ? (meta.ip || null) : null,
-      consent ? (meta.userAgent || "").slice(0, 300) || null : null,
+      consent && !demo ? (meta.ip || null) : null,
+      consent && !demo ? (meta.userAgent || "").slice(0, 300) || null : null,
       stamp,
     );
   });

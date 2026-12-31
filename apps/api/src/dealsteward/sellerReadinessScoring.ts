@@ -203,7 +203,7 @@ export function scoreReadiness(a: ReadinessAnswers, options: { county?: string }
   checklist.sort((x, y) => order[x.severity] - order[y.severity]);
 
   const price = a.estimatedPrice;
-  const miamiDade = /miami-?dade/i.test(options.county ?? "");
+  const miamiDade = /miami[\s-]*dade/i.test(options.county ?? "");
   const netSheet = price && price > 0
     ? sellerNetSheet({
         salePrice: price,
@@ -215,7 +215,7 @@ export function scoreReadiness(a: ReadinessAnswers, options: { county?: string }
   if (netSheet) {
     netSheetNotes.push("Title fees, prorated taxes, HOA estoppel, concessions, and commissions are not included until your agent reviews them with you.");
     if (miamiDade && a.propertyType !== "single_family") {
-      netSheetNotes.push("Miami-Dade charges an extra surtax on deed transfers of property other than single-family homes, which is not included here.");
+      netSheetNotes.push("Miami-Dade may charge an extra surtax on some deed transfers, such as non-residential or commercial property. Whether it applies to this property is not determined here, and it is not included.");
     }
   }
 
