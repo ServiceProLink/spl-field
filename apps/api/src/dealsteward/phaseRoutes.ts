@@ -20,6 +20,7 @@ import { attachLibraryForm, listFormLibrary, saveLicensedCopy } from "./formLibr
 import { askDealSteward, askSuggestions } from "./ask";
 import { publicOnboardingForm, submitOnboardingForm } from "./onboarding";
 import { registerSellerReadinessPublic } from "./sellerReadinessRoutes";
+import { registerMilitaryMovePublic } from "./militaryMoveRoutes";
 import {
   buildListingKit,
   confirmVoiceNote,
@@ -335,4 +336,5 @@ export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
     return c.json(await ingestLeadEmail(deps, c.req.param("companyId"), token, await readJson(c)));
   });
   registerSellerReadinessPublic(app, deps);
+  registerMilitaryMovePublic(app, deps);
 }

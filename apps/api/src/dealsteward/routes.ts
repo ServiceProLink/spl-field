@@ -10,6 +10,7 @@ import { getPerson, homeFeed, listInbox, listPeople, saveDraft } from "./commsHu
 import { registerDealStewardPhaseRoutes } from "./phaseRoutes";
 import { registerDealStewardTeamChat } from "./teamChat";
 import { registerSellerReadinessRoutes } from "./sellerReadinessRoutes";
+import { registerMilitaryMoveRoutes } from "./militaryMoveRoutes";
 import { addListingPrice, addSellerUpdate, createListing, ensureListingForDeal, getListing, listListings, updateListing } from "./listings";
 import { createOnboardingLink, getOnboardingSubmission, listOnboardingLinks, revokeOnboardingLink } from "./onboarding";
 import { quickAdd } from "./quickAdd";
@@ -187,4 +188,5 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
   registerDealStewardPhaseRoutes(app, deps);
   registerDealStewardTeamChat(app, deps);
   registerSellerReadinessRoutes(app, deps);
+  registerMilitaryMoveRoutes(app, deps);
 }

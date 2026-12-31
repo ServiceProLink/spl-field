@@ -1,5 +1,6 @@
 import type { DB } from "../db";
 import { migrateSellerReadiness } from "./sellerReadinessSchema";
+import { migrateMilitaryMove } from "./militaryMoveSchema";
 
 /** Additive DealSteward tables. No existing contractor table is altered. */
 export function migrateDealSteward(db: DB): void {
@@ -788,6 +789,9 @@ export function migrateDealSteward(db: DB): void {
 
   // Florida Seller Readiness Report tables (DealSteward only, additive).
   migrateSellerReadiness(db);
+
+  // Military Move Planner tables (DealSteward only, additive).
+  migrateMilitaryMove(db);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {
