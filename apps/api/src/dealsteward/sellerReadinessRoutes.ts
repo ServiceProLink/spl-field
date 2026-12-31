@@ -1,0 +1,42 @@
+import type { Hono } from "hono";
+import { ApiError } from "../services/errors";
+import type { AppDeps, SessionUser } from "../services/types";
+import {
+  getSellerReadinessLink,
+  getSellerReadinessSubmission,
+  listSellerReadinessSubmissions,
+  previewSellerReadiness,
+  publicSellerReadinessConfig,
+  sellerReadinessQrSvg,
+  submitSellerReadiness,
+  updateSellerReadinessLink,
+} from "./sellerReadiness";
+
+function actor(c: { get: (key: string) => unknown }): SessionUser {
+  return c.get("user") as SessionUser;
+}
+
+async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400, "BAD_JSON", "JSON object required.");
+  return body as Record<string, unknown>;
+}
+
+/** Signed-in agent routes. Registered from registerDealStewardRoutes. */
+export function registerSellerReadinessRoutes(app: Hono, deps: AppDeps): void {
+  app.get("/dealsteward/seller-readiness/link", (c) => c.json(getSellerReadinessLink(deps, actor(c))));
+  app.patch("/dealsteward/seller-readiness/link", async (c) => c.json(updateSellerReadinessLink(deps, actor(c), await readJson(c))));
+  app.get("/dealsteward/seller-readiness/qr.svg", async (c) => {
+    const svg = await sellerReadinessQrSvg(deps, actor(c), c.req.query("origin") ?? "");
+    return c.body(svg, 200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "private, no-store" });
+  });
+  app.get("/dealsteward/seller-readiness/submissions", (c) => c.json(listSellerReadinessSubmissions(deps, actor(c))));
+  app.get("/dealsteward/seller-readiness/submissions/:id", (c) => c.json(getSellerReadinessSubmission(deps, actor(c), c.req.param("id"))));
+}
+
+/** Public homeowner routes. Registered from registerDealStewardPublic. */
+export function registerSellerReadinessPublic(app: Hono, deps: AppDeps): void {
+  app.get("/dealsteward/seller-readiness/public/:code", (c) => c.json(publicSellerReadinessConfig(deps, c.req.param("code"))));
+  app.post("/dealsteward/seller-readiness/public/:code/preview", async (c) => c.json(previewSellerReadiness(deps, c.req.param("code"), await readJson(c))));
+  app.post("/dealsteward/seller-readiness/public/:code/submit", async (c) => c.json(submitSellerReadiness(deps, c.req.param("code"), await readJson(c)), 201));
+}

@@ -15,7 +15,7 @@ type Viewer = { label: string; key?: string; email?: string; name?: string; over
 type Persona = { key: string; name: string; title: string; email: string };
 
 const PUBLIC_EXACT = new Set(["/login", "/health", "/terms", "/privacy", "/sms-terms", "/data-deletion"]);
-const PUBLIC = (path: string) => PUBLIC_EXACT.has(path) || path.startsWith("/sign") || path.startsWith("/tour") || path.startsWith("/client") || path.startsWith("/showing-feedback") || path.startsWith("/onboarding/") || path.startsWith("/api/");
+const PUBLIC = (path: string) => PUBLIC_EXACT.has(path) || path.startsWith("/sign") || path.startsWith("/tour") || path.startsWith("/client") || path.startsWith("/showing-feedback") || path.startsWith("/onboarding/") || path.startsWith("/seller-readiness/") || path.startsWith("/api/");
 
 const ICONS = {
   home: Home,
