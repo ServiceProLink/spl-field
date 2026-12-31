@@ -96,8 +96,10 @@ function dataOwner(token: string): string {
 
 /** Keep unsynced work for its original user, but hide it from anyone else who signs in on this phone. */
 let localDataLock: Promise<void> = Promise.resolve();
-let deviceClears = 0;
+let clearSequence = 0;
+const clearedOwners = new Map<string, number>();
 let localDataVersion = 0;
+const QUEUE_LOCATION_PREFIX = "serviceprolink.queueLocation:";
 
 function withLocalData<T>(work: () => Promise<T>): Promise<T> {
   const next = localDataLock.then(work, work);
@@ -112,33 +114,56 @@ async function currentDataOwner(): Promise<string | null> {
   return current ? dataOwner(current) : null;
 }
 
-async function saveQuarantined(owner: string, key: string, value: string): Promise<void> {
-  const raw = await AsyncStorage.getItem(QUARANTINE_PREFIX + owner);
-  const saved = raw ? JSON.parse(raw) as Record<string, string> : {};
-  saved[key] = value;
-  await AsyncStorage.setItem(QUARANTINE_PREFIX + owner, JSON.stringify(saved));
+function quarantinePrefix(owner: string): string {
+  return QUARANTINE_PREFIX + encodeURIComponent(owner) + ":";
+}
+
+function locationKey(owner: string): string {
+  return QUEUE_LOCATION_PREFIX + encodeURIComponent(owner);
+}
+
+/** Give each user a stable queue location so switching users never copies large offline photos. */
+async function queueLocation(owner: string | null): Promise<string> {
+  if (!owner) return OFFLINE_QUEUE_KEY;
+  const known = await AsyncStorage.getItem(locationKey(owner));
+  if (known) return known;
+  let used = false;
+  for (const key of await AsyncStorage.getAllKeys()) {
+    if (key.startsWith(QUEUE_LOCATION_PREFIX) && (await AsyncStorage.getItem(key)) === OFFLINE_QUEUE_KEY) {
+      used = true;
+      break;
+    }
+  }
+  const current = await currentDataOwner();
+  const location = !used && (!current || current === owner) ? OFFLINE_QUEUE_KEY : QUARANTINE_PREFIX + encodeURIComponent(owner) + ":" + OFFLINE_QUEUE_KEY;
+  await AsyncStorage.setItem(locationKey(owner), location);
+  return location;
 }
 
 /** Bind a queue operation to the user who started it, even if another user signs in before it finishes. */
 export async function bindOfflineQueue() {
   return withLocalData(async () => {
     const owner = await currentDataOwner();
-    const cleared = deviceClears;
-    async function active(): Promise<boolean> {
-      return !owner || (await currentDataOwner()) === owner;
+    const cleared = clearSequence;
+    const invalidated = () => (clearedOwners.get(owner ?? "") ?? 0) > cleared;
+    // With no signed-in owner, never read or write a queue kept for a previous user.
+    let key = owner ? await queueLocation(owner) : OFFLINE_QUEUE_KEY;
+    if (!owner) {
+      for (const entry of await AsyncStorage.getAllKeys()) {
+        if (entry.startsWith(QUEUE_LOCATION_PREFIX) && (await AsyncStorage.getItem(entry)) === OFFLINE_QUEUE_KEY) {
+          key = "serviceprolink.unassignedQueue";
+          break;
+        }
+      }
     }
     return {
       getItem: (_key: string) => withLocalData(async () => {
-        if (!owner) return AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
-        if (cleared !== deviceClears) return null;
-        if (await active()) return AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
-        const raw = await AsyncStorage.getItem(QUARANTINE_PREFIX + owner);
-        return raw ? (JSON.parse(raw) as Record<string, string>)[OFFLINE_QUEUE_KEY] ?? null : null;
+        if (invalidated()) return null;
+        return AsyncStorage.getItem(key);
       }),
       setItem: (_key: string, value: string) => withLocalData(async () => {
-        if (cleared !== deviceClears) return;
-        if (await active()) await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, value);
-        else if (owner) await saveQuarantined(owner, OFFLINE_QUEUE_KEY, value);
+        if (invalidated()) return;
+        await AsyncStorage.setItem(key, value);
       }),
     };
   });
@@ -156,37 +181,53 @@ export async function rememberLocalDataOwner(): Promise<void> {
   await withLocalData(async () => {
     const current = await getToken();
     if (current && !(await AsyncStorage.getItem(DATA_OWNER_KEY))) await AsyncStorage.setItem(DATA_OWNER_KEY, dataOwner(current));
+    const owner = await currentDataOwner();
+    if (owner) await queueLocation(owner);
   });
 }
 
 /** Keep unsynced work for its original user, but hide it from anyone else who signs in on this phone. */
 async function switchLocalData(nextOwner: string): Promise<void> {
   const previous = await currentDataOwner();
-  if (previous && previous !== nextOwner) {
-    localDataVersion++;
-    const keys = await AsyncStorage.getAllKeys();
-    const owned = keys.filter((key) => key.startsWith("spl.cache.") || key === OFFLINE_QUEUE_KEY || key === "spl.lastSyncAt");
-    const existing = await AsyncStorage.getItem(QUARANTINE_PREFIX + previous);
-    const saved: Record<string, string> = existing ? JSON.parse(existing) as Record<string, string> : {};
-    for (const key of owned) {
-      const value = await AsyncStorage.getItem(key);
-      if (value !== null) saved[key] = value;
-    }
-    if (Object.keys(saved).length) await AsyncStorage.setItem(QUARANTINE_PREFIX + previous, JSON.stringify(saved));
-    if (owned.length) await AsyncStorage.multiRemove(owned);
-    await clearMediaSessions();
-    const restored = await AsyncStorage.getItem(QUARANTINE_PREFIX + nextOwner);
-    // Record the new owner before restoring, so an interrupted restore is still attributed to this user.
+  if (previous === nextOwner) {
+    await queueLocation(nextOwner);
     await AsyncStorage.setItem(DATA_OWNER_KEY, nextOwner);
-    if (restored) {
-      const entries = JSON.parse(restored) as Record<string, string>;
-      for (const [key, value] of Object.entries(entries)) await AsyncStorage.setItem(key, value);
-      await AsyncStorage.removeItem(QUARANTINE_PREFIX + nextOwner);
+    return;
+  }
+  localDataVersion++;
+  if (previous) {
+    await queueLocation(previous);
+    const keys = await AsyncStorage.getAllKeys();
+    const owned = keys.filter((key) => key.startsWith("spl.cache.") || key === "spl.lastSyncAt");
+    for (const key of owned) {
+      // Job and photo-list caches are optional; never let one block the next user's sign-in.
+      try {
+        const value = await AsyncStorage.getItem(key);
+        if (value !== null) await AsyncStorage.setItem(quarantinePrefix(previous) + key, value);
+      } catch {
+        // Removing the active copy below keeps it away from the next user.
+      }
+      await AsyncStorage.removeItem(key);
     }
-  } else if (!previous) {
-    localDataVersion++;
+    await clearMediaSessions();
+    // Allocate the next user's queue while the previous owner still holds the original location.
+    await queueLocation(nextOwner);
   }
   await AsyncStorage.setItem(DATA_OWNER_KEY, nextOwner);
+  await queueLocation(nextOwner);
+  const prefix = quarantinePrefix(nextOwner);
+  for (const key of await AsyncStorage.getAllKeys()) {
+    if (!key.startsWith(prefix)) continue;
+    const original = key.slice(prefix.length);
+    if (!original.startsWith("spl.cache.") && original !== "spl.lastSyncAt") continue;
+    try {
+      const value = await AsyncStorage.getItem(key);
+      if (value !== null) await AsyncStorage.setItem(original, value);
+      await AsyncStorage.removeItem(key);
+    } catch {
+      // Cached data can be loaded again from the server.
+    }
+  }
 }
 
 export async function setToken(token: string | null): Promise<void> {
@@ -223,11 +264,29 @@ export async function clearDeviceData(): Promise<void> {
   demoSession = false;
   publicDemoSession = false;
   await withLocalData(async () => {
-    deviceClears++;
+    const owner = await currentDataOwner();
+    clearSequence++;
+    clearedOwners.set(owner ?? "", clearSequence);
     localDataVersion++;
     await clearMediaSessions();
     const keys = await AsyncStorage.getAllKeys();
-    const ours = keys.filter((key) => key.startsWith("spl.") || key.startsWith("serviceprolink."));
+    const ownLocation = owner ? await AsyncStorage.getItem(locationKey(owner)) : null;
+    const preserved = new Set<string>();
+    for (const key of keys) {
+      if (!key.startsWith(QUEUE_LOCATION_PREFIX)) continue;
+      if (owner && key === locationKey(owner)) continue;
+      preserved.add(key);
+      const location = await AsyncStorage.getItem(key);
+      if (location) preserved.add(location);
+    }
+    for (const key of keys) {
+      if (key.startsWith(QUARANTINE_PREFIX) && !(owner && key.startsWith(quarantinePrefix(owner)))) preserved.add(key);
+    }
+    if (ownLocation) {
+      preserved.delete(ownLocation);
+      await AsyncStorage.removeItem(ownLocation);
+    }
+    const ours = keys.filter((key) => (key.startsWith("spl.") || key.startsWith("serviceprolink.")) && !preserved.has(key));
     if (ours.length) await AsyncStorage.multiRemove(ours);
   });
 }

@@ -305,3 +305,36 @@ test("mobile waits for a pending password change when another request gets 401 f
     await apiMod.clearDeviceData();
   }
 });
+
+test("another user's manual sign-out preserves saved offline work, and switching users does not copy the queue", async () => {
+  store.clear();
+  const origSet = store.set.bind(store);
+  try {
+    await apiMod.setToken(userToken("usr_a"));
+    await offlineMod.queue.enqueue({ kind: "start_job", jobId: "job_saved_a" });
+    const queueWrites: string[] = [];
+    store.set = ((key: string, value: string) => {
+      if (value.includes("job_saved_a")) queueWrites.push(key);
+      return origSet(key, value);
+    }) as typeof store.set;
+    await apiMod.setToken(null);
+    await apiMod.setToken(userToken("usr_b"));
+    await offlineMod.queue.enqueue({ kind: "start_job", jobId: "job_b" });
+    await offlineMod.queue.clear();
+    await apiMod.clearDeviceData();
+    assert.deepEqual(queueWrites, []);
+
+    await apiMod.setToken(userToken("usr_c"));
+    assert.equal((await offlineMod.queue.list()).length, 0);
+    await apiMod.setToken(userToken("usr_a"));
+    assert.deepEqual((await offlineMod.queue.list()).map((item) => item.action), [{ kind: "start_job", jobId: "job_saved_a" }]);
+
+    await offlineMod.queue.clear();
+    await apiMod.clearDeviceData();
+    await apiMod.setToken(userToken("usr_a"));
+    assert.equal((await offlineMod.queue.list()).length, 0, "signing out clears your own work");
+  } finally {
+    store.set = origSet as typeof store.set;
+    await apiMod.clearDeviceData();
+  }
+});

@@ -1,6 +1,6 @@
 import { featureOn } from "../features";
 import { queueReviewDrafts, reviewDelayMs, reviewDraftSettings } from "../approvalDrafts";
-import { canDispatch, canManageWorkspace, isStopKeyword, isWithinSendWindow, zonedParts } from "@serviceprolink/shared";
+import { canDispatch, canManageWorkspace, isStartKeyword, isStopKeyword, isWithinSendWindow, zonedParts } from "@serviceprolink/shared";
 import { customerDoNotCall, logOptOut, requireAutomationConsent } from "../consentRecords";
 import { phoneOptedOut } from "../../smsOptOut";
 import { id, many, one, run, type DB } from "../../db";
@@ -911,7 +911,49 @@ function recordAiOptOut(deps: AppDeps, row: ConversationRow, body: string, sende
   for (const [key, value] of phones) {
     run(deps.db, `UPDATE customers SET sms_opted_out = 1, sms_consent = 0, updated_at = ? WHERE company_id = ? AND substr(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), -10) = ?`, now, row.company_id, key);
     if (!phoneOptedOut(deps.db, row.company_id, value)) {
-      logOptOut(deps.db, row.company_id, { customerId: customer?.id ?? null, phone: value, channel: "sms", action: "opt_out", reason: "stop_keyword", body }, now);
+      logOptOut(deps.db, row.company_id, { customerId: customer?.id ?? null, phone: value, channel: "sms", action: "opt_out", reason: "ai_stop:" + row.id, body }, now);
+    }
+  }
+}
+
+function recordAiOptIn(deps: AppDeps, row: ConversationRow, body: string, senderPhone?: string | null): void {
+  if (row.channel === "email") return;
+  const now = deps.now().toISOString();
+  const reason = "ai_stop:" + row.id;
+  const candidates = many<{ phone: string | null }>(deps.db, "SELECT DISTINCT phone FROM opt_out_log WHERE company_id = ? AND channel = 'sms' AND action = 'opt_out' AND reason = ?", row.company_id, reason)
+    .map((entry) => entry.phone);
+  const normalize = (value: string | null | undefined) => {
+    const digits = String(value ?? "").replace(/\D/g, "");
+    return digits.length >= 10 ? digits.slice(-10) : "";
+  };
+  const restore = new Map<string, string>();
+  for (const value of candidates) {
+    const key = normalize(value);
+    if (!key || !value) continue;
+    const latest = one<{ action: string; reason: string | null }>(deps.db,
+      "SELECT action, reason FROM opt_out_log WHERE company_id = ? AND channel IN ('sms', 'text') AND action IN ('opt_out', 'opt_in') AND substr(replace(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), '/', ''), -10) = ? ORDER BY rowid DESC LIMIT 1",
+      row.company_id, key);
+    // A later STOP from another source still has to be cleared by that number's own START.
+    if (latest?.action === "opt_out" && latest.reason === reason) restore.set(key, value);
+  }
+  if (senderPhone && normalize(senderPhone)) restore.set(normalize(senderPhone), senderPhone);
+
+  if (!senderPhone) {
+    const own = one<{ phone: string | null }>(deps.db,
+      "SELECT COALESCE(c.phone, l.phone) AS phone FROM ai_conversations a LEFT JOIN customers c ON c.id = a.customer_id AND c.company_id = a.company_id LEFT JOIN leads l ON l.id = a.lead_id AND l.company_id = a.company_id WHERE a.id = ? AND a.company_id = ?",
+      row.id, row.company_id)?.phone;
+    if (own && normalize(own)) restore.set(normalize(own), own);
+  }
+
+  for (const [key, value] of restore) {
+    const customers = many<{ id: string }>(deps.db,
+      "SELECT id FROM customers WHERE company_id = ? AND sms_opted_out = 1 AND substr(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), -10) = ?",
+      row.company_id, key);
+    if (phoneOptedOut(deps.db, row.company_id, value)) {
+      logOptOut(deps.db, row.company_id, { customerId: null, phone: value, channel: "sms", action: "opt_in", reason: "start_keyword", body }, now);
+    }
+    for (const customer of customers) {
+      run(deps.db, "UPDATE customers SET sms_opted_out = 0, sms_consent = 1, updated_at = ? WHERE id = ? AND company_id = ?", now, customer.id, row.company_id);
     }
   }
 }
@@ -926,6 +968,10 @@ export async function receiveLeadMessage(deps: AppDeps, companyId: string, conve
   if (row.lead_id) run(deps.db, `UPDATE leads SET last_activity_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.lead_id, companyId);
   // Save STOP regardless of the conversation's state, including conversations the office is handling.
   if (optedOut(text)) recordAiOptOut(deps, row, text, senderPhone);
+  const starting = !optedOut(text) && isStartKeyword(text);
+  if (starting && row.channel !== "email") {
+    recordAiOptIn(deps, row, text, senderPhone);
+  }
   if (row.status === "active") await respond(deps, row.id, { inbound: text });
   else if ((row.status === "booked" || row.status === "pending_confirmation") && optedOut(text)) {
     run(deps.db, `UPDATE ai_conversations SET status = 'closed', handoff_reason = 'Lead opted out (STOP).' WHERE id = ? AND company_id = ?`, row.id, companyId);

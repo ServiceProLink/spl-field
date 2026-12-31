@@ -3,8 +3,8 @@ import { OfflineQueue, type OfflineAction } from "@serviceprolink/shared";
 import { api, ApiError, apiUrl, bindOfflineQueue, getToken } from "./api";
 
 const storage = {
-  getItem: (key: string) => AsyncStorage.getItem(key),
-  setItem: (key: string, value: string) => AsyncStorage.setItem(key, value),
+  getItem: async (key: string) => (await bindOfflineQueue()).getItem(key),
+  setItem: async (key: string, value: string) => (await bindOfflineQueue()).setItem(key, value),
   bind: bindOfflineQueue,
 };
 

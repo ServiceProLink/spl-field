@@ -625,8 +625,11 @@ export function isPlatformAdmin(db: DB, userId: string): boolean {
 export function syncPlatformAdmins(db: DB): void {
   const emails = (process.env.PLATFORM_ADMIN_EMAILS || "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
   // Emails are not verified: any contractor can invite an address. Only SPL's own partner company can grant this role.
-  const trusted = one<{ id: string }>(db, `SELECT c.id FROM companies c JOIN subscriptions s ON s.company_id = c.id
-    WHERE c.slug = 'serviceprolink' AND s.plan = 'partner'`)?.id ?? null;
+  const trusted = one<{ id: string }>(db, `SELECT c.id FROM companies c
+    WHERE c.slug = 'serviceprolink' AND (
+      EXISTS (SELECT 1 FROM subscriptions s WHERE s.company_id = c.id AND s.plan = 'partner')
+      OR EXISTS (SELECT 1 FROM users u WHERE u.company_id = c.id AND u.platform_admin = 1)
+    )`)?.id ?? null;
   tx(db, () => {
     for (const email of emails) {
       // Remove grants the old email-only sync may have made in other companies. Other manual admins are untouched.

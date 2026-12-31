@@ -387,7 +387,12 @@ async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json):
       email: contact.email ?? pick(message, ["email"]),
       body: textBody,
     });
-    if (routed) return { action: "inbound_ai_rep", conversationId: routed.conversationId, conversationStatus: routed.status, optedOut: isStopKeyword(textBody) };
+    if (routed) {
+      if (!contactId && customer && isStartKeyword(textBody)) {
+        await handleInboundSmsKeywords(deps, connection.company_id, { customerId: customer.id, phone: phone ?? customer.phone ?? null, body: textBody });
+      }
+      return { action: "inbound_ai_rep", conversationId: routed.conversationId, conversationStatus: routed.status, optedOut: isStopKeyword(textBody) };
+    }
   }
   if (!customer) return { action: "inbound_ignored", reason: "No customer for that contact." };
   if (!textBody && !media.length) return { action: "inbound_ignored", reason: "Empty message." };

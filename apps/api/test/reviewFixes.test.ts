@@ -12,7 +12,8 @@ import { estimateDeposit, handleStripeWebhook } from "../src/services/payments";
 import { hashPassword } from "../src/password";
 import { unsubscribeUrl } from "../src/services/consentRecords";
 import type { AppDeps } from "../src/services/types";
-import { auth, createContext, login } from "./helpers";
+import { FORTRESS_GHL } from "@serviceprolink/shared";
+import { auth, createContext, login, postWebhook } from "./helpers";
 
 function setup() {
   const ctx = createContext();
@@ -59,10 +60,13 @@ test("PLATFORM_ADMIN_EMAILS grants platform admin only inside SPL's own company"
     assert.equal(s.admin(previouslyGranted), 0, "a grant made by the old email-only sync is removed");
     assert.equal(s.admin(IDS.dawn), 1, "manually granted admins remain");
 
-    run(s.ctx.db, "UPDATE users SET platform_admin = 0 WHERE id = ?", legitimate);
     run(s.ctx.db, "UPDATE subscriptions SET plan = 'standard' WHERE company_id = 'co_spl_test'");
     syncPlatformAdmins(s.ctx.db);
-    assert.equal(s.admin(legitimate), 0, "the company must also be SPL's partner company");
+    assert.equal(s.admin(legitimate), 1, "changing the plan does not lock out existing SPL admins");
+
+    run(s.ctx.db, "UPDATE users SET platform_admin = 0 WHERE company_id = 'co_spl_test'");
+    syncPlatformAdmins(s.ctx.db);
+    assert.equal(s.admin(legitimate), 0, "a standard company with that name does not become the SPL company");
   } finally {
     if (saved === undefined) delete process.env.PLATFORM_ADMIN_EMAILS; else process.env.PLATFORM_ADMIN_EMAILS = saved;
   }
@@ -218,4 +222,46 @@ test("email unsubscribe applies to duplicate customers in the same company", asy
   assert.equal(flag(a), 1);
   assert.equal(flag(b), 1);
   assert.equal(flag(other), 0);
+});
+
+test("START restores numbers opted out through the AI rep", async () => {
+  const s = setup();
+  const customer = s.customer(IDS.company, "8505550611");
+  run(s.ctx.db, "INSERT INTO leads (id, company_id, number, first_name, phone, status, created_at, updated_at, last_activity_at) VALUES ('lead_restart', ?, 'L-RS', 'Lee', '8505550612', 'new', ?, ?, ?)", IDS.company, s.now, s.now, s.now);
+  run(s.ctx.db, "INSERT INTO ai_conversations (id, company_id, lead_id, customer_id, channel, status, created_at, updated_at) VALUES ('ai_restart', ?, 'lead_restart', ?, 'text', 'handed_off', ?, ?)", IDS.company, customer, s.now, s.now);
+  await receiveLeadMessage(s.deps, IDS.company, "ai_restart", "STOP", "8505550611");
+  assert.equal(phoneOptedOut(s.ctx.db, IDS.company, "8505550612"), true);
+
+  const saved = process.env.FEATURE_PHASE2;
+  process.env.FEATURE_PHASE2 = "1";
+  try {
+    const res = await postWebhook(s.ctx.app, {
+      type: "InboundMessage", locationId: FORTRESS_GHL.locationId,
+      message: { body: "START", direction: "inbound" }, phone: "8505550612",
+    });
+    assert.equal(res.status, 200, await res.clone().text());
+  } finally {
+    if (saved === undefined) delete process.env.FEATURE_PHASE2; else process.env.FEATURE_PHASE2 = saved;
+  }
+  assert.equal(s.opted(customer), 0);
+  assert.equal(phoneOptedOut(s.ctx.db, IDS.company, "8505550611"), false);
+  assert.equal(phoneOptedOut(s.ctx.db, IDS.company, "8505550612"), false);
+
+  // A START without a contact id from a known customer also clears that customer when the AI rep receives it.
+  run(s.ctx.db, "UPDATE leads SET phone = '8505550611' WHERE id = 'lead_restart'");
+  await handleInboundSmsKeywords(s.deps, IDS.company, { customerId: customer, body: "STOP" });
+  assert.equal(s.opted(customer), 1);
+  const previous = process.env.FEATURE_PHASE2;
+  process.env.FEATURE_PHASE2 = "1";
+  try {
+    const res = await postWebhook(s.ctx.app, {
+      type: "InboundMessage", locationId: FORTRESS_GHL.locationId,
+      message: { body: "START", direction: "inbound" }, phone: "8505550611",
+    });
+    assert.equal(((await res.json()) as { action?: string }).action, "inbound_ai_rep");
+  } finally {
+    if (previous === undefined) delete process.env.FEATURE_PHASE2; else process.env.FEATURE_PHASE2 = previous;
+  }
+  assert.equal(s.opted(customer), 0);
+  assert.equal(phoneOptedOut(s.ctx.db, IDS.company, "8505550611"), false);
 });
