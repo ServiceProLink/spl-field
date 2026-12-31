@@ -437,46 +437,155 @@ export async function createTrialSubscription(deps: AppDeps, companyId: string, 
 }
 
 /** POST /webhooks/spl-billing. Signed with SPL_BILLING_WEBHOOK_SECRET; idempotent on event id. */
-export async function handleBillingWebhook(deps: AppDeps, payload: string, signature: string) {
+type BillingWebhookResult = { received: true; duplicate: true } | { received: true; companyId: boolean; duplicate?: undefined };
+
+const activeBillingWebhooks = new WeakMap<DB, Map<string, Promise<BillingWebhookResult>>>();
+const BILLING_WEBHOOK_LEASE_MS = 5 * 60_000;
+
+function billingTransaction<T>(db: DB, fn: () => T): T {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn();
+    if (result && typeof (result as { then?: unknown }).then === "function") throw new Error("Billing transaction must be synchronous.");
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+export async function handleBillingWebhook(deps: AppDeps, payload: string, signature: string): Promise<BillingWebhookResult> {
   const secret = process.env.SPL_BILLING_WEBHOOK_SECRET?.trim();
   const provider = billingProvider();
   if (!stripeBillingOn(provider) || !secret) throw new ApiError(404, "NOT_FOUND", "Not available.");
   if (!verifyStripeSignature(payload, signature, secret, Math.floor(deps.now().getTime() / 1000))) throw new ApiError(400, "BAD_SIGNATURE", "Signature check failed.");
-  const event = JSON.parse(payload) as { id: string; type: string; livemode?: boolean; data: { object: Record<string, unknown> } };
+  const event = JSON.parse(payload) as BillingEvent;
   if (Boolean(event.livemode) !== (provider === "stripe_live")) throw new ApiError(400, "WRONG_MODE_EVENT", "This server does not accept events from the other Stripe mode (test/live).");
-  const seen = one(deps.db, `SELECT 1 FROM billing_events WHERE kind = 'webhook' AND detail = ?`, event.id);
-  if (seen) return { received: true, duplicate: true };
-  let companyId: string | null = null;
-  const object = event.data.object;
-  if (event.type.startsWith("customer.subscription.")) {
-    companyId = applySubscription(deps, object as unknown as StripeSub, event.type);
-  } else if (event.type === "checkout.session.completed" && object.mode === "setup") {
-    companyId = await applyCardSetup(deps, object);
-  } else if (event.type === "checkout.session.completed" && object.mode === "subscription" && typeof object.subscription === "string") {
-    const sub = await stripe<StripeSub>("GET", `/v1/subscriptions/${object.subscription}`);
-    companyId = applySubscription(deps, { ...sub, metadata: { ...(sub.metadata ?? {}), spl_company_id: String((object.metadata as Record<string, string> | undefined)?.spl_company_id ?? sub.metadata?.spl_company_id ?? "") } }, event.type);
-  } else if (event.type === "invoice.payment_failed" || event.type === "invoice.paid") {
-    companyId = companyForStripe(deps.db, { customer: typeof object.customer === "string" ? object.customer : null });
-    if (companyId) {
-      const amount = typeof object.amount_due === "number" ? object.amount_due : null;
-      if (event.type === "invoice.paid" && amount !== null && amount > 0) {
-        // A retry or new card paid the overdue bill: end the grace clock now instead of waiting on customer.subscription.updated.
-        run(deps.db, `UPDATE subscriptions SET status = 'active', updated_at = ? WHERE company_id = ? AND status = 'past_due' AND plan != 'partner'`, deps.now().toISOString(), companyId);
-      }
-      if (event.type === "invoice.payment_failed") {
-        // Grace starts at the first failure; later retries don't restart it.
-        run(
-          deps.db,
-          `UPDATE subscriptions SET current_period_end = CASE WHEN status = 'past_due' THEN current_period_end ELSE ? END, status = 'past_due', updated_at = ? WHERE company_id = ? AND plan != 'partner'`,
-          deps.now().toISOString(),
-          deps.now().toISOString(),
-          companyId,
-        );
-      }
-      billingLog(deps.db, companyId, event.type === "invoice.paid" ? "invoice_paid" : "payment_failed", `${stripeLabel()} invoice ${event.type === "invoice.paid" ? "paid" : "payment failed"}.`, null, deps.now(), amount);
-    }
+  if (typeof event.id !== "string" || !event.id) throw new ApiError(400, "BAD_EVENT", "Stripe event id is missing.");
+
+  let active = activeBillingWebhooks.get(deps.db);
+  if (!active) {
+    active = new Map();
+    activeBillingWebhooks.set(deps.db, active);
   }
-  if (companyId) billingLog(deps.db, companyId, "webhook", event.id, null, deps.now());
-  return { received: true, companyId: companyId ? true : false };
+  const pending = active.get(event.id);
+  if (pending) {
+    try {
+      await pending;
+    } catch {
+      // The first delivery failed and released its claim. This delivery may retry.
+      return handleBillingWebhook(deps, payload, signature);
+    }
+    const receipt = one<{ status: string }>(deps.db, "SELECT status FROM billing_webhook_receipts WHERE event_id = ?", event.id);
+    if (receipt?.status === "processed") return { received: true, duplicate: true };
+    throw new ApiError(409, "WEBHOOK_IN_PROGRESS", "This billing event is still being processed. Try again.");
+  }
+  const processing = processBillingWebhook(deps, event);
+  active.set(event.id, processing);
+  try {
+    return await processing;
+  } finally {
+    active.delete(event.id);
+  }
 }
 
+type BillingEvent = { id: string; type: string; livemode?: boolean; data: { object: Record<string, unknown> } };
+
+async function processBillingWebhook(deps: AppDeps, event: BillingEvent): Promise<BillingWebhookResult> {
+  const db = deps.db;
+  const object = event.data.object;
+  const claim = id("bwc");
+  const now = deps.now().toISOString();
+
+  const claimEvent = (): "claimed" | "duplicate" | "busy" => {
+    if (one(db, "SELECT 1 FROM billing_events WHERE kind = 'webhook' AND detail = ?", event.id)) return "duplicate";
+    const inserted = db.prepare(
+      "INSERT INTO billing_webhook_receipts (event_id, company_id, event_type, status, claim_token, lease_until, created_at) " +
+      "VALUES (?, NULL, ?, 'processing', ?, ?, ?) ON CONFLICT(event_id) DO NOTHING"
+    ).run(event.id, event.type, claim, Date.now() + BILLING_WEBHOOK_LEASE_MS, now);
+    if (Number(inserted.changes) === 1) return "claimed";
+    const receipt = one<{ status: string; lease_until: number | null }>(db, "SELECT status, lease_until FROM billing_webhook_receipts WHERE event_id = ?", event.id)!;
+    if (receipt.status === "processed") return "duplicate";
+    if ((receipt.lease_until ?? 0) <= Date.now()) {
+      run(db, "UPDATE billing_webhook_receipts SET claim_token = ?, lease_until = ? WHERE event_id = ?", claim, Date.now() + BILLING_WEBHOOK_LEASE_MS, event.id);
+      return "claimed";
+    }
+    return "busy";
+  };
+
+  const finish = (companyId: string | null): BillingWebhookResult => {
+    const owned = one(db, "SELECT 1 FROM billing_webhook_receipts WHERE event_id = ? AND status = 'processing' AND claim_token = ?", event.id, claim);
+    if (!owned) throw new ApiError(409, "WEBHOOK_IN_PROGRESS", "This billing event is being processed by another delivery.");
+    if (companyId) {
+      db.prepare(
+        "INSERT INTO billing_events (id, company_id, kind, amount_cents, detail, actor_id, created_at) VALUES (?, ?, 'webhook', NULL, ?, NULL, ?) " +
+        "ON CONFLICT(detail) WHERE kind = 'webhook' DO NOTHING"
+      ).run(id("bev"), companyId, event.id, deps.now().toISOString());
+    }
+    run(db, "UPDATE billing_webhook_receipts SET company_id = ?, status = 'processed', claim_token = NULL, lease_until = NULL WHERE event_id = ?", companyId, event.id);
+    return { received: true, companyId: companyId ? true : false };
+  };
+
+  const unavailable = (state: "duplicate" | "busy"): BillingWebhookResult => {
+    if (state === "duplicate") return { received: true, duplicate: true };
+    throw new ApiError(409, "WEBHOOK_IN_PROGRESS", "This billing event is still being processed. Try again.");
+  };
+
+  const isCardSetup = event.type === "checkout.session.completed" && object.mode === "setup";
+  if (isCardSetup) {
+    // Card setup calls Stripe several times. Reserve the event before any external call,
+    // without holding a database transaction open across the network.
+    const state = billingTransaction(db, claimEvent);
+    if (state !== "claimed") return unavailable(state);
+    try {
+      const companyId = await applyCardSetup(deps, object);
+      return billingTransaction(db, () => finish(companyId));
+    } catch (error) {
+      run(db, "DELETE FROM billing_webhook_receipts WHERE event_id = ? AND status = 'processing' AND claim_token = ?", event.id, claim);
+      throw error;
+    }
+  }
+
+  let fetchedSubscription: StripeSub | null = null;
+  if (event.type === "checkout.session.completed" && object.mode === "subscription" && typeof object.subscription === "string") {
+    const receipt = one<{ status: string }>(db, "SELECT status FROM billing_webhook_receipts WHERE event_id = ?", event.id);
+    if (receipt?.status === "processed" || one(db, "SELECT 1 FROM billing_events WHERE kind = 'webhook' AND detail = ?", event.id)) {
+      return { received: true, duplicate: true };
+    }
+    fetchedSubscription = await stripe<StripeSub>("GET", "/v1/subscriptions/" + object.subscription);
+  }
+
+  return billingTransaction(db, () => {
+    const state = claimEvent();
+    if (state !== "claimed") return unavailable(state);
+    let companyId: string | null = null;
+    if (event.type.startsWith("customer.subscription.")) {
+      companyId = applySubscription(deps, object as unknown as StripeSub, event.type);
+    } else if (fetchedSubscription) {
+      const sub = fetchedSubscription;
+      companyId = applySubscription(deps, { ...sub, metadata: { ...(sub.metadata ?? {}), spl_company_id: String((object.metadata as Record<string, string> | undefined)?.spl_company_id ?? sub.metadata?.spl_company_id ?? "") } }, event.type);
+    } else if (event.type === "invoice.payment_failed" || event.type === "invoice.paid") {
+      companyId = companyForStripe(db, { customer: typeof object.customer === "string" ? object.customer : null });
+      if (companyId) {
+        const amount = typeof object.amount_due === "number" ? object.amount_due : null;
+        if (event.type === "invoice.paid" && amount !== null && amount > 0) {
+          // A retry or new card paid the overdue bill: end the grace clock now instead of waiting on customer.subscription.updated.
+          run(db, "UPDATE subscriptions SET status = 'active', updated_at = ? WHERE company_id = ? AND status = 'past_due' AND plan != 'partner'", deps.now().toISOString(), companyId);
+        }
+        if (event.type === "invoice.payment_failed") {
+          // Grace starts at the first failure; later retries don't restart it.
+          run(
+            db,
+            "UPDATE subscriptions SET current_period_end = CASE WHEN status = 'past_due' THEN current_period_end ELSE ? END, status = 'past_due', updated_at = ? WHERE company_id = ? AND plan != 'partner'",
+            deps.now().toISOString(),
+            deps.now().toISOString(),
+            companyId,
+          );
+        }
+        billingLog(db, companyId, event.type === "invoice.paid" ? "invoice_paid" : "payment_failed", stripeLabel() + " invoice " + (event.type === "invoice.paid" ? "paid" : "payment failed") + ".", null, deps.now(), amount);
+      }
+    }
+    return finish(companyId);
+  });
+}

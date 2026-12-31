@@ -1,3 +1,4 @@
+import { migrateBillingWebhooks } from "./billingWebhookDb";
 import { migrateSmsOptOuts } from "./smsOptOut";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -357,6 +358,7 @@ export function migrate(db: DB): void {
        AND NOT EXISTS (SELECT 1 FROM company_discount_types t WHERE t.company_id = c.id)`);
   migrateFloorVisualizerAccess(db);
   migrateSmsOptOuts(db);
+  migrateBillingWebhooks(db);
 }
 
 /** Child tables that only pointed at a parent row. Each now carries company_id, filled by a trigger. */
