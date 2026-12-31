@@ -16,13 +16,22 @@ type Plan = {
   timeline: TimelineStep[];
   timelineUsesEnteredWindows: boolean;
   warnings: string[];
-  sell: null | { estimatedPrice: number; estimatedNet: number; lines: { label: string; amount: number; kind: string }[]; notIncluded: string[]; label: string };
-  rent: null | { estimatedMonthlyRent: number; managementFee: number | null; monthlyOwnershipCost: number | null; estimatedMonthlyCashFlow: number; estimatedTwelveMonthCashFlow: number; notIncluded: string[]; label: string };
+  sell: null | { estimatedPrice: number; estimatedNet: number | null; netUnavailableReason: string | null; lines: { label: string; amount: number; kind: string }[]; notIncluded: string[]; label: string };
+  rent: null | { estimatedMonthlyRent: number; managementFee: number | null; monthlyOwnershipCost: number | null; estimatedMonthlyCashFlow: number | null; estimatedTwelveMonthCashFlow: number | null; notIncluded: string[]; label: string };
   notes: { key: string; title: string; body: string; sourceUrl?: string }[];
   checklists: { title: string; items: string[] }[];
   sources: { label: string; url: string; note: string }[];
   disclaimers: string[];
 };
+
+/** Picks dark text on light brand colors so button labels stay readable. */
+function textOn(hex: string): string {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return "#ffffff";
+  const n = parseInt(m[1], 16);
+  const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return lum > 0.7 ? "#121417" : "#ffffff";
+}
 
 const field = "mt-1 h-11 w-full rounded-lg border border-line bg-white px-3 text-[15px]";
 const money = (value: number) => value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
@@ -56,6 +65,9 @@ export default function MilitaryMovePublicPage() {
   const [housingStatus, setHousingStatus] = useState<"own" | "rent">("own");
   const [intent, setIntent] = useState("unsure");
   const [loanType, setLoanType] = useState("unsure");
+  const [propertyState, setPropertyState] = useState("");
+  const [miamiDade, setMiamiDade] = useState(false);
+  const [commissionPercent, setCommissionPercent] = useState("");
   const [estimatedPrice, setEstimatedPrice] = useState("");
   const [mortgagePayoff, setMortgagePayoff] = useState("");
   const [sellingCosts, setSellingCosts] = useState("");
@@ -93,7 +105,8 @@ export default function MilitaryMovePublicPage() {
   function payload() {
     return {
       propertyAddress, moveDate, ordersDate, installation, housingStatus, intent, loanType,
-      estimatedPrice, mortgagePayoff, sellingCosts, estimatedMonthlyRent, monthlyOwnershipCost, managementFeePercent,
+      estimatedPrice, mortgagePayoff, sellingCosts, commissionPercent, propertyState, miamiDade: propertyState === "FL" && miamiDade,
+      estimatedMonthlyRent, monthlyOwnershipCost, managementFeePercent,
       prepDays, marketDays, closingDays, daysBeforeMoveToClose,
     };
   }
@@ -116,6 +129,10 @@ export default function MilitaryMovePublicPage() {
 
   async function send(event: React.FormEvent) {
     event.preventDefault();
+    if (!email.trim() && !phone.trim()) {
+      setError("Add an email or phone number so your agent can reach you.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -143,7 +160,7 @@ export default function MilitaryMovePublicPage() {
 
   return (
     <main className="min-h-screen bg-paper pb-16" data-testid="military-move-public">
-      <header className="px-4 py-6 text-white" style={{ backgroundColor: accent }}>
+      <header className="px-4 py-6" style={{ backgroundColor: accent, color: textOn(accent) }}>
         <div className="mx-auto max-w-2xl">
           <p className="text-sm font-semibold opacity-90">{branding.displayName}</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-[-0.02em]">Military &amp; Relocation Move Planner</h1>
@@ -177,7 +194,7 @@ export default function MilitaryMovePublicPage() {
                 {([["own", "Own"], ["rent", "Rent"]] as const).map(([key, label]) => (
                   <button key={key} type="button" onClick={() => setHousingStatus(key)} aria-pressed={housingStatus === key}
                     className={`rounded-full border px-4 py-2 text-sm ${housingStatus === key ? "border-transparent text-white" : "border-line bg-white"}`}
-                    style={housingStatus === key ? { backgroundColor: accent } : undefined}>{label}</button>
+                    style={housingStatus === key ? { backgroundColor: accent, color: textOn(accent) } : undefined}>{label}</button>
                 ))}
               </div>
             </fieldset>
@@ -203,8 +220,19 @@ export default function MilitaryMovePublicPage() {
                 <details className="rounded-lg border border-line p-3">
                   <summary className="cursor-pointer text-sm font-medium">Add estimates to compare selling and renting (optional)</summary>
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <label className="block text-sm">Where is the home?
+                      <select className={field} value={propertyState} onChange={(e) => setPropertyState(e.target.value)}>
+                        <option value="">Prefer not to say</option>
+                        <option value="FL">Florida</option>
+                        <option value="other">Another state</option>
+                      </select>
+                    </label>
+                    {propertyState === "FL" ? (
+                      <label className="flex items-center gap-2 self-end pb-3 text-sm"><input type="checkbox" checked={miamiDade} onChange={(e) => setMiamiDade(e.target.checked)} /> In Miami-Dade County</label>
+                    ) : <span />}
                     <label className="block text-sm">Estimated sale price<input className={field} inputMode="decimal" value={estimatedPrice} onChange={(e) => setEstimatedPrice(e.target.value)} /></label>
                     <label className="block text-sm">Mortgage payoff<input className={field} inputMode="decimal" value={mortgagePayoff} onChange={(e) => setMortgagePayoff(e.target.value)} /></label>
+                    <label className="block text-sm">Total real estate commission (%)<input className={field} inputMode="decimal" value={commissionPercent} onChange={(e) => setCommissionPercent(e.target.value)} /></label>
                     <label className="block text-sm">Other selling costs<input className={field} inputMode="decimal" value={sellingCosts} onChange={(e) => setSellingCosts(e.target.value)} /></label>
                     <label className="block text-sm">Estimated monthly rent<input className={field} inputMode="decimal" value={estimatedMonthlyRent} onChange={(e) => setEstimatedMonthlyRent(e.target.value)} /></label>
                     <label className="block text-sm">Monthly ownership costs (mortgage, taxes, insurance, HOA)<input className={field} inputMode="decimal" value={monthlyOwnershipCost} onChange={(e) => setMonthlyOwnershipCost(e.target.value)} /></label>
@@ -226,7 +254,7 @@ export default function MilitaryMovePublicPage() {
               </>
             ) : null}
             {error ? <p className="text-sm text-coral" role="alert">{error}</p> : null}
-            <button className="h-11 rounded-full px-5 font-semibold text-white disabled:opacity-60" style={{ backgroundColor: accent }} disabled={busy} type="submit">
+            <button className="h-11 rounded-full px-5 font-semibold disabled:opacity-60" style={{ backgroundColor: accent, color: textOn(accent) }} disabled={busy} type="submit">
               {busy ? "Building your plan…" : "See my move plan"}
             </button>
             <p className="text-xs text-muted">You can see your plan without giving your name, phone or email.</p>
@@ -252,7 +280,7 @@ export default function MilitaryMovePublicPage() {
                     <div>
                       <p className="font-medium">{item.label}</p>
                       <p className={`text-sm ${item.passed ? "text-coral" : "text-muted"}`}>{item.key === "today" ? showDate(item.date) : showDate(item.date)}{item.passed ? " · before today" : ""}</p>
-                      <p className="text-sm text-muted">{item.detail}</p>
+                      {item.detail ? <p className="text-sm text-muted">{item.detail}</p> : null}
                     </div>
                   </li>
                 ))}
@@ -270,7 +298,11 @@ export default function MilitaryMovePublicPage() {
                     <ul className="mt-2 grid gap-1 text-sm">
                       {plan.sell.lines.map((line) => <li key={line.label} className="flex justify-between gap-2"><span>{line.label}</span><span>{line.kind === "debit" ? "−" : ""}{money(line.amount)}</span></li>)}
                     </ul>
-                    <p className="mt-2 flex justify-between border-t border-line pt-2 font-semibold"><span>Estimated net proceeds</span><span>{money(plan.sell.estimatedNet)}</span></p>
+                    {plan.sell.estimatedNet !== null ? (
+                      <p className="mt-2 flex justify-between border-t border-line pt-2 font-semibold"><span>Estimated net proceeds</span><span>{money(plan.sell.estimatedNet)}</span></p>
+                    ) : (
+                      <p className="mt-2 border-t border-line pt-2 text-sm">{plan.sell.netUnavailableReason}</p>
+                    )}
                     <p className="mt-1 text-xs text-muted">{plan.sell.label}. Not included: {plan.sell.notIncluded.join(", ")}.</p>
                   </div>
                 ) : null}
@@ -282,8 +314,12 @@ export default function MilitaryMovePublicPage() {
                       {plan.rent.managementFee !== null ? <li className="flex justify-between gap-2"><span>Management fee</span><span>−{money(plan.rent.managementFee)}</span></li> : null}
                       {plan.rent.monthlyOwnershipCost !== null ? <li className="flex justify-between gap-2"><span>Monthly ownership costs</span><span>−{money(plan.rent.monthlyOwnershipCost)}</span></li> : null}
                     </ul>
-                    <p className="mt-2 flex justify-between border-t border-line pt-2 font-semibold"><span>Estimated monthly cash flow</span><span>{money(plan.rent.estimatedMonthlyCashFlow)}</span></p>
-                    <p className="text-sm text-muted">About {money(plan.rent.estimatedTwelveMonthCashFlow)} over 12 months (estimate)</p>
+                    {plan.rent.estimatedMonthlyCashFlow !== null ? (
+                      <>
+                        <p className="mt-2 flex justify-between border-t border-line pt-2 font-semibold"><span>Estimated monthly cash flow</span><span>{money(plan.rent.estimatedMonthlyCashFlow)}</span></p>
+                        <p className="text-sm text-muted">About {money(plan.rent.estimatedTwelveMonthCashFlow ?? 0)} over 12 months (estimate)</p>
+                      </>
+                    ) : null}
                     <p className="mt-1 text-xs text-muted">{plan.rent.label}. Not included: {plan.rent.notIncluded.join(", ")}.</p>
                   </div>
                 ) : null}
@@ -308,18 +344,18 @@ export default function MilitaryMovePublicPage() {
             {step === "result" ? (
               <form className="grid gap-3 rounded-xl border border-line bg-panel p-4" onSubmit={send} data-testid="military-move-contact">
                 <h3 className="font-semibold">Want {branding.agentName || "your agent"} to review your plan?</h3>
-                <p className="text-sm text-muted">Optional. Your plan is yours to keep either way.</p>
-                <input className={field} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
-                <input className={field} placeholder="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-                <input className={field} placeholder="Phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" />
+                <p className="text-sm text-muted">Optional. If you send it, {branding.displayName} receives your answers and contact details. Your plan is shown here either way.</p>
+                <input className={field} placeholder="Name" aria-label="Name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+                <input className={field} placeholder="Email" aria-label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+                <input className={field} placeholder="Phone" aria-label="Phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" />
                 <input className="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" value={website} onChange={(e) => setWebsite(e.target.value)} name="website" />
                 <label className="flex items-start gap-2 text-xs text-muted">
                   <input type="checkbox" className="mt-0.5" checked={smsConsent} onChange={(e) => setSmsConsent(e.target.checked)} data-testid="military-move-consent" />
-                  <span>{consentText.replace("this agent or brokerage", branding.displayName || "this agent or brokerage")}</span>
+                  <span>{consentText}</span>
                 </label>
                 {error ? <p className="text-sm text-coral" role="alert">{error}</p> : null}
                 <div className="flex flex-wrap gap-2">
-                  <button className="h-11 rounded-full px-5 font-semibold text-white disabled:opacity-60" style={{ backgroundColor: accent }} disabled={busy} type="submit">{busy ? "Sending…" : "Send my plan to my agent"}</button>
+                  <button className="h-11 rounded-full px-5 font-semibold disabled:opacity-60" style={{ backgroundColor: accent, color: textOn(accent) }} disabled={busy} type="submit">{busy ? "Sending…" : "Send my plan to my agent"}</button>
                   <button className="h-11 rounded-full border border-line px-5 text-sm" type="button" onClick={() => { setStep("questions"); setError(""); }}>Change my answers</button>
                 </div>
               </form>

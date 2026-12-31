@@ -3,8 +3,11 @@ import { ApiError } from "../services/errors";
 
 export const MILITARY_MOVE_SOURCE = "Military Move Planner";
 
-export const SMS_CONSENT_TEXT =
-  "Optional: I agree to receive calls and text messages from this agent or brokerage about my move and my property, including messages sent by automated technology. Consent is not a condition of receiving this plan or any service. Message frequency varies. Message and data rates may apply. Reply STOP to opt out.";
+/** The exact consent wording shown next to the checkbox, naming the agent or brokerage. Stored with the submission. */
+export function smsConsentText(senderName: string): string {
+  const sender = senderName.trim() || "this agent or brokerage";
+  return `Optional: I agree to receive calls and text messages from ${sender} about my move and my property, including messages sent by automated technology. Consent is not a condition of receiving this plan or any service. Message frequency varies. Message and data rates may apply. Reply STOP to opt out.`;
+}
 
 export const INSTALLATIONS = [
   { key: "nas_pensacola", label: "NAS Pensacola" },
@@ -49,6 +52,7 @@ export const DISCLAIMERS = [
 export type HousingStatus = "own" | "rent";
 export type Intent = "sell" | "rent_out" | "unsure";
 export type LoanType = "va" | "other" | "none" | "unsure";
+export type PropertyState = "FL" | "other" | "";
 
 export type MoveAnswers = {
   propertyAddress: string;
@@ -58,6 +62,9 @@ export type MoveAnswers = {
   housingStatus: HousingStatus;
   intent: Intent;
   loanType: LoanType;
+  propertyState: PropertyState;
+  miamiDade: boolean;
+  commissionPercent: number | null;
   estimatedPrice: number | null;
   mortgagePayoff: number | null;
   sellingCosts: number | null;
@@ -91,7 +98,8 @@ export type MovePlan = {
   warnings: string[];
   sell: null | {
     estimatedPrice: number;
-    estimatedNet: number;
+    estimatedNet: number | null;
+    netUnavailableReason: string | null;
     lines: { label: string; amount: number; kind: string }[];
     notIncluded: string[];
     label: string;
@@ -100,8 +108,8 @@ export type MovePlan = {
     estimatedMonthlyRent: number;
     managementFee: number | null;
     monthlyOwnershipCost: number | null;
-    estimatedMonthlyCashFlow: number;
-    estimatedTwelveMonthCashFlow: number;
+    estimatedMonthlyCashFlow: number | null;
+    estimatedTwelveMonthCashFlow: number | null;
     notIncluded: string[];
     label: string;
   };
@@ -151,6 +159,8 @@ export function parseMoveAnswers(body: Record<string, unknown>): MoveAnswers {
   const installation = INSTALLATIONS.some((item) => item.key === installationRaw) ? installationRaw : "";
   const housingStatus = pick<HousingStatus>(body.housingStatus, ["own", "rent"], "own");
   const owns = housingStatus === "own";
+  // Planning windows only apply when the owner is considering selling (or is not sure).
+  const sellingWindows = owns && pick<Intent>(body.intent, ["sell", "rent_out", "unsure"], "unsure") !== "rent_out";
   return {
     propertyAddress,
     moveDate,
@@ -159,16 +169,19 @@ export function parseMoveAnswers(body: Record<string, unknown>): MoveAnswers {
     housingStatus,
     intent: owns ? pick<Intent>(body.intent, ["sell", "rent_out", "unsure"], "unsure") : "unsure",
     loanType: owns ? pick<LoanType>(body.loanType, ["va", "other", "none", "unsure"], "unsure") : "none",
+    propertyState: owns ? pick<PropertyState>(body.propertyState, ["FL", "other"], "") : "",
+    miamiDade: owns && body.miamiDade === true,
     estimatedPrice: owns ? optionalNumber(body.estimatedPrice, "Estimated sale price", 100_000_000) : null,
     mortgagePayoff: owns ? optionalNumber(body.mortgagePayoff, "Mortgage payoff", 100_000_000) : null,
     sellingCosts: owns ? optionalNumber(body.sellingCosts, "Other selling costs", 100_000_000) : null,
     estimatedMonthlyRent: owns ? optionalNumber(body.estimatedMonthlyRent, "Estimated monthly rent", 1_000_000) : null,
     monthlyOwnershipCost: owns ? optionalNumber(body.monthlyOwnershipCost, "Monthly ownership costs", 1_000_000) : null,
     managementFeePercent: owns ? optionalNumber(body.managementFeePercent, "Property management fee percent", 100) : null,
-    prepDays: owns ? optionalDays(body.prepDays, "Listing prep days") : null,
-    marketDays: owns ? optionalDays(body.marketDays, "Days on market") : null,
-    closingDays: owns ? optionalDays(body.closingDays, "Contract to closing days") : null,
-    daysBeforeMoveToClose: owns ? optionalDays(body.daysBeforeMoveToClose, "Days between closing and moving") : null,
+    commissionPercent: owns ? optionalNumber(body.commissionPercent, "Total commission percent", 100) : null,
+    prepDays: sellingWindows ? optionalDays(body.prepDays, "Listing prep days") : null,
+    marketDays: sellingWindows ? optionalDays(body.marketDays, "Days on market") : null,
+    closingDays: sellingWindows ? optionalDays(body.closingDays, "Contract to closing days") : null,
+    daysBeforeMoveToClose: sellingWindows ? optionalDays(body.daysBeforeMoveToClose, "Days between closing and moving") : null,
   };
 }
 
@@ -193,14 +206,17 @@ function buildTimeline(answers: MoveAnswers, today: string): { timeline: Timelin
   if (answers.ordersDate) {
     timeline.push({ key: "orders", label: "Orders received", date: answers.ordersDate, detail: "Keep a copy of your orders with your moving paperwork.", passed: false });
   }
-  timeline.push({ key: "today", label: "Today", date: today, detail: "Start the plan.", passed: false });
+  timeline.push({ key: "today", label: "Today", date: today, detail: "", passed: false });
 
   if (answers.housingStatus === "rent") {
     timeline.push({
       key: "lease_notice",
       label: "Give written lease termination notice, if you are ending a lease",
       date: null,
-      detail: "Ask your installation legal assistance office how and when to deliver notice under the SCRA or your lease's military clause.",
+      detail:
+        answers.installation === "not_military"
+          ? "Check your lease for notice requirements and any early termination terms."
+          : "Under the SCRA, written notice is delivered with a copy of the military orders. Ask your installation legal assistance office how and when to deliver it.",
       passed: false,
     });
     timeline.push({ key: "move", label: "Move / report date", date: answers.moveDate, detail: "Your move or report date.", passed: passed(answers.moveDate) });
@@ -215,8 +231,8 @@ function buildTimeline(answers: MoveAnswers, today: string): { timeline: Timelin
     let list: string | null = null;
     let contract: string | null = null;
     let close: string | null = null;
-    if (usesWindows) {
-      close = shiftDays(answers.moveDate, -(answers.daysBeforeMoveToClose ?? 0));
+    if (usesWindows && answers.daysBeforeMoveToClose !== null) {
+      close = shiftDays(answers.moveDate, -answers.daysBeforeMoveToClose);
       contract = shiftDays(close, -(answers.closingDays ?? 0));
       list = shiftDays(contract, -(answers.marketDays ?? 0));
       prep = shiftDays(list, -(answers.prepDays ?? 0));
@@ -224,7 +240,15 @@ function buildTimeline(answers: MoveAnswers, today: string): { timeline: Timelin
     timeline.push({ key: "prep", label: "Start listing prep", date: prep, detail: "Repairs, cleaning, photos and paperwork.", passed: passed(prep) });
     timeline.push({ key: "list", label: "Target list date", date: list, detail: "Home goes on the market.", passed: passed(list) });
     timeline.push({ key: "contract", label: "Target under-contract date", date: contract, detail: "Based on the days on market you entered.", passed: passed(contract) });
-    timeline.push({ key: "close", label: "Target closing date", date: close, detail: "Sale closes and ownership transfers.", passed: passed(close) });
+    timeline.push({
+      key: "close",
+      label: "Target closing date",
+      date: close,
+      detail: close ? `Set ${answers.daysBeforeMoveToClose} days before your move, as you entered.` : "Enter the days you want between closing and moving to date this step.",
+      passed: passed(close),
+    });
+    const entered = [answers.prepDays, answers.marketDays, answers.closingDays, answers.daysBeforeMoveToClose].filter((value) => value !== null).length;
+    if (entered > 0 && entered < 4) warnings.push("Some planning windows are blank, so only the steps that can be dated from what you entered show dates.");
     const missed = timeline.filter((step) => step.passed && step.key !== "today");
     if (missed.length) warnings.push(`${missed.map((step) => step.label).join(", ")} ${missed.length === 1 ? "is" : "are"} before today. Talk with your agent about a faster plan, a rental bridge, or renting the home out.`);
   } else {
@@ -238,21 +262,36 @@ function buildTimeline(answers: MoveAnswers, today: string): { timeline: Timelin
 
 function buildSell(answers: MoveAnswers): MovePlan["sell"] {
   if (answers.housingStatus !== "own" || answers.estimatedPrice === null || answers.estimatedPrice <= 0) return null;
+  const florida = answers.propertyState === "FL";
+  const payoffKnown = answers.mortgagePayoff !== null || answers.loanType === "none";
   const sheet = sellerNetSheet({
     salePrice: answers.estimatedPrice,
     mortgagePayoffs: answers.mortgagePayoff !== null ? [answers.mortgagePayoff] : [],
     titleFees: answers.sellingCosts ?? 0,
+    miamiDade: florida && answers.miamiDade,
   });
+  const commission = answers.commissionPercent !== null ? Math.round(answers.estimatedPrice * answers.commissionPercent) / 100 : null;
   const lines = sheet.lines
+    .filter((line) => line.label !== "Listing commission" && line.label !== "Buyer broker commission")
     .filter((line) => line.amount !== 0 || line.label === "Sale price")
-    .map((line) => ({ label: line.label === "Title and settlement fees" ? "Other selling costs you entered" : line.label, amount: line.amount, kind: line.kind }));
+    .filter((line) => florida || !line.label.startsWith("Documentary stamp tax"))
+    .map((line) => ({
+      label: line.label === "Title and settlement fees" ? "Other selling costs you entered" : line.label.replace("Documentary stamp tax on deed", "Florida documentary stamp tax on deed"),
+      amount: line.amount,
+      kind: line.kind,
+    }));
+  if (commission !== null) lines.push({ label: `Real estate commission (${answers.commissionPercent}%)`, amount: commission, kind: "debit" });
+  const docStamp = florida ? sheet.docStamp : 0;
+  const net = Math.round((answers.estimatedPrice - (answers.mortgagePayoff ?? 0) - docStamp - (answers.sellingCosts ?? 0) - (commission ?? 0)) * 100) / 100;
   const notIncluded: string[] = [];
-  if (answers.mortgagePayoff === null && answers.loanType !== "none") notIncluded.push("mortgage payoff");
+  if (commission === null) notIncluded.push("real estate commissions");
   if (answers.sellingCosts === null) notIncluded.push("other selling costs");
-  notIncluded.push("real estate commissions", "seller concessions", "prorated taxes and HOA fees");
+  if (!florida) notIncluded.push("transfer taxes");
+  notIncluded.push("seller concessions", "prorated taxes and HOA fees");
   return {
     estimatedPrice: answers.estimatedPrice,
-    estimatedNet: sheet.estimatedNet,
+    estimatedNet: payoffKnown ? net : null,
+    netUnavailableReason: payoffKnown ? null : "Enter your mortgage payoff, or choose No mortgage, to see estimated net proceeds.",
     lines,
     notIncluded,
     label: "Estimated net proceeds (estimate, not an appraisal or a settlement statement)",
@@ -262,30 +301,33 @@ function buildSell(answers: MoveAnswers): MovePlan["sell"] {
 function buildRent(answers: MoveAnswers): MovePlan["rent"] {
   if (answers.housingStatus !== "own" || answers.estimatedMonthlyRent === null) return null;
   const fee = answers.managementFeePercent !== null ? money((answers.estimatedMonthlyRent * answers.managementFeePercent) / 100) : null;
-  const cashFlow = money(answers.estimatedMonthlyRent - (fee ?? 0) - (answers.monthlyOwnershipCost ?? 0));
+  const costsKnown = answers.monthlyOwnershipCost !== null;
+  const cashFlow = costsKnown ? money(answers.estimatedMonthlyRent - (fee ?? 0) - (answers.monthlyOwnershipCost ?? 0)) : null;
   const notIncluded: string[] = [];
   if (fee === null) notIncluded.push("property management fees");
-  if (answers.monthlyOwnershipCost === null) notIncluded.push("monthly ownership costs");
   notIncluded.push("repairs", "vacancy", "income taxes");
   return {
     estimatedMonthlyRent: answers.estimatedMonthlyRent,
     managementFee: fee,
     monthlyOwnershipCost: answers.monthlyOwnershipCost,
     estimatedMonthlyCashFlow: cashFlow,
-    estimatedTwelveMonthCashFlow: money(cashFlow * 12),
+    estimatedTwelveMonthCashFlow: cashFlow === null ? null : money(cashFlow * 12),
     notIncluded,
-    label: "Estimated monthly cash flow if rented (estimate before the items listed as not included)",
+    label: costsKnown
+      ? "Estimated monthly cash flow if rented (estimate before the items listed as not included)"
+      : "Estimated monthly rent. Enter monthly ownership costs to see estimated cash flow.",
   };
 }
 
 function buildNotes(answers: MoveAnswers): PlanNote[] {
   const notes: PlanNote[] = [];
-  if (answers.housingStatus === "rent") {
+  const military = answers.installation !== "not_military";
+  if (answers.housingStatus === "rent" && military) {
     notes.push({
       key: "scra",
       title: "Ending a lease because of PCS orders (SCRA)",
       body:
-        "Under the Servicemembers Civil Relief Act, a residential lease signed while in military service can generally be ended after the servicemember receives PCS orders, or deployment orders of at least 90 days. For a lease with monthly rent, the termination is effective 30 days after the next rent due date following delivery of written notice, and the landlord may not charge an early termination fee. Your lease may also have its own military clause. Confirm how this applies to you with your installation legal assistance office.",
+        "Under the Servicemembers Civil Relief Act, a residential lease signed while in military service can generally be ended after the servicemember receives PCS orders, or deployment orders of at least 90 days. For a lease with monthly rent, the termination is effective 30 days after the next rent due date following delivery of written notice with a copy of the military orders, and the landlord may not charge an early termination fee. Your lease may also have its own military clause. Confirm how this applies to you with your installation legal assistance office.",
       sourceUrl: SOURCES[2].url,
     });
   }
@@ -294,14 +336,14 @@ function buildNotes(answers: MoveAnswers): PlanNote[] {
       key: "va_assumption",
       title: "VA loan assumption and your entitlement",
       body:
-        "A buyer can take over an existing VA-backed loan through an assumption, and the buyer does not have to be a Veteran. VA says approving an assumption does not automatically restore the entitlement you used: unless the buyer is an eligible Veteran who substitutes their entitlement, yours stays tied to that loan until the buyer pays it off. You may still have remaining entitlement for another home, but you may need a down payment.",
+        "A buyer can take over an existing VA-backed loan through an assumption, and the buyer does not have to be a Veteran. VA says that once VA or the loan servicer approves the assumption and it is complete, the buyer becomes responsible for the payments and you are no longer responsible for repaying the loan. Approval does not automatically restore the entitlement you used: unless the buyer is an eligible Veteran who substitutes their entitlement, yours stays tied to that loan until the buyer pays it off. You may still have remaining entitlement for another home, but you may need a down payment.",
       sourceUrl: SOURCES[0].url,
     });
     notes.push({
       key: "va_questions",
       title: "Questions to ask your loan servicer or VA",
       body:
-        "Is my loan eligible for assumption, and what does the process involve? Would an assumption leave my entitlement tied to this loan? How much entitlement would I have left for my next home? What fees apply to an assumption?",
+        "Is my loan eligible for assumption, and what does the process involve? Would an assumption leave my entitlement tied to this loan? How much entitlement would I have left for my next home? What fees apply to an assumption? Once the assumption is complete, am I released from the loan?",
       sourceUrl: SOURCES[0].url,
     });
     notes.push({
@@ -320,7 +362,7 @@ function buildNotes(answers: MoveAnswers): PlanNote[] {
         "If you rent the home out while you are stationed elsewhere, a property manager can handle leasing, rent collection and repairs for a fee. Ask about their fee, how they screen tenants, how they handle maintenance, and whether they work with military tenants. Check HOA rental rules and your insurance for a rented home.",
     });
   }
-  notes.push({
+  if (military) notes.push({
     key: "pcs_help",
     title: "PCS moving help",
     body: "Military OneSource and your installation's relocation assistance program can help with the rest of a PCS move, including the Plan My Move checklist.",
@@ -331,6 +373,19 @@ function buildNotes(answers: MoveAnswers): PlanNote[] {
 
 function buildChecklists(answers: MoveAnswers): MovePlan["checklists"] {
   if (answers.housingStatus === "rent") {
+    if (answers.installation === "not_military") {
+      return [
+        {
+          title: "Moving from a rental",
+          items: [
+            "Read your lease for notice requirements and any early termination terms.",
+            "Give written notice as your lease requires, and keep proof of delivery.",
+            "Schedule the move-out inspection and confirm where to send your deposit.",
+            "Set up mail forwarding.",
+          ],
+        },
+      ];
+    }
     return [
       {
         title: "Moving from a rental",
@@ -338,6 +393,7 @@ function buildChecklists(answers: MoveAnswers): MovePlan["checklists"] {
           "Keep a copy of your orders.",
           "Read your lease for a military clause and notice requirements.",
           "Ask installation legal assistance about ending the lease under the SCRA.",
+          "If the SCRA applies, deliver written notice with a copy of your orders.",
           "Give written notice as your lease and the law require, and keep proof of delivery.",
           "Schedule the move-out inspection and confirm where to send your deposit.",
           "Set up mail forwarding.",
@@ -408,8 +464,8 @@ export function planSummaryLines(answers: MoveAnswers, plan: MovePlan): string {
   ];
   if (installation) lines.push(`Installation: ${installation}`);
   for (const step of plan.timeline) if (step.date && step.key !== "today") lines.push(`- ${step.label}: ${step.date}`);
-  if (plan.sell) lines.push(`Estimated net proceeds at entered price: $${Math.round(plan.sell.estimatedNet).toLocaleString("en-US")} (estimate)`);
-  if (plan.rent) lines.push(`Estimated monthly cash flow if rented: $${Math.round(plan.rent.estimatedMonthlyCashFlow).toLocaleString("en-US")} (estimate)`);
+  if (plan.sell?.estimatedNet != null) lines.push(`Estimated net proceeds at entered price: $${Math.round(plan.sell.estimatedNet).toLocaleString("en-US")} (estimate, before ${plan.sell.notIncluded.join(", ")})`);
+  if (plan.rent?.estimatedMonthlyCashFlow != null) lines.push(`Estimated monthly cash flow if rented: $${Math.round(plan.rent.estimatedMonthlyCashFlow).toLocaleString("en-US")} (estimate)`);
   for (const warning of plan.warnings) lines.push(`Warning: ${warning}`);
   return lines.join("\n");
 }

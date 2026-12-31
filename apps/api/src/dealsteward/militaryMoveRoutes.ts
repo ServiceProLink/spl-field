@@ -2,6 +2,8 @@ import type { Hono } from "hono";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import {
+  limitPublicRequests,
+  militaryMoveFeatureOn,
   getMilitaryMoveLink,
   getMilitaryMoveSubmission,
   listMilitaryMoveSubmissions,
@@ -34,9 +36,22 @@ export function registerMilitaryMoveRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/military-move/submissions/:id", (c) => c.json(getMilitaryMoveSubmission(deps, actor(c), c.req.param("id"))));
 }
 
-/** Public homeowner routes. Registered from registerDealStewardPublic. */
+function clientIp(c: { req: { header: (name: string) => string | undefined } }): string | null {
+  const forwarded = c.req.header("x-forwarded-for");
+  return forwarded?.split(",")[0]?.trim() || c.req.header("x-real-ip") || null;
+}
+
+/** Public homeowner routes. Registered from registerDealStewardPublic. The flag is checked before the body is read. */
 export function registerMilitaryMovePublic(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/military-move/public/:code", (c) => c.json(publicMilitaryMoveConfig(deps, c.req.param("code"))));
-  app.post("/dealsteward/military-move/public/:code/preview", async (c) => c.json(previewMilitaryMove(deps, c.req.param("code"), await readJson(c))));
-  app.post("/dealsteward/military-move/public/:code/submit", async (c) => c.json(submitMilitaryMove(deps, c.req.param("code"), await readJson(c)), 201));
+  app.post("/dealsteward/military-move/public/:code/preview", async (c) => {
+    if (!militaryMoveFeatureOn()) throw new ApiError(404, "NOT_FOUND", "Not found.");
+    limitPublicRequests(clientIp(c), deps.now());
+    return c.json(previewMilitaryMove(deps, c.req.param("code"), await readJson(c)));
+  });
+  app.post("/dealsteward/military-move/public/:code/submit", async (c) => {
+    if (!militaryMoveFeatureOn()) throw new ApiError(404, "NOT_FOUND", "Not found.");
+    limitPublicRequests(clientIp(c), deps.now());
+    return c.json(submitMilitaryMove(deps, c.req.param("code"), await readJson(c)), 201);
+  });
 }

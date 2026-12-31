@@ -10,7 +10,7 @@ import { createDeal } from "./service";
 import {
   INSTALLATIONS,
   MILITARY_MOVE_SOURCE,
-  SMS_CONSENT_TEXT,
+  smsConsentText,
   buildMovePlan,
   parseMoveAnswers,
   planSummaryLines,
@@ -93,6 +93,10 @@ function agentInfo(deps: AppDeps, companyId: string, agentId: string) {
   return one<{ name: string; email: string; phone: string | null }>(deps.db, `SELECT name, email, phone FROM users WHERE id = ? AND company_id = ?`, agentId, companyId);
 }
 
+function senderName(deps: AppDeps, row: LinkRow): string {
+  return row.display_name || brokerageName(deps, row.company_id);
+}
+
 function presentLink(deps: AppDeps, row: LinkRow) {
   const agent = agentInfo(deps, row.company_id, row.agent_id);
   return {
@@ -167,6 +171,8 @@ function publicLink(deps: AppDeps, code: string): LinkRow {
   if (!row || row.enabled !== 1) throw new ApiError(404, "NOT_FOUND", "This planner link is not available.");
   const agent = one<{ id: string }>(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, row.agent_id, row.company_id);
   if (!agent) throw new ApiError(404, "NOT_FOUND", "This planner link is not available.");
+  const company = one<{ status: string }>(deps.db, `SELECT status FROM companies WHERE id = ?`, row.company_id);
+  if (!company || company.status === "closed") throw new ApiError(404, "NOT_FOUND", "This planner link is not available.");
   return row;
 }
 
@@ -175,15 +181,16 @@ export function publicMilitaryMoveConfig(deps: AppDeps, code: string) {
   const agent = agentInfo(deps, row.company_id, row.agent_id);
   return {
     branding: {
-      displayName: row.display_name || brokerageName(deps, row.company_id),
+      displayName: senderName(deps, row),
       agentName: agent?.name ?? "",
       brandColor: row.brand_color || DEFAULT_COLOR,
       headline: row.headline || DEFAULT_HEADLINE,
-      contactPhone: row.contact_phone || agent?.phone || "",
-      contactEmail: row.contact_email || agent?.email || "",
+      // Shown only if the agent enters them on the planner settings page; account details are not published automatically.
+      contactPhone: row.contact_phone || "",
+      contactEmail: row.contact_email || "",
     },
     installations: INSTALLATIONS,
-    smsConsentText: SMS_CONSENT_TEXT,
+    smsConsentText: smsConsentText(senderName(deps, row)),
   };
 }
 
@@ -198,17 +205,42 @@ export function previewMilitaryMove(deps: AppDeps, code: string, body: Record<st
   return { plan: buildMovePlan(answers, todayFor(deps, link)), answers };
 }
 
-// Simple in-memory limit for public submissions: 20 per link per 10 minutes.
-const hits = new Map<string, number[]>();
+// In-memory limits per 10 minutes: 60 public requests per IP (preview and submit), and 200 submissions per link.
+// Limiting by IP keeps one abusive visitor from using up an agent's link for everyone else.
+const ipHits = new Map<string, number[]>();
+const linkHits = new Map<string, number[]>();
+function recent(map: Map<string, number[]>, key: string, now: Date): number[] {
+  const list = (map.get(key) ?? []).filter((time) => now.getTime() - time < 10 * 60 * 1000);
+  map.set(key, list);
+  return list;
+}
+export function limitPublicRequests(ip: string | null, now: Date): void {
+  if (!ip) return;
+  const list = recent(ipHits, ip, now);
+  if (list.length >= 60) throw new ApiError(429, "RATE_LIMITED", "Too many requests. Try again in a few minutes.");
+  list.push(now.getTime());
+}
 function limitSubmissions(code: string, now: Date): void {
-  const windowMs = 10 * 60 * 1000;
-  const recent = (hits.get(code) ?? []).filter((time) => now.getTime() - time < windowMs);
-  if (recent.length >= 20) throw new ApiError(429, "RATE_LIMITED", "Too many plans from this link. Try again in a few minutes.");
-  recent.push(now.getTime());
-  hits.set(code, recent);
+  const list = recent(linkHits, code, now);
+  if (list.length >= 200) throw new ApiError(429, "RATE_LIMITED", "Too many plans from this link. Try again in a few minutes.");
+  list.push(now.getTime());
 }
 export function resetMilitaryMoveLimits(): void {
-  hits.clear();
+  ipHits.clear();
+  linkHits.clear();
+}
+
+/** True when this phone number previously replied STOP (or was marked opted out) anywhere in this brokerage. */
+function priorOptOut(deps: AppDeps, companyId: string, phone: string | null): boolean {
+  if (!phone) return false;
+  return Boolean(
+    one(
+      deps.db,
+      `SELECT id FROM deal_parties WHERE company_id = ? AND phone = ? AND (sms_opted_out_at IS NOT NULL OR sms_consent_status = 'opted_out') LIMIT 1`,
+      companyId,
+      phone,
+    ),
+  );
 }
 
 export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<string, unknown>) {
@@ -223,8 +255,11 @@ export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<str
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(400, "BAD_REQUEST", "Enter a valid email address.");
   if (phoneRaw && !phone) throw new ApiError(400, "BAD_REQUEST", "Enter a valid phone number.");
   const hasContact = Boolean(email || phone);
-  if ((name || email || phoneRaw) && !hasContact) throw new ApiError(400, "BAD_REQUEST", "Add an email or phone number so your agent can reach you.");
-  const consent = body.smsConsent === true && Boolean(phone);
+  if (!hasContact) throw new ApiError(400, "BAD_REQUEST", "Add an email or phone number so your agent can reach you.");
+  // A new public form cannot undo an earlier STOP from the same phone number.
+  const optedOutBefore = priorOptOut(deps, link.company_id, phone);
+  const consent = body.smsConsent === true && Boolean(phone) && !optedOutBefore;
+  const consentText = smsConsentText(senderName(deps, link));
   limitSubmissions(code, deps.now());
 
   const now = deps.now();
@@ -257,10 +292,13 @@ export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<str
         name || (owns ? "Seller lead" : "Relocation lead"),
         email || null,
         phone,
-        consent ? "granted" : "unknown",
+        consent ? "granted" : optedOutBefore ? "opted_out" : "unknown",
         consent ? `${MILITARY_MOVE_SOURCE} form /military-move/${link.code}` : null,
         consent ? stamp : null,
       );
+      if (optedOutBefore && phone) {
+        run(deps.db, `UPDATE deal_parties SET sms_opted_out_at = ? WHERE company_id = ? AND deal_id = ? AND phone = ?`, stamp, link.company_id, dealId, phone);
+      }
       if (owns) {
         // Draft listing: Coming soon, linked to the seller lead.
         listingId = id("lst");
@@ -323,7 +361,7 @@ export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<str
       email || null,
       phone,
       consent ? 1 : 0,
-      consent ? SMS_CONSENT_TEXT : null,
+      consent ? consentText : null,
       consent ? stamp : null,
       consent ? `public form /military-move/${link.code}` : null,
       stamp,

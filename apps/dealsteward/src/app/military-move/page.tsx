@@ -30,8 +30,8 @@ type Submission = {
     daysUntilMove: number;
     timeline: { key: string; label: string; date: string | null }[];
     warnings: string[];
-    sell: { estimatedNet: number } | null;
-    rent: { estimatedMonthlyCashFlow: number } | null;
+    sell: { estimatedNet: number | null } | null;
+    rent: { estimatedMonthlyCashFlow: number | null } | null;
   };
   contact: { name: string | null; email: string | null; phone: string | null } | null;
   smsConsent: boolean;
@@ -183,8 +183,8 @@ export default function MilitaryMoveAgentPage() {
                     {s.plan.timeline.filter((step) => step.date && step.key !== "today").map((step) => <li key={step.key}>{step.label}: {step.date}</li>)}
                   </ul>
                   {s.plan.warnings.map((warning) => <p key={warning} className="text-coral">{warning}</p>)}
-                  {s.plan.sell ? <p>Estimated net proceeds at the price entered: <span className="font-medium">{money(s.plan.sell.estimatedNet)}</span> (estimate)</p> : null}
-                  {s.plan.rent ? <p>Estimated monthly cash flow if rented: <span className="font-medium">{money(s.plan.rent.estimatedMonthlyCashFlow)}</span> (estimate)</p> : null}
+                  {s.plan.sell && s.plan.sell.estimatedNet !== null ? <p>Estimated net proceeds at the price entered: <span className="font-medium">{money(s.plan.sell.estimatedNet)}</span> (estimate)</p> : null}
+                  {s.plan.rent && s.plan.rent.estimatedMonthlyCashFlow !== null ? <p>Estimated monthly cash flow if rented: <span className="font-medium">{money(s.plan.rent.estimatedMonthlyCashFlow)}</span> (estimate)</p> : null}
                   {s.smsConsent && s.smsConsentAt ? <p className="text-xs text-muted">Call/text consent recorded {new Date(s.smsConsentAt).toLocaleString()}.</p> : null}
                 </div>
               ) : null}
