@@ -125,7 +125,9 @@ function text(value: unknown, max = 200): string {
 
 function optionalNumber(value: unknown, label: string, max: number): number | null {
   if (value === undefined || value === null || value === "") return null;
-  const parsed = typeof value === "number" ? value : Number(String(value).replace(/[$,\s]/g, ""));
+  const cleaned = typeof value === "number" ? value : String(value).replace(/[$,\s]/g, "");
+  if (cleaned === "") return null;
+  const parsed = typeof cleaned === "number" ? cleaned : Number(cleaned);
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > max) throw new ApiError(400, "BAD_REQUEST", `${label} must be a number between 0 and ${max.toLocaleString("en-US")}.`);
   return parsed;
 }
@@ -225,17 +227,22 @@ function buildTimeline(answers: MoveAnswers, today: string): { timeline: Timelin
   }
 
   const selling = answers.intent !== "rent_out";
-  const usesWindows = selling && answers.prepDays !== null && answers.marketDays !== null && answers.closingDays !== null;
+  const usesWindows = selling && answers.daysBeforeMoveToClose !== null;
   if (selling) {
     let prep: string | null = null;
     let list: string | null = null;
     let contract: string | null = null;
     let close: string | null = null;
-    if (usesWindows && answers.daysBeforeMoveToClose !== null) {
+    // Work backward only as far as the windows entered allow.
+    if (answers.daysBeforeMoveToClose !== null) {
       close = shiftDays(answers.moveDate, -answers.daysBeforeMoveToClose);
-      contract = shiftDays(close, -(answers.closingDays ?? 0));
-      list = shiftDays(contract, -(answers.marketDays ?? 0));
-      prep = shiftDays(list, -(answers.prepDays ?? 0));
+      if (answers.closingDays !== null) {
+        contract = shiftDays(close, -answers.closingDays);
+        if (answers.marketDays !== null) {
+          list = shiftDays(contract, -answers.marketDays);
+          if (answers.prepDays !== null) prep = shiftDays(list, -answers.prepDays);
+        }
+      }
     }
     timeline.push({ key: "prep", label: "Start listing prep", date: prep, detail: "Repairs, cleaning, photos and paperwork.", passed: passed(prep) });
     timeline.push({ key: "list", label: "Target list date", date: list, detail: "Home goes on the market.", passed: passed(list) });
@@ -248,7 +255,7 @@ function buildTimeline(answers: MoveAnswers, today: string): { timeline: Timelin
       passed: passed(close),
     });
     const entered = [answers.prepDays, answers.marketDays, answers.closingDays, answers.daysBeforeMoveToClose].filter((value) => value !== null).length;
-    if (entered > 0 && entered < 4) warnings.push("Some planning windows are blank, so only the steps that can be dated from what you entered show dates.");
+    if (entered > 0 && entered < 4) warnings.push("Some planning windows are blank, so later steps in the timeline have no date yet.");
     const missed = timeline.filter((step) => step.passed && step.key !== "today");
     if (missed.length) warnings.push(`${missed.map((step) => step.label).join(", ")} ${missed.length === 1 ? "is" : "are"} before today. Talk with your agent about a faster plan, a rental bridge, or renting the home out.`);
   } else {

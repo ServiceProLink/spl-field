@@ -4,6 +4,7 @@ import { canSeeEveryDeal, normalizePhone } from "@serviceprolink/shared";
 import { id, many, one, run, tx } from "../db";
 import { ApiError } from "../services/errors";
 import { loadUser } from "../services/access";
+import { companyAccess } from "../services/platform";
 import type { AppDeps, SessionUser } from "../services/types";
 import { brokerageZone, todayKey } from "./clock";
 import { createDeal } from "./service";
@@ -93,8 +94,11 @@ function agentInfo(deps: AppDeps, companyId: string, agentId: string) {
   return one<{ name: string; email: string; phone: string | null }>(deps.db, `SELECT name, email, phone FROM users WHERE id = ? AND company_id = ?`, agentId, companyId);
 }
 
+/** Who the consent wording names: the agent, plus the brokerage's name so the brokerage is always identified. */
 function senderName(deps: AppDeps, row: LinkRow): string {
-  return row.display_name || brokerageName(deps, row.company_id);
+  const brokerage = brokerageName(deps, row.company_id);
+  const agent = agentInfo(deps, row.company_id, row.agent_id)?.name?.trim();
+  return agent && agent !== brokerage ? `${agent} at ${brokerage}` : brokerage;
 }
 
 function presentLink(deps: AppDeps, row: LinkRow) {
@@ -171,8 +175,8 @@ function publicLink(deps: AppDeps, code: string): LinkRow {
   if (!row || row.enabled !== 1) throw new ApiError(404, "NOT_FOUND", "This planner link is not available.");
   const agent = one<{ id: string }>(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, row.agent_id, row.company_id);
   if (!agent) throw new ApiError(404, "NOT_FOUND", "This planner link is not available.");
-  const company = one<{ status: string }>(deps.db, `SELECT status FROM companies WHERE id = ?`, row.company_id);
-  if (!company || company.status === "closed") throw new ApiError(404, "NOT_FOUND", "This planner link is not available.");
+  // Closed, suspended, or otherwise not fully active brokerages do not take new public plans.
+  if (companyAccess(deps.db, row.company_id, deps.now()).mode !== "full") throw new ApiError(404, "NOT_FOUND", "This planner link is not available.");
   return row;
 }
 
@@ -181,7 +185,9 @@ export function publicMilitaryMoveConfig(deps: AppDeps, code: string) {
   const agent = agentInfo(deps, row.company_id, row.agent_id);
   return {
     branding: {
-      displayName: senderName(deps, row),
+      displayName: row.display_name || brokerageName(deps, row.company_id),
+      brokerageName: brokerageName(deps, row.company_id),
+      consentSender: senderName(deps, row),
       agentName: agent?.name ?? "",
       brandColor: row.brand_color || DEFAULT_COLOR,
       headline: row.headline || DEFAULT_HEADLINE,
@@ -199,35 +205,35 @@ function todayFor(deps: AppDeps, link: LinkRow): string {
 }
 
 /** Builds the plan without storing anything or asking for contact details. */
-export function previewMilitaryMove(deps: AppDeps, code: string, body: Record<string, unknown>) {
+export function previewMilitaryMove(deps: AppDeps, code: string, body: Record<string, unknown>, ip = "local") {
   const link = publicLink(deps, code);
+  limitMilitaryMovePreview(code, ip, deps.now());
   const answers = parseMoveAnswers(body);
   return { plan: buildMovePlan(answers, todayFor(deps, link)), answers };
 }
 
-// In-memory limits per 10 minutes: 60 public requests per IP (preview and submit), and 200 submissions per link.
-// Limiting by IP keeps one abusive visitor from using up an agent's link for everyone else.
-const ipHits = new Map<string, number[]>();
-const linkHits = new Map<string, number[]>();
-function recent(map: Map<string, number[]>, key: string, now: Date): number[] {
-  const list = (map.get(key) ?? []).filter((time) => now.getTime() - time < 10 * 60 * 1000);
-  map.set(key, list);
-  return list;
-}
-export function limitPublicRequests(ip: string | null, now: Date): void {
-  if (!ip) return;
-  const list = recent(ipHits, ip, now);
-  if (list.length >= 60) throw new ApiError(429, "RATE_LIMITED", "Too many requests. Try again in a few minutes.");
+// In-memory limits per 10 minutes: each visitor (IP) gets a small allowance, and each link has a higher ceiling,
+// so one visitor cannot lock out an agent's real homeowners. Same approach as the Seller Readiness Report.
+const hits = new Map<string, number[]>();
+function limit(key: string, max: number, now: Date): void {
+  const windowMs = 10 * 60 * 1000;
+  const list = (hits.get(key) ?? []).filter((time) => now.getTime() - time < windowMs);
+  if (list.length >= max) throw new ApiError(429, "RATE_LIMITED", "Too many plans from this link. Try again in a few minutes.");
   list.push(now.getTime());
+  hits.set(key, list);
+  if (hits.size > 5000) {
+    for (const [k, times] of hits) if (!times.some((time) => now.getTime() - time < windowMs)) hits.delete(k);
+  }
 }
-function limitSubmissions(code: string, now: Date): void {
-  const list = recent(linkHits, code, now);
-  if (list.length >= 200) throw new ApiError(429, "RATE_LIMITED", "Too many plans from this link. Try again in a few minutes.");
-  list.push(now.getTime());
+export function limitMilitaryMovePreview(code: string, ip: string, now: Date): void {
+  limit("preview:ip:" + code + ":" + ip, 40, now);
+}
+function limitSubmissions(code: string, ip: string, now: Date): void {
+  limit("submit:ip:" + code + ":" + ip, 6, now);
+  limit("submit:link:" + code, 120, now);
 }
 export function resetMilitaryMoveLimits(): void {
-  ipHits.clear();
-  linkHits.clear();
+  hits.clear();
 }
 
 /** True when this phone number previously replied STOP (or was marked opted out) anywhere in this brokerage. */
@@ -243,7 +249,7 @@ function priorOptOut(deps: AppDeps, companyId: string, phone: string | null): bo
   );
 }
 
-export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<string, unknown>) {
+export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<string, unknown>, meta: { ip?: string; userAgent?: string } = {}) {
   const link = publicLink(deps, code);
   if (text(body.website, 50)) throw new ApiError(400, "BAD_REQUEST", "Could not send this plan.");
   const answers: MoveAnswers = parseMoveAnswers(body);
@@ -260,7 +266,14 @@ export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<str
   const optedOutBefore = priorOptOut(deps, link.company_id, phone);
   const consent = body.smsConsent === true && Boolean(phone) && !optedOutBefore;
   const consentText = smsConsentText(senderName(deps, link));
-  limitSubmissions(code, deps.now());
+  limitSubmissions(code, meta.ip || "local", deps.now());
+  // The consent record keeps the wording the homeowner actually saw. If the agent's name or brokerage name
+  // changed after the page loaded, ask them to reload rather than store different wording.
+  const shownConsent = text(body.consentText, 800);
+  if (body.smsConsent === true && shownConsent && shownConsent !== consentText) {
+    throw new ApiError(409, "CONFLICT", "The consent wording changed. Reload the page and try again.");
+  }
+  const consentSource = `public form /military-move/${link.code}${meta.ip ? ` ip ${meta.ip}` : ""}${meta.userAgent ? ` ua ${meta.userAgent.slice(0, 160)}` : ""}`;
 
   const now = deps.now();
   const stamp = now.toISOString();
@@ -268,6 +281,44 @@ export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<str
   let dealId: string | null = null;
   let listingId: string | null = null;
   const owns = answers.housingStatus === "own";
+  // A repeat send from the same contact on the same link within 24 hours (for example a retry) updates the earlier plan instead of creating a second lead.
+  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+  const duplicate = one<{ id: string; deal_id: string | null; listing_id: string | null }>(
+    deps.db,
+    `SELECT id, deal_id, listing_id FROM dealsteward_military_move_submissions
+     WHERE link_id = ? AND created_at >= ? AND deal_id IS NOT NULL
+       AND ((? != '' AND lower(COALESCE(contact_email, '')) = lower(?)) OR (? != '' AND contact_phone = ?))
+     ORDER BY created_at DESC LIMIT 1`,
+    link.id,
+    since,
+    email,
+    email,
+    phone ?? "",
+    phone ?? "",
+  );
+  if (duplicate) {
+    // Keep an earlier opt-out: a repeat send never turns consent back on, and a newly checked box only counts if the phone never opted out.
+    if (consent) {
+      run(deps.db, `UPDATE dealsteward_military_move_submissions SET sms_consent = 1, sms_consent_text = ?, sms_consent_at = ?, sms_consent_source = ? WHERE id = ? AND sms_consent = 0`, consentText, stamp, consentSource, duplicate.id);
+      if (duplicate.deal_id) {
+        run(deps.db, `UPDATE deal_parties SET sms_consent_status = 'granted', sms_consent_source = ?, sms_consent_at = ? WHERE company_id = ? AND deal_id = ? AND sms_consent_status = 'unknown' AND sms_opted_out_at IS NULL`, `${MILITARY_MOVE_SOURCE} form /military-move/${link.code}`, stamp, link.company_id, duplicate.deal_id);
+      }
+    }
+    run(
+      deps.db,
+      `UPDATE dealsteward_military_move_submissions SET property_address = ?, move_date = ?, housing_status = ?, intent = ?, installation = ?, answers_json = ?, plan_json = ?, contact_name = COALESCE(?, contact_name) WHERE id = ?`,
+      answers.propertyAddress,
+      answers.moveDate,
+      answers.housingStatus,
+      answers.intent,
+      answers.installation || null,
+      JSON.stringify(answers),
+      JSON.stringify(plan),
+      name || null,
+      duplicate.id,
+    );
+    return { ok: true, submissionId: duplicate.id, sentToAgent: true as const, updated: true as const, plan };
+  }
 
   tx(deps.db, () => {
     if (hasContact) {
@@ -299,8 +350,8 @@ export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<str
       if (optedOutBefore && phone) {
         run(deps.db, `UPDATE deal_parties SET sms_opted_out_at = ? WHERE company_id = ? AND deal_id = ? AND phone = ?`, stamp, link.company_id, dealId, phone);
       }
-      if (owns) {
-        // Draft listing: Coming soon, linked to the seller lead.
+      if (owns && answers.intent !== "rent_out") {
+        // Draft listing: Coming soon, linked to the seller lead. Owners who plan to rent the home out do not get one.
         listingId = id("lst");
         run(
           deps.db,
@@ -363,7 +414,7 @@ export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<str
       consent ? 1 : 0,
       consent ? consentText : null,
       consent ? stamp : null,
-      consent ? `public form /military-move/${link.code}` : null,
+      consent ? consentSource : null,
       stamp,
     );
   });

@@ -2,7 +2,6 @@ import type { Hono } from "hono";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import {
-  limitPublicRequests,
   militaryMoveFeatureOn,
   getMilitaryMoveLink,
   getMilitaryMoveSubmission,
@@ -36,9 +35,9 @@ export function registerMilitaryMoveRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/military-move/submissions/:id", (c) => c.json(getMilitaryMoveSubmission(deps, actor(c), c.req.param("id"))));
 }
 
-function clientIp(c: { req: { header: (name: string) => string | undefined } }): string | null {
-  const forwarded = c.req.header("x-forwarded-for");
-  return forwarded?.split(",")[0]?.trim() || c.req.header("x-real-ip") || null;
+function clientIp(c: { req: { header: (name: string) => string | undefined } }): string {
+  // Fly-Client-IP is set by the edge and can't be spoofed by the browser; X-Forwarded-For is a fallback for local runs.
+  return c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
 }
 
 /** Public homeowner routes. Registered from registerDealStewardPublic. The flag is checked before the body is read. */
@@ -46,12 +45,10 @@ export function registerMilitaryMovePublic(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/military-move/public/:code", (c) => c.json(publicMilitaryMoveConfig(deps, c.req.param("code"))));
   app.post("/dealsteward/military-move/public/:code/preview", async (c) => {
     if (!militaryMoveFeatureOn()) throw new ApiError(404, "NOT_FOUND", "Not found.");
-    limitPublicRequests(clientIp(c), deps.now());
-    return c.json(previewMilitaryMove(deps, c.req.param("code"), await readJson(c)));
+    return c.json(previewMilitaryMove(deps, c.req.param("code"), await readJson(c), clientIp(c)));
   });
   app.post("/dealsteward/military-move/public/:code/submit", async (c) => {
     if (!militaryMoveFeatureOn()) throw new ApiError(404, "NOT_FOUND", "Not found.");
-    limitPublicRequests(clientIp(c), deps.now());
-    return c.json(submitMilitaryMove(deps, c.req.param("code"), await readJson(c)), 201);
+    return c.json(submitMilitaryMove(deps, c.req.param("code"), await readJson(c), { ip: clientIp(c), userAgent: c.req.header("user-agent") ?? "" }), 201);
   });
 }

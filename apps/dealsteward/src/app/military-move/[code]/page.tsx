@@ -265,7 +265,7 @@ export default function MilitaryMovePublicPage() {
           <section className="grid gap-4" data-testid="military-move-plan">
             {step === "sent" ? (
               <p className="rounded-xl border border-line bg-sand p-4 text-sm" data-testid="military-move-thanks">
-                {sentToAgent ? "Thanks. Your plan was sent to your agent for review." : "Thanks. Your plan was saved."}
+                Thanks. Your plan was sent to your agent for review.
               </p>
             ) : null}
             <div className="rounded-xl border border-line bg-panel p-4">

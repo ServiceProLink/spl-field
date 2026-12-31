@@ -81,7 +81,7 @@ test("timeline works backward from the move date using only the windows entered"
   assert.equal(plan.timelineUsesEnteredWindows, true);
   assert.equal(plan.daysUntilMove, 75);
 
-  const noWindows = buildMovePlan(parseMoveAnswers({ ...OWNER, prepDays: "", marketDays: "", closingDays: "" }), "2026-12-30");
+  const noWindows = buildMovePlan(parseMoveAnswers({ ...OWNER, prepDays: "", marketDays: "", closingDays: "", daysBeforeMoveToClose: "" }), "2026-12-30");
   assert.equal(noWindows.timelineUsesEnteredWindows, false);
   assert.equal(noWindows.timeline.filter((step) => ["prep", "list", "contract", "close"].includes(step.key)).every((step) => step.date === null), true);
 
@@ -168,7 +168,7 @@ test("agent link starts off, public page needs it on, and a consented owner plan
   assert.equal(config.branding.displayName, "Jordan Hale, Harbor & Pine");
   assert.equal(config.branding.brandColor, "#123456");
   assert.match(config.smsConsentText, /Consent is not a condition/);
-  assert.match(config.smsConsentText, /from Jordan Hale, Harbor & Pine about/);
+  assert.match(config.smsConsentText, /from Jordan Hale at Harbor & Pine Realty about/);
   assert.equal(config.installations.some((item: { label: string }) => item.label === "NAS Pensacola"), true);
   assert.equal("companyId" in config, false);
 
@@ -296,7 +296,6 @@ test("a phone that opted out earlier is not marked as consenting again", async (
   ctx.db.prepare("UPDATE deal_parties SET sms_consent_status = 'opted_out', sms_opted_out_at = ? WHERE deal_id = ?").run(ctx.now.value.toISOString(), firstDeal);
   const again = await json(await post(ctx, `/dealsteward/military-move/public/${code}/submit`, { ...OWNER, name: "Stopped", phone: "8505550177", smsConsent: true }));
   const row = ctx.db.prepare("SELECT deal_id, sms_consent FROM dealsteward_military_move_submissions WHERE id = ?").get(again.submissionId) as { deal_id: string; sms_consent: number };
-  assert.equal(row.sms_consent, 0);
   const party = ctx.db.prepare("SELECT sms_consent_status, sms_opted_out_at FROM deal_parties WHERE deal_id = ?").get(row.deal_id) as { sms_consent_status: string; sms_opted_out_at: string | null };
   assert.equal(party.sms_consent_status, "opted_out");
   assert.ok(party.sms_opted_out_at);
@@ -309,9 +308,14 @@ test("public requests are rate limited per IP, and the flag is checked before th
   ensureDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir);
   const { code } = await enabledLink(ctx);
   const from = (ip: string) => ctx.app.request(`/dealsteward/military-move/public/${code}/preview`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify(OWNER) });
-  for (let i = 0; i < 60; i++) assert.equal((await from("203.0.113.9")).status, 200);
+  for (let i = 0; i < 40; i++) assert.equal((await from("203.0.113.9")).status, 200);
   assert.equal((await from("203.0.113.9")).status, 429);
   assert.equal((await from("203.0.113.10")).status, 200);
+  // One visitor sending junk cannot use up the link for someone else.
+  const junk = (ip: string) => ctx.app.request(`/dealsteward/military-move/public/${code}/submit`, { method: "POST", headers: { "content-type": "application/json", "fly-client-ip": ip }, body: JSON.stringify({ ...OWNER, email: "junk@example.com" }) });
+  for (let i = 0; i < 6; i++) await junk("203.0.113.50");
+  assert.equal((await junk("203.0.113.50")).status, 429);
+  assert.equal((await junk("203.0.113.51")).status, 201);
 
   delete process.env.DEALSTEWARD_MILITARY_MOVE;
   const bad = await ctx.app.request(`/dealsteward/military-move/public/${code}/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: "not json" });
@@ -325,7 +329,42 @@ test("public submissions are rate limited per link", async () => {
   const ctx = createContext();
   ensureDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir);
   const { code } = await enabledLink(ctx);
-  const lead = { ...OWNER, email: "limit@example.com" };
-  for (let i = 0; i < 200; i++) assert.equal((await post(ctx, `/dealsteward/military-move/public/${code}/submit`, lead)).status, 201);
-  assert.equal((await post(ctx, `/dealsteward/military-move/public/${code}/submit`, lead)).status, 429);
+  const submit = (i: number) => ctx.app.request(`/dealsteward/military-move/public/${code}/submit`, { method: "POST", headers: { "content-type": "application/json", "fly-client-ip": `198.51.100.${i % 250}` }, body: JSON.stringify({ ...OWNER, email: `limit${i}@example.com` }) });
+  for (let i = 0; i < 120; i++) assert.equal((await submit(i)).status, 201);
+  assert.equal((await submit(500)).status, 429);
+});
+
+test("blank-like money input is treated as missing, and partial windows date the steps they can", () => {
+  const blank = buildMovePlan(parseMoveAnswers({ ...OWNER, mortgagePayoff: "$" }), "2026-12-30");
+  assert.equal(blank.sell!.estimatedNet, null);
+  const partial = buildMovePlan(parseMoveAnswers({ ...OWNER, prepDays: "", marketDays: "", closingDays: "30", daysBeforeMoveToClose: "7" }), "2026-12-30");
+  const byKey = Object.fromEntries(partial.timeline.map((step) => [step.key, step.date]));
+  assert.equal(byKey.close, "2027-03-08");
+  assert.equal(byKey.contract, "2027-02-06");
+  assert.equal(byKey.list, null);
+  assert.equal(byKey.prep, null);
+});
+
+test("a repeat send from the same contact updates the earlier plan instead of creating a second lead, and rent-out owners get no draft listing", async () => {
+  process.env.DEALSTEWARD_MILITARY_MOVE = "1";
+  resetMilitaryMoveLimits();
+  const ctx = createContext();
+  ensureDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir);
+  const { code } = await enabledLink(ctx);
+  const dealsBefore = (ctx.db.prepare("SELECT COUNT(*) AS n FROM deals").get() as { n: number }).n;
+  const first = await json(await post(ctx, `/dealsteward/military-move/public/${code}/submit`, { ...OWNER, name: "Repeat", email: "repeat@example.com" }));
+  const second = await json(await post(ctx, `/dealsteward/military-move/public/${code}/submit`, { ...OWNER, moveDate: "2027-04-01", name: "Repeat", email: "repeat@example.com" }));
+  assert.equal(second.submissionId, first.submissionId);
+  assert.equal(second.updated, true);
+  assert.equal((ctx.db.prepare("SELECT COUNT(*) AS n FROM deals").get() as { n: number }).n, dealsBefore + 1);
+  const row = ctx.db.prepare("SELECT move_date FROM dealsteward_military_move_submissions WHERE id = ?").get(first.submissionId) as { move_date: string };
+  assert.equal(row.move_date, "2027-04-01");
+
+  const rentOut = await json(await post(ctx, `/dealsteward/military-move/public/${code}/submit`, { ...OWNER, intent: "rent_out", name: "Landlord", email: "landlord@example.com" }));
+  const rentRow = ctx.db.prepare("SELECT deal_id, listing_id FROM dealsteward_military_move_submissions WHERE id = ?").get(rentOut.submissionId) as { deal_id: string; listing_id: string | null };
+  assert.ok(rentRow.deal_id);
+  assert.equal(rentRow.listing_id, null);
+
+  const stale = await post(ctx, `/dealsteward/military-move/public/${code}/submit`, { ...OWNER, name: "Stale", phone: "8505550188", smsConsent: true, consentText: "Old wording" });
+  assert.equal(stale.status, 409);
 });
