@@ -96,6 +96,7 @@ export default function CustomerPage() {
         ) : (
           <section className="rounded-lg border border-line bg-white p-4 text-xs">
             <h2 className="text-sm font-medium">Contact</h2>
+            {error && !editing ? <p className="mt-2 text-attention" role="alert">{error}</p> : null}
             <p className="mt-2">{customer.phone ? displayPhone(customer.phone) : "No phone"}{customer.phone ? <Link href={`/inbox?customer=${customer.id}`} className="ml-2 font-semibold text-accent" data-testid="customer-message-link">Message</Link> : null}</p>
             <p>{customer.email || "No email"}</p>
             <p>{[customer.address1, customer.city, customer.state, customer.postalCode].filter(Boolean).join(", ")}</p>
@@ -103,7 +104,7 @@ export default function CustomerPage() {
             <p>{customer.smsOptedOut ? "Texts: opted out · STOP" : customer.sendUpdates === false ? "Updates by text and email: off" : "Updates by text and email: on"}</p>
             <p>{customer.emailOptedOut ? "Email: unsubscribed" : "Email: can be emailed"}</p>
             <p>{customer.doNotCall ? "Calls: do not call" : "Calls: allowed unless the customer asks otherwise"}</p>
-            {office ? <button className="mt-2 rounded-full border border-line px-3 py-1" type="button" onClick={() => void api(`/customers/${customer.id}`, { method: "PATCH", body: JSON.stringify({ smsOptedOut: !customer.smsOptedOut }) }).then(() => setCustomer({ ...customer, smsOptedOut: !customer.smsOptedOut }))}>{customer.smsOptedOut ? "Clear opt-out" : "Mark opted out"}</button> : null}
+            {office ? <button className="mt-2 rounded-full border border-line px-3 py-1" type="button" onClick={() => void api<{ smsOptedOut?: boolean }>(`/customers/${customer.id}`, { method: "PATCH", body: JSON.stringify({ smsOptedOut: !customer.smsOptedOut }) }).then((result) => { setError(""); setCustomer({ ...customer, smsOptedOut: result.smsOptedOut ?? !customer.smsOptedOut }); }).catch((err) => setError(err instanceof Error ? err.message : "That didn't save."))}>{customer.smsOptedOut ? "Clear opt-out" : "Mark opted out"}</button> : null}
             {office ? <button className="mt-2 ml-2 rounded-full border border-line px-3 py-1" type="button" onClick={() => void api(`/customers/${customer.id}`, { method: "PATCH", body: JSON.stringify({ doNotCall: !customer.doNotCall }) }).then(() => setCustomer({ ...customer, doNotCall: !customer.doNotCall }))}>{customer.doNotCall ? "Clear do-not-call" : "Mark do not call"}</button> : null}
           </section>
         )}

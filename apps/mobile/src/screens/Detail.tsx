@@ -18,7 +18,7 @@ import { useEffect, useState } from "react";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { Text, TextInput } from "../i18n";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
-import { api, ApiError, companyTimeZone } from "../api";
+import { api, localCacheWriter, ApiError, companyTimeZone } from "../api";
 import { confirmAction } from "../office/ui";
 import { JobProfitCard } from "./JobProfit";
 import { WalkAndTalkCard } from "../office/WalkAndTalk";
@@ -120,12 +120,13 @@ export function JobDetailScreen({
   const [zone, setZone] = useState("America/Chicago");
 
   async function load() {
+    const saveCache = await localCacheWriter();
     void companyTimeZone().then(setZone);
     try {
       const data = await api<{ job: DetailJob }>(`/jobs/${jobId}`);
       setJob(data.job);
       if (onInvoice) void api<{ invoice: { status: string; sentAt?: string | null } | null }>(`/jobs/${jobId}/invoice`).then((r) => setInvoiceState(r.invoice)).catch(() => undefined);
-      await AsyncStorage.setItem(`spl.cache.job.${jobId}`, JSON.stringify(data.job));
+      await saveCache(`spl.cache.job.${jobId}`, JSON.stringify(data.job));
       setError("");
     } catch (err) {
       const cached = await AsyncStorage.getItem(`spl.cache.job.${jobId}`);

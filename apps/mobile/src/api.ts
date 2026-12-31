@@ -9,6 +9,9 @@ export const API_URL = process.env.EXPO_PUBLIC_API_URL || "http://127.0.0.1:4310
 export const DEMO_API_URL = process.env.EXPO_PUBLIC_DEMO_API_URL || "https://spl-field-demo-api.fly.dev";
 const TOKEN_KEY = "spl.token";
 const SESSION_KEY = "spl.session.mode";
+const DATA_OWNER_KEY = "spl.localDataOwner";
+const QUARANTINE_PREFIX = "serviceprolink.quarantined.";
+const OFFLINE_QUEUE_KEY = "serviceprolink.offlineQueue.v1";
 let demoSession = false;
 /** "Sample company (no signup)" (GB-118, Dec 12 2026): the public demo company on the build's own API. Shows the demo bar. */
 let publicDemoSession = false;
@@ -65,13 +68,144 @@ export async function getToken(): Promise<string | null> {
   return AsyncStorage.getItem(TOKEN_KEY);
 }
 
+/** Local ownership marker for data saved on the phone. The server still verifies every session. */
+function dataOwner(token: string): string {
+  let sub = token;
+  try {
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let bits = 0;
+    let value = 0;
+    let encoded = "";
+    for (const ch of token.split(".")[0] ?? "") {
+      const n = alphabet.indexOf(ch);
+      if (n < 0) break;
+      value = (value << 6) | n;
+      bits += 6;
+      if (bits >= 8) {
+        bits -= 8;
+        encoded += "%" + ((value >> bits) & 255).toString(16).padStart(2, "0");
+      }
+    }
+    const payload = JSON.parse(decodeURIComponent(encoded)) as { sub?: unknown };
+    if (typeof payload.sub === "string") sub = "user:" + payload.sub;
+  } catch {
+    // Unrecognized tokens still get a separate ownership marker.
+  }
+  return apiUrl() + "|" + sub;
+}
+
+/** Keep unsynced work for its original user, but hide it from anyone else who signs in on this phone. */
+let localDataLock: Promise<void> = Promise.resolve();
+let deviceClears = 0;
+let localDataVersion = 0;
+
+function withLocalData<T>(work: () => Promise<T>): Promise<T> {
+  const next = localDataLock.then(work, work);
+  localDataLock = next.then(() => undefined, () => undefined);
+  return next;
+}
+
+async function currentDataOwner(): Promise<string | null> {
+  const saved = await AsyncStorage.getItem(DATA_OWNER_KEY);
+  if (saved) return saved;
+  const current = await getToken();
+  return current ? dataOwner(current) : null;
+}
+
+async function saveQuarantined(owner: string, key: string, value: string): Promise<void> {
+  const raw = await AsyncStorage.getItem(QUARANTINE_PREFIX + owner);
+  const saved = raw ? JSON.parse(raw) as Record<string, string> : {};
+  saved[key] = value;
+  await AsyncStorage.setItem(QUARANTINE_PREFIX + owner, JSON.stringify(saved));
+}
+
+/** Bind a queue operation to the user who started it, even if another user signs in before it finishes. */
+export async function bindOfflineQueue() {
+  return withLocalData(async () => {
+    const owner = await currentDataOwner();
+    const cleared = deviceClears;
+    async function active(): Promise<boolean> {
+      return !owner || (await currentDataOwner()) === owner;
+    }
+    return {
+      getItem: (_key: string) => withLocalData(async () => {
+        if (!owner) return AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
+        if (cleared !== deviceClears) return null;
+        if (await active()) return AsyncStorage.getItem(OFFLINE_QUEUE_KEY);
+        const raw = await AsyncStorage.getItem(QUARANTINE_PREFIX + owner);
+        return raw ? (JSON.parse(raw) as Record<string, string>)[OFFLINE_QUEUE_KEY] ?? null : null;
+      }),
+      setItem: (_key: string, value: string) => withLocalData(async () => {
+        if (cleared !== deviceClears) return;
+        if (await active()) await AsyncStorage.setItem(OFFLINE_QUEUE_KEY, value);
+        else if (owner) await saveQuarantined(owner, OFFLINE_QUEUE_KEY, value);
+      }),
+    };
+  });
+}
+
+/** Capture the current owner before loading a screen, so a late response cannot cache data for the next user. */
+export async function localCacheWriter(): Promise<(key: string, value: string) => Promise<void>> {
+  const version = localDataVersion;
+  return async (key, value) => withLocalData(async () => {
+    if (version === localDataVersion) await AsyncStorage.setItem(key, value);
+  });
+}
+
+export async function rememberLocalDataOwner(): Promise<void> {
+  await withLocalData(async () => {
+    const current = await getToken();
+    if (current && !(await AsyncStorage.getItem(DATA_OWNER_KEY))) await AsyncStorage.setItem(DATA_OWNER_KEY, dataOwner(current));
+  });
+}
+
+/** Keep unsynced work for its original user, but hide it from anyone else who signs in on this phone. */
+async function switchLocalData(nextOwner: string): Promise<void> {
+  const previous = await currentDataOwner();
+  if (previous && previous !== nextOwner) {
+    localDataVersion++;
+    const keys = await AsyncStorage.getAllKeys();
+    const owned = keys.filter((key) => key.startsWith("spl.cache.") || key === OFFLINE_QUEUE_KEY || key === "spl.lastSyncAt");
+    const existing = await AsyncStorage.getItem(QUARANTINE_PREFIX + previous);
+    const saved: Record<string, string> = existing ? JSON.parse(existing) as Record<string, string> : {};
+    for (const key of owned) {
+      const value = await AsyncStorage.getItem(key);
+      if (value !== null) saved[key] = value;
+    }
+    if (Object.keys(saved).length) await AsyncStorage.setItem(QUARANTINE_PREFIX + previous, JSON.stringify(saved));
+    if (owned.length) await AsyncStorage.multiRemove(owned);
+    await clearMediaSessions();
+    const restored = await AsyncStorage.getItem(QUARANTINE_PREFIX + nextOwner);
+    // Record the new owner before restoring, so an interrupted restore is still attributed to this user.
+    await AsyncStorage.setItem(DATA_OWNER_KEY, nextOwner);
+    if (restored) {
+      const entries = JSON.parse(restored) as Record<string, string>;
+      for (const [key, value] of Object.entries(entries)) await AsyncStorage.setItem(key, value);
+      await AsyncStorage.removeItem(QUARANTINE_PREFIX + nextOwner);
+    }
+  } else if (!previous) {
+    localDataVersion++;
+  }
+  await AsyncStorage.setItem(DATA_OWNER_KEY, nextOwner);
+}
+
 export async function setToken(token: string | null): Promise<void> {
   // New sign-in or sign-out: the next company zone comes from that session.
   forgetCompanyTimeZone();
   clearApiCache();
-  if (token) await AsyncStorage.setItem(TOKEN_KEY, token);
-  else {
-    await AsyncStorage.removeItem(TOKEN_KEY);
+  if (token) {
+    const nextOwner = dataOwner(token);
+    await withLocalData(async () => {
+      await switchLocalData(nextOwner);
+      await AsyncStorage.setItem(TOKEN_KEY, token);
+    });
+  } else {
+    await withLocalData(async () => {
+      const current = await getToken();
+      if (current && !(await AsyncStorage.getItem(DATA_OWNER_KEY))) await AsyncStorage.setItem(DATA_OWNER_KEY, dataOwner(current));
+      localDataVersion++;
+      await AsyncStorage.removeItem(TOKEN_KEY);
+    });
     await clearMediaSessions();
     // Signed out (or the saved session expired): the next sign-in starts on the real server, never back in the demo.
     await setDemoSession(false);
@@ -86,12 +220,16 @@ export async function setToken(token: string | null): Promise<void> {
 export async function clearDeviceData(): Promise<void> {
   forgetCompanyTimeZone();
   clearApiCache();
-  await clearMediaSessions();
   demoSession = false;
   publicDemoSession = false;
-  const keys = await AsyncStorage.getAllKeys();
-  const ours = keys.filter((key) => key.startsWith("spl.") || key.startsWith("serviceprolink."));
-  if (ours.length) await AsyncStorage.multiRemove(ours);
+  await withLocalData(async () => {
+    deviceClears++;
+    localDataVersion++;
+    await clearMediaSessions();
+    const keys = await AsyncStorage.getAllKeys();
+    const ours = keys.filter((key) => key.startsWith("spl.") || key.startsWith("serviceprolink."));
+    if (ours.length) await AsyncStorage.multiRemove(ours);
+  });
 }
 
 export class ApiError extends Error {
@@ -121,11 +259,13 @@ function replaceSessionToken(previous: string | null, fresh: string): Promise<vo
   return updateSession(async () => {
     if (!previous || (await getToken()) !== previous) return;
     clearApiCache();
+    await rememberLocalDataOwner();
     await AsyncStorage.setItem(TOKEN_KEY, fresh);
   });
 }
 
 const inflight = new Map<string, Promise<unknown>>();
+const pendingPasswordChanges = new Map<string, Promise<void>>();
 
 export function clearApiCache(): void {
   inflight.clear();
@@ -140,6 +280,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     if (pending) return pending as Promise<T>;
   } else {
     clearApiCache();
+  }
+  const passwordChange = method === "POST" && path === "/auth/password" && token;
+  let finishPasswordChange: () => void = () => {};
+  if (passwordChange) {
+    pendingPasswordChanges.set(token, new Promise<void>((resolve) => { finishPasswordChange = resolve; }));
   }
   const request = (async () => {
     let response: Response;
@@ -166,6 +311,9 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const code = data?.error?.code;
     // A wrong current password (or a wrong password when switching companies) is not an ended session.
     if (response.status === 401 && token && !path.startsWith("/auth/login") && code !== "BAD_LOGIN" && code !== "BAD_PASSWORD") {
+      // If the password was already changed on the server, wait for this session's replacement token.
+      const pending = path === "/auth/password" ? undefined : pendingPasswordChanges.get(token);
+      if (pending) await pending;
       // Ignore a late answer for a token that was already replaced, for example by a password change.
       await updateSession(async () => {
         if ((await getToken()) === token) {
@@ -184,6 +332,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     return await request;
   } finally {
     if (method === "GET") inflight.delete(cacheKey);
+    if (passwordChange) {
+      pendingPasswordChanges.delete(token);
+      finishPasswordChange();
+    }
   }
 }
 

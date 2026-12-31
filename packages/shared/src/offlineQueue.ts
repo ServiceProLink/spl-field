@@ -47,6 +47,8 @@ export type QueuedOfflineAction = {
 export interface KeyValueStore {
   getItem(key: string): Promise<string | null> | string | null;
   setItem(key: string, value: string): Promise<void> | void;
+  /** Optional: keep an operation tied to the user who started it. */
+  bind?(): Promise<KeyValueStore>;
 }
 
 export const OFFLINE_QUEUE_KEY = "serviceprolink.offlineQueue.v1";
@@ -85,6 +87,7 @@ export class OfflineQueue {
   }
 
   async enqueue(action: OfflineAction, now = new Date()): Promise<QueuedOfflineAction> {
+    if (this.store.bind) return new OfflineQueue(await this.store.bind(), this.key).enqueue(action, now);
     const items = await this.list();
     const item: QueuedOfflineAction = {
       id: globalThis.crypto.randomUUID(),
@@ -104,6 +107,7 @@ export class OfflineQueue {
   async flush(
     send: (action: OfflineAction) => Promise<void>,
   ): Promise<{ sent: string[]; kept: QueuedOfflineAction[] }> {
+    if (this.store.bind) return new OfflineQueue(await this.store.bind(), this.key).flush(send);
     const items = await this.list();
     const sent: string[] = [];
     const kept: QueuedOfflineAction[] = [];

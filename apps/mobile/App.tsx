@@ -10,7 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, AppState, Linking, Pressable, Share, StyleSheet, View } from "react-native";
 import { Text } from "./src/i18n";
 import { SystemSafeArea } from "./src/components/SystemSafeArea";
-import { PUBLIC_DEMO_SIGNUP_URL, api, clearDeviceData, companyTimeZone, getToken, isDemoSession, isPublicDemoSession, loadSessionMode, onSessionEnded, rememberCompanyTimeZone, setToken } from "./src/api";
+import { PUBLIC_DEMO_SIGNUP_URL, api, clearDeviceData, companyTimeZone, getToken, isDemoSession, isPublicDemoSession, loadSessionMode, rememberLocalDataOwner, onSessionEnded, rememberCompanyTimeZone, setToken } from "./src/api";
 import { dateKeyInZone, MOBILE_TAB_LABEL, mobileAccess, quickAddKinds, type MobileAccess, type MobileAccessInput, type MobileTab, type QuickAddKind } from "@serviceprolink/shared";
 import { flushQueue, queue } from "./src/offline";
 import { AccountScreen } from "./src/screens/Account";
@@ -247,6 +247,7 @@ export default function App() {
         return;
       }
       try {
+        await rememberLocalDataOwner();
         const me = await api<Me>("/auth/me");
         adoptMe(me);
         setMustChangePassword(Boolean(me.user.mustChangePassword));

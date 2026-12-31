@@ -1,7 +1,8 @@
 import { featureOn } from "../features";
 import { queueReviewDrafts, reviewDelayMs, reviewDraftSettings } from "../approvalDrafts";
 import { canDispatch, canManageWorkspace, isStopKeyword, isWithinSendWindow, zonedParts } from "@serviceprolink/shared";
-import { customerDoNotCall, requireAutomationConsent } from "../consentRecords";
+import { customerDoNotCall, logOptOut, requireAutomationConsent } from "../consentRecords";
+import { phoneOptedOut } from "../../smsOptOut";
 import { id, many, one, run, type DB } from "../../db";
 import { loadUser } from "../access";
 import { ghlDelivery, withStopFooter } from "../compliance";
@@ -753,7 +754,6 @@ async function respond(deps: AppDeps, conversationId: string, options: { first?:
   if (inbound && optedOut(inbound)) {
     set({ status: "closed", handoff_reason: "Lead opted out (STOP). AI rep stopped." });
     discardPendingDrafts(deps, row.id, null);
-    if (row.customer_id) run(deps.db, `UPDATE customers SET sms_opted_out = 1 WHERE id = ? AND company_id = ?`, row.customer_id, row.company_id);
     return;
   }
   if (row.channel === "call" && customerDoNotCall(deps.db, row.company_id, row.customer_id)) {
@@ -893,14 +893,39 @@ function ownerOf(db: DB, companyId: string): SessionUser | null {
   return owner ? loadUser(db, owner.id) : null;
 }
 
+function recordAiOptOut(deps: AppDeps, row: ConversationRow, body: string, senderPhone?: string | null): void {
+  if (row.channel === "email") {
+    if (row.customer_id && row.status === "active") run(deps.db, `UPDATE customers SET sms_opted_out = 1 WHERE id = ? AND company_id = ?`, row.customer_id, row.company_id);
+    return;
+  }
+  const now = deps.now().toISOString();
+  const lead = row.lead_id ? one<{ customer_id: string | null; phone: string | null }>(deps.db, `SELECT customer_id, phone FROM leads WHERE id = ? AND company_id = ?`, row.lead_id, row.company_id) : undefined;
+  const customerId = row.customer_id ?? lead?.customer_id ?? null;
+  const customer = customerId ? one<{ id: string; phone: string | null }>(deps.db, `SELECT id, phone FROM customers WHERE id = ? AND company_id = ?`, customerId, row.company_id) : undefined;
+  const phones = new Map<string, string>();
+  for (const value of [senderPhone, customer?.phone, lead?.phone]) {
+    const digits = String(value ?? "").replace(/\D/g, "");
+    if (digits.length >= 10 && value) phones.set(digits.slice(-10), value);
+  }
+  if (customer) run(deps.db, `UPDATE customers SET sms_opted_out = 1, sms_consent = 0, updated_at = ? WHERE id = ? AND company_id = ?`, now, customer.id, row.company_id);
+  for (const [key, value] of phones) {
+    run(deps.db, `UPDATE customers SET sms_opted_out = 1, sms_consent = 0, updated_at = ? WHERE company_id = ? AND substr(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), -10) = ?`, now, row.company_id, key);
+    if (!phoneOptedOut(deps.db, row.company_id, value)) {
+      logOptOut(deps.db, row.company_id, { customerId: customer?.id ?? null, phone: value, channel: "sms", action: "opt_out", reason: "stop_keyword", body }, now);
+    }
+  }
+}
+
 /** Inbound reply from the lead (GHL inbound webhook via routeInboundToAiRep, or the demo simulator). */
-export async function receiveLeadMessage(deps: AppDeps, companyId: string, conversationId: string, body: string): Promise<void> {
+export async function receiveLeadMessage(deps: AppDeps, companyId: string, conversationId: string, body: string, senderPhone?: string | null): Promise<void> {
   const row = load(deps.db, companyId, conversationId);
   const text = body.trim().slice(0, 1000);
   if (!text) throw new ApiError(400, "EMPTY", "Type a message.");
   logMessage(deps, { companyId, conversationId, direction: "in", author: "lead", body: text, delivery: "received" });
   run(deps.db, `UPDATE ai_conversations SET updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.id, companyId);
   if (row.lead_id) run(deps.db, `UPDATE leads SET last_activity_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.lead_id, companyId);
+  // Save STOP regardless of the conversation's state, including conversations the office is handling.
+  if (optedOut(text)) recordAiOptOut(deps, row, text, senderPhone);
   if (row.status === "active") await respond(deps, row.id, { inbound: text });
   else if ((row.status === "booked" || row.status === "pending_confirmation") && optedOut(text)) {
     run(deps.db, `UPDATE ai_conversations SET status = 'closed', handoff_reason = 'Lead opted out (STOP).' WHERE id = ? AND company_id = ?`, row.id, companyId);
@@ -962,7 +987,7 @@ export async function routeInboundToAiRep(
   if (!input.body.trim()) return null;
   const conversation = findAiConversationForInbound(deps.db, companyId, input);
   if (!conversation) return null;
-  await receiveLeadMessage(deps, companyId, conversation.id, input.body);
+  await receiveLeadMessage(deps, companyId, conversation.id, input.body, input.phone);
   const after = one<{ status: string }>(deps.db, `SELECT status FROM ai_conversations WHERE id = ?`, conversation.id);
   return { conversationId: conversation.id, status: after?.status ?? conversation.status };
 }

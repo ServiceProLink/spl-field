@@ -624,7 +624,17 @@ export function isPlatformAdmin(db: DB, userId: string): boolean {
 /** Marks platform admins from PLATFORM_ADMIN_EMAILS (comma list). SPL staff only. */
 export function syncPlatformAdmins(db: DB): void {
   const emails = (process.env.PLATFORM_ADMIN_EMAILS || "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
-  for (const email of emails) run(db, `UPDATE users SET platform_admin = 1 WHERE lower(email) = ? AND active = 1`, email);
+  // Emails are not verified: any contractor can invite an address. Only SPL's own partner company can grant this role.
+  const trusted = one<{ id: string }>(db, `SELECT c.id FROM companies c JOIN subscriptions s ON s.company_id = c.id
+    WHERE c.slug = 'serviceprolink' AND s.plan = 'partner'`)?.id ?? null;
+  tx(db, () => {
+    for (const email of emails) {
+      // Remove grants the old email-only sync may have made in other companies. Other manual admins are untouched.
+      run(db, `UPDATE users SET platform_admin = 0
+        WHERE lower(email) = ? AND platform_admin = 1 AND (company_id IS NULL OR company_id IS NOT ?)`, email, trusted);
+      if (trusted) run(db, `UPDATE users SET platform_admin = 1 WHERE lower(email) = ? AND active = 1 AND company_id = ?`, email, trusted);
+    }
+  });
 }
 
 /** Company list for SPL. Metadata and counts only; no customer records. */

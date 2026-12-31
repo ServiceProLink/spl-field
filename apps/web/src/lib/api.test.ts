@@ -186,3 +186,43 @@ test("web password change stores the fresh token and a late 401 from the old ses
     globalThis.fetch = origFetch;
   }
 });
+
+test("web keeps the session after a wrong current password", async () => {
+  installDom("https://app.serviceprolink.io/account/password");
+  localStorage.setItem("spl.token", "tok_web_keep");
+  const origFetch = globalThis.fetch;
+  try {
+    for (const code of ["BAD_LOGIN", "BAD_PASSWORD"]) {
+      globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code, message: "Wrong password." } }), { status: 401 })) as typeof fetch;
+      await assert.rejects(() => api("/auth/password", { method: "POST", body: "{}" }), /Wrong password/);
+      assert.equal(getToken(), "tok_web_keep");
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("web waits for a pending password change when another request gets 401 first", async () => {
+  installDom("https://app.serviceprolink.io/account/password");
+  localStorage.setItem("spl.token", "tok_web_race");
+  clearApiCache();
+  const origFetch = globalThis.fetch;
+  let release: (r: Response) => void = () => {};
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    if (new URL(String(url)).pathname === "/auth/password") return await new Promise<Response>((resolve) => { release = resolve; });
+    return new Response(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }), { status: 401 });
+  }) as typeof fetch;
+  try {
+    const changing = api("/auth/password", { method: "POST", body: "{}" });
+    const other = api("/jobs").then(() => "ok", () => "failed");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(getToken(), "tok_web_race");
+    release(new Response(JSON.stringify({ ok: true, token: "tok_web_fresh" }), { status: 200 }));
+    await changing;
+    assert.equal(await other, "failed");
+    assert.equal(getToken(), "tok_web_fresh");
+  } finally {
+    globalThis.fetch = origFetch;
+    clearApiCache();
+  }
+});

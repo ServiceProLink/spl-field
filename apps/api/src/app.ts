@@ -1,5 +1,6 @@
 import { isMediaPath, legacyMediaQueryAllowed, readMediaUrl, signMediaUrl } from "./mediaUrls";
 import { LoginLimiter } from "./loginLimiter";
+import { phoneOptedOut, SMS_LOG_BLOCK } from "./smsOptOut";
 import { createWebhook, deleteWebhook, listWebhookDeliveries, listWebhooks, revealWebhookSecret, rotateOutboundWebhookSecret, sendWebhookTest, updateWebhook } from "./services/outboundWebhooks";
 import { PUBLIC_DEMO_COMPANY_ID, PUBLIC_DEMO_OWNER_ID, ensurePublicDemoCompany, isPublicDemoCompany, publicDemoBlockedReason, publicDemoEnabled, publicDemoFetch, publicDemoInboundPath, publicDemoInfo } from "./publicDemo";
 import { dealStewardDemoEnabled, ensureDealStewardDemo, resolveDealStewardDemoPersona } from "./dealsteward/demo";
@@ -1282,8 +1283,10 @@ export function createApp(deps: AppDeps) {
     const body = await readJson(c);
     const current = String(body.currentPassword ?? "");
     const nextPassword = String(body.newPassword ?? "");
+    const missed = passwordAttempt(deps, user.id, "change");
     const row = one<{ password_hash: string }>(deps.db, `SELECT password_hash FROM users WHERE id = ?`, user.id);
     if (!row || !verifyPassword(current, row.password_hash)) {
+      missed();
       throw new ApiError(401, "BAD_LOGIN", "Current password didn't match.");
     }
     if (nextPassword.length < 8) throw new ApiError(400, "WEAK_PASSWORD", "Use at least 8 characters.");
@@ -1993,8 +1996,12 @@ export function createApp(deps: AppDeps) {
     if (!target) throw new ApiError(404, "NOT_FOUND", "You don't belong to that company.");
     // Each membership has its own password, so switching asks for that company's password (demo skips it).
     if (!isDemoMode()) {
+      const missed = passwordAttempt(deps, user.id, "switch");
       const row = one<{ password_hash: string }>(deps.db, `SELECT password_hash FROM users WHERE id = ?`, target.userId);
-      if (!row || !verifyPassword(String(body.password ?? ""), row.password_hash)) throw new ApiError(401, "BAD_LOGIN", "That password didn't match for that company.");
+      if (!row || !verifyPassword(String(body.password ?? ""), row.password_hash)) {
+        missed();
+        throw new ApiError(401, "BAD_LOGIN", "That password didn't match for that company.");
+      }
     }
     const next = loadUser(deps.db, target.userId);
     if (!next) throw new ApiError(404, "NOT_FOUND", "That membership is off.");
@@ -2357,8 +2364,12 @@ export function createApp(deps: AppDeps) {
     // "See and edit the customer list" switch (on for office by default, off for installers).
     assertUserPermission(user, deps.db, "edit_customers");
     const body = await readJson(c);
-    const customer = one(deps.db, `SELECT id FROM customers WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
+    const customer = one<{ id: string; phone: string | null }>(deps.db, `SELECT id, phone FROM customers WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
     if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
+    if (body.smsOptedOut !== undefined && !body.smsOptedOut) {
+      const effectivePhone = typeof body.phone === "string" || body.phone === null ? (body.phone ? normalizePhone(body.phone) : null) : customer.phone;
+      if (phoneOptedOut(deps.db, user.companyId, effectivePhone)) throw new ApiError(409, "SMS_OPTED_OUT", SMS_LOG_BLOCK);
+    }
     if (body.phoneType !== undefined) {
       const phoneType = ["mobile", "landline", "other"].includes(String(body.phoneType)) ? String(body.phoneType) : "mobile";
       run(deps.db, `UPDATE customers SET phone_type = ? WHERE id = ? AND company_id = ?`, phoneType, c.req.param("id"), user.companyId);
@@ -2410,7 +2421,8 @@ export function createApp(deps: AppDeps) {
     const extraKeys = ["companyName", "customerType", "altPhone", "tags", "leadSource", "referredBy", "notes", "doNotService", "emailOptedOut"];
     const extras = Object.fromEntries(Object.entries(body).filter(([key]) => extraKeys.includes(key)));
     if (Object.keys(extras).length) updateCustomerColumns(deps.db, user, c.req.param("id"), extras);
-    return c.json({ ok: true });
+    const sms = one<{ sms_opted_out: number }>(deps.db, `SELECT sms_opted_out FROM customers WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
+    return c.json({ ok: true, smsOptedOut: sms?.sms_opted_out === 1 });
   });
 
   // Edit + delete everywhere: deletes go to "Recently deleted" (restorable), see services/trash.ts for the rules.
@@ -2922,6 +2934,19 @@ function publicUser(user: SessionUser) {
 }
 
 const loginMisses = new LoginLimiter();
+const passwordCheckMisses = new LoginLimiter();
+
+/** Limit password guesses from an already signed-in session (company switching and password changes). */
+function passwordAttempt(deps: AppDeps, userId: string, action: "switch" | "change"): () => void {
+  const key = action + "|" + userId;
+  const now = deps.now().getTime();
+  const limit = 10;
+  const recent = passwordCheckMisses.recent(key, now);
+  if (recent.length >= limit) {
+    throw new ApiError(429, "SLOW_DOWN", "Too many password attempts. Wait 15 minutes and try again.");
+  }
+  return () => passwordCheckMisses.record(key, [...passwordCheckMisses.recent(key, now), now], now, limit);
+}
 
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> {
   const body = await c.req.json().catch(() => null);

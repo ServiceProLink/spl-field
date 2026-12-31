@@ -3,7 +3,7 @@ import { addDaysKey, coversDate, dateKeyInZone, formatDayKey, formatTimeInZone, 
 import { useEffect, useMemo, useState } from "react";
 import { Linking, Pressable, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Text } from "../i18n";
-import { api, ApiError, companyTimeZone } from "../api";
+import { api, localCacheWriter, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout } from "../theme";
 import type { CrewJob } from "./Jobs";
 import { LightningBadge } from "../components/LightningBadge";
@@ -28,13 +28,14 @@ export function ScheduleScreen({ onOpen, everyone = false }: { onOpen: (jobId: s
   const lightning = useLightningBoard();
 
   async function load() {
+    const saveCache = await localCacheWriter();
     setLoading(true);
     const tz = await companyTimeZone();
     setZone(tz);
     try {
       const data = await api<{ jobs: CrewJob[] }>(everyone ? "/jobs" : "/jobs?mine=1");
       setJobs(data.jobs);
-      await AsyncStorage.setItem(cacheKey, JSON.stringify(data.jobs));
+      await saveCache(cacheKey, JSON.stringify(data.jobs));
       setError("");
     } catch (err) {
       const cached = await AsyncStorage.getItem(cacheKey);

@@ -13,6 +13,8 @@ before(async () => {
       setItem: async (k: string, v: string) => { store.set(k, v); },
       removeItem: async (k: string) => { store.delete(k); },
       clear: async () => { store.clear(); },
+      getAllKeys: async () => [...store.keys()],
+      multiRemove: async (keys: string[]) => { for (const k of keys) store.delete(k); },
       },
     },
   });
@@ -186,5 +188,120 @@ test("mobile keeps the session when a 401 only means a typed password was wrong"
     unsubscribe();
     globalThis.fetch = origFetch;
     await apiMod.setToken(null);
+  }
+});
+
+function userToken(sub: string, version = 0): string {
+  return Buffer.from(JSON.stringify({ sub, exp: 9999999999, v: version })).toString("base64url") + ".signature";
+}
+
+test("an expired mobile session keeps one user's work away from the next user and restores it for the original user", async () => {
+  store.clear();
+  await apiMod.setDemoSession(false);
+  const origFetch = globalThis.fetch;
+  const sent: string[] = [];
+  try {
+    await apiMod.setToken(userToken("usr_a"));
+    await offlineMod.queue.enqueue({ kind: "start_job", jobId: "job_a" });
+    store.set("spl.cache.jobs", JSON.stringify([{ id: "job_a" }]));
+    const saveLate = await apiMod.localCacheWriter();
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code: "UNAUTHORIZED" } }), { status: 401 })) as typeof fetch;
+    await assert.rejects(() => apiMod.api("/jobs"));
+    assert.equal(await apiMod.getToken(), null);
+    assert.equal((await offlineMod.queue.list()).length, 1);
+
+    await apiMod.setToken(userToken("usr_a", 1));
+    assert.equal((await offlineMod.queue.list()).length, 1, "the same user keeps unsynced work");
+    assert.ok(store.has("spl.cache.jobs"));
+
+    await assert.rejects(() => apiMod.api("/jobs"));
+    await apiMod.setToken(userToken("usr_b"));
+    await saveLate("spl.cache.job.late", "{}");
+    assert.equal((await offlineMod.queue.list()).length, 0);
+    assert.equal(store.has("spl.cache.jobs"), false);
+    assert.equal(store.has("spl.cache.job.late"), false);
+
+    globalThis.fetch = (async (url: RequestInfo | URL) => {
+      sent.push(new URL(String(url)).pathname);
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    await offlineMod.flushQueue();
+    assert.deepEqual(sent, []);
+    await offlineMod.queue.enqueue({ kind: "start_job", jobId: "job_b" });
+
+    await apiMod.setToken(userToken("usr_a", 2));
+    assert.deepEqual((await offlineMod.queue.list()).map((item) => item.action), [{ kind: "start_job", jobId: "job_a" }]);
+    await offlineMod.flushQueue();
+    assert.deepEqual(sent, ["/jobs/job_a/start"]);
+
+    await apiMod.setToken(userToken("usr_b"));
+    assert.deepEqual((await offlineMod.queue.list()).map((item) => item.action), [{ kind: "start_job", jobId: "job_b" }]);
+  } finally {
+    globalThis.fetch = origFetch;
+    await apiMod.clearDeviceData();
+  }
+});
+
+test("a mobile sync interrupted by another user signing in does not overwrite the new user's queue", async () => {
+  store.clear();
+  const origFetch = globalThis.fetch;
+  let release: (r: Response) => void = () => {};
+  let started: () => void = () => {};
+  const ready = new Promise<void>((resolve) => { started = resolve; });
+  let requests = 0;
+  try {
+    await apiMod.setToken(userToken("usr_a"));
+    await offlineMod.queue.enqueue({ kind: "start_job", jobId: "job_a1" });
+    await offlineMod.queue.enqueue({ kind: "start_job", jobId: "job_a2" });
+    globalThis.fetch = (async () => {
+      requests++;
+      started();
+      return await new Promise<Response>((resolve) => { release = resolve; });
+    }) as typeof fetch;
+    const flushing = offlineMod.flushQueue();
+    await ready;
+    await apiMod.setToken(userToken("usr_b"));
+    await offlineMod.queue.enqueue({ kind: "start_job", jobId: "job_b" });
+    release(new Response("{}", { status: 200 }));
+    await flushing;
+    assert.equal(requests, 1);
+    assert.deepEqual((await offlineMod.queue.list()).map((item) => item.action), [{ kind: "start_job", jobId: "job_b" }]);
+    await apiMod.setToken(userToken("usr_a"));
+    assert.deepEqual((await offlineMod.queue.list()).map((item) => item.action), [{ kind: "start_job", jobId: "job_a2" }]);
+  } finally {
+    release(new Response("{}", { status: 200 }));
+    globalThis.fetch = origFetch;
+    await apiMod.clearDeviceData();
+  }
+});
+
+test("mobile waits for a pending password change when another request gets 401 first", async () => {
+  store.clear();
+  await apiMod.setToken(userToken("usr_race"));
+  const origFetch = globalThis.fetch;
+  let release: (r: Response) => void = () => {};
+  let ended = 0;
+  const unsubscribe = apiMod.onSessionEnded(() => { ended++; });
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    if (new URL(String(url)).pathname === "/auth/password") return await new Promise<Response>((resolve) => { release = resolve; });
+    return new Response(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }), { status: 401 });
+  }) as typeof fetch;
+  try {
+    const changing = apiMod.api("/auth/password", { method: "POST", body: "{}" });
+    await new Promise((r) => setTimeout(r, 10));
+    const other = apiMod.api("/jobs").then(() => "ok", () => "failed");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(await apiMod.getToken(), userToken("usr_race"));
+    release(new Response(JSON.stringify({ ok: true, token: userToken("usr_race", 1) }), { status: 200 }));
+    await changing;
+    assert.equal(await other, "failed");
+    assert.equal(await apiMod.getToken(), userToken("usr_race", 1));
+    assert.equal(ended, 0);
+  } finally {
+    release(new Response("{}", { status: 500 }));
+    unsubscribe();
+    globalThis.fetch = origFetch;
+    await apiMod.clearDeviceData();
   }
 });

@@ -5,7 +5,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useEffect, useState } from "react";
 import { Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { Text, TextInput } from "../i18n";
-import { api, ApiError } from "../api";
+import { api, localCacheWriter, ApiError } from "../api";
 import { queue, runOrQueue } from "../offline";
 import { colors, fonts } from "../theme";
 import { KeyboardScrollView } from "../office/KeyboardScroll";
@@ -57,12 +57,13 @@ export function ChecklistScreen({ jobId, onBack, onQueued }: { jobId: string; on
   const [required, setRequired] = useState(true);
 
   async function load() {
+    const saveCache = await localCacheWriter();
     try {
       const data = await api<JobPayload>(`/jobs/${jobId}`);
       setSteps(data.job.checklistItems);
       setStatus(data.job.status);
       setRequired(data.job.checklistRequired !== false);
-      await AsyncStorage.setItem(`spl.cache.job.${jobId}`, JSON.stringify(data.job));
+      await saveCache(`spl.cache.job.${jobId}`, JSON.stringify(data.job));
       setError("");
     } catch (err) {
       const cached = await AsyncStorage.getItem(`spl.cache.job.${jobId}`);

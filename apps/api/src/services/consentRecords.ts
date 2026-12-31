@@ -380,6 +380,9 @@ export function applyEmailUnsubscribe(deps: AppDeps, token: string, ip?: string 
   if (customer) {
     run(deps.db, `UPDATE customers SET email_opted_out = 1, updated_at = ? WHERE id = ? AND company_id = ?`, now, customer.id, payload.c);
   }
+  if (payload.e && payload.e.trim()) {
+    run(deps.db, `UPDATE customers SET email_opted_out = 1, updated_at = ? WHERE company_id = ? AND lower(trim(email)) = lower(trim(?))`, now, payload.c, payload.e);
+  }
   logOptOut(deps.db, payload.c, { customerId: customer?.id ?? payload.u, email: payload.e, phone: customer?.phone ?? null, channel: "email", action: "opt_out", reason: "unsubscribe_link" }, now);
   recordConsent(
     deps.db,

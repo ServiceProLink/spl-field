@@ -535,7 +535,8 @@ function presentPayment(db: DB, row: PaymentRow, internal: boolean) {
 }
 
 function depositPayments(db: DB, estimateId: string): PaymentRow[] {
-  return many<PaymentRow>(db, `SELECT * FROM payments WHERE estimate_id = ? AND purpose = 'deposit' ORDER BY created_at`, estimateId);
+  return many<PaymentRow>(db, `SELECT p.* FROM payments p JOIN estimates e ON e.id = p.estimate_id AND e.company_id = p.company_id
+    WHERE p.estimate_id = ? AND p.purpose = 'deposit' ORDER BY p.created_at`, estimateId);
 }
 
 function succeededSum(rows: PaymentRow[]): number {
@@ -1856,6 +1857,15 @@ export async function handleStripeWebhook(deps: AppDeps, payload: string, signat
   if (!account || !event.account || account.account_id !== event.account) return { received: true, recorded: false };
   const failed = event.type === "checkout.session.async_payment_failed";
   if (!failed && session.payment_status !== "paid") return { received: true, recorded: false };
+  // A connected Stripe account can create its own sessions. Never attach a payment to another company's records.
+  for (const [table, ref] of [["estimates", meta.spl_estimate_id], ["invoices", meta.spl_invoice_id]] as const) {
+    if (!ref) continue;
+    const target = one<{ company_id: string }>(deps.db, "SELECT company_id FROM " + table + " WHERE id = ?", ref);
+    if (target && target.company_id !== companyId) {
+      console.warn("[payments] Ignored a Stripe payment that refers to another company's record.");
+      return { received: true, recorded: false };
+    }
+  }
   const invoiceRow = meta.spl_invoice_id ? one<InvoiceRow>(deps.db, `SELECT * FROM invoices WHERE id = ? AND company_id = ?`, meta.spl_invoice_id, companyId) : undefined;
   const existing = one<{ id: string; status: string }>(deps.db, `SELECT id, status FROM payments WHERE provider = 'stripe' AND provider_ref = ? AND company_id = ?`, session.id, companyId);
   if (existing) {
@@ -1908,10 +1918,12 @@ type StripeRefund = { id: string; amount: number; status: string; payment_intent
  */
 function recordStripeRefundEvent(deps: AppDeps, account: string | undefined, refund: StripeRefund) {
   if (!account || !refund?.id) return { received: true, recorded: false };
-  const existing = one<{ id: string; status: string }>(deps.db, `SELECT id, status FROM payments WHERE provider = 'stripe' AND provider_ref = ?`, refund.id);
+  const existing = one<{ id: string; status: string; company_id: string }>(deps.db, `SELECT p.id, p.status, p.company_id FROM payments p
+    JOIN payment_accounts a ON a.company_id = p.company_id
+    WHERE p.provider = 'stripe' AND p.provider_ref = ? AND p.purpose = 'refund' AND a.account_id = ?`, refund.id, account);
   const dead = refund.status === "failed" || refund.status === "canceled";
   if (existing) {
-    if (dead && existing.status !== "failed") run(deps.db, `UPDATE payments SET status = 'failed', note = COALESCE(note, '') || ' · Stripe refund ' || ? WHERE id = ?`, refund.status, existing.id);
+    if (dead && existing.status !== "failed") run(deps.db, `UPDATE payments SET status = 'failed', note = COALESCE(note, '') || ' · Stripe refund ' || ? WHERE id = ? AND company_id = ?`, refund.status, existing.id, existing.company_id);
     return { received: true, recorded: false, refundUpdated: dead };
   }
   if (dead || !refund.payment_intent) return { received: true, recorded: false };
@@ -1948,7 +1960,7 @@ function recordStripeRefundEvent(deps: AppDeps, account: string | undefined, ref
     recorded_by: null,
     created_at: deps.now().toISOString(),
   });
-  run(deps.db, `UPDATE payments SET refund_of = ?, provider_intent = ? WHERE id = ?`, original.id, refund.payment_intent, refundId);
+  run(deps.db, `UPDATE payments SET refund_of = ?, provider_intent = ? WHERE id = ? AND company_id = ?`, original.id, refund.payment_intent, refundId, original.company_id);
   if (original.invoice_id) run(deps.db, `UPDATE jobs SET pipeline_stage = 'Invoice Sent' WHERE id = ? AND company_id = ? AND pipeline_stage = 'Paid'`, original.job_id, original.company_id);
   return { received: true, recorded: true, refund: true };
 }

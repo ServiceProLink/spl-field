@@ -196,6 +196,7 @@ export function getToken(): string | null {
 }
 
 const inflight = new Map<string, Promise<unknown>>();
+const pendingPasswordChanges = new Map<string, Promise<void>>();
 
 export function clearApiCache(): void {
   inflight.clear();
@@ -211,6 +212,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   } else if (path !== "/media/signed-urls") {
     clearApiCache();
   }
+  const passwordChange = method === "POST" && path === "/auth/password" && token;
+  let finishPasswordChange: () => void = () => {};
+  if (passwordChange) {
+    pendingPasswordChanges.set(token, new Promise<void>((resolve) => { finishPasswordChange = resolve; }));
+  }
   const request = (async () => {
     let response: Response;
     try {
@@ -225,7 +231,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       throw new ApiError(DEMO_MODE ? WAKE_MESSAGE : "Can't reach the ServiceProLink API. Check your connection and try again.", 0);
     }
-    const data = (await response.json().catch(() => ({}))) as { error?: { message?: string }; token?: string };
+    const data = (await response.json().catch(() => ({}))) as { error?: { message?: string; code?: string }; token?: string };
     if (response.ok && path === "/auth/password" && method === "POST" && typeof data?.token === "string" && data.token) {
       // Keep the session that changed the password signed in, unless another tab has since changed sessions.
       if (token && localStorage.getItem("spl.token") === token) {
@@ -233,9 +239,14 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
         clearApiCache();
       }
     }
+    const wrongPassword = data.error?.code === "BAD_LOGIN" || data.error?.code === "BAD_PASSWORD";
+    if (response.status === 401 && token && !passwordChange && !wrongPassword) {
+      const pending = pendingPasswordChanges.get(token);
+      if (pending) await pending;
+    }
     const currentToken = typeof window === "undefined" ? null : localStorage.getItem("spl.token");
     const replaced = Boolean(token && currentToken && currentToken !== token);
-    if (response.status === 401 && !path.startsWith("/auth/login") && !replaced) {
+    if (response.status === 401 && !path.startsWith("/auth/login") && !replaced && !wrongPassword) {
       localStorage.removeItem("spl.token");
       clearApiCache();
       // Demo: a dead session must not bounce straight back into the demo from /login.
@@ -252,6 +263,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     return await request;
   } finally {
     if (method === "GET") inflight.delete(cacheKey);
+    if (passwordChange) {
+      pendingPasswordChanges.delete(token);
+      finishPasswordChange();
+    }
   }
 }
 
