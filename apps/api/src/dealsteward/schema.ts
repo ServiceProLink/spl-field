@@ -1,4 +1,5 @@
 import type { DB } from "../db";
+import { migrateSellerReadiness } from "./sellerReadinessSchema";
 
 /** Additive DealSteward tables. No existing contractor table is altered. */
 export function migrateDealSteward(db: DB): void {
@@ -784,6 +785,9 @@ export function migrateDealSteward(db: DB): void {
     );
     CREATE INDEX IF NOT EXISTS dealsteward_onboarding_submissions_company ON dealsteward_onboarding_submissions(company_id, created_at);
   `);
+
+  // Florida Seller Readiness Report tables (DealSteward only, additive).
+  migrateSellerReadiness(db);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {
