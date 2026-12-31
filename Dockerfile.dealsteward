@@ -20,5 +20,7 @@ ENV PORT=4313
 ENV HOSTNAME=0.0.0.0
 COPY --from=build /app/apps/dealsteward/.next/standalone ./
 COPY --from=build /app/apps/dealsteward/.next/static ./apps/dealsteward/.next/static
+# Service worker, offline page, and app icons for the installable app (not part of standalone output).
+COPY --from=build /app/apps/dealsteward/public ./apps/dealsteward/public
 EXPOSE 4313
 CMD ["node", "apps/dealsteward/server.js"]

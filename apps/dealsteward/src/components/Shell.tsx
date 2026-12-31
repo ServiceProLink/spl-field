@@ -4,12 +4,13 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Building2, Calendar, Eye, Home, Kanban, MessageSquare, MessagesSquare, MoreHorizontal, PanelLeft, Plus, Search, Users } from "lucide-react";
-import { api, clearToken, getToken, setToken } from "@/lib/api";
+import { api, ApiError, clearToken, getToken, setToken } from "@/lib/api";
 import { initials, rememberBrokerageToday } from "@/lib/format";
 import { LogoMark, PersonaFace } from "@/components/brand";
 import { QuickAdd } from "@/components/QuickAdd";
 import { QuickSearch } from "@/components/QuickSearch";
 import { AskPanel, FeedbackSheet } from "@/components/AskAndFeedback";
+import { releasePushOnSignOut } from "@/lib/pwa";
 
 type Viewer = { label: string; key?: string; email?: string; name?: string; oversight?: boolean; demo?: boolean };
 type Persona = { key: string; name: string; title: string; email: string };
@@ -90,7 +91,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
         rememberBrokerageToday(boot.today);
         setOffice(settings.settings.displayName);
       })
-      .catch(() => {
+      .catch(async (err: unknown) => {
+        // A rejected session (expired or revoked) signs this phone out, so release its lead alerts
+        // first. A network error leaves the subscription alone so alerts keep arriving.
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) await releasePushOnSignOut();
         clearToken();
         router.replace("/login");
       });
@@ -118,6 +122,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     setSwitching(persona);
     setSwitchError("");
     try {
+      await releasePushOnSignOut();
       const result = await api<{ token: string }>("/dealsteward/demo/session", { method: "POST", body: JSON.stringify({ persona }) });
       setToken(result.token);
       const boot = await api<{ viewer: { oversight?: boolean } }>("/dealsteward/bootstrap");
@@ -195,7 +200,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </span>
             ) : null}
           </div>
-          <button className="mt-2 text-[12px] font-medium text-white/70 transition-colors hover:text-white" type="button" onClick={() => { clearToken(); router.push("/login"); }}>Sign out</button>
+          <button className="mt-2 text-[12px] font-medium text-white/70 transition-colors hover:text-white" type="button" onClick={() => { void releasePushOnSignOut().finally(() => { clearToken(); router.push("/login"); }); }}>Sign out</button>
           <button className="mt-1 block text-[12px] font-medium text-white/80" type="button" data-testid="ask-open" onClick={() => setAskOpen(true)}>Ask</button>
           <button className="mt-1 block text-[12px] font-medium text-white/80" type="button" data-testid="feedback-open" onClick={() => setFeedbackOpen(true)}>Feedback</button>
         </div>

@@ -7,6 +7,7 @@ import { ApiError } from "../../services/errors";
 import type { AppDeps, SessionUser } from "../../services/types";
 import { addSellerUpdate, ensureListingForDeal } from "../listings";
 import { addParty, createDeal, recordConsent } from "../service";
+import { isPwaEnabled, isRepeatSellerModuleLead, notifySellerLeadCreated } from "../pwa";
 
 export const SELLER_MODULE_KEYS = [
   "cash_offer_decoder",
@@ -385,6 +386,11 @@ export function createSellerModuleLead(
     if (listingId && input.summaryNote.trim()) {
       addSellerUpdate(deps, agentUser, listingId, { body: input.summaryNote.trim() });
     }
+  }
+
+  // Every seller-module lead is new. The alert is queued and sent after any open save transaction commits.
+  if (isPwaEnabled() && !isRepeatSellerModuleLead(deps, { dealId, companyId: input.companyId, agentId: agentUser.id, source: leadSource })) {
+    notifySellerLeadCreated(deps, { dealId, companyId: input.companyId, agentId: agentUser.id, source: leadSource });
   }
 
   return { dealId, listingId, partyId };

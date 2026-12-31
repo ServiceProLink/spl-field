@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PageHeader, Panel } from "@/components/ui";
 import { api, clearToken } from "@/lib/api";
+import { releasePushOnSignOut } from "@/lib/pwa";
 
 const LINKS = [
   { href: "/seller-tools/cash-offer", label: "Cash Offer Decoder", detail: "Compare cash/iBuyer offers against traditional listing net" },
@@ -37,13 +38,19 @@ function setTheme(mode: "system" | "light" | "dark") {
 export default function MorePage() {
   const [oversight, setOversight] = useState(false);
   const [sellerModulesEnabled, setSellerModulesEnabled] = useState(false);
+  const [pwaEnabled, setPwaEnabled] = useState(false);
 
   useEffect(() => {
     api<{ enabled: boolean }>("/dealsteward/seller-modules/status").then((d) => setSellerModulesEnabled(Boolean(d.enabled))).catch(() => setSellerModulesEnabled(false));
+    api<{ enabled: boolean }>("/dealsteward/pwa/status").then((d) => setPwaEnabled(Boolean(d.enabled))).catch(() => setPwaEnabled(false));
     api<{ viewer: { oversight?: boolean } }>("/dealsteward/bootstrap").then((boot) => setOversight(boot.viewer.oversight === true)).catch(() => setOversight(false));
   }, []);
 
   const links = [
+    ...(pwaEnabled ? [
+      { href: "/m/leads", label: "Phone lead inbox", detail: "Call or text new leads fast and see speed-to-lead" },
+      { href: "/m/notifications", label: "Lead alerts and install app", detail: "Phone notifications for new seller leads, quiet hours, and installing DealSteward" },
+    ] : []),
     ...(oversight ? [
       { href: "/oversight", label: "Broker oversight", detail: "Every active file, by agent" },
       { href: "/playbooks", label: "Stage playbooks", detail: "Documents, signatures, and deadlines for each stage" },
@@ -75,7 +82,7 @@ export default function MorePage() {
           </li>
         </ul>
       </Panel>
-      <button type="button" className="mt-4 text-[13px] font-medium text-coral" onClick={() => { clearToken(); window.location.assign("/login"); }}>Sign out</button>
+      <button type="button" className="mt-4 text-[13px] font-medium text-coral" onClick={() => { void releasePushOnSignOut().finally(() => { clearToken(); window.location.assign("/login"); }); }}>Sign out</button>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { migrateSellerModules } from "./sellerModules/schema";
+import { migrateDealStewardPush } from "./pwaSchema";
 import type { DB } from "../db";
 import { migrateSellerReadiness } from "./sellerReadinessSchema";
 import { migrateMilitaryMove } from "./militaryMoveSchema";
@@ -795,6 +796,9 @@ export function migrateDealSteward(db: DB): void {
   migrateMilitaryMove(db);
 
   migrateSellerModules(db);
+
+  // Installable app (PWA) push and lead-contact tables (DealSteward only, additive).
+  migrateDealStewardPush(db);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {
