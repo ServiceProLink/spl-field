@@ -293,6 +293,9 @@ export function verifyGhlLeadAuth(
 }
 
 export function connectorOrThrow(db: DB, companyId: string, kind: string) {
+  const company = one<{ status: string }>(db, `SELECT status FROM companies WHERE id = ?`, companyId);
+  if (!company) throw new ApiError(404, "NOT_FOUND", "Company not found.");
+  if (company.status === "closed") throw new ApiError(410, "COMPANY_CLOSED", "That company is closed.");
   ensureLeadSetup(db, companyId);
   const row = one<{ enabled: number; secret: string }>(db, `SELECT enabled, secret FROM lead_connectors WHERE company_id = ? AND kind = ?`, companyId, kind);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Connector not found.");

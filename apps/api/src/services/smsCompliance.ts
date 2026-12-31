@@ -51,6 +51,17 @@ export async function handleInboundSmsKeywords(
   if (stop) {
     const already = customer?.sms_opted_out === 1;
     if (customer) run(deps.db, `UPDATE customers SET sms_opted_out = 1, sms_consent = 0, updated_at = ? WHERE id = ? AND company_id = ?`, now, customer.id, companyId);
+    // Also opt out any duplicate customer records in this company sharing the same 10-digit phone number (TCPA safety).
+    const stopPhoneDigits = (customer?.phone ?? input.phone ?? "").replace(/\D/g, "").slice(-10);
+    if (stopPhoneDigits.length === 10) {
+      run(
+        deps.db,
+        `UPDATE customers SET sms_opted_out = 1, sms_consent = 0, updated_at = ? WHERE company_id = ? AND substr(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), -10) = ?`,
+        now,
+        companyId,
+        stopPhoneDigits,
+      );
+    }
     let confirmationSent = false;
     if (!already && customer && !providerAlreadyReplied) {
       const sent = await recordCustomerSend(deps, {

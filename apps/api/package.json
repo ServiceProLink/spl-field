@@ -13,7 +13,9 @@
     "company:create": "NODE_OPTIONS='--experimental-sqlite' tsx src/companyCreateCli.ts",
     "backup:run": "NODE_OPTIONS='--experimental-sqlite' tsx src/backupCli.ts run",
     "backup:restore": "NODE_OPTIONS='--experimental-sqlite' tsx src/backupCli.ts restore",
-    "backup:list": "NODE_OPTIONS='--experimental-sqlite' tsx src/backupCli.ts list"
+    "backup:list": "NODE_OPTIONS='--experimental-sqlite' tsx src/backupCli.ts list",
+    "test:vision": "NODE_ENV=test FLOOR_SEGMENT_TIMEOUT_MS=60000 NODE_OPTIONS='--experimental-sqlite' node --import tsx --test test/floorSegment.test.ts",
+    "test:core": "NODE_ENV=test NODE_OPTIONS='--experimental-sqlite' node --import tsx --test $(find test -name '*.test.ts' ! -name 'floorSegment.test.ts' | sort)"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1183.0",

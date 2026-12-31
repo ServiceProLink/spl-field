@@ -17,7 +17,7 @@ export function toZonedInput(iso: string | null | undefined, timeZone: string): 
 
 /** "YYYY-MM-DDTHH:mm" typed in `timeZone` -> ISO. */
 export function fromZonedInput(value: string, timeZone: string): string | null {
-  if (!value) return null;
+  if (!value || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
   const guess = new Date(`${value}:00Z`);
   if (Number.isNaN(guess.getTime())) return null;
   const first = new Date(guess.getTime() - offsetMinutes(guess, timeZone) * 60000);

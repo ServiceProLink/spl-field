@@ -1856,9 +1856,17 @@ export async function handleStripeWebhook(deps: AppDeps, payload: string, signat
   if (!account || !event.account || account.account_id !== event.account) return { received: true, recorded: false };
   const failed = event.type === "checkout.session.async_payment_failed";
   if (!failed && session.payment_status !== "paid") return { received: true, recorded: false };
-  const existing = one<{ id: string; status: string }>(deps.db, `SELECT id, status FROM payments WHERE provider = 'stripe' AND provider_ref = ?`, session.id);
+  const invoiceRow = meta.spl_invoice_id ? one<InvoiceRow>(deps.db, `SELECT * FROM invoices WHERE id = ? AND company_id = ?`, meta.spl_invoice_id, companyId) : undefined;
+  const existing = one<{ id: string; status: string }>(deps.db, `SELECT id, status FROM payments WHERE provider = 'stripe' AND provider_ref = ? AND company_id = ?`, session.id, companyId);
   if (existing) {
-    if (existing.status !== "succeeded" && !failed) run(deps.db, `UPDATE payments SET status = 'succeeded' WHERE id = ?`, existing.id);
+    if (existing.status !== "succeeded" && !failed) {
+      run(deps.db, `UPDATE payments SET status = 'succeeded' WHERE id = ? AND company_id = ?`, existing.id, companyId);
+      if (session.payment_intent) run(deps.db, `UPDATE payments SET provider_intent = ? WHERE id = ? AND company_id = ?`, session.payment_intent, existing.id, companyId);
+      if (invoiceRow) markJobPaidIfSettled(deps.db, invoiceRow);
+      if (meta.spl_purpose === "deposit" && meta.spl_estimate_id) autoCreateJobIfEnabled(deps, companyId, meta.spl_estimate_id, "deposit");
+      await maybeAutoSendReceipt(deps, existing.id);
+      return { received: true, recorded: true };
+    }
     return { received: true, recorded: false };
   }
   const charged = round2((session.amount_total ?? 0) / 100);
@@ -1866,7 +1874,6 @@ export async function handleStripeWebhook(deps: AppDeps, payload: string, signat
   const metaFee = Number(meta.spl_processing_fee);
   const fee = Number.isFinite(metaFee) && metaFee > 0 && metaFee < charged ? round2(metaFee) : 0;
   const amount = round2(charged - fee);
-  const invoiceRow = meta.spl_invoice_id ? one<InvoiceRow>(deps.db, `SELECT * FROM invoices WHERE id = ? AND company_id = ?`, meta.spl_invoice_id, companyId) : undefined;
   const paymentId = insertPayment(deps.db, {
     company_id: companyId,
     invoice_id: invoiceRow?.id ?? null,

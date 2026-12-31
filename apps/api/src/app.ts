@@ -548,7 +548,18 @@ export function createApp(deps: AppDeps) {
         recordIntake(deps.db, companyId, "webhook", raw, "Bad signature", null);
         return c.json({ error: { code: "BAD_SIGNATURE", message: "Lead signature did not match." } }, 401);
       }
-      const body = JSON.parse(raw) as Record<string, unknown>;
+      let parsedBody: unknown;
+      try {
+        parsedBody = JSON.parse(raw);
+      } catch {
+        recordIntake(deps.db, companyId, "webhook", raw, "Bad JSON", null);
+        return c.json({ error: { code: "BAD_JSON", message: "Webhook body must be valid JSON." } }, 400);
+      }
+      if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+        recordIntake(deps.db, companyId, "webhook", raw, "Bad JSON", null);
+        return c.json({ error: { code: "BAD_JSON", message: "Webhook body must be a JSON object." } }, 400);
+      }
+      const body = parsedBody as Record<string, unknown>;
       const result = ingestLead(deps, companyId, {
         firstName: String(body.firstName ?? body.name ?? "Lead"),
         lastName: body.lastName ? String(body.lastName) : "",
@@ -661,7 +672,18 @@ export function createApp(deps: AppDeps) {
         recordIntake(deps.db, companyId, "gohighlevel", raw, "Bad signature", null);
         return c.json({ error: { code: "BAD_SIGNATURE", message: "GoHighLevel lead signature or token did not match." } }, 401);
       }
-      const body = JSON.parse(raw) as Record<string, unknown>;
+      let parsedBody: unknown;
+      try {
+        parsedBody = JSON.parse(raw);
+      } catch {
+        recordIntake(deps.db, companyId, "gohighlevel", raw, "Bad JSON", null);
+        return c.json({ error: { code: "BAD_JSON", message: "Webhook body must be valid JSON." } }, 400);
+      }
+      if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+        recordIntake(deps.db, companyId, "gohighlevel", raw, "Bad JSON", null);
+        return c.json({ error: { code: "BAD_JSON", message: "Webhook body must be a JSON object." } }, 400);
+      }
+      const body = parsedBody as Record<string, unknown>;
       const parsed = parseGhlLeadPayload(body);
       const result = ingestLead(deps, companyId, {
         firstName: parsed.firstName,
