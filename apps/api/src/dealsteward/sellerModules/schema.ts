@@ -50,5 +50,57 @@ export function migrateSellerModules(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS dealsteward_sm_cash_offers_company ON dealsteward_sm_cash_offers(company_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_portal_enrollments (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      source_deal_id TEXT,
+      token_hash TEXT NOT NULL UNIQUE,
+      homeowner_name TEXT NOT NULL,
+      homeowner_email TEXT,
+      homeowner_phone TEXT,
+      property_address TEXT NOT NULL,
+      closing_date TEXT,
+      purchase_price REAL,
+      estimated_value_low REAL,
+      estimated_value_high REAL,
+      estimated_mortgage_balance REAL,
+      value_source_label TEXT NOT NULL DEFAULT 'Agent-entered planning estimate (not an appraisal)',
+      value_updated_at TEXT NOT NULL,
+      agent_market_note TEXT,
+      email_opt_in INTEGER NOT NULL DEFAULT 0,
+      sms_opt_in INTEGER NOT NULL DEFAULT 0,
+      consent_text TEXT NOT NULL,
+      consent_at TEXT NOT NULL,
+      consent_source TEXT NOT NULL,
+      opted_out_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_portal_company ON dealsteward_sm_portal_enrollments(company_id, updated_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_portal_events (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      enrollment_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      details_json TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_portal_events_lookup ON dealsteward_sm_portal_events(company_id, enrollment_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_portal_alerts (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      enrollment_id TEXT NOT NULL,
+      signal_type TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      lead_deal_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_portal_alerts_company ON dealsteward_sm_portal_alerts(company_id, status, created_at);
   `);
 }

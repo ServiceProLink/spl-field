@@ -143,3 +143,89 @@ test("Module 1 (Cash Offer Decoder): extracts terms, compares net sheets, purges
     cleanup();
   }
 });
+
+
+test("Module 2 (Post-Closing Homeowner Portal): enforces opt-in, logs sell signals, converts to lead, and honors opt-out", async () => {
+  const { ctx, headers, cleanup } = await setup(true);
+  try {
+    // 1. Enrollment rejected without opt-in
+    const badRes = await ctx.app.request("/dealsteward/seller-modules/homeowner-portal/enroll", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        homeownerName: "Pat PastClient",
+        propertyAddress: "88 Gulf Breeze Pkwy, Gulf Breeze, FL 32561",
+        emailOptIn: false,
+        smsOptIn: false,
+      }),
+    });
+    assert.equal(badRes.status, 400);
+
+    // 2. Enroll with explicit email opt-in
+    const enrollRes = await ctx.app.request("/dealsteward/seller-modules/homeowner-portal/enroll", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        homeownerName: "Pat PastClient",
+        homeownerEmail: "pat@example.com",
+        homeownerPhone: "850-555-0144",
+        propertyAddress: "88 Gulf Breeze Pkwy, Gulf Breeze, FL 32561",
+        purchasePrice: 360000,
+        estimatedValueLow: 410000,
+        estimatedValueHigh: 440000,
+        estimatedMortgageBalance: 270000,
+        emailOptIn: true,
+        smsOptIn: false,
+        consentSource: "Closing table opt-in form",
+      }),
+    });
+    assert.equal(enrollRes.status, 201);
+    const enrollJson = (await enrollRes.json()) as {
+      enrollment: { id: string; estimatedEquityLow: number; estimatedEquityHigh: number };
+      portalToken: string;
+    };
+    assert.equal(enrollJson.enrollment.estimatedEquityLow, 140000);
+    assert.equal(enrollJson.enrollment.estimatedEquityHigh, 170000);
+
+    // 3. Public portal opens and returns cited Florida reminders + estimate disclaimer
+    const openRes = await ctx.app.request(`/dealsteward/public/homeowner-portal/${enrollJson.portalToken}`);
+    assert.equal(openRes.status, 200);
+    const openJson = (await openRes.json()) as { reminders: { sourceUrl: string }[]; disclaimers: string[] };
+    assert.ok(openJson.reminders.some((r) => r.sourceUrl.includes("floridarevenue.com")));
+    assert.ok(openJson.disclaimers.some((d) => d.includes("not an appraisal")));
+
+    // 4. Homeowner clicks "Thinking of selling" -> creates alert
+    const sigRes = await ctx.app.request(`/dealsteward/public/homeowner-portal/${enrollJson.portalToken}/signal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ signalType: "thinking_of_selling", note: "Thinking about downsizing in spring" }),
+    });
+    assert.equal(sigRes.status, 201);
+    const sigJson = (await sigRes.json()) as { alertId: string };
+    assert.ok(sigJson.alertId);
+
+    // 5. Agent converts alert to seller lead -> tagged Homeowner Portal, SMS consent stays unknown (since smsOptIn was false)
+    const convRes = await ctx.app.request(`/dealsteward/seller-modules/homeowner-portal/alerts/${sigJson.alertId}/convert`, {
+      method: "POST",
+      headers,
+    });
+    assert.equal(convRes.status, 201);
+    const convJson = (await convRes.json()) as { dealId: string; listingId: string };
+    const dealRow = ctx.db.prepare(`SELECT lead_source FROM deals WHERE id = ?`).get(convJson.dealId) as { lead_source: string };
+    assert.equal(dealRow.lead_source, "Homeowner Portal");
+    const partyRow = ctx.db.prepare(`SELECT sms_consent_status FROM deal_parties WHERE deal_id = ?`).get(convJson.dealId) as { sms_consent_status: string };
+    assert.equal(partyRow.sms_consent_status, "unknown");
+
+    // 6. Homeowner opts out -> further signals blocked
+    const optOutRes = await ctx.app.request(`/dealsteward/public/homeowner-portal/${enrollJson.portalToken}/opt-out`, { method: "POST" });
+    assert.equal(optOutRes.status, 200);
+    const blockedSig = await ctx.app.request(`/dealsteward/public/homeowner-portal/${enrollJson.portalToken}/signal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ signalType: "valuation_check" }),
+    });
+    assert.equal(blockedSig.status, 400);
+  } finally {
+    cleanup();
+  }
+});
