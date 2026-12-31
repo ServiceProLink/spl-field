@@ -26,6 +26,12 @@ import {
   shareInheritedWorkspaceWithAgent,
   toggleInheritedChecklistItem,
 } from "./inheritedHome";
+import {
+  getPrepPlannerAgentSettings,
+  getPublicPrepPlannerBranding,
+  savePrepPlannerAgentSettings,
+  submitPublicPrepPlan,
+} from "./prepPlanner";
 
 function actor(c: { get: (key: string) => unknown }): SessionUser {
   return c.get("user") as SessionUser;
@@ -83,6 +89,16 @@ export function registerSellerModulesRoutes(app: Hono, deps: AppDeps): void {
     assertSellerModulesEnabled();
     return c.json(await saveInheritedHomeAgentSettings(deps, actor(c), await readJson(c)));
   });
+
+  // Module 4: Pre-Listing Prep Planner (agent)
+  app.get("/dealsteward/seller-modules/prep-planner", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(await getPrepPlannerAgentSettings(deps, actor(c)));
+  });
+  app.patch("/dealsteward/seller-modules/prep-planner/link", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(await savePrepPlannerAgentSettings(deps, actor(c), await readJson(c)));
+  });
 }
 
 export function registerSellerModulesPublic(app: Hono, deps: AppDeps): void {
@@ -134,5 +150,15 @@ export function registerSellerModulesPublic(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/public/inherited-home/workspace/:token/share-with-agent", async (c) => {
     assertSellerModulesEnabled();
     return c.json(shareInheritedWorkspaceWithAgent(deps, c.req.param("token"), await readJson(c), ipFor(c)));
+  });
+
+  // Module 4: Pre-Listing Prep Planner (public)
+  app.get("/dealsteward/public/prep-planner/:code", (c) => {
+    assertSellerModulesEnabled();
+    return c.json(getPublicPrepPlannerBranding(deps, c.req.param("code")));
+  });
+  app.post("/dealsteward/public/prep-planner/:code/plan", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(submitPublicPrepPlan(deps, c.req.param("code"), await readJson(c), ipFor(c)));
   });
 }

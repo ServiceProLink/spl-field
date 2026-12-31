@@ -153,5 +153,41 @@ export function migrateSellerModules(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS dealsteward_sm_inherited_notes_ws ON dealsteward_sm_inherited_notes(workspace_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_prep_plans (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      link_id TEXT NOT NULL,
+      property_address TEXT NOT NULL,
+      survey_json TEXT NOT NULL,
+      prioritized_items_json TEXT NOT NULL,
+      includes_concrete_coating INTEGER NOT NULL DEFAULT 0,
+      affiliated_disclosure_shown INTEGER NOT NULL DEFAULT 0,
+      affiliated_disclosure_text TEXT,
+      homeowner_name TEXT,
+      homeowner_email TEXT,
+      homeowner_phone TEXT,
+      sms_consent_granted INTEGER NOT NULL DEFAULT 0,
+      sms_consent_text TEXT,
+      sms_consent_at TEXT,
+      deal_id TEXT,
+      listing_id TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_prep_plans_company ON dealsteward_sm_prep_plans(company_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_prep_quotes (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      plan_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      notes TEXT,
+      route_to_affiliated_coatings INTEGER NOT NULL DEFAULT 0,
+      affiliated_disclosure_ack INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'requested',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_prep_quotes_plan ON dealsteward_sm_prep_quotes(company_id, plan_id);
   `);
 }

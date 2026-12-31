@@ -290,3 +290,79 @@ test("Module 3 (Inherited Home Navigator): private family workspace stays privat
     cleanup();
   }
 });
+
+
+test("Module 4 (Pre-Listing Prep Planner): enforces Michael Menke ownership disclosure and Fortress/ArmorCoat copy guardrails", async () => {
+  const { ctx, headers, cleanup } = await setup(true);
+  try {
+    const settings = await ctx.app.request("/dealsteward/seller-modules/prep-planner", { headers });
+    assert.equal(settings.status, 200);
+    const { link } = (await settings.json()) as { link: { code: string } };
+
+    // 1. Concrete floor flagged -> returns mandatory ownership disclosure, never mentions terrazzo/franchise/filling expansion joints
+    const previewRes = await ctx.app.request(`/dealsteward/public/prep-planner/${link.code}/plan`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        propertyAddress: "210 Scenic Hwy, Pensacola, FL",
+        survey: { roof: "aging", garage_concrete_floor: "cracked_stained", interior_paint: "dated" },
+        submitToAgent: false,
+      }),
+    });
+    assert.equal(previewRes.status, 200);
+    const previewJson = (await previewRes.json()) as {
+      includesConcreteCoating: boolean;
+      affiliatedDisclosure: string;
+      items: { guidance: string }[];
+    };
+    assert.equal(previewJson.includesConcreteCoating, true);
+    assert.ok(previewJson.affiliatedDisclosure.includes("Michael Menke"));
+    assert.ok(previewJson.affiliatedDisclosure.includes("Fortress Floor Coatings of NWFL"));
+    assert.ok(previewJson.affiliatedDisclosure.includes("ArmorCoat Concrete Solutions"));
+    assert.ok(previewJson.affiliatedDisclosure.includes("NEVER required"));
+    assert.ok(!/terrazzo/i.test(previewJson.affiliatedDisclosure));
+    assert.ok(!/franchise opportunit/i.test(previewJson.affiliatedDisclosure));
+    assert.ok(previewJson.affiliatedDisclosure.includes("expansion joints and control joints are never filled"));
+
+    // 2. Routing to affiliated coatings WITHOUT disclosure acknowledgment is rejected (400)
+    const unackRes = await ctx.app.request(`/dealsteward/public/prep-planner/${link.code}/plan`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        propertyAddress: "210 Scenic Hwy, Pensacola, FL",
+        survey: { garage_concrete_floor: "needs_coating" },
+        quoteCategories: ["garage_concrete_floor"],
+        routeToAffiliatedCoatings: true,
+        affiliatedDisclosureAck: false,
+        submitToAgent: true,
+        homeownerName: "Alex Owner",
+        homeownerEmail: "alex@example.com",
+      }),
+    });
+    assert.equal(unackRes.status, 400);
+
+    // 3. With disclosure acknowledgment -> succeeds and tags lead Pre-Listing Prep Planner
+    const okRes = await ctx.app.request(`/dealsteward/public/prep-planner/${link.code}/plan`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        propertyAddress: "210 Scenic Hwy, Pensacola, FL",
+        survey: { roof: "repair_needed", garage_concrete_floor: "needs_coating" },
+        quoteCategories: ["roof", "garage_concrete_floor"],
+        routeToAffiliatedCoatings: true,
+        affiliatedDisclosureAck: true,
+        submitToAgent: true,
+        homeownerName: "Alex Owner",
+        homeownerEmail: "alex@example.com",
+        homeownerPhone: "850-555-0188",
+        smsConsentGranted: true,
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const okJson = (await okRes.json()) as { dealId: string; listingId: string };
+    const dealRow = ctx.db.prepare(`SELECT lead_source FROM deals WHERE id = ?`).get(okJson.dealId) as { lead_source: string };
+    assert.equal(dealRow.lead_source, "Pre-Listing Prep Planner");
+  } finally {
+    cleanup();
+  }
+});
