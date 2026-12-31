@@ -2,6 +2,8 @@ import { id, many, run } from "../../db";
 import { ApiError } from "../../services/errors";
 import type { AppDeps, SessionUser } from "../../services/types";
 import {
+  agentScopeSql,
+  assertBrandCopyCompliance,
   buildSmsConsentText,
   checkPublicRateLimit,
   COMPLIANCE_NOTES,
@@ -49,11 +51,7 @@ const FORBIDDEN_COPY_PATTERNS: { pattern: RegExp; reason: string }[] = [
 ];
 
 export function assertPrepCopyCompliance(copy: string): void {
-  for (const rule of FORBIDDEN_COPY_PATTERNS) {
-    if (rule.pattern.test(copy)) {
-      throw new ApiError(400, "COPY_POLICY_VIOLATION", rule.reason);
-    }
-  }
+  assertBrandCopyCompliance(copy);
 }
 
 export function buildPrepPlan(survey: Record<string, unknown>): {
@@ -161,10 +159,12 @@ export function buildPrepPlan(survey: Record<string, unknown>): {
 
 export async function getPrepPlannerAgentSettings(deps: AppDeps, user: SessionUser) {
   const link = getOrCreateModuleLink(deps, user, "prep_planner");
+  const scope = agentScopeSql(user);
   const plans = many<Record<string, unknown>>(
     deps.db,
-    `SELECT * FROM dealsteward_sm_prep_plans WHERE company_id = ? ORDER BY created_at DESC LIMIT 50`,
+    `SELECT * FROM dealsteward_sm_prep_plans WHERE company_id = ?${scope.sql} ORDER BY created_at DESC LIMIT 50`,
     user.companyId,
+    ...scope.params,
   );
   return {
     link: await presentLink(link),
@@ -221,6 +221,7 @@ export function submitPublicPrepPlan(
     ? body.quoteCategories.map((c) => text(c, 60)).filter(Boolean)
     : [];
   const routeToAffiliatedCoatings = body.routeToAffiliatedCoatings === true && quoteCategories.includes("garage_concrete_floor");
+  const effectiveDisclosure = built.affiliatedDisclosure || (routeToAffiliatedCoatings || quoteCategories.includes("garage_concrete_floor") ? AFFILIATED_COATINGS_DISCLOSURE : null);
   const affiliatedDisclosureAck = body.affiliatedDisclosureAck === true;
 
   if (routeToAffiliatedCoatings && !affiliatedDisclosureAck) {
@@ -282,8 +283,8 @@ export function submitPublicPrepPlan(
       JSON.stringify(survey),
       JSON.stringify(built.items),
       built.includesConcreteCoating ? 1 : 0,
-      built.affiliatedDisclosure ? 1 : 0,
-      built.affiliatedDisclosure,
+      effectiveDisclosure ? 1 : 0,
+      effectiveDisclosure,
       homeownerName || null,
       homeownerEmail || null,
       homeownerPhone || null,
@@ -318,7 +319,7 @@ export function submitPublicPrepPlan(
     propertyAddress,
     items: built.items,
     includesConcreteCoating: built.includesConcreteCoating,
-    affiliatedDisclosure: built.affiliatedDisclosure,
+    affiliatedDisclosure: effectiveDisclosure,
     alternativeContractorsNote: built.includesConcreteCoating
       ? "Independent local concrete/flooring contractors are always welcome — you are never required to use an affiliated company."
       : null,

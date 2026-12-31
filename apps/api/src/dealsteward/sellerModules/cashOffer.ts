@@ -5,6 +5,7 @@ import type { AppDeps, SessionUser } from "../../services/types";
 import { extractContractRules } from "../aiFeatures";
 import { extractPdfText } from "../pdf";
 import {
+  agentScopeSql,
   buildSmsConsentText,
   checkPublicRateLimit,
   COMPLIANCE_NOTES,
@@ -77,8 +78,9 @@ const CASH_OFFER_DISCLAIMERS = [
 ];
 
 function parseMoney(raw: string): number {
-  const cleaned = raw.replace(/[^0-9.]/g, "");
-  const val = Number(cleaned);
+  const m = raw.match(/\$?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/);
+  if (!m) return 0;
+  const val = Number(m[1].replace(/,/g, ""));
   return Number.isFinite(val) ? val : 0;
 }
 
@@ -133,7 +135,11 @@ export function parseCashOfferText(source: string): Partial<CashOfferTerms> & { 
   if (closingCosts) quotes.push({ field: "sellerClosingCosts", quote: closingCosts.quote });
   if (closingDaysMatch) quotes.push({ field: "closingDays", quote: closingDaysMatch.quote });
 
-  const assignMatch = trimmed.match(/[^.\n]*\b(?:assign(?:able|ment)?\s+(?:this\s+)?(?:contract|agreement|rights)|and\/or\s+assigns|may\s+assign)\b[^.\n]*/i);
+  const assignLine = trimmed
+    .slice(0, 40_000)
+    .split("\n")
+    .find((line) => /\b(?:assign(?:able|ment)?\s+(?:this\s+)?(?:contract|agreement|rights)|and\/or\s+assigns|may\s+assign)\b/i.test(line.slice(0, 500)));
+  const assignMatch = assignLine ? [assignLine.trim().slice(0, 200)] : null;
   const asIs = /\bas[- ]is\b/i.test(trimmed);
 
   return {
@@ -182,7 +188,7 @@ export function compareCashOfferToListing(input: {
     miamiDade: input.miamiDade === true,
     titleFees: offer.sellerClosingCosts,
     proratedTaxes: input.proratedTaxes ?? 0,
-    hoaFees: 0,
+    hoaFees: input.hoaFees ?? 0,
     sellerConcessions: offer.repairCredit + serviceFee,
     listingCommissionPercent: 0,
     buyerBrokerPercent: 0,
@@ -281,10 +287,12 @@ export function compareCashOfferToListing(input: {
 
 export async function getCashOfferAgentSettings(deps: AppDeps, user: SessionUser) {
   const link = getOrCreateModuleLink(deps, user, "cash_offer_decoder");
+  const scope = agentScopeSql(user);
   const rows = many<Record<string, unknown>>(
     deps.db,
-    `SELECT * FROM dealsteward_sm_cash_offers WHERE company_id = ? ORDER BY created_at DESC LIMIT 50`,
+    `SELECT * FROM dealsteward_sm_cash_offers WHERE company_id = ?${scope.sql} ORDER BY created_at DESC LIMIT 50`,
     user.companyId,
+    ...scope.params,
   );
   return {
     link: await presentLink(link),
@@ -334,14 +342,18 @@ export async function decodePublicCashOffer(
   let extractedText = text(body.offerText, 40_000);
   let sourceMode = extractedText ? "text" : "manual";
 
-  const pdfBase64 = text(body.offerPdfBase64, 5_000_000);
+  const pdfBase64 = text(body.offerPdfBase64, 2_000_000);
   if (pdfBase64) {
     sourceMode = "pdf";
     try {
       const pdfBytes = Buffer.from(pdfBase64, "base64");
-      const parsedPdf = await extractPdfText(pdfBytes);
+      const parsedPdf = (await extractPdfText(pdfBytes)).slice(0, 40_000);
+      if (!parsedPdf.trim() && !extractedText) {
+        throw new ApiError(400, "UNREADABLE_PDF", "No selectable text was found in that PDF (it may be scanned or compressed). Please paste the offer text or enter the numbers manually.");
+      }
       extractedText = parsedPdf || extractedText;
-    } catch {
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
       throw new ApiError(400, "INVALID_PDF", "Could not read that PDF. Please paste the offer terms or enter the numbers manually.");
     }
   }
@@ -350,7 +362,8 @@ export async function decodePublicCashOffer(
   // Raw PDF / text is never saved to disk or database — purged once structured fields are built.
   extractedText = "";
 
-  const offerPrice = nonNeg(body.offerPrice, parsed.offerPrice ?? 0);
+  const optNum = (v: unknown, fb: number) => (v === undefined || v === null || v === "" ? fb : nonNeg(v, fb));
+  const offerPrice = optNum(body.offerPrice, parsed.offerPrice ?? 0);
   if (offerPrice <= 0) {
     throw new ApiError(400, "BAD_REQUEST", "Enter or extract an offer price greater than $0.");
   }
@@ -358,13 +371,13 @@ export async function decodePublicCashOffer(
   const offer: CashOfferTerms = {
     buyerName: text(body.buyerName, 140) || parsed.buyerName || "Cash / iBuyer",
     offerPrice,
-    serviceFeePercent: nonNeg(body.serviceFeePercent, parsed.serviceFeePercent ?? 0),
-    serviceFeeAmount: nonNeg(body.serviceFeeAmount, parsed.serviceFeeAmount ?? 0),
-    repairCredit: nonNeg(body.repairCredit, parsed.repairCredit ?? 0),
-    sellerClosingCosts: nonNeg(body.sellerClosingCosts, parsed.sellerClosingCosts ?? 0),
-    earnestMoney: nonNeg(body.earnestMoney, parsed.earnestMoney ?? 0),
-    inspectionDays: nonNeg(body.inspectionDays, parsed.inspectionDays ?? 0),
-    closingDays: nonNeg(body.closingDays, parsed.closingDays ?? 14),
+    serviceFeePercent: optNum(body.serviceFeePercent, parsed.serviceFeePercent ?? 0),
+    serviceFeeAmount: optNum(body.serviceFeeAmount, parsed.serviceFeeAmount ?? 0),
+    repairCredit: optNum(body.repairCredit, parsed.repairCredit ?? 0),
+    sellerClosingCosts: optNum(body.sellerClosingCosts, parsed.sellerClosingCosts ?? 0),
+    earnestMoney: optNum(body.earnestMoney, parsed.earnestMoney ?? 0),
+    inspectionDays: optNum(body.inspectionDays, parsed.inspectionDays ?? 0),
+    closingDays: optNum(body.closingDays, parsed.closingDays ?? 14),
     hasAssignmentClause: body.hasAssignmentClause === true || Boolean(parsed.hasAssignmentClause),
     assignmentQuote: parsed.assignmentQuote ?? null,
     asIsClause: body.asIsClause === true || Boolean(parsed.asIsClause),
@@ -372,7 +385,10 @@ export async function decodePublicCashOffer(
   };
 
   const propertyAddress = text(body.propertyAddress, 240) || parsed.propertyAddress || "Florida property";
-  const estimatedRetailPrice = nonNeg(body.estimatedRetailPrice, Math.round(offerPrice * 1.12));
+  const estimatedRetailPrice = optNum(body.estimatedRetailPrice, 0);
+  if (estimatedRetailPrice <= 0) {
+    throw new ApiError(400, "BAD_REQUEST", "Enter an estimated retail listing price to compare against the cash offer (no value is invented automatically).");
+  }
   const comparison = compareCashOfferToListing({
     offer,
     estimatedRetailPrice,
@@ -414,6 +430,7 @@ export async function decodePublicCashOffer(
       homeownerPhone: homeownerPhone || null,
       smsConsentGranted,
       smsConsentSource: `Cash Offer Decoder public page (${link.code})`,
+      createDraftListing: representedByAgent === "no",
       summaryNote: [
         `Cash Offer Decoder submission (${sourceMode})`,
         `Cash offer: $${offer.offerPrice.toLocaleString()} (est. net $${comparison.cashOfferNet.toLocaleString()})`,

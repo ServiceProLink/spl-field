@@ -92,7 +92,7 @@ export default function PublicPrepPlannerPage({ params }: { params: Promise<{ co
               <select
                 className="w-full rounded border px-2 py-1.5"
                 value={survey[key]}
-                onChange={(e) => setSurvey({ ...survey, [key]: e.target.value })}
+                onChange={(e) => { setSurvey({ ...survey, [key]: e.target.value }); setQuoteCategories([]); setRouteToAffiliatedCoatings(false); setAffiliatedDisclosureAck(false); }}
               >
                 {opts.map((o) => <option key={o} value={o}>{o.replace(/_/g, " ")}</option>)}
               </select>

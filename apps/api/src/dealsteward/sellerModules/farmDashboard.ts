@@ -3,6 +3,7 @@ import { id, many, one, run } from "../../db";
 import { ApiError } from "../../services/errors";
 import type { AppDeps, SessionUser } from "../../services/types";
 import {
+  agentScopeSql,
   buildSmsConsentText,
   checkPublicRateLimit,
   COMPLIANCE_NOTES,
@@ -143,16 +144,19 @@ function parseCsvLines(csvText: string): Record<string, string>[] {
 }
 
 function csvEscape(value: string | number | null | undefined): string {
-  const s = value === null || value === undefined ? "" : String(value);
-  if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  let s = value === null || value === undefined ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }
 
 export function listFarmsDashboard(deps: AppDeps, user: SessionUser) {
+  const scope = agentScopeSql(user);
   const farms = many<Record<string, unknown>>(
     deps.db,
-    `SELECT * FROM dealsteward_sm_farms WHERE company_id = ? ORDER BY updated_at DESC LIMIT 50`,
+    `SELECT * FROM dealsteward_sm_farms WHERE company_id = ?${scope.sql} ORDER BY updated_at DESC LIMIT 50`,
     user.companyId,
+    ...scope.params,
   );
   const suppressions = many<Record<string, unknown>>(
     deps.db,
@@ -247,8 +251,11 @@ export function importFarmParcelsCsv(deps: AppDeps, user: SessionUser, farmId: s
     if (!propertyAddress) continue;
     const parcelId = text(r.parcel_id || r.parcelno || r.parcel, 80) || null;
     const ownerName = text(r.owner_name || r.own_name || r.owner, 140) || null;
-    const mailingAddress = text(r.mailing_address || r.own_addr1 || r.mail_address, 240) || propertyAddress;
-    const assessedValue = nonNeg(r.assessed_value || r.jv || r.just_value, 0) || null;
+    const mailCityStateZip = [r.own_city, r.own_state, r.own_zipcd].filter(Boolean).join(" ").trim();
+    const rawMail = text(r.mailing_address || r.own_addr1 || r.mail_address, 240);
+    const mailingAddress = (rawMail ? (mailCityStateZip && !rawMail.includes(mailCityStateZip) ? `${rawMail}, ${mailCityStateZip}` : rawMail) : propertyAddress);
+    const rawVal = String(r.assessed_value || r.jv || r.just_value || "").replace(/[$,\s]/g, "");
+    const assessedValue = nonNeg(rawVal, 0) || null;
     const lastSaleYear = Number(r.last_sale_year || r.sale_yr1 || 0);
     const yearsOwned =
       r.years_owned !== undefined && r.years_owned !== ""
@@ -373,11 +380,13 @@ export async function exportFarmDirectMailCsv(deps: AppDeps, user: SessionUser, 
     user.companyId,
   ).map((s) => s.match_value.toLowerCase());
 
+  const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const normSupps = suppressions.map(norm).filter((s) => s.length >= 3);
   const isSuppressed = (p: Record<string, unknown>) => {
     const hay = [p.parcel_id, p.property_address, p.mailing_address, p.owner_name]
       .filter(Boolean)
-      .map((v) => String(v).toLowerCase());
-    return suppressions.some((s) => hay.some((h) => h.includes(s)));
+      .map((v) => norm(String(v)));
+    return normSupps.some((s) => hay.some((h) => h === s || h.includes(s)));
   };
 
   const kept: Record<string, unknown>[] = [];
@@ -476,9 +485,10 @@ export function capturePublicFarmQrLead(deps: AppDeps, farmId: string, body: Rec
     summaryNote: `Inbound QR scan from Farm campaign "${farm.name}" (parcel: ${text(body.parcelId, 80) || "unspecified"}).`,
   });
 
+  const company = one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, farm.company_id);
   return {
     dealId: handoff.dealId,
     listingId: handoff.listingId,
-    smsConsentText: buildSmsConsentText(farm.name),
+    smsConsentText: buildSmsConsentText(company?.name || farm.name),
   };
 }

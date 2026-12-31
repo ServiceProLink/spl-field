@@ -34,8 +34,10 @@ function setTheme(mode: "system" | "light" | "dark") {
 
 export default function MorePage() {
   const [oversight, setOversight] = useState(false);
+  const [sellerModulesEnabled, setSellerModulesEnabled] = useState(false);
 
   useEffect(() => {
+    api<{ enabled: boolean }>("/dealsteward/seller-modules/status").then((d) => setSellerModulesEnabled(Boolean(d.enabled))).catch(() => setSellerModulesEnabled(false));
     api<{ viewer: { oversight?: boolean } }>("/dealsteward/bootstrap").then((boot) => setOversight(boot.viewer.oversight === true)).catch(() => setOversight(false));
   }, []);
 

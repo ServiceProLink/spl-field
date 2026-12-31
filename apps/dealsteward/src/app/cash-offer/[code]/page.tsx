@@ -54,14 +54,15 @@ export default function PublicCashOfferPage({ params }: { params: Promise<{ code
   const [offerText, setOfferText] = useState("");
   const [offerPdfBase64, setOfferPdfBase64] = useState("");
   const [pdfName, setPdfName] = useState("");
-  const [offerPrice, setOfferPrice] = useState("300000");
-  const [serviceFeePercent, setServiceFeePercent] = useState("5");
-  const [repairCredit, setRepairCredit] = useState("8000");
-  const [sellerClosingCosts, setSellerClosingCosts] = useState("3000");
-  const [estimatedRetailPrice, setEstimatedRetailPrice] = useState("350000");
-  const [mortgagePayoffs, setMortgagePayoffs] = useState("150000");
-  const [estimatedPrepRepairs, setEstimatedPrepRepairs] = useState("5000");
-  const [monthlyCarryingCost, setMonthlyCarryingCost] = useState("2200");
+  const [offerPrice, setOfferPrice] = useState("");
+  const [serviceFeePercent, setServiceFeePercent] = useState("");
+  const [repairCredit, setRepairCredit] = useState("");
+  const [sellerClosingCosts, setSellerClosingCosts] = useState("");
+  const [estimatedRetailPrice, setEstimatedRetailPrice] = useState("");
+  const [mortgagePayoffs, setMortgagePayoffs] = useState("");
+  const [estimatedPrepRepairs, setEstimatedPrepRepairs] = useState("");
+  const [monthlyCarryingCost, setMonthlyCarryingCost] = useState("");
+  const [miamiDade, setMiamiDade] = useState(false);
   const [representedByAgent, setRepresentedByAgent] = useState("no");
 
   const [result, setResult] = useState<DecodeResult | null>(null);
@@ -93,11 +94,12 @@ export default function PublicCashOfferPage({ params }: { params: Promise<{ code
           propertyAddress,
           offerText,
           offerPdfBase64: offerPdfBase64 || undefined,
-          offerPrice: Number(offerPrice) || undefined,
-          serviceFeePercent: Number(serviceFeePercent) || 0,
-          repairCredit: Number(repairCredit) || 0,
-          sellerClosingCosts: Number(sellerClosingCosts) || 0,
-          estimatedRetailPrice: Number(estimatedRetailPrice) || undefined,
+          offerPrice: offerPrice.trim() ? Number(offerPrice) : undefined,
+          serviceFeePercent: serviceFeePercent.trim() ? Number(serviceFeePercent) : undefined,
+          repairCredit: repairCredit.trim() ? Number(repairCredit) : undefined,
+          sellerClosingCosts: sellerClosingCosts.trim() ? Number(sellerClosingCosts) : undefined,
+          estimatedRetailPrice: estimatedRetailPrice.trim() ? Number(estimatedRetailPrice) : undefined,
+          miamiDade,
           mortgagePayoffs: Number(mortgagePayoffs) || 0,
           estimatedPrepRepairs: Number(estimatedPrepRepairs) || 0,
           monthlyCarryingCost: Number(monthlyCarryingCost) || 0,

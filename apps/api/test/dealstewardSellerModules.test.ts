@@ -452,3 +452,89 @@ test("Module 5 (Farm & Expired-Listing Dashboard): imports free public CSV, scor
     cleanup();
   }
 });
+
+
+test("Claude Code review fixes: parseMoney first currency, representedByAgent skips draft listing, portal opt-out propagates to deal_parties, CSV formula injection escaped, brand copy checked on link edit", async () => {
+  const { ctx, headers, cleanup } = await setup(true);
+  try {
+    // 1. Brand copy guardrail rejects "terrazzo" or "our franchise" in agent link headline
+    const badBrand = await ctx.app.request("/dealsteward/seller-modules/prep-planner/link", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ headline: "Get a terrazzo-style floor from our franchise" }),
+    });
+    assert.equal(badBrand.status, 400);
+
+    // 2. Cash offer parseMoney ignores trailing numbers ("$310,000 due in 30 days") & representedByAgent="yes" creates NO draft listing
+    const coSet = await ctx.app.request("/dealsteward/seller-modules/cash-offer", { headers });
+    const { link } = (await coSet.json()) as { link: { code: string } };
+    const repRes = await ctx.app.request(`/dealsteward/public/cash-offer/${link.code}/decode`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        offerText: "Property: 100 Bay St, Pensacola, FL\nPurchase price: $310,000 due in 30 days",
+        estimatedRetailPrice: 350000,
+        representedByAgent: "yes",
+        submitToAgent: true,
+        homeownerName: "Rep Seller",
+        homeownerEmail: "rep@example.com",
+      }),
+    });
+    assert.equal(repRes.status, 200);
+    const repJson = (await repRes.json()) as { offer: { offerPrice: number }; dealId: string; listingId: string | null };
+    assert.equal(repJson.offer.offerPrice, 310000);
+    assert.ok(repJson.dealId);
+    assert.equal(repJson.listingId, null);
+
+    // 3. Portal opt-out propagates to converted deal_parties + double conversion returns 409
+    const enr = await ctx.app.request("/dealsteward/seller-modules/homeowner-portal/enroll", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        homeownerName: "Opt Out Test",
+        homeownerPhone: "850-555-0133",
+        propertyAddress: "55 Bay St, Pensacola, FL",
+        emailOptIn: true,
+        smsOptIn: true,
+      }),
+    });
+    const { portalToken } = (await enr.json()) as { portalToken: string };
+    const sig = await ctx.app.request(`/dealsteward/public/homeowner-portal/${portalToken}/signal`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ signalType: "thinking_of_selling" }),
+    });
+    const { alertId } = (await sig.json()) as { alertId: string };
+    const c1 = await ctx.app.request(`/dealsteward/seller-modules/homeowner-portal/alerts/${alertId}/convert`, { method: "POST", headers });
+    assert.equal(c1.status, 201);
+    const { dealId } = (await c1.json()) as { dealId: string };
+    const c2 = await ctx.app.request(`/dealsteward/seller-modules/homeowner-portal/alerts/${alertId}/convert`, { method: "POST", headers });
+    assert.equal(c2.status, 409);
+
+    await ctx.app.request(`/dealsteward/public/homeowner-portal/${portalToken}/opt-out`, { method: "POST" });
+    const partyAfter = ctx.db.prepare(`SELECT sms_consent_status FROM deal_parties WHERE deal_id = ?`).get(dealId) as { sms_consent_status: string };
+    assert.equal(partyAfter.sms_consent_status, "opted_out");
+
+    // 4. Farm CSV export escapes formula injection (=CMD)
+    const fRes = await ctx.app.request("/dealsteward/seller-modules/farm", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "Formula Test", county: "Escambia" }),
+    });
+    const { id: farmId } = (await fRes.json()) as { id: string };
+    await ctx.app.request(`/dealsteward/seller-modules/farm/${farmId}/import-csv`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ csvText: "parcel_id,property_address,owner_name,assessed_value\nF-1,10 Oak St,=HYPERLINK(\"bad\"),\"$420,000\"" }),
+    });
+    const exp = await ctx.app.request(`/dealsteward/seller-modules/farm/${farmId}/export-mail`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    const expJson = (await exp.json()) as { csv: string };
+    assert.ok(expJson.csv.includes("'=HYPERLINK"));
+  } finally {
+    cleanup();
+  }
+});

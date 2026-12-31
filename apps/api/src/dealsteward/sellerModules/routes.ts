@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import type { AppDeps, SessionUser } from "../../services/types";
-import { assertSellerModulesEnabled } from "./shared";
+import { assertSellerModulesEnabled, checkPublicRateLimit, isSellerModulesEnabled } from "./shared";
 import {
   decodePublicCashOffer,
   getCashOfferAgentSettings,
@@ -57,10 +57,11 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<R
 }
 
 function ipFor(c: { req: { header: (name: string) => string | undefined } }): string {
-  return (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip") || "local").split(",")[0].trim();
+  return (c.req.header("fly-client-ip") || c.req.header("cf-connecting-ip") || c.req.header("x-forwarded-for") || "local").split(",")[0].trim();
 }
 
 export function registerSellerModulesRoutes(app: Hono, deps: AppDeps): void {
+  app.get("/dealsteward/seller-modules/status", (c) => c.json({ enabled: isSellerModulesEnabled() }));
   // Module 1: Cash Offer Decoder (agent)
   app.get("/dealsteward/seller-modules/cash-offer", async (c) => {
     assertSellerModulesEnabled();
@@ -172,6 +173,7 @@ export function registerSellerModulesPublic(app: Hono, deps: AppDeps): void {
   });
   app.get("/dealsteward/public/inherited-home/workspace/:token", (c) => {
     assertSellerModulesEnabled();
+    checkPublicRateLimit(`inherited_ws:${ipFor(c)}`);
     return c.json(getPublicInheritedWorkspace(deps, c.req.param("token")));
   });
   app.patch("/dealsteward/public/inherited-home/workspace/:token/items/:itemId", async (c) => {

@@ -2,6 +2,7 @@ import { id, many, one, run } from "../../db";
 import { ApiError } from "../../services/errors";
 import type { AppDeps, SessionUser } from "../../services/types";
 import {
+  agentScopeSql,
   buildSmsConsentText,
   checkPublicRateLimit,
   COMPLIANCE_NOTES,
@@ -168,10 +169,12 @@ function workspacePayload(deps: AppDeps, row: WorkspaceRow) {
 export async function getInheritedHomeAgentSettings(deps: AppDeps, user: SessionUser) {
   const link = getOrCreateModuleLink(deps, user, "inherited_home");
   // Agents ONLY see workspaces that a family explicitly chose to share with the agent
+  const scope = agentScopeSql(user);
   const shared = many<WorkspaceRow>(
     deps.db,
-    `SELECT * FROM dealsteward_sm_inherited_workspaces WHERE company_id = ? AND shared_with_agent = 1 ORDER BY updated_at DESC LIMIT 50`,
+    `SELECT * FROM dealsteward_sm_inherited_workspaces WHERE company_id = ? AND shared_with_agent = 1${scope.sql} ORDER BY updated_at DESC LIMIT 50`,
     user.companyId,
+    ...scope.params,
   );
   return {
     link: await presentLink(link),

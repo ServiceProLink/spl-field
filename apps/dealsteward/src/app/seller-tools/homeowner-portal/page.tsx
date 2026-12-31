@@ -36,7 +36,7 @@ export default function HomeownerPortalAgentPage() {
   const [propertyAddress, setPropertyAddress] = useState("");
   const [purchasePrice, setPurchasePrice] = useState("350000");
   const [estimatedMortgageBalance, setEstimatedMortgageBalance] = useState("260000");
-  const [emailOptIn, setEmailOptIn] = useState(true);
+  const [emailOptIn, setEmailOptIn] = useState(false);
   const [smsOptIn, setSmsOptIn] = useState(false);
 
   async function load() {

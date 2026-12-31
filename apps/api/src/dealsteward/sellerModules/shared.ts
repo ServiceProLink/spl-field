@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import QRCode from "qrcode";
-import { normalizePhone } from "@serviceprolink/shared";
+import { canSeeEveryDeal, normalizePhone } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../../db";
 import { loadUser } from "../../services/access";
 import { ApiError } from "../../services/errors";
@@ -79,6 +79,11 @@ const RATE_MAX_REQUESTS = 40;
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 export function checkPublicRateLimit(key: string, nowMs = Date.now()): void {
+  if (rateBuckets.size > 500) {
+    for (const [k, v] of rateBuckets) {
+      if (v.resetAt <= nowMs) rateBuckets.delete(k);
+    }
+  }
   const bucket = rateBuckets.get(key);
   if (!bucket || bucket.resetAt <= nowMs) {
     rateBuckets.set(key, { count: 1, resetAt: nowMs + RATE_WINDOW_MS });
@@ -92,6 +97,28 @@ export function checkPublicRateLimit(key: string, nowMs = Date.now()): void {
 
 export function resetPublicRateLimitForTests(): void {
   rateBuckets.clear();
+}
+
+
+const FORBIDDEN_BRAND_PATTERNS: { pattern: RegExp; reason: string }[] = [
+  { pattern: /\bterrazzo\b/i, reason: "Never mention terrazzo or terrazzo-style for Fortress/ArmorCoat." },
+  { pattern: /\bfranchise\s+opportunit/i, reason: "Never call Fortress or ArmorCoat a franchise." },
+  { pattern: /(?<!not\s+a\s+)(?<!is\s+a\s+)(?<!never\s+a\s+)\bour\s+franchise\b/i, reason: "Never call Fortress or ArmorCoat a franchise." },
+  { pattern: /\b(?:fill|fills|filling|filled)\s+(?:all\s+|the\s+)?(?:expansion|control)\s+joints?\b/i, reason: "Never claim expansion or control joints are filled." },
+  { pattern: /\b(?:expansion|control)\s+joints?\s+(?:are|get|will\s+be)\s+filled\b/i, reason: "Never claim expansion or control joints are filled." },
+];
+
+export function assertBrandCopyCompliance(copy: string): void {
+  for (const rule of FORBIDDEN_BRAND_PATTERNS) {
+    if (rule.pattern.test(copy)) {
+      throw new ApiError(400, "COPY_POLICY_VIOLATION", rule.reason);
+    }
+  }
+}
+
+export function agentScopeSql(user: SessionUser): { sql: string; params: string[] } {
+  if (canSeeEveryDeal(user.role)) return { sql: "", params: [] };
+  return { sql: " AND agent_id = ?", params: [user.id] };
 }
 
 export function isHoneypotTripped(body: Record<string, unknown>): boolean {
@@ -218,6 +245,7 @@ export function updateModuleLink(
   const rawColor = text(body.brandColor, 20);
   const brandColor = /^#[0-9a-fA-F]{6}$/.test(rawColor) ? rawColor : row.brand_color;
   const headline = text(body.headline, 240) || row.headline;
+  assertBrandCopyCompliance(`${displayName} ${headline}`);
   const phone = body.phone === undefined ? row.phone : text(body.phone, 40) || null;
   const email = body.email === undefined ? row.email : text(body.email, 160) || null;
   const brokerageName = body.brokerageName === undefined ? row.brokerage_name : text(body.brokerageName, 140) || null;
@@ -331,14 +359,15 @@ export function createSellerModuleLead(
   let partyId: string | null = null;
   const cleanName = input.homeownerName.trim();
   if (cleanName) {
+    const normalizedPhone = input.homeownerPhone ? normalizePhone(input.homeownerPhone) : null;
     const party = addParty(deps, agentUser, dealId, {
       role: "seller",
       name: cleanName,
       email: input.homeownerEmail || undefined,
-      phone: input.homeownerPhone ? normalizePhone(input.homeownerPhone) : undefined,
+      phone: normalizedPhone || undefined,
     });
     partyId = party.id;
-    if (input.smsConsentGranted && input.homeownerPhone) {
+    if (input.smsConsentGranted && normalizedPhone) {
       recordConsent(deps, agentUser, partyId, {
         granted: true,
         source: input.smsConsentSource,

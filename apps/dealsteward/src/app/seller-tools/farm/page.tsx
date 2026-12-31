@@ -18,6 +18,8 @@ export default function FarmDashboardAgentPage() {
   const [csvText, setCsvText] = useState("parcel_id,property_address,owner_name,mailing_address,years_owned,listing_status\n12345,101 Main St Pensacola FL,Taylor Owner,PO Box 99 Atlanta GA,16,off_market");
   const [exportCsv, setExportCsv] = useState("");
   const [sampleQrSvg, setSampleQrSvg] = useState("");
+  const [suppMatch, setSuppMatch] = useState("");
+  const [suppReason, setSuppReason] = useState("Owner requested Do Not Mail");
   const [error, setError] = useState("");
 
   async function load() {
@@ -62,6 +64,21 @@ export default function FarmDashboardAgentPage() {
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not import CSV.");
+    }
+  }
+
+  async function addSuppression() {
+    if (!suppMatch.trim()) return;
+    setError("");
+    try {
+      await api("/dealsteward/seller-modules/farm/suppressions", {
+        method: "POST",
+        body: JSON.stringify({ matchValue: suppMatch, reason: suppReason }),
+      });
+      setSuppMatch("");
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not add suppression.");
     }
   }
 
@@ -113,6 +130,15 @@ export default function FarmDashboardAgentPage() {
             </div>
           </div>
         )}
+      </Panel>
+
+      <Panel>
+        <h2 className="mb-3 text-base font-semibold">3. Internal Do-Not-Mail / Suppression List</h2>
+        <div className="flex flex-wrap gap-3">
+          <input className="rounded border px-3 py-2 text-sm" placeholder="Parcel ID, address, or owner name" value={suppMatch} onChange={(e) => setSuppMatch(e.target.value)} />
+          <input className="rounded border px-3 py-2 text-sm" placeholder="Reason" value={suppReason} onChange={(e) => setSuppReason(e.target.value)} />
+          <button type="button" onClick={addSuppression} className="rounded-lg border px-4 py-2 text-sm font-medium">Add Suppression</button>
+        </div>
       </Panel>
 
       <Panel>

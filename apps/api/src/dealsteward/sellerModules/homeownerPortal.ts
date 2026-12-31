@@ -3,6 +3,7 @@ import { id, many, one, run } from "../../db";
 import { ApiError } from "../../services/errors";
 import type { AppDeps, SessionUser } from "../../services/types";
 import {
+  agentScopeSql,
   buildSmsConsentText,
   checkPublicRateLimit,
   COMPLIANCE_NOTES,
@@ -112,15 +113,18 @@ function presentEnrollment(row: EnrollmentRow) {
 }
 
 export function listHomeownerPortals(deps: AppDeps, user: SessionUser) {
+  const scope = agentScopeSql(user);
   const enrollments = many<EnrollmentRow>(
     deps.db,
-    `SELECT * FROM dealsteward_sm_portal_enrollments WHERE company_id = ? ORDER BY updated_at DESC LIMIT 100`,
+    `SELECT * FROM dealsteward_sm_portal_enrollments WHERE company_id = ?${scope.sql} ORDER BY updated_at DESC LIMIT 100`,
     user.companyId,
+    ...scope.params,
   );
   const alerts = many<AlertRow>(
     deps.db,
-    `SELECT * FROM dealsteward_sm_portal_alerts WHERE company_id = ? ORDER BY created_at DESC LIMIT 100`,
+    `SELECT * FROM dealsteward_sm_portal_alerts WHERE company_id = ?${scope.sql} ORDER BY created_at DESC LIMIT 100`,
     user.companyId,
+    ...scope.params,
   );
   return {
     enrollments: enrollments.map(presentEnrollment),
@@ -215,11 +219,13 @@ export function updateHomeownerPortalSnapshot(
   enrollmentId: string,
   body: Record<string, unknown>,
 ) {
+  const scope = agentScopeSql(user);
   const row = one<EnrollmentRow>(
     deps.db,
-    `SELECT * FROM dealsteward_sm_portal_enrollments WHERE id = ? AND company_id = ?`,
+    `SELECT * FROM dealsteward_sm_portal_enrollments WHERE id = ? AND company_id = ?${scope.sql}`,
     enrollmentId,
     user.companyId,
+    ...scope.params,
   );
   if (!row) throw new ApiError(404, "NOT_FOUND", "Portal enrollment not found.");
 
@@ -299,8 +305,22 @@ export function getPublicHomeownerPortal(deps: AppDeps, token: string, ipKey: st
     );
   }
 
+  const full = presentEnrollment(row);
   return {
-    portal: presentEnrollment(row),
+    portal: {
+      homeownerName: full.homeownerName,
+      propertyAddress: full.propertyAddress,
+      closingDate: full.closingDate,
+      purchasePrice: full.purchasePrice,
+      estimatedValueLow: full.estimatedValueLow,
+      estimatedValueHigh: full.estimatedValueHigh,
+      estimatedEquityLow: full.estimatedEquityLow,
+      estimatedEquityHigh: full.estimatedEquityHigh,
+      valueSourceLabel: full.valueSourceLabel,
+      valueUpdatedAt: full.valueUpdatedAt,
+      agentMarketNote: full.agentMarketNote,
+      optedOut: full.optedOut,
+    },
     reminders: FLORIDA_HOMEOWNER_REMINDERS,
     disclaimers: PORTAL_DISCLAIMERS,
   };
@@ -381,17 +401,37 @@ export function optOutPublicHomeownerPortal(deps: AppDeps, token: string, ipKey:
     row.id,
     now,
   );
+  const convertedAlerts = many<{ lead_deal_id: string | null }>(
+    deps.db,
+    `SELECT lead_deal_id FROM dealsteward_sm_portal_alerts WHERE enrollment_id = ? AND lead_deal_id IS NOT NULL`,
+    row.id,
+  );
+  for (const a of convertedAlerts) {
+    if (a.lead_deal_id) {
+      run(
+        deps.db,
+        `UPDATE deal_parties SET sms_consent_status = 'opted_out' WHERE deal_id = ? AND company_id = ?`,
+        a.lead_deal_id,
+        row.company_id,
+      );
+    }
+  }
   return { optedOut: true, optedOutAt: now };
 }
 
 export function convertPortalAlertToLead(deps: AppDeps, user: SessionUser, alertId: string) {
+  const scope = agentScopeSql(user);
   const alert = one<AlertRow>(
     deps.db,
-    `SELECT * FROM dealsteward_sm_portal_alerts WHERE id = ? AND company_id = ?`,
+    `SELECT * FROM dealsteward_sm_portal_alerts WHERE id = ? AND company_id = ?${scope.sql}`,
     alertId,
     user.companyId,
+    ...scope.params,
   );
   if (!alert) throw new ApiError(404, "NOT_FOUND", "Alert not found.");
+  if (alert.status === "converted" && alert.lead_deal_id) {
+    throw new ApiError(409, "ALREADY_CONVERTED", "This sell-signal alert has already been converted to a lead.");
+  }
   const enrollment = one<EnrollmentRow>(
     deps.db,
     `SELECT * FROM dealsteward_sm_portal_enrollments WHERE id = ? AND company_id = ?`,
