@@ -1,3 +1,4 @@
+import { migrateSellerModules } from "./sellerModules/schema";
 import type { DB } from "../db";
 import { migrateSellerReadiness } from "./sellerReadinessSchema";
 import { migrateMilitaryMove } from "./militaryMoveSchema";
@@ -792,6 +793,8 @@ export function migrateDealSteward(db: DB): void {
 
   // Military Move Planner tables (DealSteward only, additive).
   migrateMilitaryMove(db);
+
+  migrateSellerModules(db);
 }
 
 function ensureColumn(db: DB, table: string, column: string, definition: string): void {

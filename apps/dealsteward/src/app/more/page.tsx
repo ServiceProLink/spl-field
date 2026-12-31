@@ -6,6 +6,11 @@ import { PageHeader, Panel } from "@/components/ui";
 import { api, clearToken } from "@/lib/api";
 
 const LINKS = [
+  { href: "/seller-tools/cash-offer", label: "Cash Offer Decoder", detail: "Compare cash/iBuyer offers against traditional listing net" },
+  { href: "/seller-tools/homeowner-portal", label: "Post-Closing Homeowner Portal", detail: "Past-client equity updates and sell-signal alerts" },
+  { href: "/seller-tools/inherited-home", label: "Inherited Home Navigator", detail: "Shared family workspaces and Florida probate checklists" },
+  { href: "/seller-tools/prep-planner", label: "Pre-Listing Prep Planner", detail: "Condition surveys, prioritized prep lists, and contractor quotes" },
+  { href: "/seller-tools/farm", label: "Farm & Expired Dashboard", detail: "Public parcel CSV import, Fair Housing-safe scoring, and QR mail export" },
   { href: "/people", label: "People", detail: "Clients and vendors" },
   { href: "/messages", label: "Messages", detail: "Drafts wait here until you approve them" },
   { href: "/team-chat", label: "Team chat", detail: "Message agents, brokers, and coordinators inside DealSteward" },
@@ -31,8 +36,10 @@ function setTheme(mode: "system" | "light" | "dark") {
 
 export default function MorePage() {
   const [oversight, setOversight] = useState(false);
+  const [sellerModulesEnabled, setSellerModulesEnabled] = useState(false);
 
   useEffect(() => {
+    api<{ enabled: boolean }>("/dealsteward/seller-modules/status").then((d) => setSellerModulesEnabled(Boolean(d.enabled))).catch(() => setSellerModulesEnabled(false));
     api<{ viewer: { oversight?: boolean } }>("/dealsteward/bootstrap").then((boot) => setOversight(boot.viewer.oversight === true)).catch(() => setOversight(false));
   }, []);
 

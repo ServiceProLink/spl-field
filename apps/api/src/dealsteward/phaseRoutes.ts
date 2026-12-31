@@ -21,6 +21,7 @@ import { askDealSteward, askSuggestions } from "./ask";
 import { publicOnboardingForm, submitOnboardingForm } from "./onboarding";
 import { registerSellerReadinessPublic } from "./sellerReadinessRoutes";
 import { registerMilitaryMovePublic } from "./militaryMoveRoutes";
+import { registerSellerModulesPublic } from "./sellerModules/routes";
 import {
   buildListingKit,
   confirmVoiceNote,
@@ -337,4 +338,5 @@ export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
   });
   registerSellerReadinessPublic(app, deps);
   registerMilitaryMovePublic(app, deps);
+  registerSellerModulesPublic(app, deps);
 }
