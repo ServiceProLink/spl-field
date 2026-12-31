@@ -189,5 +189,62 @@ export function migrateSellerModules(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS dealsteward_sm_prep_quotes_plan ON dealsteward_sm_prep_quotes(company_id, plan_id);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_farms (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      county TEXT NOT NULL,
+      zip_codes TEXT,
+      target_landing_url TEXT,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_farms_company ON dealsteward_sm_farms(company_id, updated_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_farm_parcels (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      farm_id TEXT NOT NULL,
+      parcel_id TEXT,
+      property_address TEXT NOT NULL,
+      owner_name TEXT,
+      mailing_address TEXT,
+      assessed_value REAL,
+      years_owned REAL,
+      absentee_owner INTEGER NOT NULL DEFAULT 0,
+      listing_status TEXT NOT NULL DEFAULT 'off_market',
+      expired_date TEXT,
+      score INTEGER NOT NULL DEFAULT 0,
+      score_breakdown_json TEXT NOT NULL,
+      source_label TEXT NOT NULL DEFAULT 'manual_csv',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_farm_parcels_farm ON dealsteward_sm_farm_parcels(company_id, farm_id, score);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_farm_suppressions (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      match_value TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_farm_supp_company ON dealsteward_sm_farm_suppressions(company_id, match_value);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_farm_mailings (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      farm_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      recipient_count INTEGER NOT NULL,
+      suppressed_count INTEGER NOT NULL,
+      unit_cost REAL NOT NULL DEFAULT 0,
+      estimated_total_cost REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_farm_mailings_farm ON dealsteward_sm_farm_mailings(company_id, farm_id, created_at);
   `);
 }

@@ -32,6 +32,15 @@ import {
   savePrepPlannerAgentSettings,
   submitPublicPrepPlan,
 } from "./prepPlanner";
+import {
+  addFarmSuppression,
+  capturePublicFarmQrLead,
+  createFarmArea,
+  exportFarmDirectMailCsv,
+  importFarmParcelsCsv,
+  listFarmParcels,
+  listFarmsDashboard,
+} from "./farmDashboard";
 
 function actor(c: { get: (key: string) => unknown }): SessionUser {
   return c.get("user") as SessionUser;
@@ -99,6 +108,32 @@ export function registerSellerModulesRoutes(app: Hono, deps: AppDeps): void {
     assertSellerModulesEnabled();
     return c.json(await savePrepPlannerAgentSettings(deps, actor(c), await readJson(c)));
   });
+
+  // Module 5: Farm & Expired-Listing Dashboard (agent)
+  app.get("/dealsteward/seller-modules/farm", (c) => {
+    assertSellerModulesEnabled();
+    return c.json(listFarmsDashboard(deps, actor(c)));
+  });
+  app.post("/dealsteward/seller-modules/farm", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(createFarmArea(deps, actor(c), await readJson(c)), 201);
+  });
+  app.get("/dealsteward/seller-modules/farm/:farmId/parcels", (c) => {
+    assertSellerModulesEnabled();
+    return c.json(listFarmParcels(deps, actor(c), c.req.param("farmId")));
+  });
+  app.post("/dealsteward/seller-modules/farm/:farmId/import-csv", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(importFarmParcelsCsv(deps, actor(c), c.req.param("farmId"), await readJson(c)), 201);
+  });
+  app.post("/dealsteward/seller-modules/farm/suppressions", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(addFarmSuppression(deps, actor(c), await readJson(c)), 201);
+  });
+  app.post("/dealsteward/seller-modules/farm/:farmId/export-mail", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(await exportFarmDirectMailCsv(deps, actor(c), c.req.param("farmId"), await readJson(c)));
+  });
 }
 
 export function registerSellerModulesPublic(app: Hono, deps: AppDeps): void {
@@ -160,5 +195,11 @@ export function registerSellerModulesPublic(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/public/prep-planner/:code/plan", async (c) => {
     assertSellerModulesEnabled();
     return c.json(submitPublicPrepPlan(deps, c.req.param("code"), await readJson(c), ipFor(c)));
+  });
+
+  // Module 5: Farm QR Direct-Mail Lead Capture (public)
+  app.post("/dealsteward/public/farm-qr/:farmId/lead", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(capturePublicFarmQrLead(deps, c.req.param("farmId"), await readJson(c), ipFor(c)), 201);
   });
 }

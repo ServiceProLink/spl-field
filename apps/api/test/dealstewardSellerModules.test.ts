@@ -366,3 +366,89 @@ test("Module 4 (Pre-Listing Prep Planner): enforces Michael Menke ownership disc
     cleanup();
   }
 });
+
+
+test("Module 5 (Farm & Expired-Listing Dashboard): imports free public CSV, scores transparently, suppresses DNM, exports QR mail, and captures QR lead", async () => {
+  const { ctx, headers, cleanup } = await setup(true);
+  try {
+    // 1. Dashboard shows free public FL DOR sources & disconnected paid stubs
+    const dashRes = await ctx.app.request("/dealsteward/seller-modules/farm", { headers });
+    assert.equal(dashRes.status, 200);
+    const dashJson = (await dashRes.json()) as {
+      freePublicSources: { url: string }[];
+      pluggableProviders: { status: string; paidDataPurchased: boolean }[];
+    };
+    assert.ok(dashJson.freePublicSources.some((s) => s.url.includes("floridarevenue.com")));
+    assert.ok(dashJson.pluggableProviders.every((p) => p.status === "stub_not_connected" && p.paidDataPurchased === false));
+
+    // 2. Create farm
+    const farmRes = await ctx.app.request("/dealsteward/seller-modules/farm", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "East Hill Farm", county: "Escambia", zipCodes: "32503" }),
+    });
+    assert.equal(farmRes.status, 201);
+    const { id: farmId } = (await farmRes.json()) as { id: string };
+
+    // 3. Import free public parcel CSV (2 rows: 1 absentee expired, 1 owner-occupied suppressed)
+    const csvText = [
+      "parcel_id,property_address,owner_name,mailing_address,assessed_value,years_owned,listing_status",
+      "ESC-001,1010 E Strong St Pensacola FL,Morgan Owner,PO Box 555 Atlanta GA,420000,18,expired",
+      "ESC-002,2020 E Blount St Pensacola FL,DoNotMail Owner,2020 E Blount St Pensacola FL,380000,10,off_market",
+    ].join("\n");
+    const impRes = await ctx.app.request(`/dealsteward/seller-modules/farm/${farmId}/import-csv`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ csvText }),
+    });
+    assert.equal(impRes.status, 201);
+    const impJson = (await impRes.json()) as { imported: number };
+    assert.equal(impJson.imported, 2);
+
+    // 4. Verify transparent Fair Housing-safe score breakdown
+    const parcelsRes = await ctx.app.request(`/dealsteward/seller-modules/farm/${farmId}/parcels`, { headers });
+    const parcelsJson = (await parcelsRes.json()) as { parcels: { parcelId: string; score: number; scoreBreakdown: { factor: string }[] }[] };
+    assert.equal(parcelsJson.parcels[0].parcelId, "ESC-001");
+    assert.equal(parcelsJson.parcels[0].score, 90); // 30 (18 yrs) + 25 (absentee) + 35 (expired)
+    assert.equal(parcelsJson.parcels[0].scoreBreakdown.length, 3);
+
+    // 5. Add internal suppression for ESC-002 and export direct-mail CSV + QR
+    const suppRes = await ctx.app.request("/dealsteward/seller-modules/farm/suppressions", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ matchValue: "ESC-002", reason: "Owner requested Do Not Mail" }),
+    });
+    assert.equal(suppRes.status, 201);
+
+    const exportRes = await ctx.app.request(`/dealsteward/seller-modules/farm/${farmId}/export-mail`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ minScore: 0, unitCost: 0.9 }),
+    });
+    assert.equal(exportRes.status, 200);
+    const exportJson = (await exportRes.json()) as { recipientCount: number; suppressedCount: number; csv: string; sampleQrSvg: string };
+    assert.equal(exportJson.recipientCount, 1);
+    assert.equal(exportJson.suppressedCount, 1);
+    assert.ok(exportJson.csv.includes("ESC-001"));
+    assert.ok(!exportJson.csv.includes("ESC-002"));
+    assert.ok(exportJson.sampleQrSvg.includes("<svg"));
+
+    // 6. Inbound QR scan captures lead tagged Farm & Expired Dashboard
+    const qrLead = await ctx.app.request(`/dealsteward/public/farm-qr/${farmId}/lead`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        propertyAddress: "1010 E Strong St, Pensacola, FL",
+        homeownerName: "Morgan Owner",
+        homeownerEmail: "morgan@example.com",
+        parcelId: "ESC-001",
+      }),
+    });
+    assert.equal(qrLead.status, 201);
+    const qrLeadJson = (await qrLead.json()) as { dealId: string };
+    const dealRow = ctx.db.prepare(`SELECT lead_source FROM deals WHERE id = ?`).get(qrLeadJson.dealId) as { lead_source: string };
+    assert.equal(dealRow.lead_source, "Farm & Expired Dashboard");
+  } finally {
+    cleanup();
+  }
+});
