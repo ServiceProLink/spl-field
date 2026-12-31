@@ -1,3 +1,4 @@
+import { phoneOptedOut, SMS_LOG_BLOCK } from "../smsOptOut";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
@@ -1156,6 +1157,7 @@ async function deliver(deps: AppDeps, user: SessionUser, party: PartyRow, channe
       emailTo: party.email || undefined,
     });
   }
+  if (phoneOptedOut(deps.db, user.companyId, party.phone)) throw new ApiError(409, "CANT_TEXT", SMS_LOG_BLOCK);
   if (!connection.sms_from_number) throw new ApiError(409, "GHL_NOT_CONNECTED", "This brokerage has no SMS from-number.");
   const message = bodyText.includes("Reply STOP") ? bodyText : `${bodyText}\n\n${SMS_OPT_OUT_FOOTER}`;
   return client.sendSms({ locationId: connection.location_id, contactId, message, fromNumber: connection.sms_from_number });

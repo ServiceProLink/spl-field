@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SignedMediaLink } from "@/components/signed-media";
 import { useEffect, useState } from "react";
 import { displayPhone, type LeadCompleteness, type LeadMissingField } from "@serviceprolink/shared";
 import { AddressFieldsState } from "@/components/address-fields";
@@ -283,10 +284,7 @@ export function LeadDetailDrawer({
                   <ul className="mt-2 grid grid-cols-2 gap-2">
                     {attachments.map((item) => (
                       <li key={item.id}>
-                        <a href={`${API_URL}/lead-attachments/${item.id}/content?access_token=${encodeURIComponent(token)}`} target="_blank" rel="noreferrer">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img alt={item.caption || "Lead photo"} className="h-28 w-full rounded border border-line object-cover" src={`${API_URL}/lead-attachments/${item.id}/content?access_token=${encodeURIComponent(token)}`} />
-                        </a>
+                        <SignedMediaLink path={`/lead-attachments/${item.id}/content`} alt={item.caption || "Lead photo"} imageClassName="h-28 w-full rounded border border-line object-cover" />
                         <p className="mt-1 text-[11px] text-muted">{item.caption || "Photo"}{item.takenByName ? ` · ${item.takenByName}` : ""}</p>
                       </li>
                     ))}

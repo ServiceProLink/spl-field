@@ -325,13 +325,13 @@ export function toggleInheritedChecklistItem(
   const now = deps.now().toISOString();
   run(
     deps.db,
-    `UPDATE dealsteward_sm_inherited_items SET done = ?, done_by = ?, done_at = ? WHERE id = ?`,
+    `UPDATE dealsteward_sm_inherited_items SET done = ?, done_by = ?, done_at = ? WHERE id = ? AND company_id = ?`,
     done ? 1 : 0,
     done ? doneBy : null,
     done ? now : null,
-    item.id,
+    item.id, row.company_id,
   );
-  run(deps.db, `UPDATE dealsteward_sm_inherited_workspaces SET updated_at = ? WHERE id = ?`, now, row.id);
+  run(deps.db, `UPDATE dealsteward_sm_inherited_workspaces SET updated_at = ? WHERE id = ? AND company_id = ?`, now, row.id, row.company_id);
   return workspacePayload(deps, one<WorkspaceRow>(deps.db, `SELECT * FROM dealsteward_sm_inherited_workspaces WHERE id = ?`, row.id)!);
 }
 
@@ -359,10 +359,10 @@ export function addInheritedFamilyNote(deps: AppDeps, token: string, body: Recor
   if (optionVote) {
     run(
       deps.db,
-      `UPDATE dealsteward_sm_inherited_workspaces SET preferred_option = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE dealsteward_sm_inherited_workspaces SET preferred_option = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
       optionVote,
       now,
-      row.id,
+      row.id, row.company_id,
     );
   }
   return workspacePayload(deps, one<WorkspaceRow>(deps.db, `SELECT * FROM dealsteward_sm_inherited_workspaces WHERE id = ?`, row.id)!);
@@ -419,7 +419,7 @@ export function shareInheritedWorkspaceWithAgent(deps: AppDeps, token: string, b
      SET shared_with_agent = 1, contact_name = ?, contact_email = ?, contact_phone = ?,
          sms_consent_granted = ?, sms_consent_text = ?, sms_consent_at = ?,
          deal_id = ?, listing_id = ?, updated_at = ?
-     WHERE id = ?`,
+     WHERE id = ? AND company_id = ?`,
     contactName || null,
     contactEmail || null,
     contactPhone || null,
@@ -429,7 +429,7 @@ export function shareInheritedWorkspaceWithAgent(deps: AppDeps, token: string, b
     dealId,
     listingId,
     now,
-    row.id,
+    row.id, row.company_id,
   );
 
   return {

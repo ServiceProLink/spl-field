@@ -1,21 +1,23 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { OfflineQueue, type OfflineAction } from "@serviceprolink/shared";
-import { api, ApiError } from "./api";
+import { api, ApiError, apiUrl, bindOfflineQueue, getToken } from "./api";
 
 const storage = {
-  getItem: (key: string) => AsyncStorage.getItem(key),
-  setItem: (key: string, value: string) => AsyncStorage.setItem(key, value),
+  getItem: async (key: string) => (await bindOfflineQueue()).getItem(key),
+  setItem: async (key: string, value: string) => (await bindOfflineQueue()).setItem(key, value),
+  bind: bindOfflineQueue,
 };
 
 export const queue = new OfflineQueue(storage);
 
 export async function runOrQueue(action: OfflineAction, attempt: () => Promise<void>): Promise<"sent" | "queued"> {
+  const original = new OfflineQueue(await bindOfflineQueue());
   try {
     await attempt();
     return "sent";
   } catch (error) {
     if (error instanceof ApiError && error.status !== 0) throw error;
-    await queue.enqueue(action);
+    await original.enqueue(action);
     return "queued";
   }
 }
@@ -26,11 +28,20 @@ export async function lastSyncedAt(): Promise<string | null> {
 }
 
 export async function flushQueue(): Promise<{ sent: number; kept: number; error?: string }> {
-  const result = await queue.flush(async (action) => {
+  const startToken = await getToken();
+  const startBase = apiUrl();
+  if (!startToken) {
+    const kept = await queue.list();
+    return { sent: 0, kept: kept.length };
+  }
+  const original = new OfflineQueue(await bindOfflineQueue());
+  if ((await getToken()) !== startToken || apiUrl() !== startBase) return { sent: 0, kept: 0 };
+  const result = await original.flush(async (action) => {
+    if ((await getToken()) !== startToken || apiUrl() !== startBase) throw new Error("The signed-in session changed.");
     await dispatch(action);
   });
   // Gap 31: remember when the phone last reached the server with nothing left waiting (shown on More > Sync).
-  if (!result.kept.length) await AsyncStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
+  if (!result.kept.length && (await getToken()) === startToken && apiUrl() === startBase) await AsyncStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
   return { sent: result.sent.length, kept: result.kept.length, error: result.kept[0]?.lastError };
 }
 

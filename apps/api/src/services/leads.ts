@@ -1,3 +1,4 @@
+import { syncCustomerSmsOptOut } from "../smsOptOut";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -140,11 +141,14 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
       )
     : undefined;
   if (existingLead) {
-    run(deps.db, `UPDATE leads SET notes = COALESCE(?, notes), source = COALESCE(?, source), last_activity_at = ?, updated_at = ? WHERE id = ?`, input.notes ?? null, input.source ?? null, now, now, existingLead.id);
+    run(deps.db, `UPDATE leads SET notes = COALESCE(?, notes), source = COALESCE(?, source), last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, input.notes ?? null, input.source ?? null, now, now, existingLead.id, companyId);
     if (ghlContactId && existingLead.customer_id) linkGhlContactId(deps.db, companyId, existingLead.customer_id, ghlContactId, now);
     return { leadId: existingLead.id, deduped: true };
   }
   const customerId = existingCustomer?.id ?? id("cus");
+  if (existingCustomer) {
+    syncCustomerSmsOptOut(deps.db, companyId, existingCustomer.id);
+  }
   if (!existingCustomer) {
     run(
       deps.db,
@@ -293,6 +297,9 @@ export function verifyGhlLeadAuth(
 }
 
 export function connectorOrThrow(db: DB, companyId: string, kind: string) {
+  const company = one<{ status: string }>(db, `SELECT status FROM companies WHERE id = ?`, companyId);
+  if (!company) throw new ApiError(404, "NOT_FOUND", "Company not found.");
+  if (company.status === "closed") throw new ApiError(410, "COMPANY_CLOSED", "That company is closed.");
   ensureLeadSetup(db, companyId);
   const row = one<{ enabled: number; secret: string }>(db, `SELECT enabled, secret FROM lead_connectors WHERE company_id = ? AND kind = ?`, companyId, kind);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Connector not found.");
@@ -395,7 +402,7 @@ export function createLead(deps: AppDeps, user: SessionUser, input: Record<strin
     now,
   );
   rememberSource(deps.db, user.companyId, source);
-  if (serviceType) run(deps.db, `UPDATE leads SET service_type = ? WHERE id = ?`, serviceType, leadId);
+  if (serviceType) run(deps.db, `UPDATE leads SET service_type = ? WHERE id = ? AND company_id = ?`, serviceType, leadId, user.companyId);
   emitWebhookEvent(deps.db, user.companyId, "lead.created", { kind: "lead", id: leadId });
   applyConsentCapture(deps.db, user.companyId, parseConsentFields(input), {
     source: "office_lead",
@@ -449,9 +456,9 @@ export function updateLeadArchive(db: DB, user: SessionUser, leadId: string, arc
   const lead = one<{ id: string; status: string; last_activity_at: string | null }>(db, `SELECT id, status, last_activity_at FROM leads WHERE id = ? AND company_id = ?`, leadId, user.companyId);
   if (!lead) throw new ApiError(404, "NOT_FOUND", "Lead not found.");
   const now = new Date().toISOString();
-  if (archived) run(db, `UPDATE leads SET archived = 1, updated_at = ? WHERE id = ?`, now, leadId);
-  else if (isAutoArchived(lead.status, lead.last_activity_at)) run(db, `UPDATE leads SET archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ?`, now, now, leadId);
-  else run(db, `UPDATE leads SET archived = 0, updated_at = ? WHERE id = ?`, now, leadId);
+  if (archived) run(db, `UPDATE leads SET archived = 1, updated_at = ? WHERE id = ? AND company_id = ?`, now, leadId, user.companyId);
+  else if (isAutoArchived(lead.status, lead.last_activity_at)) run(db, `UPDATE leads SET archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, now, now, leadId, user.companyId);
+  else run(db, `UPDATE leads SET archived = 0, updated_at = ? WHERE id = ? AND company_id = ?`, now, leadId, user.companyId);
   return loadPresentLead(db, leadId);
 }
 
@@ -462,7 +469,7 @@ export function updateLeadStage(db: DB, user: SessionUser, leadId: string, statu
   if (!lead) throw new ApiError(404, "NOT_FOUND", "Lead not found.");
   const now = new Date().toISOString();
   // Moving a card is activity and brings an archived lead back onto the board.
-  run(db, `UPDATE leads SET status = ?, archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ?`, stage, now, now, leadId);
+  run(db, `UPDATE leads SET status = ?, archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, stage, now, now, leadId, user.companyId);
   return loadPresentLead(db, leadId);
 }
 
@@ -616,7 +623,7 @@ export async function runDueAutomations(deps: AppDeps, companyId: string): Promi
         actorId: null,
         reason: "Automation queued. Outbound stays blocked unless the company turns on a direct send.",
       });
-      if (row.action_status) run(deps.db, `UPDATE leads SET status = ?, updated_at = ? WHERE id = ?`, row.action_status, deps.now().toISOString(), lead.id);
+      if (row.action_status) run(deps.db, `UPDATE leads SET status = ?, updated_at = ? WHERE id = ? AND company_id = ?`, row.action_status, deps.now().toISOString(), lead.id, companyId);
       queued += 1;
     }
   }
@@ -752,7 +759,7 @@ export function createSource(db: DB, user: SessionUser, input: Record<string, un
   const existing = one<{ id: string; archived: number }>(db, `SELECT id, archived FROM lead_sources WHERE company_id = ? AND lower(name) = lower(?)`, user.companyId, name);
   if (existing) {
     if (!existing.archived) throw new ApiError(409, "DUPLICATE", "That lead source already exists.");
-    run(db, `UPDATE lead_sources SET archived = 0 WHERE id = ?`, existing.id);
+    run(db, `UPDATE lead_sources SET archived = 0 WHERE id = ? AND company_id = ?`, existing.id, user.companyId);
     return listSources(db, user.companyId, true).find((item) => item.id === existing.id);
   }
   const position = (one<{ n: number }>(db, `SELECT COALESCE(MAX(position), 0) + 1 AS n FROM lead_sources WHERE company_id = ?`, user.companyId)?.n ?? 1) as number;
@@ -770,14 +777,14 @@ export function updateSource(db: DB, user: SessionUser, sourceId: string, input:
     if (name !== row.name) {
       if (one(db, `SELECT id FROM lead_sources WHERE company_id = ? AND lower(name) = lower(?) AND id <> ?`, user.companyId, name, row.id)) throw new ApiError(409, "DUPLICATE", "That lead source already exists.");
       // Renaming carries over to every record that used the old name, so conversion reports stay together.
-      run(db, `UPDATE lead_sources SET name = ? WHERE id = ?`, name, row.id);
+      run(db, `UPDATE lead_sources SET name = ? WHERE id = ? AND company_id = ?`, name, row.id, user.companyId);
       run(db, `UPDATE leads SET source = ? WHERE company_id = ? AND source = ?`, name, user.companyId, row.name);
       run(db, `UPDATE estimates SET lead_source = ? WHERE company_id = ? AND lead_source = ?`, name, user.companyId, row.name);
       run(db, `UPDATE jobs SET lead_source = ? WHERE company_id = ? AND lead_source = ?`, name, user.companyId, row.name);
     }
   }
-  if (input.archived !== undefined) run(db, `UPDATE lead_sources SET archived = ? WHERE id = ?`, input.archived ? 1 : 0, row.id);
-  if (input.position !== undefined && Number.isFinite(Number(input.position))) run(db, `UPDATE lead_sources SET position = ? WHERE id = ?`, Number(input.position), row.id);
+  if (input.archived !== undefined) run(db, `UPDATE lead_sources SET archived = ? WHERE id = ? AND company_id = ?`, input.archived ? 1 : 0, row.id, user.companyId);
+  if (input.position !== undefined && Number.isFinite(Number(input.position))) run(db, `UPDATE lead_sources SET position = ? WHERE id = ? AND company_id = ?`, Number(input.position), row.id, user.companyId);
   return listSources(db, user.companyId, true).find((item) => item.id === row.id);
 }
 
@@ -802,7 +809,7 @@ export function updateLeadDetails(db: DB, user: SessionUser, leadId: string, inp
     if (assignee && !one(db, `SELECT id FROM users WHERE id = ? AND company_id = ?`, assignee, user.companyId)) throw new ApiError(400, "BAD_USER", "That team member isn't on this company.");
   }
   const now = new Date().toISOString();
-  run(db, `UPDATE leads SET source = ?, assignee_user_id = ?, updated_at = ? WHERE id = ?`, source, assignee, now, lead.id);
+  run(db, `UPDATE leads SET source = ?, assignee_user_id = ?, updated_at = ? WHERE id = ? AND company_id = ?`, source, assignee, now, lead.id, user.companyId);
   const sets: string[] = [];
   const values: (string | number | null)[] = [];
   const text = (key: string, column: string, max: number, required = false) => {
@@ -849,7 +856,7 @@ export function updateLeadDetails(db: DB, user: SessionUser, leadId: string, inp
     sets.push("service_type = ?");
     values.push(leadServiceType(serviceInput, companyServiceTypes(db, user.companyId)));
   }
-  if (sets.length) run(db, `UPDATE leads SET ${sets.join(", ")} WHERE id = ?`, ...values, lead.id);
+  if (sets.length) run(db, `UPDATE leads SET ${sets.join(", ")} WHERE id = ? AND company_id = ?`, ...values, lead.id, user.companyId);
   const customerId = one<{ customer_id: string | null }>(db, `SELECT customer_id FROM leads WHERE id = ?`, lead.id)?.customer_id ?? null;
   applyConsentCapture(db, user.companyId, parseConsentFields(input), {
     source: "office_lead_edit",
@@ -898,7 +905,7 @@ export function saveLeadAttachment(deps: AppDeps, user: SessionUser, leadId: str
   writeFileSync(storagePath, bytes);
   const now = deps.now().toISOString();
   run(deps.db, `INSERT INTO lead_attachments (id, company_id, lead_id, caption, storage_path, content_type, taken_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, photoId, user.companyId, lead.id, caption, storagePath, contentType, user.id, now);
-  run(deps.db, `UPDATE leads SET updated_at = ?, last_activity_at = ? WHERE id = ?`, now, now, lead.id);
+  run(deps.db, `UPDATE leads SET updated_at = ?, last_activity_at = ? WHERE id = ? AND company_id = ?`, now, now, lead.id, user.companyId);
   return { id: photoId, caption, contentType, createdAt: now };
 }
 
@@ -997,7 +1004,7 @@ export function syncLeadToWon(db: DB, input: WonLeadInput): WonLeadSync {
         state = COALESCE(?, state),
         postal_code = COALESCE(?, postal_code),
         notes = CASE WHEN notes IS NULL OR notes = '' THEN ? ELSE notes END
-       WHERE id = ?`,
+       WHERE id = ? AND company_id = ?`,
       input.now,
       input.now,
       value,
@@ -1008,7 +1015,7 @@ export function syncLeadToWon(db: DB, input: WonLeadInput): WonLeadSync {
       input.state?.trim() || null,
       input.postalCode?.trim() || null,
       input.note ?? null,
-      existing.id,
+      existing.id, input.companyId,
     );
     return { leadId: existing.id, created: false, previousStatus: existing.status };
   }
@@ -1048,11 +1055,11 @@ export function revertLeadWon(db: DB, companyId: string, leadId: string, previou
   const lead = one(db, `SELECT id FROM leads WHERE id = ? AND company_id = ?`, leadId, companyId);
   if (!lead) return;
   if (created) {
-    run(db, `DELETE FROM staff_notifications WHERE lead_id = ?`, leadId);
+    run(db, `DELETE FROM staff_notifications WHERE lead_id = ? AND company_id = ?`, leadId, companyId);
     run(db, `DELETE FROM leads WHERE id = ? AND company_id = ?`, leadId, companyId);
     return;
   }
-  run(db, `UPDATE leads SET status = ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, previousStatus || "New Lead", now, now, leadId);
+  run(db, `UPDATE leads SET status = ?, last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, previousStatus || "New Lead", now, now, leadId, companyId);
 }
 
 /** For already-won estimates (including ones created before this sync existed). */

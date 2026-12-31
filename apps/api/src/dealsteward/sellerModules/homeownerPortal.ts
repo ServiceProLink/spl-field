@@ -387,10 +387,10 @@ export function optOutPublicHomeownerPortal(deps: AppDeps, token: string, ipKey:
   const now = deps.now().toISOString();
   run(
     deps.db,
-    `UPDATE dealsteward_sm_portal_enrollments SET email_opt_in = 0, sms_opt_in = 0, opted_out_at = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE dealsteward_sm_portal_enrollments SET email_opt_in = 0, sms_opt_in = 0, opted_out_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
     now,
     now,
-    row.id,
+    row.id, row.company_id,
   );
   run(
     deps.db,

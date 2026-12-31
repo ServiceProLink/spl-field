@@ -298,7 +298,7 @@ export function restoreTrash(db: DB, user: SessionUser, trashId: string) {
       for (const link of payload.links) insertRow(db, link, true);
       for (const unlink of payload.unlinks) run(db, `UPDATE ${unlink.table} SET ${unlink.column} = ? WHERE id = ? AND company_id = ? AND ${unlink.column} IS NULL`, unlink.value, unlink.id, user.companyId);
       if (entry.kind === "time_shift") run(db, `INSERT INTO time_audit (id, company_id, shift_id, actor_id, action, detail, created_at) VALUES (?, ?, ?, ?, 'restored', ?, ?)`, id("tau"), user.companyId, entry.record_id, user.id, `Restored by ${user.name}`, new Date().toISOString());
-      run(db, `UPDATE trash SET restored_at = ?, restored_by = ?, payload_json = NULL WHERE id = ?`, new Date().toISOString(), user.id, entry.id);
+      run(db, `UPDATE trash SET restored_at = ?, restored_by = ?, payload_json = NULL WHERE id = ? AND company_id = ?`, new Date().toISOString(), user.id, entry.id, user.companyId);
     });
   } catch (error) {
     if (error instanceof ApiError) throw error;
@@ -324,7 +324,7 @@ export function purgeTrash(db: DB, user: SessionUser, trashId: string) {
   if (user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "Only an owner can permanently delete.");
   const entry = one<{ id: string }>(db, `SELECT id FROM trash WHERE id = ? AND company_id = ? AND restored_at IS NULL AND purged_at IS NULL`, trashId, user.companyId);
   if (!entry) throw new ApiError(404, "NOT_FOUND", "Not in Recently deleted.");
-  run(db, `UPDATE trash SET purged_at = ?, payload_json = NULL WHERE id = ?`, new Date().toISOString(), entry.id);
+  run(db, `UPDATE trash SET purged_at = ?, payload_json = NULL WHERE id = ? AND company_id = ?`, new Date().toISOString(), entry.id, user.companyId);
   return { purged: true };
 }
 

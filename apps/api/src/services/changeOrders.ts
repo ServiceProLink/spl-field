@@ -129,7 +129,7 @@ function cleanLines(input: unknown) {
 }
 
 function writeLines(db: DB, companyId: string, changeOrderId: string, lines: ReturnType<typeof cleanLines>) {
-  run(db, `DELETE FROM change_order_lines WHERE change_order_id = ?`, changeOrderId);
+  run(db, `DELETE FROM change_order_lines WHERE change_order_id = ? AND company_id = ?`, changeOrderId, companyId);
   lines.forEach((line, index) => {
     run(
       db,
@@ -139,7 +139,7 @@ function writeLines(db: DB, companyId: string, changeOrderId: string, lines: Ret
     );
   });
   const total = money(lines.reduce((sum, line) => sum + lineTotal(line), 0));
-  run(db, `UPDATE change_orders SET subtotal = ?, total = ?, updated_at = ? WHERE id = ?`, total, total, new Date().toISOString(), changeOrderId);
+  run(db, `UPDATE change_orders SET subtotal = ?, total = ?, updated_at = ? WHERE id = ? AND company_id = ?`, total, total, new Date().toISOString(), changeOrderId, companyId);
   return total;
 }
 
@@ -175,7 +175,7 @@ async function savePdf(deps: AppDeps, row: CoRow) {
   mkdirSync(dir, { recursive: true });
   const pdfPath = path.join(dir, `${row.id}.pdf`);
   writeFileSync(pdfPath, bytes);
-  run(deps.db, `UPDATE change_orders SET pdf_path = ? WHERE id = ?`, pdfPath, row.id);
+  run(deps.db, `UPDATE change_orders SET pdf_path = ? WHERE id = ? AND company_id = ?`, pdfPath, row.id, row.company_id);
   return pdfPath;
 }
 
@@ -194,8 +194,8 @@ function applyToJob(db: DB, row: CoRow) {
       );
     });
     const next = money(previous + (Number(row.total) || 0));
-    run(db, `UPDATE jobs SET monetary_value = ?, updated_at = ? WHERE id = ?`, next, new Date().toISOString(), row.job_id);
-    run(db, `UPDATE change_orders SET previous_job_total = ?, new_job_total = ?, status = 'approved', updated_at = ? WHERE id = ?`, previous, next, new Date().toISOString(), row.id);
+    run(db, `UPDATE jobs SET monetary_value = ?, updated_at = ? WHERE id = ? AND company_id = ?`, next, new Date().toISOString(), row.job_id, row.company_id);
+    run(db, `UPDATE change_orders SET previous_job_total = ?, new_job_total = ?, status = 'approved', updated_at = ? WHERE id = ? AND company_id = ?`, previous, next, new Date().toISOString(), row.id, row.company_id);
   });
 }
 
@@ -231,10 +231,10 @@ export function updateChangeOrder(deps: AppDeps, user: SessionUser, changeOrderI
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can edit a change order.");
   const row = load(deps.db, user.companyId, changeOrderId);
   if (row.status === "approved") throw new ApiError(409, "SIGNED", "This change order is already signed.");
-  if (typeof input.title === "string") run(deps.db, `UPDATE change_orders SET title = ? WHERE id = ?`, input.title.trim().slice(0, 120) || row.title, row.id);
-  if (input.notes !== undefined) run(deps.db, `UPDATE change_orders SET notes = ? WHERE id = ?`, typeof input.notes === "string" ? input.notes.trim().slice(0, 1000) : null, row.id);
+  if (typeof input.title === "string") run(deps.db, `UPDATE change_orders SET title = ? WHERE id = ? AND company_id = ?`, input.title.trim().slice(0, 120) || row.title, row.id, user.companyId);
+  if (input.notes !== undefined) run(deps.db, `UPDATE change_orders SET notes = ? WHERE id = ? AND company_id = ?`, typeof input.notes === "string" ? input.notes.trim().slice(0, 1000) : null, row.id, user.companyId);
   if (input.lines) writeLines(deps.db, user.companyId, row.id, cleanLines(input.lines));
-  run(deps.db, `UPDATE change_orders SET updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
+  run(deps.db, `UPDATE change_orders SET updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.id, user.companyId);
   return { changeOrder: present(deps, load(deps.db, user.companyId, row.id)) };
 }
 
@@ -243,7 +243,7 @@ export function sendChangeOrder(deps: AppDeps, user: SessionUser, changeOrderId:
   if (!canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "Only the office can send a change order.");
   const row = load(deps.db, user.companyId, changeOrderId);
   if (row.status === "approved") throw new ApiError(409, "SIGNED", "This change order is already signed.");
-  run(deps.db, `UPDATE change_orders SET status = 'sent', updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
+  run(deps.db, `UPDATE change_orders SET status = 'sent', updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.id, user.companyId);
   return { changeOrder: present(deps, load(deps.db, user.companyId, row.id)) };
 }
 
@@ -256,8 +256,8 @@ async function signRow(deps: AppDeps, row: CoRow, input: Record<string, unknown>
   const now = deps.now().toISOString();
   run(
     deps.db,
-    `UPDATE change_orders SET signature_data = ?, signer_name = ?, signed_at = ?, signed_via = ?, updated_at = ? WHERE id = ?`,
-    signature.slice(0, 200_000), signer, now, via, now, row.id,
+    `UPDATE change_orders SET signature_data = ?, signer_name = ?, signed_at = ?, signed_via = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
+    signature.slice(0, 200_000), signer, now, via, now, row.id, row.company_id,
   );
   applyToJob(deps.db, load(deps.db, row.company_id, row.id));
   const signed = load(deps.db, row.company_id, row.id);

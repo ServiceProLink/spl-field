@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { JOB_PHOTO_CATEGORIES, PHOTO_CATEGORY_LABEL } from "@serviceprolink/shared";
 import { Button } from "@/components/ui/button";
 import { DeleteButton } from "@/components/confirm-delete";
-import { API_URL, api, getToken } from "@/lib/api";
+import { api } from "@/lib/api";
+import { fetchMedia } from "@/lib/media";
+import { SignedImage } from "@/components/signed-media";
 
 type Photo = { id: string; category: string; takenBy?: string | null };
 type Marketing = {
@@ -44,8 +46,7 @@ export function JobPhotoBoard({ jobId, photos, office, me, onChanged }: { jobId:
       <div className="mt-2 grid grid-cols-1 gap-2">
         {photos.map((photo) => (
           <div key={photo.id} className="relative">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img alt={PHOTO_CATEGORY_LABEL[photo.category] ?? photo.category} className="h-16 w-full rounded object-cover" src={`${API_URL}/photos/${photo.id}/content?access_token=${getToken() ?? ""}`} />
+            <SignedImage alt={PHOTO_CATEGORY_LABEL[photo.category] ?? photo.category} className="h-16 w-full rounded object-cover" path={`/photos/${photo.id}/content`} />
             <select
               aria-label={`Tag photo ${photo.id}`}
               className="mt-1 h-8 w-full rounded border border-line bg-white px-1 text-[11px]"
@@ -96,7 +97,7 @@ export function JobMarketingPanel({ jobId, status, photos }: { jobId: string; st
 
   const beforePhotos = photos.filter((photo) => photo.category === "before");
   const afterPhotos = photos.filter((photo) => photo.category === "after");
-  const collageUrl = data.collage ? `${API_URL}/jobs/${jobId}/marketing/collage/${data.collage.id}/content?access_token=${getToken() ?? ""}` : "";
+  const collageUrl = data.collage ? `/jobs/${jobId}/marketing/collage/${data.collage.id}/content` : "";
   const photoLabel = (photo: Photo, index: number) => `${PHOTO_CATEGORY_LABEL[photo.category] ?? photo.category} photo ${index + 1}`;
 
   return (
@@ -137,7 +138,7 @@ export function JobMarketingPanel({ jobId, status, photos }: { jobId: string; st
             .finally(() => setBusy(false));
         }}>Build Before/After Graphic</Button>
         {data.collage ? <Button type="button" size="sm" variant="outline" data-testid="download-collage" onClick={() => {
-          void fetch(collageUrl).then(async (response) => {
+          void fetchMedia(collageUrl).then(async (response) => {
             if (!response.ok) throw new Error("Couldn't download the graphic.");
             const blob = await response.blob();
             const url = URL.createObjectURL(blob);
@@ -151,8 +152,7 @@ export function JobMarketingPanel({ jobId, status, photos }: { jobId: string; st
         }}>Download Before/After Image</Button> : null}
       </div>
       {collageUrl ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img alt="Before and after graphic" className="mt-3 w-full rounded border border-line" src={collageUrl} />
+        <SignedImage alt="Before and after graphic" className="mt-3 w-full rounded border border-line" path={collageUrl} />
       ) : null}
 
       <div className="mt-4 flex flex-wrap gap-2">
@@ -172,10 +172,9 @@ export function JobMarketingPanel({ jobId, status, photos }: { jobId: string; st
           <pre className="mt-1 whitespace-pre-wrap font-sans" data-testid="google-post">{data.posts.google.body}</pre>
           {data.afterPhoto ? (
             <div className="mt-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img alt="Clean after photo" className="h-40 w-full max-w-sm rounded border border-line object-cover" src={`${API_URL}/jobs/${jobId}/marketing/after-photo/content?access_token=${getToken() ?? ""}`} />
+              <SignedImage alt="Clean after photo" className="h-40 w-full max-w-sm rounded border border-line object-cover" path={`/jobs/${jobId}/marketing/after-photo/content`} />
               <Button type="button" size="sm" variant="outline" className="mt-2" data-testid="download-after-photo" onClick={() => {
-                void fetch(`${API_URL}/jobs/${jobId}/marketing/after-photo/content?access_token=${getToken() ?? ""}`).then(async (response) => {
+                void fetchMedia(`/jobs/${jobId}/marketing/after-photo/content`).then(async (response) => {
                   if (!response.ok) throw new Error("Couldn't download the After photo.");
                   const blob = await response.blob();
                   const url = URL.createObjectURL(blob);

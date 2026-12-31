@@ -1,3 +1,4 @@
+import { phoneOptedOut, syncCustomerSmsOptOut, SMS_LOG_BLOCK } from "../smsOptOut";
 import { assigneesByJob, moveJobAssignee, setJobAssignees } from "./assignees";
 import { customerLines } from "./materialLines";
 import { matchesCustomerSearch } from "./search";
@@ -555,6 +556,14 @@ export async function recordCustomerSend(
       storedHtml = storedHtml ? `${storedHtml}<p>To stop commercial emails, <a href="${unsub}">unsubscribe</a> (link works for 30 days).</p>` : storedHtml;
     }
   }
+  if (input.channel === "text" && !input.team && !input.complianceReply && status !== "sent" && status !== "blocked") {
+    const customer = findCustomerForSend(deps.db, input.companyId, { customerId: input.customerId, estimateId: input.estimateId, to: input.to, channel: "text" });
+    const linked = customer ? syncCustomerSmsOptOut(deps.db, input.companyId, customer.id) : false;
+    if (linked || phoneOptedOut(deps.db, input.companyId, input.to)) {
+      status = "blocked";
+      reason = SMS_LOG_BLOCK;
+    }
+  }
   const messageId = id("out");
   run(
     deps.db,
@@ -595,6 +604,12 @@ async function deliverCustomerMessage(
   input: { companyId: string; estimateId: string | null; customerId?: string | null; channel: "text" | "email"; to: string | null; subject: string | null; body: string; html: string | null; complianceReply?: boolean; transactional?: boolean },
 ): Promise<{ status: OutboxStatus; reason: string } | null> {
   const customer = findCustomerForSend(deps.db, input.companyId, { customerId: input.customerId, estimateId: input.estimateId, to: input.to, channel: input.channel });
+  const loggedSmsOptOut = () => {
+    if (input.channel !== "text" || input.complianceReply) return false;
+    const linked = customer ? syncCustomerSmsOptOut(deps.db, input.companyId, customer.id) : false;
+    return phoneOptedOut(deps.db, input.companyId, input.to) || linked;
+  };
+  if (loggedSmsOptOut()) return { status: "blocked", reason: SMS_LOG_BLOCK };
   if (!customer) return { status: "failed", reason: "No customer is linked to this message, so it wasn't sent." };
   // The mock client (tests / local) has no real contacts; it records the call against the customer id.
   // Checks that cost nothing come first, so a blocked message never creates anything in GoHighLevel.
@@ -622,6 +637,7 @@ async function deliverCustomerMessage(
     }
   }
   const connection = one<{ location_id: string; sms_from_number: string }>(deps.db, `SELECT location_id, sms_from_number FROM ghl_connections WHERE company_id = ?`, input.companyId);
+  if (loggedSmsOptOut()) return { status: "blocked", reason: SMS_LOG_BLOCK };
   try {
     if (input.channel === "text") {
       await ghlFor(deps, input.companyId).sendSms({ locationId: connection?.location_id ?? "", contactId, message: input.body, fromNumber: connection?.sms_from_number ?? "" });
@@ -1306,9 +1322,9 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
   // A flat deposit typed by the office replaces a percent deposit; depositPercent (0-100, or null) sets a percent one.
   if (input.depositPercent !== undefined) {
     const value = input.depositPercent === null || input.depositPercent === "" ? null : boundedNumber(input.depositPercent, "Deposit percent", 0, 100);
-    run(db, `UPDATE estimates SET deposit_percent = ? WHERE id = ?`, value, row.id);
+    run(db, `UPDATE estimates SET deposit_percent = ? WHERE id = ? AND company_id = ?`, value, row.id, user.companyId);
   } else if (input.depositAmount !== undefined) {
-    run(db, `UPDATE estimates SET deposit_percent = NULL WHERE id = ?`, row.id);
+    run(db, `UPDATE estimates SET deposit_percent = NULL WHERE id = ? AND company_id = ?`, row.id, user.companyId);
   }
   const approved = row.status === "customer_approved" || row.status === "pro_approved";
   const discountEdit =
@@ -1357,7 +1373,7 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
   if (Array.isArray(input.lines) && input.optionId) {
     const option = one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, String(input.optionId), row.id);
     if (!option) throw new ApiError(404, "NOT_FOUND", "Option not found.");
-    run(db, `DELETE FROM estimate_lines WHERE option_id = ?`, String(input.optionId));
+    run(db, `DELETE FROM estimate_lines WHERE option_id = ? AND company_id = ?`, String(input.optionId), user.companyId);
     input.lines.forEach((line, index) => {
       const item = line as Record<string, unknown>;
       const itemId = typeof item.itemId === "string" && item.itemId ? item.itemId : null;
@@ -1399,7 +1415,7 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     if (!name || name.length > 80) throw new ApiError(400, "BAD_OPTION", "Option name is required (under 80 characters).");
     const option = one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, String(rename.id ?? ""), row.id);
     if (!option) throw new ApiError(404, "NOT_FOUND", "Option not found.");
-    run(db, `UPDATE estimate_options SET name = ? WHERE id = ?`, name, String(rename.id));
+    run(db, `UPDATE estimate_options SET name = ? WHERE id = ? AND company_id = ?`, name, String(rename.id), user.companyId);
   }
   if (typeof input.removeOptionId === "string") {
     const option = one(db, `SELECT id FROM estimate_options WHERE id = ? AND estimate_id = ?`, input.removeOptionId, row.id);
@@ -1407,8 +1423,8 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
     const count = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM estimate_options WHERE estimate_id = ?`, row.id)?.n ?? 0;
     if (count <= 1) throw new ApiError(409, "LAST_OPTION", "An estimate needs at least one option. Delete the estimate instead.");
     if (row.status === "customer_approved" || row.status === "pro_approved") throw new ApiError(409, "APPROVED", "The customer already approved this estimate, so its options are locked.");
-    run(db, `DELETE FROM estimate_lines WHERE option_id = ?`, input.removeOptionId);
-    run(db, `DELETE FROM estimate_options WHERE id = ?`, input.removeOptionId);
+    run(db, `DELETE FROM estimate_lines WHERE option_id = ? AND company_id = ?`, input.removeOptionId, user.companyId);
+    run(db, `DELETE FROM estimate_options WHERE id = ? AND company_id = ?`, input.removeOptionId, user.companyId);
   }
   if (input.addOption === true) {
     const count = one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM estimate_options WHERE estimate_id = ?`, row.id);
@@ -1428,16 +1444,16 @@ export function updateEstimate(db: DB, user: SessionUser, estimateId: string, in
   }
   if (input.packageMode === "single" || input.packageMode === "tiers") {
     if (!featureOn(db, user.companyId, "goodBetterBest")) throw new ApiError(403, "FEATURE_OFF", "Good / Better / Best packages are turned off for this company. The owner can turn them on in Settings > Features.", { feature: "goodBetterBest" });
-    run(db, `UPDATE estimates SET package_mode = ? WHERE id = ?`, input.packageMode, row.id);
+    run(db, `UPDATE estimates SET package_mode = ? WHERE id = ? AND company_id = ?`, input.packageMode, row.id, user.companyId);
   }
   if (input.offerFlakePicker !== undefined) {
     if (!featureOn(db, user.companyId, "flakeColorPicker")) throw new ApiError(403, "FEATURE_OFF", "The flake color picker is turned off for this company. The owner can turn it on in Settings > Features.", { feature: "flakeColorPicker" });
-    run(db, `UPDATE estimates SET offer_flake_picker = ? WHERE id = ?`, input.offerFlakePicker ? 1 : 0, row.id);
+    run(db, `UPDATE estimates SET offer_flake_picker = ? WHERE id = ? AND company_id = ?`, input.offerFlakePicker ? 1 : 0, row.id, user.companyId);
   }
   if (input.includeFinancing !== undefined) {
     if (!featureOn(db, user.companyId, "financingCalculator")) throw new ApiError(403, "FEATURE_OFF", "Customer financing is turned off for this company. The owner can turn it on in Settings > Features.", { feature: "financingCalculator" });
     const on = input.includeFinancing === true || input.includeFinancing === "true" || input.includeFinancing === 1 || input.includeFinancing === "on";
-    run(db, `UPDATE estimates SET include_financing = ? WHERE id = ?`, on ? 1 : 0, row.id);
+    run(db, `UPDATE estimates SET include_financing = ? WHERE id = ? AND company_id = ?`, on ? 1 : 0, row.id, user.companyId);
   }
   updateOptionPresentation(db, row.id, input);
   return getEstimate(db, user, row.id);
@@ -1515,7 +1531,7 @@ export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId:
   const pinnedId = row.terms_version_id ?? terms.id;
   const pinned = listTermsVersions(deps.db, user.companyId).find((item) => item.id === pinnedId) ?? terms;
   if (!row.terms_version_id) {
-    run(deps.db, `UPDATE estimates SET terms_version_id = ? WHERE id = ?`, pinned.id, row.id);
+    run(deps.db, `UPDATE estimates SET terms_version_id = ? WHERE id = ? AND company_id = ?`, pinned.id, row.id, user.companyId);
     row.terms_version_id = pinned.id;
   }
   const built = buildEstimateMessages(deps, user.companyId, row);
@@ -1565,7 +1581,7 @@ export async function sendEstimate(deps: AppDeps, user: SessionUser, estimateId:
       }),
     );
   }
-  run(deps.db, `UPDATE estimates SET status = 'awaiting_approval', sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?`, deps.now().toISOString(), deps.now().toISOString(), row.id);
+  run(deps.db, `UPDATE estimates SET status = 'awaiting_approval', sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), deps.now().toISOString(), row.id, user.companyId);
   emitWebhookEvent(deps.db, user.companyId, "estimate.sent", { kind: "estimate", id: row.id });
   return { estimate: getEstimate(deps.db, user, row.id), messages: results, outbound: outboundOpen() ? "open" : "blocked" };
 }
@@ -1669,9 +1685,9 @@ export function copyEstimateToJob(deps: AppDeps, user: SessionUser, estimateId: 
     carryEstimatePhotosToJob(deps, row.id, jobId);
     // GB-9: the job keeps the estimate's lead source and gets a service type for reporting.
     const lineNames = many<{ name: string }>(deps.db, `SELECT l.name FROM estimate_lines l JOIN estimate_options o ON o.id = l.option_id WHERE o.estimate_id = ? ORDER BY o.position, l.position`, row.id).map((line) => line.name).join(" ");
-    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, row.lead_source, classifyService(`${lineNames} ${estimate.summary ?? ""}`, companyServiceTypes(deps.db, row.company_id)), jobId);
+    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ? AND company_id = ?`, row.lead_source, classifyService(`${lineNames} ${estimate.summary ?? ""}`, companyServiceTypes(deps.db, row.company_id)), jobId, user.companyId);
     // The card moves to Won Job on the pipeline whichever button made the job.
-    run(deps.db, `UPDATE estimates SET job_id = ?, status = 'customer_approved', pipeline_stage = 'Won Job', updated_at = ? WHERE id = ?`, jobId, now, row.id);
+    run(deps.db, `UPDATE estimates SET job_id = ?, status = 'customer_approved', pipeline_stage = 'Won Job', updated_at = ? WHERE id = ? AND company_id = ?`, jobId, now, row.id, user.companyId);
     run(
       deps.db,
       `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, ?, 'copied', ?, ?)`,
@@ -2204,14 +2220,14 @@ export function updateEvent(db: DB, user: SessionUser, eventId: string, input: R
   if (Date.parse(endsAt) <= Date.parse(startsAt)) throw new ApiError(400, "BAD_TIME", "The end has to be after the start.");
   run(
     db,
-    `UPDATE calendar_events SET name = ?, note = ?, location = ?, assignee_user_id = ?, starts_at = ?, ends_at = ? WHERE id = ?`,
+    `UPDATE calendar_events SET name = ?, note = ?, location = ?, assignee_user_id = ?, starts_at = ?, ends_at = ? WHERE id = ? AND company_id = ?`,
     name,
     note,
     location,
     assignee,
     new Date(startsAt).toISOString(),
     new Date(endsAt).toISOString(),
-    row.id,
+    row.id, user.companyId,
   );
   return one(db, `SELECT * FROM calendar_events WHERE id = ?`, row.id);
 }
@@ -2245,13 +2261,13 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
     if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
     run(
       db,
-      `UPDATE jobs SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, updated_at = ? WHERE id = ?`,
+      `UPDATE jobs SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, updated_at = ? WHERE id = ? AND company_id = ?`,
       start,
       end,
       0,
       null,
       new Date().toISOString(),
-      itemId,
+      itemId, user.companyId,
     );
     // Several people on a job: moving to another person's row swaps just the person it was dragged from (or replaces everyone).
     if (assignee !== undefined) moveJobAssignee(db, itemId, assignee, fromAssignee);
@@ -2261,18 +2277,18 @@ export function moveCalendarItem(db: DB, user: SessionUser, input: Record<string
     if (!estimate) throw new ApiError(404, "NOT_FOUND", "Estimate not found.");
     run(
       db,
-      `UPDATE estimates SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, status = CASE WHEN status IN ('unscheduled', 'needs_scheduling') THEN 'scheduled' ELSE status END, updated_at = ? WHERE id = ?`,
+      `UPDATE estimates SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, status = CASE WHEN status IN ('unscheduled', 'needs_scheduling') THEN 'scheduled' ELSE status END, updated_at = ? WHERE id = ? AND company_id = ?`,
       start,
       end,
       assignee === undefined ? 0 : 1,
       assignee ?? null,
       new Date().toISOString(),
-      itemId,
+      itemId, user.companyId,
     );
   } else if (kind === "event") {
     const event = one(db, `SELECT id FROM calendar_events WHERE id = ? AND company_id = ?`, itemId, user.companyId);
     if (!event) throw new ApiError(404, "NOT_FOUND", "Event not found.");
-    run(db, `UPDATE calendar_events SET starts_at = COALESCE(?, starts_at), ends_at = COALESCE(?, ends_at), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END WHERE id = ?`, start, end, assignee === undefined ? 0 : 1, assignee ?? null, itemId);
+    run(db, `UPDATE calendar_events SET starts_at = COALESCE(?, starts_at), ends_at = COALESCE(?, ends_at), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END WHERE id = ? AND company_id = ?`, start, end, assignee === undefined ? 0 : 1, assignee ?? null, itemId, user.companyId);
   } else throw new ApiError(400, "BAD_KIND", "Choose a job, estimate, or event.");
   return { ok: true, conflicts: calendarConflicts(db, user.companyId, kind, itemId) };
 }
@@ -2341,7 +2357,7 @@ export function updateMemberAccess(db: DB, user: SessionUser, memberId: string, 
   if (member.id === user.id && role !== member.role && user.role !== "owner") throw new ApiError(403, "FORBIDDEN", "You can't change your own role.");
   // Keep only known permission keys with true/false values.
   const permissions = wanted ? JSON.stringify(Object.fromEntries(PERMISSIONS.filter((key) => typeof wanted[key] === "boolean").map((key) => [key, wanted[key]]))) : null;
-  run(db, `UPDATE users SET role = ?, permissions_json = COALESCE(?, permissions_json), color = COALESCE(?, color) WHERE id = ?`, role, permissions, input.color ? String(input.color) : null, member.id);
+  run(db, `UPDATE users SET role = ?, permissions_json = COALESCE(?, permissions_json), color = COALESCE(?, color) WHERE id = ? AND company_id = ?`, role, permissions, input.color ? String(input.color) : null, member.id, user.companyId);
   return listTeam(db, user).find((item) => item.id === member.id);
 }
 

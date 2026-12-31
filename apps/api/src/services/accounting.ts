@@ -49,8 +49,25 @@ function liveConfig(kind: AccountingProvider): { clientId: string; clientSecret:
 
 /* ---------------- token storage ---------------- */
 
+function deriveKey(secret: string): Buffer {
+  return createHash("sha256").update(secret).digest();
+}
+
+function legacyKey(deps: AppDeps): Buffer {
+  return deriveKey(deps.authSecret + ":accounting-tokens");
+}
+
 function key(deps: AppDeps): Buffer {
-  return createHash("sha256").update(process.env.ACCOUNTING_TOKEN_KEY || `${deps.authSecret}:accounting-tokens`).digest();
+  const dedicated = process.env.ACCOUNTING_TOKEN_KEY;
+  // Keep the shared API running if production has not been given the dedicated key yet.
+  return dedicated ? deriveKey(dedicated) : legacyKey(deps);
+}
+
+export function warnIfAccountingTokenKeyMissing(env: NodeJS.ProcessEnv = process.env): boolean {
+  const production = env.NODE_ENV === "production" || env.FLY_APP_NAME === "serviceprolink-api";
+  if (!production || env.ACCOUNTING_TOKEN_KEY) return false;
+  console.error("WARNING: ACCOUNTING_TOKEN_KEY is missing. QuickBooks and Wave tokens are still being sealed with the key derived from AUTH_SECRET. Set ACCOUNTING_TOKEN_KEY as soon as possible.");
+  return true;
 }
 
 function seal(deps: AppDeps, value: unknown): string {
@@ -60,16 +77,35 @@ function seal(deps: AppDeps, value: unknown): string {
   return [iv, cipher.getAuthTag(), body].map((part) => part.toString("base64url")).join(".");
 }
 
-function unseal<T>(deps: AppDeps, sealed: string | null): T | null {
+function openSealed<T>(sealed: string, encryptionKey: Buffer): T {
+  const [iv, tag, body] = sealed.split(".").map((part) => Buffer.from(part, "base64url"));
+  const decipher = createDecipheriv("aes-256-gcm", encryptionKey, iv);
+  decipher.setAuthTag(tag);
+  return JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8")) as T;
+}
+
+function unseal<T>(deps: AppDeps, row: ConnectionRow): T | null {
+  const sealed = row.tokens_enc;
   if (!sealed) return null;
   try {
-    const [iv, tag, body] = sealed.split(".").map((part) => Buffer.from(part, "base64url"));
-    const decipher = createDecipheriv("aes-256-gcm", key(deps), iv);
-    decipher.setAuthTag(tag);
-    return JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString("utf8")) as T;
+    return openSealed<T>(sealed, key(deps));
+  } catch {
+    if (!process.env.ACCOUNTING_TOKEN_KEY) return null;
+  }
+  let legacy: T;
+  try {
+    legacy = openSealed<T>(sealed, legacyKey(deps));
   } catch {
     return null;
   }
+  try {
+    // Compare-and-set: never overwrite tokens refreshed, replaced, or disconnected in the meantime.
+    run(deps.db, "UPDATE accounting_connections SET tokens_enc = ? WHERE company_id = ? AND provider = ? AND tokens_enc = ?",
+      seal(deps, legacy), row.company_id, row.provider, sealed);
+  } catch {
+    console.error("Could not re-seal stored accounting tokens with ACCOUNTING_TOKEN_KEY; the existing tokens were kept.");
+  }
+  return legacy;
 }
 
 type Tokens = { access_token: string; refresh_token: string; expires_at: number };
@@ -342,7 +378,7 @@ async function accessToken(deps: AppDeps, row: ConnectionRow, rejected?: string)
   if (running) return running;
   const job = (async () => {
     const current = connection(deps.db, row.company_id, row.provider) ?? row;
-    const tokens = unseal<Tokens>(deps, current.tokens_enc);
+    const tokens = unseal<Tokens>(deps, current);
     if (!tokens) throw new ApiError(409, "RECONNECT", "Reconnect this connector.");
     if (tokens.expires_at - 120_000 > Date.now() && tokens.access_token !== rejected) return tokens.access_token;
     let fresh: Tokens;
@@ -476,7 +512,7 @@ function link(deps: AppDeps, companyId: string, kind: AccountingProvider, entity
     const row = one<{ external_json: string }>(deps.db, `SELECT external_json FROM expenses WHERE id = ?`, localId);
     const value = row ? (JSON.parse(row.external_json || "{}") as Record<string, string>) : {};
     value[kind] = externalId;
-    run(deps.db, `UPDATE expenses SET external_json = ? WHERE id = ?`, JSON.stringify(value), localId);
+    run(deps.db, `UPDATE expenses SET external_json = ? WHERE id = ? AND company_id = ?`, JSON.stringify(value), localId, companyId);
   }
 }
 

@@ -1,3 +1,4 @@
+import { phoneOptedOut, syncCustomerSmsOptOut } from "../smsOptOut";
 /**
  * Customer message center (Dec 8 2026, modeled on Housecall Pro's Inbox).
  * One text thread per customer. The thread shows every text with that customer in one place: manual texts typed in the
@@ -892,7 +893,7 @@ function quickReplies(db: DB, user: SessionUser, customer: CustomerBits, company
 }
 
 function sendBlockReason(deps: AppDeps, customer: CustomerBits): string | null {
-  if (customer.sms_opted_out) return "This customer replied STOP. Call them instead.";
+  if (customer.sms_opted_out || phoneOptedOut(deps.db, customer.company_id, customer.phone)) return "This customer replied STOP. Call them instead.";
   if (customer.updates_enabled === 0) return "Updates by text and email are turned off for this customer.";
   if (!customer.phone) return "No phone number on file for this customer.";
   if ((customer.phone_type ?? "mobile") !== "mobile") return "Texts only go to mobile numbers.";
@@ -1017,6 +1018,7 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
     const connection = one<{ location_id: string; sms_from_number: string }>(deps.db, `SELECT location_id, sms_from_number FROM ghl_connections WHERE company_id = ?`, user.companyId);
     const linked = await resolveTextContact(deps, { companyId: user.companyId, customerId: customer.id });
     if (!linked.ok) throw new ApiError(409, "CANT_TEXT", linked.reason);
+    if (syncCustomerSmsOptOut(deps.db, user.companyId, customer.id)) throw new ApiError(409, "CANT_TEXT", "This customer replied STOP. Call them instead.");
     try {
       const sent = await ghlFor(deps, user.companyId).sendSms({
         locationId: connection?.location_id ?? "",
@@ -1067,6 +1069,14 @@ export async function sendConversationMessage(deps: AppDeps, user: SessionUser, 
 
 /** Find the customer a text came from, inside one company only: GoHighLevel contact id first, then phone number. */
 export function matchInboundCustomer(db: DB, companyId: string, input: { contactId?: string | null; phone?: string | null }): CustomerBits | undefined {
+  const found = findInboundCustomer(db, companyId, input);
+  if (found && syncCustomerSmsOptOut(db, companyId, found.id, !found.phone ? input.phone : null)) {
+    return { ...found, sms_opted_out: 1 };
+  }
+  return found;
+}
+
+function findInboundCustomer(db: DB, companyId: string, input: { contactId?: string | null; phone?: string | null }): CustomerBits | undefined {
   const cols = `id, company_id, first_name, last_name, phone, ghl_contact_id, sms_opted_out, phone_type, updates_enabled`;
   if (input.contactId) {
     const byContact = one<CustomerBits>(db, `SELECT ${cols} FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, companyId, input.contactId);

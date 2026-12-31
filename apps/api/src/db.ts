@@ -1,3 +1,5 @@
+import { migrateBillingWebhooks } from "./billingWebhookDb";
+import { migrateSmsOptOuts } from "./smsOptOut";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { migrateDealSteward } from "./dealsteward/schema";
@@ -21,6 +23,8 @@ export function migrate(db: DB): void {
   ensureColumn(db, "photos", "origin_estimate_id", "TEXT");
   ensureColumn(db, "photos", "origin_category", "TEXT");
   ensureColumn(db, "users", "must_change_password", "INTEGER NOT NULL DEFAULT 0");
+  // Bumped when a password changes or is reset; older signed-in sessions stop working.
+  ensureColumn(db, "users", "token_version", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "users", "color", "TEXT");
   ensureColumn(db, "users", "permissions_json", "TEXT");
   // Accounting: which external company the stored sync links belong to (a different company must start clean).
@@ -353,6 +357,8 @@ export function migrate(db: DB): void {
      WHERE (c.estimate_discount_enabled = 1 OR c.estimate_discount_label IS NOT NULL OR c.estimate_discount_percent IS NOT NULL OR c.estimate_discount_cap IS NOT NULL)
        AND NOT EXISTS (SELECT 1 FROM company_discount_types t WHERE t.company_id = c.id)`);
   migrateFloorVisualizerAccess(db);
+  migrateSmsOptOuts(db);
+  migrateBillingWebhooks(db);
 }
 
 /** Child tables that only pointed at a parent row. Each now carries company_id, filled by a trigger. */

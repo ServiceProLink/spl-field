@@ -59,8 +59,8 @@ export function copyJob(db: DB, user: SessionUser, source: JobFull, opts: { star
       nowIso,
       ...cols.map((c) => source[c] ?? null),
     );
-    if (existing.has("pipeline_stage")) run(db, `UPDATE jobs SET pipeline_stage = 'Job Scheduled' WHERE id = ?`, jobId);
-    run(db, `UPDATE jobs SET arrival_start = ?, arrival_end = ?, series_id = ?, series_index = ? WHERE id = ?`, shiftIso(source.arrival_start as string | null, delta), shiftIso(source.arrival_end as string | null, delta), opts.seriesId ?? null, opts.seriesIndex ?? null, jobId);
+    if (existing.has("pipeline_stage")) run(db, `UPDATE jobs SET pipeline_stage = 'Job Scheduled' WHERE id = ? AND company_id = ?`, jobId, user.companyId);
+    run(db, `UPDATE jobs SET arrival_start = ?, arrival_end = ?, series_id = ?, series_index = ? WHERE id = ? AND company_id = ?`, shiftIso(source.arrival_start as string | null, delta), shiftIso(source.arrival_end as string | null, delta), opts.seriesId ?? null, opts.seriesIndex ?? null, jobId, user.companyId);
     for (const line of many<Record<string, string | number | null>>(db, `SELECT * FROM job_lines WHERE job_id = ? ORDER BY position`, source.id)) {
       run(
         db,
@@ -126,12 +126,12 @@ export function createSeries(deps: AppDeps, user: SessionUser, jobId: string, in
     `INSERT INTO job_series (id, company_id, source_job_id, frequency, interval_n, weekdays, occurrences, until_date, label, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     seriesId, user.companyId, job.id, rule.frequency, rule.interval, (rule.weekdays ?? []).join(","), rule.occurrences ?? null, rule.until ?? null, recurrenceLabel(rule), user.id, now.toISOString(),
   );
-  run(deps.db, `UPDATE jobs SET series_id = ?, series_index = 0, recurrence = ? WHERE id = ?`, seriesId, recurrenceLabel(rule), job.id);
+  run(deps.db, `UPDATE jobs SET series_id = ?, series_index = 0, recurrence = ? WHERE id = ? AND company_id = ?`, seriesId, recurrenceLabel(rule), job.id, user.companyId);
   const created: string[] = [];
   dates.slice(1).forEach((start, index) => {
     created.push(copyJob(deps.db, user, job, { start, seriesId, seriesIndex: index + 1, now }));
   });
-  run(deps.db, `UPDATE jobs SET recurrence = ? WHERE series_id = ?`, recurrenceLabel(rule), seriesId);
+  run(deps.db, `UPDATE jobs SET recurrence = ? WHERE series_id = ? AND company_id = ?`, recurrenceLabel(rule), seriesId, user.companyId);
   return { label: recurrenceLabel(rule), created: created.length, ...seriesFor(deps.db, user, job.id) };
 }
 
@@ -155,7 +155,7 @@ export function updateSeries(deps: AppDeps, user: SessionUser, jobId: string, in
       trashRecord(deps.db, user, "job", target.id);
       removed += 1;
     }
-    run(deps.db, `UPDATE job_series SET ended_at = ? WHERE id = ?`, deps.now().toISOString(), String(job.series_id));
+    run(deps.db, `UPDATE job_series SET ended_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), String(job.series_id), user.companyId);
     return { removed, ...(input.includeThis === true ? { series: null, jobs: [] } : seriesFor(deps.db, user, job.id)) };
   }
   const timeZone = timezoneOf(deps.db, user.companyId);
@@ -174,12 +174,12 @@ export function updateSeries(deps: AppDeps, user: SessionUser, jobId: string, in
       const newStart = zonedTimeToUtc({ year: y, month: mo, day: d, hour: h, minute: m, second: 0 }, timeZone).toISOString();
       const length = target.scheduled_end ? new Date(target.scheduled_end).getTime() - startDate.getTime() : null;
       const newEnd = durationMin ? new Date(new Date(newStart).getTime() + durationMin * 60_000).toISOString() : length !== null ? new Date(new Date(newStart).getTime() + length).toISOString() : null;
-      run(deps.db, `UPDATE jobs SET scheduled_start = ?, scheduled_end = ?, updated_at = ? WHERE id = ?`, newStart, newEnd, deps.now().toISOString(), target.id);
+      run(deps.db, `UPDATE jobs SET scheduled_start = ?, scheduled_end = ?, updated_at = ? WHERE id = ? AND company_id = ?`, newStart, newEnd, deps.now().toISOString(), target.id, user.companyId);
     } else if (durationMin && target.scheduled_start) {
-      run(deps.db, `UPDATE jobs SET scheduled_end = ?, updated_at = ? WHERE id = ?`, new Date(new Date(target.scheduled_start).getTime() + durationMin * 60_000).toISOString(), deps.now().toISOString(), target.id);
+      run(deps.db, `UPDATE jobs SET scheduled_end = ?, updated_at = ? WHERE id = ? AND company_id = ?`, new Date(new Date(target.scheduled_start).getTime() + durationMin * 60_000).toISOString(), deps.now().toISOString(), target.id, user.companyId);
     }
     if (people) setJobAssignees(deps.db, target.id, people);
-    if (typeof input.title === "string" && input.title.trim()) run(deps.db, `UPDATE jobs SET title = ? WHERE id = ?`, input.title.trim().slice(0, 200), target.id);
+    if (typeof input.title === "string" && input.title.trim()) run(deps.db, `UPDATE jobs SET title = ? WHERE id = ? AND company_id = ?`, input.title.trim().slice(0, 200), target.id, user.companyId);
     changed += 1;
   }
   return { changed, ...seriesFor(deps.db, user, job.id) };
@@ -192,7 +192,7 @@ export function setArrivalWindow(deps: AppDeps, user: SessionUser, jobId: string
   requireFeature(deps.db, user.companyId, "arrival_windows");
   const job = loadJob(deps.db, user, jobId);
   if (input.start === null || input.clear === true) {
-    run(deps.db, `UPDATE jobs SET arrival_start = NULL, arrival_end = NULL WHERE id = ?`, job.id);
+    run(deps.db, `UPDATE jobs SET arrival_start = NULL, arrival_end = NULL WHERE id = ? AND company_id = ?`, job.id, user.companyId);
     return { job: getJobDetail(deps.db, user, job.id) };
   }
   const start = str(input.start, 40);
@@ -200,9 +200,9 @@ export function setArrivalWindow(deps: AppDeps, user: SessionUser, jobId: string
   if (!start || !end || Number.isNaN(Date.parse(start)) || Number.isNaN(Date.parse(end))) throw new ApiError(400, "BAD_WINDOW", "Pick the start and end of the arrival window.");
   if (Date.parse(end) <= Date.parse(start)) throw new ApiError(400, "BAD_WINDOW", "The window has to end after it starts.");
   if (Date.parse(end) - Date.parse(start) > 12 * 3600_000) throw new ApiError(400, "BAD_WINDOW", "Arrival windows can be up to 12 hours.");
-  run(deps.db, `UPDATE jobs SET arrival_start = ?, arrival_end = ?, updated_at = ? WHERE id = ?`, start, end, deps.now().toISOString(), job.id);
+  run(deps.db, `UPDATE jobs SET arrival_start = ?, arrival_end = ?, updated_at = ? WHERE id = ? AND company_id = ?`, start, end, deps.now().toISOString(), job.id, user.companyId);
   // The window's start is when the visit is on the calendar, if the job had no time yet.
-  if (!job.scheduled_start) run(deps.db, `UPDATE jobs SET scheduled_start = ?, status = CASE WHEN status = 'unscheduled' THEN 'scheduled' ELSE status END WHERE id = ?`, start, job.id);
+  if (!job.scheduled_start) run(deps.db, `UPDATE jobs SET scheduled_start = ?, status = CASE WHEN status = 'unscheduled' THEN 'scheduled' ELSE status END WHERE id = ? AND company_id = ?`, start, job.id, user.companyId);
   return { job: getJobDetail(deps.db, user, job.id) };
 }
 
@@ -249,7 +249,7 @@ export function saveJobTemplate(deps: AppDeps, user: SessionUser, templateId: st
   if (templateId) {
     const row = one(deps.db, `SELECT id FROM job_templates WHERE id = ? AND company_id = ?`, templateId, user.companyId);
     if (!row) throw new ApiError(404, "NOT_FOUND", "Template not found.");
-    run(deps.db, `UPDATE job_templates SET name = ?, title = ?, lines_json = ?, checklist_template_id = ?, tags_json = ?, duration_minutes = ?, notes = ?, service_type = ?, updated_at = ? WHERE id = ?`, ...values, now, templateId);
+    run(deps.db, `UPDATE job_templates SET name = ?, title = ?, lines_json = ?, checklist_template_id = ?, tags_json = ?, duration_minutes = ?, notes = ?, service_type = ?, updated_at = ? WHERE id = ? AND company_id = ?`, ...values, now, templateId, user.companyId);
   } else {
     templateId = id("jtpl");
     run(deps.db, `INSERT INTO job_templates (id, company_id, name, title, lines_json, checklist_template_id, tags_json, duration_minutes, notes, service_type, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, templateId, user.companyId, ...values, user.id, now, now);
@@ -261,7 +261,7 @@ export function deleteJobTemplate(deps: AppDeps, user: SessionUser, templateId: 
   requireDispatch(user);
   const row = one(deps.db, `SELECT id FROM job_templates WHERE id = ? AND company_id = ?`, templateId, user.companyId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Template not found.");
-  run(deps.db, `UPDATE job_templates SET archived = 1, updated_at = ? WHERE id = ?`, deps.now().toISOString(), templateId);
+  run(deps.db, `UPDATE job_templates SET archived = 1, updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), templateId, user.companyId);
   return listJobTemplates(deps.db, user);
 }
 
@@ -294,7 +294,7 @@ export function applyTemplateToJob(deps: AppDeps, user: SessionUser, jobId: stri
   const present = presentTemplate(deps.db, tpl);
   tx(deps.db, () => {
     if (present.lines.length) {
-      run(deps.db, `DELETE FROM job_lines WHERE job_id = ?`, job.id);
+      run(deps.db, `DELETE FROM job_lines WHERE job_id = ? AND company_id = ?`, job.id, user.companyId);
       let total = 0;
       (present.lines as Record<string, unknown>[]).forEach((line, index) => {
         total += (Number(line.qty) || 0) * (Number(line.unitPrice) || 0);
@@ -305,18 +305,18 @@ export function applyTemplateToJob(deps: AppDeps, user: SessionUser, jobId: stri
           line.itemId && one(deps.db, `SELECT id FROM price_book_items WHERE id = ? AND company_id = ?`, String(line.itemId), user.companyId) ? String(line.itemId) : null,
         );
       });
-      run(deps.db, `UPDATE jobs SET monetary_value = ? WHERE id = ?`, Math.round(total * 100) / 100, job.id);
+      run(deps.db, `UPDATE jobs SET monetary_value = ? WHERE id = ? AND company_id = ?`, Math.round(total * 100) / 100, job.id, user.companyId);
     }
-    if (present.tags.length) run(deps.db, `UPDATE jobs SET tags_json = ? WHERE id = ?`, JSON.stringify(present.tags), job.id);
-    if (present.notes && !job.sales_notes) run(deps.db, `UPDATE jobs SET sales_notes = ? WHERE id = ?`, present.notes, job.id);
-    if (present.title) run(deps.db, `UPDATE jobs SET title = ? WHERE id = ?`, present.title, job.id);
-    if (present.serviceType) run(deps.db, `UPDATE jobs SET service_type = ? WHERE id = ?`, present.serviceType, job.id);
-    if (present.durationMinutes && job.scheduled_start) run(deps.db, `UPDATE jobs SET scheduled_end = ? WHERE id = ?`, new Date(Date.parse(job.scheduled_start) + present.durationMinutes * 60_000).toISOString(), job.id);
+    if (present.tags.length) run(deps.db, `UPDATE jobs SET tags_json = ? WHERE id = ? AND company_id = ?`, JSON.stringify(present.tags), job.id, user.companyId);
+    if (present.notes && !job.sales_notes) run(deps.db, `UPDATE jobs SET sales_notes = ? WHERE id = ? AND company_id = ?`, present.notes, job.id, user.companyId);
+    if (present.title) run(deps.db, `UPDATE jobs SET title = ? WHERE id = ? AND company_id = ?`, present.title, job.id, user.companyId);
+    if (present.serviceType) run(deps.db, `UPDATE jobs SET service_type = ? WHERE id = ? AND company_id = ?`, present.serviceType, job.id, user.companyId);
+    if (present.durationMinutes && job.scheduled_start) run(deps.db, `UPDATE jobs SET scheduled_end = ? WHERE id = ? AND company_id = ?`, new Date(Date.parse(job.scheduled_start) + present.durationMinutes * 60_000).toISOString(), job.id, user.companyId);
     if (present.checklistTemplateId) {
-      run(deps.db, `DELETE FROM job_checklist_items WHERE job_id = ? AND completed = 0 AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.checklist_item_id = job_checklist_items.id)`, job.id);
+      run(deps.db, `DELETE FROM job_checklist_items WHERE job_id = ? AND completed = 0 AND NOT EXISTS (SELECT 1 FROM photos p WHERE p.checklist_item_id = job_checklist_items.id) AND company_id = ?`, job.id, user.companyId);
       insertChecklist(deps.db, job.id, present.checklistTemplateId);
     }
-    run(deps.db, `UPDATE jobs SET template_id = ?, updated_at = ? WHERE id = ?`, tpl.id, deps.now().toISOString(), job.id);
+    run(deps.db, `UPDATE jobs SET template_id = ?, updated_at = ? WHERE id = ? AND company_id = ?`, tpl.id, deps.now().toISOString(), job.id, user.companyId);
   });
   return { job: getJobDetail(deps.db, user, job.id) };
 }
@@ -432,21 +432,21 @@ export async function updateTask(deps: AppDeps, user: SessionUser, taskId: strin
   const row = loadTask(deps.db, user, taskId);
   const now = deps.now().toISOString();
   if (input.completed !== undefined) {
-    run(deps.db, `UPDATE tasks SET completed_at = ?, completed_by = ?, updated_at = ? WHERE id = ?`, input.completed ? now : null, input.completed ? user.id : null, now, row.id);
+    run(deps.db, `UPDATE tasks SET completed_at = ?, completed_by = ?, updated_at = ? WHERE id = ? AND company_id = ?`, input.completed ? now : null, input.completed ? user.id : null, now, row.id, user.companyId);
   }
   if (input.title !== undefined) {
     const title = str(input.title, 200);
     if (!title) throw new ApiError(400, "TITLE_REQUIRED", "What needs to be done?");
-    run(deps.db, `UPDATE tasks SET title = ?, updated_at = ? WHERE id = ?`, title, now, row.id);
+    run(deps.db, `UPDATE tasks SET title = ?, updated_at = ? WHERE id = ? AND company_id = ?`, title, now, row.id, user.companyId);
   }
-  if (input.description !== undefined) run(deps.db, `UPDATE tasks SET description = ?, updated_at = ? WHERE id = ?`, str(input.description, 2000), now, row.id);
-  if (input.dueDate !== undefined) run(deps.db, `UPDATE tasks SET due_date = ?, updated_at = ? WHERE id = ?`, cleanDue(input.dueDate), now, row.id);
+  if (input.description !== undefined) run(deps.db, `UPDATE tasks SET description = ?, updated_at = ? WHERE id = ? AND company_id = ?`, str(input.description, 2000), now, row.id, user.companyId);
+  if (input.dueDate !== undefined) run(deps.db, `UPDATE tasks SET due_date = ?, updated_at = ? WHERE id = ? AND company_id = ?`, cleanDue(input.dueDate), now, row.id, user.companyId);
   let reassigned = false;
   if (input.assigneeUserId !== undefined && canDispatch(user.role)) {
     const next = str(input.assigneeUserId, 60);
     if (next && !one(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, next, user.companyId)) throw new ApiError(400, "BAD_ASSIGNEE", "That person isn't on this company.");
     reassigned = next !== row.assignee_user_id;
-    run(deps.db, `UPDATE tasks SET assignee_user_id = ?, updated_at = ? WHERE id = ?`, next, now, row.id);
+    run(deps.db, `UPDATE tasks SET assignee_user_id = ?, updated_at = ? WHERE id = ? AND company_id = ?`, next, now, row.id, user.companyId);
   }
   const fresh = one<TaskRow>(deps.db, `SELECT * FROM tasks WHERE id = ?`, row.id)!;
   if (reassigned) await pushTaskAssigned(deps, user, fresh);
@@ -455,7 +455,7 @@ export async function updateTask(deps: AppDeps, user: SessionUser, taskId: strin
 
 export function deleteTask(deps: AppDeps, user: SessionUser, taskId: string) {
   const row = loadTask(deps.db, user, taskId);
-  run(deps.db, `UPDATE tasks SET deleted_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
+  run(deps.db, `UPDATE tasks SET deleted_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.id, user.companyId);
   return { deleted: true };
 }
 

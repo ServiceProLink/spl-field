@@ -146,7 +146,11 @@ test("scheduled texts wait, cancel cleanly, dispatch once, and record opt-out fa
   await ok(ctx, dawn.token, "POST", `/customers/${una}/conversation/simulate-reply`, { body: "STOP" });
   const blocked = await req(ctx, dawn.token, "POST", `/customers/${una}/conversation/schedule`, { body: "Should fail", scheduledFor: new Date(ctx.now.value.getTime() + 60_000).toISOString() });
   assert.equal(blocked.status, 409);
-  run(ctx.db, `UPDATE customers SET sms_opted_out = 0 WHERE id = ?`, una);
+  // Manually clearing the customer flag does not override the phone's STOP; the customer must reply START.
+  run(ctx.db, "UPDATE customers SET sms_opted_out = 0 WHERE id = ?", una);
+  const stillBlocked = await req(ctx, dawn.token, "POST", "/customers/" + una + "/conversation/schedule", { body: "Still blocked", scheduledFor: new Date(ctx.now.value.getTime() + 60_000).toISOString() });
+  assert.equal(stillBlocked.status, 409);
+  await ok(ctx, dawn.token, "POST", "/customers/" + una + "/conversation/simulate-reply", { body: "START" });
   const later = await ok(ctx, dawn.token, "POST", `/customers/${una}/conversation/schedule`, { body: "Will fail at send", scheduledFor: new Date(ctx.now.value.getTime() + 60_000).toISOString() });
   run(ctx.db, `UPDATE customers SET sms_opted_out = 1 WHERE id = ?`, una);
   ctx.now.value = new Date(ctx.now.value.getTime() + 2 * 60_000);

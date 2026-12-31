@@ -225,8 +225,8 @@ export function resolvePhotoIssueRecord(deps: AppDeps, user: SessionUser, issueI
   if (!row) throw new ApiError(404, "NOT_FOUND", "Issue not found.");
   const reopen = input.reopen === true;
   const note = typeof input.note === "string" ? input.note.trim().slice(0, 500) || null : null;
-  if (reopen) run(deps.db, `UPDATE photo_issues SET status = 'open', resolved_at = NULL, resolved_by = NULL, resolution_note = NULL WHERE id = ?`, issueId);
-  else run(deps.db, `UPDATE photo_issues SET status = 'resolved', resolved_at = ?, resolved_by = ?, resolution_note = ? WHERE id = ?`, deps.now().toISOString(), user.id, note, issueId);
+  if (reopen) run(deps.db, `UPDATE photo_issues SET status = 'open', resolved_at = NULL, resolved_by = NULL, resolution_note = NULL WHERE id = ? AND company_id = ?`, issueId, user.companyId);
+  else run(deps.db, `UPDATE photo_issues SET status = 'resolved', resolved_at = ?, resolved_by = ?, resolution_note = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), user.id, note, issueId, user.companyId);
   return getPhotoIssue(deps, user, issueId);
 }
 

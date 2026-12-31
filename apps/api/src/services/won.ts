@@ -70,7 +70,7 @@ export function markEstimateWon(deps: AppDeps, user: SessionUser, estimateId: st
   const status = before.status === "customer_approved" ? "customer_approved" : "pro_approved";
   const lead = copied.lead ?? leadFromEstimate(deps.db, user, before.id, now);
   const undo = before.won_undo_json ?? JSON.stringify({ status: before.status, pipelineStage: before.pipeline_stage, jobId: created ? copied.jobId : null, leadId: lead.leadId, leadCreated: lead.created, leadPreviousStatus: lead.previousStatus });
-  run(deps.db, `UPDATE estimates SET status = ?, pipeline_stage = ?, won_at = ?, won_by = ?, won_undo_json = ?, updated_at = ? WHERE id = ?`, status, WON_STAGE, now, user.id, undo, now, before.id);
+  run(deps.db, `UPDATE estimates SET status = ?, pipeline_stage = ?, won_at = ?, won_by = ?, won_undo_json = ?, updated_at = ? WHERE id = ? AND company_id = ?`, status, WON_STAGE, now, user.id, undo, now, before.id, user.companyId);
   const number = jobNumber(deps.db, copied.jobId);
   if (before.job_id && before.status !== "customer_approved" && before.status !== "pro_approved") emitWebhookEvent(deps.db, user.companyId, "estimate.approved", { kind: "estimate", id: before.id });
   activity(deps.db, user, before.id, "won", `Marked as a won job by ${user.name}${created ? `. Job ${number} created` : ""}. No message was sent.`, now);
@@ -100,12 +100,12 @@ export function undoEstimateWon(deps: AppDeps, user: SessionUser, estimateId: st
   const now = deps.now().toISOString();
   run(
     deps.db,
-    `UPDATE estimates SET status = ?, pipeline_stage = ?, job_id = CASE WHEN ? THEN NULL ELSE job_id END, won_at = NULL, won_by = NULL, won_undo_json = NULL, updated_at = ? WHERE id = ?`,
+    `UPDATE estimates SET status = ?, pipeline_stage = ?, job_id = CASE WHEN ? THEN NULL ELSE job_id END, won_at = NULL, won_by = NULL, won_undo_json = NULL, updated_at = ? WHERE id = ? AND company_id = ?`,
     undo.status ?? row.status,
     undo.pipelineStage ?? null,
     removedJob ? 1 : 0,
     now,
-    row.id,
+    row.id, user.companyId,
   );
   const undoLead = undo as { leadId?: string | null; leadCreated?: boolean; leadPreviousStatus?: string | null };
   if (undoLead.leadId) revertLeadWon(deps.db, user.companyId, undoLead.leadId, undoLead.leadPreviousStatus ?? null, Boolean(undoLead.leadCreated), now);

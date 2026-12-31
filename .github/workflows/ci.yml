@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck-and-tests:
+    name: Typecheck & Unit Suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install workspace dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install mobile dependencies
+        run: npm ci --prefix apps/mobile --no-audit --no-fund
+
+      - name: Typecheck monorepo
+        run: npm run typecheck
+
+      - name: Test @serviceprolink/shared
+        run: npm run test -w @serviceprolink/shared
+
+      - name: Test @serviceprolink/web
+        run: npm run test -w @serviceprolink/web
+
+      - name: Test @serviceprolink/dealsteward
+        run: npm run test -w @serviceprolink/dealsteward
+
+      - name: Test @serviceprolink/mobile
+        run: npm run test --prefix apps/mobile
+
+  api-tests:
+    name: API Tests (Core + Vision)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install workspace dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Test @serviceprolink/api (core)
+        run: npm run test:core -w @serviceprolink/api
+
+      - name: Test @serviceprolink/api (ONNX floor segmentation, isolated)
+        run: npm run test:vision -w @serviceprolink/api

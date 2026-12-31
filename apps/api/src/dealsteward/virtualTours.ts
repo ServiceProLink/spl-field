@@ -195,7 +195,7 @@ export function addScene(deps: AppDeps, user: SessionUser, tourId: string, body:
     typeof body.initialYaw === "number" ? body.initialYaw : 0,
     typeof body.initialPitch === "number" ? body.initialPitch : 0,
   );
-  run(deps.db, `UPDATE virtual_tours SET updated_at = ? WHERE id = ?`, deps.now().toISOString(), tour.id);
+  run(deps.db, `UPDATE virtual_tours SET updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), tour.id, user.companyId);
   return { tour: presentTour(deps.db, tourOrThrow(deps.db, user, tourId)) };
 }
 

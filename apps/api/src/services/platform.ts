@@ -122,6 +122,7 @@ export function allowedWhenReadOnly(method: string, path: string): boolean {
   // Asking a question only reads (plus the usage log), so a company behind the card wall can still ask "how do I add a card".
   // Saving an Ask draft (/ask/estimate-draft) is a change and stays blocked.
   if (method === "POST" && path === "/ask") return true;
+  if (method === "POST" && path === "/media/signed-urls") return true;
   return /^\/(billing|auth|account|company\/close|platform|onboarding\/status)/.test(path);
 }
 
@@ -497,8 +498,8 @@ export function acceptInvite(deps: AppDeps, token: string, password: string): { 
   const { invite } = readInvite(deps.db, token, now);
   if (password.length < 10) throw new ApiError(400, "WEAK_PASSWORD", "Use at least 10 characters.");
   tx(deps.db, () => {
-    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?`, hashPassword(password), invite.user_id);
-    run(deps.db, `UPDATE invites SET accepted_at = ? WHERE id = ?`, now.toISOString(), invite.id);
+    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ? AND company_id = ?`, hashPassword(password), invite.user_id, invite.company_id);
+    run(deps.db, `UPDATE invites SET accepted_at = ? WHERE id = ? AND company_id = ?`, now.toISOString(), invite.id, invite.company_id);
   });
   return { userId: invite.user_id };
 }
@@ -623,7 +624,20 @@ export function isPlatformAdmin(db: DB, userId: string): boolean {
 /** Marks platform admins from PLATFORM_ADMIN_EMAILS (comma list). SPL staff only. */
 export function syncPlatformAdmins(db: DB): void {
   const emails = (process.env.PLATFORM_ADMIN_EMAILS || "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
-  for (const email of emails) run(db, `UPDATE users SET platform_admin = 1 WHERE lower(email) = ? AND active = 1`, email);
+  // Emails are not verified: any contractor can invite an address. Only SPL's own partner company can grant this role.
+  const trusted = one<{ id: string }>(db, `SELECT c.id FROM companies c
+    WHERE c.slug = 'serviceprolink' AND (
+      EXISTS (SELECT 1 FROM subscriptions s WHERE s.company_id = c.id AND s.plan = 'partner')
+      OR EXISTS (SELECT 1 FROM users u WHERE u.company_id = c.id AND u.platform_admin = 1)
+    )`)?.id ?? null;
+  tx(db, () => {
+    for (const email of emails) {
+      // Remove grants the old email-only sync may have made in other companies. Other manual admins are untouched.
+      run(db, `UPDATE users SET platform_admin = 0
+        WHERE lower(email) = ? AND platform_admin = 1 AND (company_id IS NULL OR company_id IS NOT ?)`, email, trusted);
+      if (trusted) run(db, `UPDATE users SET platform_admin = 1 WHERE lower(email) = ? AND active = 1 AND company_id = ?`, email, trusted);
+    }
+  });
 }
 
 /** Company list for SPL. Metadata and counts only; no customer records. */
@@ -881,14 +895,14 @@ export function deleteMyAccount(deps: AppDeps, user: SessionUser, input: Record<
   tx(deps.db, () => {
     run(
       deps.db,
-      `UPDATE users SET name = 'Deleted user', email = ?, phone = NULL, notes = NULL, password_hash = ?, active = 0, platform_admin = 0, deleted_at = ?, hourly_rate = NULL WHERE id = ?`,
+      `UPDATE users SET name = 'Deleted user', email = ?, phone = NULL, notes = NULL, password_hash = ?, token_version = token_version + 1, active = 0, platform_admin = 0, deleted_at = ?, hourly_rate = NULL WHERE id = ? AND company_id = ?`,
       `deleted+${user.id}@invalid.serviceprolink`,
       hashPassword(randomBytes(24).toString("hex")),
       now.toISOString(),
-      user.id,
+      user.id, user.companyId,
     );
-    run(deps.db, `DELETE FROM invites WHERE user_id = ?`, user.id);
-    run(deps.db, `DELETE FROM crew_members WHERE user_id = ?`, user.id);
+    run(deps.db, `DELETE FROM invites WHERE user_id = ? AND company_id = ?`, user.id, user.companyId);
+    run(deps.db, `DELETE FROM crew_members WHERE user_id = ? AND company_id = ?`, user.id, user.companyId);
     audit(deps.db, user.companyId, user.id, "user_deleted", {}, now);
   });
   return { deleted: true };

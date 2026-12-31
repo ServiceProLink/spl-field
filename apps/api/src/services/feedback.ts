@@ -109,7 +109,7 @@ export function updateFeedback(deps: AppDeps, user: SessionUser, feedbackId: str
   if (!row || (!access.platform && row.company_id !== user.companyId)) throw new ApiError(404, "NOT_FOUND", "Feedback not found.");
   const status = String(input.status ?? "");
   if (!FEEDBACK_STATUSES.includes(status as (typeof FEEDBACK_STATUSES)[number])) throw new ApiError(400, "BAD_STATUS", "Status must be new, reviewed or done.");
-  run(deps.db, `UPDATE feedback SET status = ?, updated_at = ?, updated_by = ? WHERE id = ?`, status, deps.now().toISOString(), user.id, feedbackId);
+  run(deps.db, `UPDATE feedback SET status = ?, updated_at = ?, updated_by = ? WHERE id = ? AND company_id = ?`, status, deps.now().toISOString(), user.id, feedbackId, row.company_id);
   return { ok: true, status };
 }
 

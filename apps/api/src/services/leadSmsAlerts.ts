@@ -1,3 +1,4 @@
+import { phoneOptedOut } from "../smsOptOut";
 import { isPublicDemoCompany } from "../publicDemoIds";
 import { normalizePhone, displayPhone, canDispatch } from "@serviceprolink/shared";
 import { one, run } from "../db";
@@ -104,6 +105,10 @@ async function deliver(deps: AppDeps, companyId: string, message: string): Promi
     });
     contactId = found.contactId;
     run(deps.db, `UPDATE companies SET lead_sms_alert_contact_id = ? WHERE id = ? AND lead_sms_alert_phone = ?`, contactId, companyId, row.lead_sms_alert_phone);
+  }
+  if (phoneOptedOut(deps.db, companyId, row.lead_sms_alert_phone)) {
+    console.log("lead text alert skipped: recipient opted out");
+    return false;
   }
   await client.sendSms({ locationId, contactId, message, fromNumber: conn?.sms_from_number ?? "" });
   return true;

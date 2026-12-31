@@ -223,7 +223,7 @@ export async function updateWebhook(deps: AppDeps, user: SessionUser, webhookId:
   const events = input.events === undefined ? parseEvents(row.events_json) : cleanEvents(input.events);
   const targetUrl = input.targetUrl === undefined || input.targetUrl === row.target_url ? row.target_url : await cleanUrl(input.targetUrl);
   const enabled = input.enabled === undefined ? row.enabled : input.enabled ? 1 : 0;
-  run(deps.db, "UPDATE outbound_webhooks SET name = ?, target_url = ?, events_json = ?, enabled = ?, updated_at = ? WHERE id = ?", name, targetUrl, JSON.stringify(events), enabled, deps.now().toISOString(), row.id);
+  run(deps.db, "UPDATE outbound_webhooks SET name = ?, target_url = ?, events_json = ?, enabled = ?, updated_at = ? WHERE id = ? AND company_id = ?", name, targetUrl, JSON.stringify(events), enabled, deps.now().toISOString(), row.id, user.companyId);
   return { webhook: presentWebhook(deps.db, loadWebhook(deps.db, user, row.id)) };
 }
 
@@ -231,7 +231,7 @@ export function rotateOutboundWebhookSecret(deps: AppDeps, user: SessionUser, we
   assertAdmin(deps.db, user, true);
   const row = loadWebhook(deps.db, user, webhookId);
   const secret = newSecret();
-  run(deps.db, "UPDATE outbound_webhooks SET signing_secret = ?, updated_at = ? WHERE id = ?", encryptSecret(secret), deps.now().toISOString(), row.id);
+  run(deps.db, "UPDATE outbound_webhooks SET signing_secret = ?, updated_at = ? WHERE id = ? AND company_id = ?", encryptSecret(secret), deps.now().toISOString(), row.id, user.companyId);
   return { webhook: presentWebhook(deps.db, loadWebhook(deps.db, user, row.id)), secret };
 }
 
@@ -250,8 +250,8 @@ export function deleteWebhook(db: DB, user: SessionUser, webhookId: string) {
   assertAdmin(db, user, true);
   const row = loadWebhook(db, user, webhookId);
   tx(db, () => {
-    run(db, "DELETE FROM outbound_webhook_deliveries WHERE webhook_id = ?", row.id);
-    run(db, "DELETE FROM outbound_webhooks WHERE id = ?", row.id);
+    run(db, "DELETE FROM outbound_webhook_deliveries WHERE webhook_id = ? AND company_id = ?", row.id, user.companyId);
+    run(db, "DELETE FROM outbound_webhooks WHERE id = ? AND company_id = ?", row.id, user.companyId);
   });
   return { ok: true };
 }

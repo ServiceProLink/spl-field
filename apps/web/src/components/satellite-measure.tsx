@@ -128,10 +128,29 @@ export function SatelliteMeasure({
       LRef.current = L;
       const map = L.map(host.current, { maxZoom: 21, zoomControl: true, doubleClickZoom: false });
       mapRef.current = map;
-      const tiles = L.tileLayer(esriTileUrl("tile"), { attribution: IMAGERY.attribution, maxZoom: 21, maxNativeZoom: 19 });
+      let initialTiles = "";
+      let initialLabels = "";
+      try {
+        [initialTiles, initialLabels] = await Promise.all([esriTileUrl("tile"), esriTileUrl("labels")]);
+      } catch {
+        setMapNote("Some imagery tiles didn't load. Zoom out a step or try again.");
+      }
+      if (cancelled) { map.remove(); return; }
+      const tiles = L.tileLayer(initialTiles, { attribution: IMAGERY.attribution, maxZoom: 21, maxNativeZoom: 19 });
       tiles.on("tileerror", () => setMapNote("Some imagery tiles didn't load. Zoom out a step or try again."));
-      tiles.addTo(map);
-      L.tileLayer(esriTileUrl("labels"), { maxZoom: 21, maxNativeZoom: 19, opacity: 0.8 }).addTo(map);
+      if (initialTiles) tiles.addTo(map);
+      const labels = L.tileLayer(initialLabels, { maxZoom: 21, maxNativeZoom: 19, opacity: 0.8 });
+      if (initialLabels) labels.addTo(map);
+      const refreshTiles = setInterval(() => {
+        void Promise.all([esriTileUrl("tile"), esriTileUrl("labels")]).then(([tileUrl, labelUrl]) => {
+          if (cancelled) return;
+          tiles.setUrl(tileUrl);
+          labels.setUrl(labelUrl);
+          if (!map.hasLayer(tiles)) tiles.addTo(map);
+          if (!map.hasLayer(labels)) labels.addTo(map);
+        }).catch(() => undefined);
+      }, 8 * 60_000);
+      map.on("unload", () => clearInterval(refreshTiles));
       layerRef.current = L.layerGroup().addTo(map);
       // The dialog lays out after the map is created; keep Leaflet's size in step so every tile loads.
       const observer = new ResizeObserver(() => map.invalidateSize());

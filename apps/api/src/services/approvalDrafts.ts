@@ -122,7 +122,7 @@ export function queueInvoiceReminders(deps: AppDeps, companyId: string): number 
   const balances = invoiceBalances(db, companyId);
   const open = new Set(balances.filter((item) => item.balance > 0.004).map((item) => item.id));
   for (const draft of many<{ id: string; ref_id: string }>(db, `SELECT id, ref_id FROM approval_drafts WHERE company_id = ? AND kind = 'invoice_reminder' AND status = 'pending'`, companyId)) {
-    if (!open.has(draft.ref_id)) run(db, `UPDATE approval_drafts SET status = 'canceled', decided_at = ? WHERE id = ?`, now.toISOString(), draft.id);
+    if (!open.has(draft.ref_id)) run(db, `UPDATE approval_drafts SET status = 'canceled', decided_at = ? WHERE id = ? AND company_id = ?`, now.toISOString(), draft.id, companyId);
   }
   const textRow = setting(db, companyId, "invoice_reminder", "text");
   const emailRow = setting(db, companyId, "invoice_reminder", "email");
@@ -280,16 +280,16 @@ export async function approveDraft(deps: AppDeps, user: SessionUser, draftId: st
     attachmentName: null,
     actorId: user.id,
   });
-  if (row.kind === "invoice_reminder") run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ?`, row.ref_id, result.id);
+  if (row.kind === "invoice_reminder") run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ? AND company_id = ?`, row.ref_id, result.id, user.companyId);
   run(
     deps.db,
-    `UPDATE approval_drafts SET status = 'approved', body = ?, decided_by = ?, decided_at = ?, outbox_id = ?, result_status = ? WHERE id = ?`,
+    `UPDATE approval_drafts SET status = 'approved', body = ?, decided_by = ?, decided_at = ?, outbox_id = ?, result_status = ? WHERE id = ? AND company_id = ?`,
     body,
     user.id,
     deps.now().toISOString(),
     result.id,
     result.status,
-    row.id,
+    row.id, user.companyId,
   );
   return { draft: present(deps.db, { ...row, status: "approved", body, result_status: result.status, decided_at: deps.now().toISOString() }), delivery: result.status, reason: result.reason };
 }
@@ -297,7 +297,7 @@ export async function approveDraft(deps: AppDeps, user: SessionUser, draftId: st
 export function skipDraft(deps: AppDeps, user: SessionUser, draftId: string) {
   assertOffice(user);
   const row = loadDraft(deps.db, user, draftId);
-  run(deps.db, `UPDATE approval_drafts SET status = 'skipped', decided_by = ?, decided_at = ? WHERE id = ?`, user.id, deps.now().toISOString(), row.id);
+  run(deps.db, `UPDATE approval_drafts SET status = 'skipped', decided_by = ?, decided_at = ? WHERE id = ? AND company_id = ?`, user.id, deps.now().toISOString(), row.id, user.companyId);
   return { draft: present(deps.db, { ...row, status: "skipped" }) };
 }
 
@@ -386,7 +386,7 @@ export function queueReviewDrafts(deps: AppDeps, companyId: string): number {
   for (const job of jobs) {
     const c = customer(deps.db, job.customer_id);
     const channel = textable(c) ? "text" : c?.email ? "email" : null;
-    run(deps.db, `UPDATE jobs SET review_requested_at = ? WHERE id = ?`, deps.now().toISOString(), job.id);
+    run(deps.db, `UPDATE jobs SET review_requested_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), job.id, companyId);
     if (!channel) continue;
     const fullJob = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ? AND company_id = ?`, job.id, companyId);
     const copy = fullJob ? buildReviewRequestCopy(deps, fullJob, c?.first_name || "there") : null;

@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { Image, Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { Text } from "../i18n";
 import Svg, { Circle, Polygon, Polyline } from "react-native-svg";
-import { api, apiUrl, getToken } from "../api";
+import { api, apiUrl } from "../api";
+import { mediaUrls } from "../media";
 import type { EstimateLine } from "../office/types";
 import { confirmAction, ui } from "../office/ui";
 import { OptionPicker } from "../office/OptionPicker";
@@ -14,7 +15,7 @@ import { OptionPicker } from "../office/OptionPicker";
  * Tap corners on the image, finish the area, save, then put the total sq ft on a line. The server recomputes every sq ft.
  */
 const TILE = 256;
-const TILE_URL = (z: number, x: number, y: number, token: string | null) => `${apiUrl()}/maps/esri/tile/${z}/${y}/${x}${token ? `?access_token=${encodeURIComponent(token)}` : ""}`;
+const TILE_URL = (z: number, x: number, y: number, signed: string) => apiUrl() + "/maps/esri/tile/" + z + "/" + y + "/" + x + signed.slice(signed.indexOf("?"));
 const MIN_ZOOM = 16;
 const MAX_ZOOM = 20;
 const COLORS = ["#ff7a1a", "#22c55e", "#3b82f6", "#e11d48", "#a855f7", "#eab308"];
@@ -56,7 +57,21 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
   const [tileToken, setTileToken] = useState<string | null>(null);
 
   useEffect(() => {
-    void getToken().then(setTileToken);
+    let live = true;
+    const load = () => {
+      void mediaUrls.get("/maps/esri").then((url) => { if (live) setTileToken(url); }).catch(() => {
+        if (live) setError("Satellite imagery didn't load. Check your connection and try again.");
+      });
+    };
+    load();
+    const timer = setInterval(load, 8 * 60_000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, []);
+
+  useEffect(() => {
     void (async () => {
       const [list, spot] = await Promise.all([
         api<{ areas: Area[] }>(`/estimates/${estimateId}/measurements`).catch(() => ({ areas: [] as Area[] })),
@@ -186,9 +201,9 @@ export function MeasureScreen({ estimateId, address, optionId, lines, onBack, on
         style={{ width: size, height: size, overflow: "hidden", borderRadius: 10, backgroundColor: "#1c2733", marginTop: 10, alignSelf: "center" }}
       >
         <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, width: size, height: size }}>
-          {tiles.map((t) => (
+          {tileToken ? tiles.map((t) => (
             <Image key={t.key} source={{ uri: TILE_URL(t.z, t.x, t.y, tileToken) }} style={{ position: "absolute", left: t.dx, top: t.dy, width: TILE, height: TILE }} />
-          ))}
+          )) : null}
           <Svg width={size} height={size} style={{ position: "absolute", left: 0, top: 0 }}>
             {areas.map((a, i) => (a.points.length >= 3 ? <Polygon key={a.id} points={pts(a.points)} fill={COLORS[i % COLORS.length]} fillOpacity={0.25} stroke={COLORS[i % COLORS.length]} strokeWidth={3} /> : null))}
             {areas.flatMap((a) => (a.cutouts ?? []).map((cutout) => cutout.points.length >= 3 ? <Polygon key={cutout.id} points={pts(cutout.points)} fill="#fdecee" fillOpacity={0.7} stroke="#c41e3a" strokeWidth={2} strokeDasharray="6 4" /> : null))}

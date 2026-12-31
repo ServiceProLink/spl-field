@@ -22,6 +22,10 @@ const MAX_BYTES = 8_000_000;
 const MAX_EDGE = 1600;
 const MODEL_EDGE = 512;
 const TIMEOUT_MS = 12_000;
+function segmentTimeoutMs(): number {
+  const raw = Number(process.env.FLOOR_SEGMENT_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw >= 1_000 ? raw : TIMEOUT_MS;
+}
 const MODEL_SHA256 = "79209c2663c66b35af907b9bfeab79570d396ab7c4d0c22a54814288538a8d1b";
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
@@ -820,7 +824,7 @@ export async function segmentFloorPhoto(input: Record<string, unknown>): Promise
   let mode: FloorSegmentResult["mode"] = "heuristic";
   let mask: Float32Array;
   try {
-    const prob = await enqueue(() => withTimeout(runSegformer(raster), TIMEOUT_MS));
+    const prob = await enqueue(() => withTimeout(runSegformer(raster), segmentTimeoutMs()));
     if (prob) {
       mask = refineFloorMask(prob, raster.rgb, raster.width, raster.height);
       mode = "segformer";

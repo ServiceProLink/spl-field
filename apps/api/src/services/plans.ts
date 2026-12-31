@@ -47,7 +47,7 @@ export function savePlanTemplate(deps: AppDeps, user: SessionUser, templateId: s
   const existing = templateId ? one<TemplateRow>(deps.db, `SELECT * FROM service_plan_templates WHERE id = ? AND company_id = ?`, templateId, user.companyId) : null;
   if (templateId && !existing) throw new ApiError(404, "NOT_FOUND", "Plan not found.");
   if (input.archived === true && existing) {
-    run(deps.db, `UPDATE service_plan_templates SET archived = 1, updated_at = ? WHERE id = ?`, deps.now().toISOString(), existing.id);
+    run(deps.db, `UPDATE service_plan_templates SET archived = 1, updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), existing.id, user.companyId);
     return { template: presentTemplate({ ...existing, archived: 1 }) };
   }
   const name = str(input.name, 120) ?? existing?.name;
@@ -64,8 +64,8 @@ export function savePlanTemplate(deps: AppDeps, user: SessionUser, templateId: s
   const billing = freq(input.billingFrequency, freq(existing?.billing_frequency));
   const description = str(input.description, 2000) ?? existing?.description ?? "";
   if (existing) {
-    run(deps.db, `UPDATE service_plan_templates SET name = ?, description = ?, visits_per_year = ?, billing_frequency = ?, price = ?, discount_percent = ?, duration_months = ?, updated_at = ? WHERE id = ?`,
-      name, description, visits, billing, roundMoney(price), discount, duration, now, existing.id);
+    run(deps.db, `UPDATE service_plan_templates SET name = ?, description = ?, visits_per_year = ?, billing_frequency = ?, price = ?, discount_percent = ?, duration_months = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
+      name, description, visits, billing, roundMoney(price), discount, duration, now, existing.id, user.companyId);
   }
   const rowId = existing?.id ?? id("plant");
   if (!existing) {
@@ -172,10 +172,10 @@ export function cancelPlan(deps: AppDeps, user: SessionUser, planId: string) {
   if (!plan) throw new ApiError(404, "NOT_FOUND", "Plan not found.");
   const now = deps.now().toISOString();
   tx(deps.db, () => {
-    run(deps.db, `UPDATE customer_plans SET status = 'canceled', canceled_at = ?, next_bill_date = NULL WHERE id = ?`, now, plan.id);
-    run(deps.db, `UPDATE tasks SET deleted_at = ? WHERE plan_id = ? AND completed_at IS NULL AND deleted_at IS NULL`, now, plan.id);
-    run(deps.db, `UPDATE plan_visits SET status = 'canceled' WHERE plan_id = ? AND status = 'due'`, plan.id);
-    run(deps.db, `UPDATE plan_charges SET status = 'void' WHERE plan_id = ? AND status = 'due'`, plan.id);
+    run(deps.db, `UPDATE customer_plans SET status = 'canceled', canceled_at = ?, next_bill_date = NULL WHERE id = ? AND company_id = ?`, now, plan.id, user.companyId);
+    run(deps.db, `UPDATE tasks SET deleted_at = ? WHERE plan_id = ? AND completed_at IS NULL AND deleted_at IS NULL AND company_id = ?`, now, plan.id, user.companyId);
+    run(deps.db, `UPDATE plan_visits SET status = 'canceled' WHERE plan_id = ? AND status = 'due' AND company_id = ?`, plan.id, user.companyId);
+    run(deps.db, `UPDATE plan_charges SET status = 'void' WHERE plan_id = ? AND status = 'due' AND company_id = ?`, plan.id, user.companyId);
   });
   return { plan: presentPlan(deps.db, one<PlanRow>(deps.db, `SELECT * FROM customer_plans WHERE id = ?`, plan.id)!) };
 }
@@ -193,7 +193,7 @@ export function settlePlanCharge(deps: AppDeps, user: SessionUser, chargeId: str
     const method = ["cash", "check", "card", "other"].includes(String(input.method)) ? String(input.method) : "other";
     paymentId = insertPayment(deps.db, { company_id: user.companyId, invoice_id: null, estimate_id: null, job_id: null, purpose: "plan", method, provider: "manual", provider_ref: null, amount: charge.amount, application_fee: 0, processing_fee: 0, fee_rate: null, status: "succeeded", note: `Service plan payment (recorded by office)`, payer_name: null, recorded_by: user.id, created_at: deps.now().toISOString() });
   }
-  run(deps.db, `UPDATE plan_charges SET status = ?, payment_id = ? WHERE id = ?`, action, paymentId, charge.id);
+  run(deps.db, `UPDATE plan_charges SET status = ?, payment_id = ? WHERE id = ? AND company_id = ?`, action, paymentId, charge.id, user.companyId);
   return { plan: presentPlan(deps.db, one<PlanRow>(deps.db, `SELECT * FROM customer_plans WHERE id = ?`, charge.plan_id)!) };
 }
 
@@ -218,13 +218,13 @@ export function runPlanBilling(deps: AppDeps, companyId: string): number {
         status = declined ? "due" : "paid";
         note = declined ? `DEMO auto-bill declined on ${card.brand} ending ${card.last4}. Follow up with the customer.` : `DEMO auto-bill on ${card.brand} ending ${card.last4}. No money moved.`;
         paymentId = insertPayment(deps.db, { company_id: companyId, invoice_id: null, estimate_id: null, job_id: null, purpose: "plan", method: "card", provider: "demo", provider_ref: null, amount: plan.price, application_fee: 0, processing_fee: 0, fee_rate: null, status: declined ? "failed" : "succeeded", note, payer_name: null, recorded_by: null, created_at: now });
-        run(deps.db, `UPDATE payments SET card_id = ? WHERE id = ?`, card.id, paymentId);
+        run(deps.db, `UPDATE payments SET card_id = ? WHERE id = ? AND company_id = ?`, card.id, paymentId, companyId);
       }
       run(deps.db, `INSERT INTO plan_charges (id, plan_id, company_id, amount, status, payment_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id("pchg"), plan.id, companyId, plan.price, status, status === "paid" ? paymentId : null, note, now);
       const months = periodMonths(f);
       let next: string | null = months ? addMonthsKey(plan.next_bill_date!, months) : null;
       if (next && plan.end_date && next > plan.end_date) next = null;
-      run(deps.db, `UPDATE customer_plans SET next_bill_date = ? WHERE id = ?`, next, plan.id);
+      run(deps.db, `UPDATE customer_plans SET next_bill_date = ? WHERE id = ? AND company_id = ?`, next, plan.id, companyId);
     });
     count += 1;
   }

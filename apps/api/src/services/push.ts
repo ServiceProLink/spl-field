@@ -60,8 +60,8 @@ export function registerPushToken(deps: AppDeps, user: SessionUser, input: Recor
 
 export function unregisterPushToken(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   const token = typeof input.token === "string" ? input.token.trim() : "";
-  if (token) run(deps.db, `DELETE FROM push_tokens WHERE token = ? AND user_id = ?`, token, user.id);
-  else run(deps.db, `DELETE FROM push_tokens WHERE user_id = ?`, user.id);
+  if (token) run(deps.db, `DELETE FROM push_tokens WHERE token = ? AND user_id = ? AND company_id = ?`, token, user.id, user.companyId);
+  else run(deps.db, `DELETE FROM push_tokens WHERE user_id = ? AND company_id = ?`, user.id, user.companyId);
   return { ok: true };
 }
 
@@ -83,7 +83,7 @@ export function myAlerts(db: DB, user: SessionUser) {
 }
 
 export function markAlertsRead(deps: AppDeps, user: SessionUser) {
-  run(deps.db, `UPDATE push_log SET read_at = ? WHERE user_id = ? AND read_at IS NULL`, deps.now().toISOString(), user.id);
+  run(deps.db, `UPDATE push_log SET read_at = ? WHERE user_id = ? AND read_at IS NULL AND company_id = ?`, deps.now().toISOString(), user.id, user.companyId);
   return { ok: true };
 }
 
@@ -436,8 +436,8 @@ export function savePushSettings(deps: AppDeps, user: SessionUser, input: Record
 export function setDevicePush(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   const token = typeof input.token === "string" ? input.token.trim() : "";
   const enabled = input.enabled !== false;
-  if (token) run(deps.db, `UPDATE push_tokens SET enabled = ?, updated_at = ? WHERE token = ? AND user_id = ?`, enabled ? 1 : 0, deps.now().toISOString(), token, user.id);
-  else run(deps.db, `UPDATE push_tokens SET enabled = ?, updated_at = ? WHERE user_id = ?`, enabled ? 1 : 0, deps.now().toISOString(), user.id);
+  if (token) run(deps.db, `UPDATE push_tokens SET enabled = ?, updated_at = ? WHERE token = ? AND user_id = ? AND company_id = ?`, enabled ? 1 : 0, deps.now().toISOString(), token, user.id, user.companyId);
+  else run(deps.db, `UPDATE push_tokens SET enabled = ?, updated_at = ? WHERE user_id = ? AND company_id = ?`, enabled ? 1 : 0, deps.now().toISOString(), user.id, user.companyId);
   return pushSettings(deps.db, user);
 }
 

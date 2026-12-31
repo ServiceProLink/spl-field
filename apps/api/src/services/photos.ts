@@ -39,7 +39,7 @@ export function saveEstimatePhoto(deps: AppDeps, user: SessionUser, estimateId: 
   writeFileSync(storagePath, bytes);
   const now = deps.now().toISOString();
   run(deps.db, `INSERT INTO estimate_photos (id, company_id, estimate_id, category, caption, storage_path, content_type, taken_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, photoId, user.companyId, estimate.id, category, caption || null, storagePath, contentType, user.id, now);
-  run(deps.db, `UPDATE estimates SET updated_at = ? WHERE id = ?`, now, estimate.id);
+  run(deps.db, `UPDATE estimates SET updated_at = ? WHERE id = ? AND company_id = ?`, now, estimate.id, user.companyId);
   // If the estimate already became a job, the photo goes on the job too.
   const jobId = (estimate as { jobId?: string | null }).jobId ?? null;
   if (jobId) copyPhotoToJob(deps, estimate.id, jobId, photoId);

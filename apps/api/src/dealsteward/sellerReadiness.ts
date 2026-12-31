@@ -134,7 +134,7 @@ export function updateSellerReadinessLink(deps: AppDeps, user: SessionUser, body
   const enabled = typeof body.enabled === "boolean" ? (body.enabled ? 1 : 0) : row.enabled;
   run(
     deps.db,
-    `UPDATE dealsteward_seller_readiness_links SET enabled = ?, display_name = ?, brand_color = ?, headline = ?, contact_phone = ?, contact_email = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE dealsteward_seller_readiness_links SET enabled = ?, display_name = ?, brand_color = ?, headline = ?, contact_phone = ?, contact_email = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
     enabled,
     body.displayName === undefined ? row.display_name : text(body.displayName, 80) || null,
     body.brandColor === undefined ? row.brand_color : color(body.brandColor),
@@ -142,7 +142,7 @@ export function updateSellerReadinessLink(deps: AppDeps, user: SessionUser, body
     body.contactPhone === undefined ? row.contact_phone : text(body.contactPhone, 30) || null,
     body.contactEmail === undefined ? row.contact_email : text(body.contactEmail, 120) || null,
     deps.now().toISOString(),
-    row.id,
+    row.id, user.companyId,
   );
   return { link: presentLink(deps, linkForAgent(deps, user.companyId, user.id)!) };
 }

@@ -1,7 +1,8 @@
 import { featureOn } from "../features";
 import { queueReviewDrafts, reviewDelayMs, reviewDraftSettings } from "../approvalDrafts";
-import { canDispatch, canManageWorkspace, isStopKeyword, isWithinSendWindow, zonedParts } from "@serviceprolink/shared";
-import { customerDoNotCall, requireAutomationConsent } from "../consentRecords";
+import { canDispatch, canManageWorkspace, isStartKeyword, isStopKeyword, isWithinSendWindow, zonedParts } from "@serviceprolink/shared";
+import { customerDoNotCall, logOptOut, requireAutomationConsent } from "../consentRecords";
+import { phoneOptedOut } from "../../smsOptOut";
 import { id, many, one, run, type DB } from "../../db";
 import { loadUser } from "../access";
 import { ghlDelivery, withStopFooter } from "../compliance";
@@ -514,8 +515,8 @@ export function startAiConversation(deps: AppDeps, companyId: string, leadId: st
     if (lead.notes) logMessage(deps, { companyId, conversationId, direction: "in", author: "lead", body: lead.notes, delivery: "received" });
     await respond(deps, conversationId, { first: true });
     const elapsed = Math.max(0, Date.now() - started);
-    run(deps.db, `UPDATE ai_conversations SET first_response_ms = ? WHERE id = ?`, elapsed, conversationId);
-    run(deps.db, `UPDATE leads SET status = CASE WHEN status = 'New Lead' THEN 'First Contact' ELSE status END, last_activity_at = ?, updated_at = ? WHERE id = ?`, now, now, leadId);
+    run(deps.db, `UPDATE ai_conversations SET first_response_ms = ? WHERE id = ? AND company_id = ?`, elapsed, conversationId, companyId);
+    run(deps.db, `UPDATE leads SET status = CASE WHEN status = 'New Lead' THEN 'First Contact' ELSE status END, last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, now, now, leadId, companyId);
     return conversationId;
   })().finally(() => starting.delete(key));
   starting.set(key, promise);
@@ -740,7 +741,7 @@ async function respond(deps: AppDeps, conversationId: string, options: { first?:
   const first = lead?.first_name && lead.first_name !== "Lead" ? lead.first_name : "there";
   const set = (fields: Partial<Record<"status" | "step" | "facts_json" | "offered_slots_json" | "estimate_id" | "handoff_reason", string | null>>) => {
     const keys = Object.keys(fields);
-    run(deps.db, `UPDATE ai_conversations SET ${keys.map((key) => `${key} = ?`).join(", ")}, updated_at = ? WHERE id = ?`, ...keys.map((key) => fields[key as keyof typeof fields] ?? null), stamp, row.id);
+    run(deps.db, `UPDATE ai_conversations SET ${keys.map((key) => `${key} = ?`).join(", ")}, updated_at = ? WHERE id = ? AND company_id = ?`, ...keys.map((key) => fields[key as keyof typeof fields] ?? null), stamp, row.id, row.company_id);
     Object.assign(row, fields);
   };
   const handoff = async (reason: string, message: string) => {
@@ -753,7 +754,6 @@ async function respond(deps: AppDeps, conversationId: string, options: { first?:
   if (inbound && optedOut(inbound)) {
     set({ status: "closed", handoff_reason: "Lead opted out (STOP). AI rep stopped." });
     discardPendingDrafts(deps, row.id, null);
-    if (row.customer_id) run(deps.db, `UPDATE customers SET sms_opted_out = 1 WHERE id = ?`, row.customer_id);
     return;
   }
   if (row.channel === "call" && customerDoNotCall(deps.db, row.company_id, row.customer_id)) {
@@ -832,12 +832,12 @@ async function book(deps: AppDeps, row: ConversationRow, settings: AiSettings, l
   if (estimatorId && conflictsFor(deps.db, row.company_id, estimatorId, slot.start, slot.end).length) {
     const fresh = routedSlots(deps.db, row.company_id, settings, deps.now(), facts, lead, [slot.start]);
     if (!fresh.length) {
-      run(deps.db, `UPDATE ai_conversations SET status = 'handed_off', handoff_reason = 'Picked time was taken and no other slot fit', updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
+      run(deps.db, `UPDATE ai_conversations SET status = 'handed_off', handoff_reason = 'Picked time was taken and no other slot fit', updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.id, row.company_id);
       row.status = "handed_off";
       await say(deps, row, settings, "Sorry, that time was just taken. I'll have the office reach out to find another time.");
       return;
     }
-    run(deps.db, `UPDATE ai_conversations SET offered_slots_json = ?, updated_at = ? WHERE id = ?`, JSON.stringify(fresh), deps.now().toISOString(), row.id);
+    run(deps.db, `UPDATE ai_conversations SET offered_slots_json = ?, updated_at = ? WHERE id = ? AND company_id = ?`, JSON.stringify(fresh), deps.now().toISOString(), row.id, row.company_id);
     row.offered_slots_json = JSON.stringify(fresh);
     await say(deps, row, settings, `Sorry, that time was just taken. ${offerText(settings, fresh, defaultName)}`);
     return;
@@ -863,16 +863,16 @@ async function book(deps: AppDeps, row: ConversationRow, settings: AiSettings, l
   }) as { id: string; number: string };
   const stamp = deps.now().toISOString();
   // Held, not booked: the office confirms (or reschedules/declines) before it counts.
-  run(deps.db, `UPDATE estimates SET pipeline_stage = 'Pending confirmation', booking_hold = 'pending', route_note = ? WHERE id = ?`, routeNoteJson(slot.reason ? { start: slot.start, end: slot.end, label: slot.label, estimatorId: estimatorId ?? null, estimatorName, miles: slot.miles ?? null, reason: slot.reason, nearby: slot.nearby ?? [], place: slot.place ?? null } : null, "AI rep", deps.now()), estimate.id);
+  run(deps.db, `UPDATE estimates SET pipeline_stage = 'Pending confirmation', booking_hold = 'pending', route_note = ? WHERE id = ? AND company_id = ?`, routeNoteJson(slot.reason ? { start: slot.start, end: slot.end, label: slot.label, estimatorId: estimatorId ?? null, estimatorName, miles: slot.miles ?? null, reason: slot.reason, nearby: slot.nearby ?? [], place: slot.place ?? null } : null, "AI rep", deps.now()), estimate.id, row.company_id);
   // Keep the town / ZIP the lead gave on the customer so the hold has a map location.
-  run(deps.db, `UPDATE customers SET city = COALESCE(NULLIF(city, ''), ?), postal_code = COALESCE(NULLIF(postal_code, ''), ?) WHERE id = (SELECT customer_id FROM estimates WHERE id = ?)`, facts.city ?? null, facts.postalCode ?? null, estimate.id);
+  run(deps.db, `UPDATE customers SET city = COALESCE(NULLIF(city, ''), ?), postal_code = COALESCE(NULLIF(postal_code, ''), ?) WHERE id = (SELECT customer_id FROM estimates WHERE id = ?) AND company_id = ?`, facts.city ?? null, facts.postalCode ?? null, estimate.id, row.company_id);
   if (!lead.customer_id) {
     const created = one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM estimates WHERE id = ?`, estimate.id);
-    if (created) run(deps.db, `UPDATE leads SET customer_id = ? WHERE id = ?`, created.customer_id, lead.id);
+    if (created) run(deps.db, `UPDATE leads SET customer_id = ? WHERE id = ? AND company_id = ?`, created.customer_id, lead.id, row.company_id);
   }
   run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, NULL, 'ai_hold', ?, ?)`, id("eact"), row.company_id, estimate.id, `AI rep is holding ${slot.label} with ${estimatorName} for lead ${lead.number}.${slot.reason ? ` Why: ${slot.reason}.` : ""} Waiting for the office to confirm.`, stamp);
-  run(deps.db, `UPDATE leads SET notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, `\nAI rep is holding ${estimate.number} for ${slot.label} (office to confirm).`, stamp, stamp, lead.id);
-  run(deps.db, `UPDATE ai_conversations SET status = 'pending_confirmation', step = 'hold', estimate_id = ?, updated_at = ? WHERE id = ?`, estimate.id, stamp, row.id);
+  run(deps.db, `UPDATE leads SET notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, `\nAI rep is holding ${estimate.number} for ${slot.label} (office to confirm).`, stamp, stamp, lead.id, row.company_id);
+  run(deps.db, `UPDATE ai_conversations SET status = 'pending_confirmation', step = 'hold', estimate_id = ?, updated_at = ? WHERE id = ? AND company_id = ?`, estimate.id, stamp, row.id, row.company_id);
   row.estimate_id = estimate.id;
   await say(
     deps,
@@ -893,17 +893,88 @@ function ownerOf(db: DB, companyId: string): SessionUser | null {
   return owner ? loadUser(db, owner.id) : null;
 }
 
+function recordAiOptOut(deps: AppDeps, row: ConversationRow, body: string, senderPhone?: string | null): void {
+  if (row.channel === "email") {
+    if (row.customer_id && row.status === "active") run(deps.db, `UPDATE customers SET sms_opted_out = 1 WHERE id = ? AND company_id = ?`, row.customer_id, row.company_id);
+    return;
+  }
+  const now = deps.now().toISOString();
+  const lead = row.lead_id ? one<{ customer_id: string | null; phone: string | null }>(deps.db, `SELECT customer_id, phone FROM leads WHERE id = ? AND company_id = ?`, row.lead_id, row.company_id) : undefined;
+  const customerId = row.customer_id ?? lead?.customer_id ?? null;
+  const customer = customerId ? one<{ id: string; phone: string | null }>(deps.db, `SELECT id, phone FROM customers WHERE id = ? AND company_id = ?`, customerId, row.company_id) : undefined;
+  const phones = new Map<string, string>();
+  for (const value of [senderPhone, customer?.phone, lead?.phone]) {
+    const digits = String(value ?? "").replace(/\D/g, "");
+    if (digits.length >= 10 && value) phones.set(digits.slice(-10), value);
+  }
+  if (customer) run(deps.db, `UPDATE customers SET sms_opted_out = 1, sms_consent = 0, updated_at = ? WHERE id = ? AND company_id = ?`, now, customer.id, row.company_id);
+  for (const [key, value] of phones) {
+    run(deps.db, `UPDATE customers SET sms_opted_out = 1, sms_consent = 0, updated_at = ? WHERE company_id = ? AND substr(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), -10) = ?`, now, row.company_id, key);
+    if (!phoneOptedOut(deps.db, row.company_id, value)) {
+      logOptOut(deps.db, row.company_id, { customerId: customer?.id ?? null, phone: value, channel: "sms", action: "opt_out", reason: "ai_stop:" + row.id, body }, now);
+    }
+  }
+}
+
+function recordAiOptIn(deps: AppDeps, row: ConversationRow, body: string, senderPhone?: string | null): void {
+  if (row.channel === "email") return;
+  const now = deps.now().toISOString();
+  const reason = "ai_stop:" + row.id;
+  const candidates = many<{ phone: string | null }>(deps.db, "SELECT DISTINCT phone FROM opt_out_log WHERE company_id = ? AND channel = 'sms' AND action = 'opt_out' AND reason = ?", row.company_id, reason)
+    .map((entry) => entry.phone);
+  const normalize = (value: string | null | undefined) => {
+    const digits = String(value ?? "").replace(/\D/g, "");
+    return digits.length >= 10 ? digits.slice(-10) : "";
+  };
+  const restore = new Map<string, string>();
+  for (const value of candidates) {
+    const key = normalize(value);
+    if (!key || !value) continue;
+    const latest = one<{ action: string; reason: string | null }>(deps.db,
+      "SELECT action, reason FROM opt_out_log WHERE company_id = ? AND channel IN ('sms', 'text') AND action IN ('opt_out', 'opt_in') AND substr(replace(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), '/', ''), -10) = ? ORDER BY rowid DESC LIMIT 1",
+      row.company_id, key);
+    // A later STOP from another source still has to be cleared by that number's own START.
+    if (latest?.action === "opt_out" && latest.reason === reason) restore.set(key, value);
+  }
+  if (senderPhone && normalize(senderPhone)) restore.set(normalize(senderPhone), senderPhone);
+
+  if (!senderPhone) {
+    const own = one<{ phone: string | null }>(deps.db,
+      "SELECT COALESCE(c.phone, l.phone) AS phone FROM ai_conversations a LEFT JOIN customers c ON c.id = a.customer_id AND c.company_id = a.company_id LEFT JOIN leads l ON l.id = a.lead_id AND l.company_id = a.company_id WHERE a.id = ? AND a.company_id = ?",
+      row.id, row.company_id)?.phone;
+    if (own && normalize(own)) restore.set(normalize(own), own);
+  }
+
+  for (const [key, value] of restore) {
+    const customers = many<{ id: string }>(deps.db,
+      "SELECT id FROM customers WHERE company_id = ? AND sms_opted_out = 1 AND substr(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), -10) = ?",
+      row.company_id, key);
+    if (phoneOptedOut(deps.db, row.company_id, value)) {
+      logOptOut(deps.db, row.company_id, { customerId: null, phone: value, channel: "sms", action: "opt_in", reason: "start_keyword", body }, now);
+    }
+    for (const customer of customers) {
+      run(deps.db, "UPDATE customers SET sms_opted_out = 0, sms_consent = 1, updated_at = ? WHERE id = ? AND company_id = ?", now, customer.id, row.company_id);
+    }
+  }
+}
+
 /** Inbound reply from the lead (GHL inbound webhook via routeInboundToAiRep, or the demo simulator). */
-export async function receiveLeadMessage(deps: AppDeps, companyId: string, conversationId: string, body: string): Promise<void> {
+export async function receiveLeadMessage(deps: AppDeps, companyId: string, conversationId: string, body: string, senderPhone?: string | null): Promise<void> {
   const row = load(deps.db, companyId, conversationId);
   const text = body.trim().slice(0, 1000);
   if (!text) throw new ApiError(400, "EMPTY", "Type a message.");
   logMessage(deps, { companyId, conversationId, direction: "in", author: "lead", body: text, delivery: "received" });
-  run(deps.db, `UPDATE ai_conversations SET updated_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
-  if (row.lead_id) run(deps.db, `UPDATE leads SET last_activity_at = ? WHERE id = ?`, deps.now().toISOString(), row.lead_id);
+  run(deps.db, `UPDATE ai_conversations SET updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.id, companyId);
+  if (row.lead_id) run(deps.db, `UPDATE leads SET last_activity_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.lead_id, companyId);
+  // Save STOP regardless of the conversation's state, including conversations the office is handling.
+  if (optedOut(text)) recordAiOptOut(deps, row, text, senderPhone);
+  const starting = !optedOut(text) && isStartKeyword(text);
+  if (starting && row.channel !== "email") {
+    recordAiOptIn(deps, row, text, senderPhone);
+  }
   if (row.status === "active") await respond(deps, row.id, { inbound: text });
   else if ((row.status === "booked" || row.status === "pending_confirmation") && optedOut(text)) {
-    run(deps.db, `UPDATE ai_conversations SET status = 'closed', handoff_reason = 'Lead opted out (STOP).' WHERE id = ?`, row.id);
+    run(deps.db, `UPDATE ai_conversations SET status = 'closed', handoff_reason = 'Lead opted out (STOP).' WHERE id = ? AND company_id = ?`, row.id, companyId);
     discardPendingDrafts(deps, row.id, null);
     if (row.status === "pending_confirmation" && row.estimate_id) releaseHold(deps, companyId, row.estimate_id, "Lead opted out (STOP). Hold released.");
   } else if (row.status === "booked" || row.status === "pending_confirmation") notifyOffice(deps, companyId, row.lead_id, `New reply on an AI rep conversation with an estimate. Check the inbox.`);
@@ -962,7 +1033,7 @@ export async function routeInboundToAiRep(
   if (!input.body.trim()) return null;
   const conversation = findAiConversationForInbound(deps.db, companyId, input);
   if (!conversation) return null;
-  await receiveLeadMessage(deps, companyId, conversation.id, input.body);
+  await receiveLeadMessage(deps, companyId, conversation.id, input.body, input.phone);
   const after = one<{ status: string }>(deps.db, `SELECT status FROM ai_conversations WHERE id = ?`, conversation.id);
   return { conversationId: conversation.id, status: after?.status ?? conversation.status };
 }
@@ -974,7 +1045,7 @@ export function takeOver(deps: AppDeps, user: SessionUser, conversationId: strin
   requireOffice(user);
   const row = load(deps.db, user.companyId, conversationId);
   const stamp = deps.now().toISOString();
-  run(deps.db, `UPDATE ai_conversations SET status = 'taken_over', taken_over_by = ?, taken_over_at = ?, updated_at = ? WHERE id = ?`, user.id, stamp, stamp, row.id);
+  run(deps.db, `UPDATE ai_conversations SET status = 'taken_over', taken_over_by = ?, taken_over_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, user.id, stamp, stamp, row.id, user.companyId);
   discardPendingDrafts(deps, row.id, user.id);
   logMessage(deps, { companyId: user.companyId, conversationId, direction: "out", author: "system", body: `${user.name} took over. The AI rep is paused on this conversation.`, delivery: "internal", userId: user.id });
   return getConversation(deps, user, conversationId);
@@ -987,7 +1058,7 @@ export function releaseToAi(deps: AppDeps, user: SessionUser, conversationId: st
   if (row.status === "closed") throw new ApiError(409, "CLOSED", "This lead opted out. The AI rep cannot resume.");
   const hold = row.estimate_id ? one<{ booking_hold: string | null }>(deps.db, `SELECT booking_hold FROM estimates WHERE id = ?`, row.estimate_id)?.booking_hold : null;
   const status = row.estimate_id ? (hold === "pending" ? "pending_confirmation" : hold === "declined" ? "handed_off" : "booked") : "active";
-  run(deps.db, `UPDATE ai_conversations SET status = ?, taken_over_by = NULL, handoff_reason = NULL, updated_at = ? WHERE id = ?`, status, deps.now().toISOString(), row.id);
+  run(deps.db, `UPDATE ai_conversations SET status = ?, taken_over_by = NULL, handoff_reason = NULL, updated_at = ? WHERE id = ? AND company_id = ?`, status, deps.now().toISOString(), row.id, user.companyId);
   logMessage(deps, { companyId: user.companyId, conversationId, direction: "out", author: "system", body: `${user.name} handed the conversation back to the AI rep.`, delivery: "internal", userId: user.id });
   return getConversation(deps, user, conversationId);
 }
@@ -1065,7 +1136,7 @@ export function queueReviewRequests(deps: AppDeps, companyId: string): number {
   for (const job of due) {
     const stamp = deps.now().toISOString();
     const channel = job.phone && !job.sms_opted_out ? "text" : job.email ? "email" : null;
-    run(deps.db, `UPDATE jobs SET review_requested_at = ? WHERE id = ?`, stamp, job.id);
+    run(deps.db, `UPDATE jobs SET review_requested_at = ? WHERE id = ? AND company_id = ?`, stamp, job.id, companyId);
     if (!channel) continue;
     const fullJob = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ? AND company_id = ?`, job.id, companyId);
     const copy = fullJob ? buildReviewRequestCopy(deps, fullJob, job.first_name || "there") : null;
@@ -1079,7 +1150,7 @@ export function queueReviewRequests(deps: AppDeps, companyId: string): number {
     const conversation = estimate ? one<ConversationRow>(deps.db, `SELECT * FROM ai_conversations WHERE estimate_id = ? AND company_id = ?`, estimate.id, companyId) : undefined;
     if (conversation && conversation.status !== "closed") {
       logMessage(deps, { companyId, conversationId: conversation.id, direction: "out", author: "ai", body, delivery: status, outboxId });
-      run(deps.db, `UPDATE ai_conversations SET review_requested_at = ?, job_id = ?, updated_at = ? WHERE id = ?`, stamp, job.id, stamp, conversation.id);
+      run(deps.db, `UPDATE ai_conversations SET review_requested_at = ?, job_id = ?, updated_at = ? WHERE id = ? AND company_id = ?`, stamp, job.id, stamp, conversation.id, companyId);
     }
   }
   return queued;
@@ -1099,7 +1170,7 @@ export async function reviewDraft(deps: AppDeps, user: SessionUser, conversation
   if (message.delivery !== "pending_approval") throw new ApiError(409, "NOT_PENDING", "This reply was already approved or discarded.");
   const stamp = deps.now().toISOString();
   if (input.action === "discard") {
-    run(deps.db, `UPDATE ai_messages SET delivery = 'discarded', approved_by = ?, approved_at = ? WHERE id = ?`, user.id, stamp, message.id);
+    run(deps.db, `UPDATE ai_messages SET delivery = 'discarded', approved_by = ?, approved_at = ? WHERE id = ? AND company_id = ?`, user.id, stamp, message.id, user.companyId);
     return getConversation(deps, user, conversationId);
   }
   if (input.action !== "approve") throw new ApiError(400, "BAD_ACTION", "Approve or discard.");
@@ -1112,14 +1183,14 @@ export async function reviewDraft(deps: AppDeps, user: SessionUser, conversation
   const { outboxId, status } = await writeOutbox(deps, row, body, "AI rep (approved by office)");
   run(
     deps.db,
-    `UPDATE ai_messages SET body = ?, original_body = CASE WHEN ? <> body THEN body ELSE NULL END, delivery = ?, outbox_id = ?, approved_by = ?, approved_at = ? WHERE id = ?`,
+    `UPDATE ai_messages SET body = ?, original_body = CASE WHEN ? <> body THEN body ELSE NULL END, delivery = ?, outbox_id = ?, approved_by = ?, approved_at = ? WHERE id = ? AND company_id = ?`,
     body,
     body,
     status,
     outboxId,
     user.id,
     stamp,
-    message.id,
+    message.id, user.companyId,
   );
   return getConversation(deps, user, conversationId);
 }
@@ -1158,7 +1229,7 @@ export async function resolveHold(deps: AppDeps, user: SessionUser, estimateId: 
   if (action === "decline") {
     releaseHold(deps, user.companyId, estimate.id, `${user.name} declined the held time.${input.reason ? ` ${String(input.reason).slice(0, 200)}` : ""}`);
     if (conversation) {
-      run(deps.db, `UPDATE ai_conversations SET status = CASE WHEN status = 'closed' THEN status ELSE 'handed_off' END, handoff_reason = ?, updated_at = ? WHERE id = ?`, "Office declined the held time. Call the lead to find another time.", stamp, conversation.id);
+      run(deps.db, `UPDATE ai_conversations SET status = CASE WHEN status = 'closed' THEN status ELSE 'handed_off' END, handoff_reason = ?, updated_at = ? WHERE id = ? AND company_id = ?`, "Office declined the held time. Call the lead to find another time.", stamp, conversation.id, user.companyId);
       await tell(voice(settings.tone, `Sorry${lead ? `, ${lead.first_name}` : ""}, that time ended up not working on our side. Someone from the office will reach out to find a better time.`, "We apologize, that time is no longer available. Our office will contact you to arrange another time.", "That time no longer works. The office will reach out with another time."));
     }
     return { ok: true, status: "declined" };
@@ -1185,7 +1256,7 @@ export async function resolveHold(deps: AppDeps, user: SessionUser, estimateId: 
     const where = one<{ address1: string | null; city: string | null; state: string | null; postal_code: string | null }>(deps.db, `SELECT c.address1, c.city, c.state, c.postal_code FROM estimates e LEFT JOIN customers c ON c.id = e.customer_id WHERE e.id = ?`, estimate.id);
     const parts = [where?.address1, where?.city, where?.state, where?.postal_code];
     const why = assignee ? explainTime(deps.db, user.companyId, assignee, start, end, locate(deps.db, parts) ?? locate(deps.db, [where?.city, where?.postal_code]), parts.filter(Boolean).join(", "), estimate.id) : null;
-    run(deps.db, `UPDATE estimates SET scheduled_start = ?, scheduled_end = ?, assignee_user_id = ?, route_note = COALESCE(?, route_note) WHERE id = ?`, start, end, assignee, routeNoteJson(why, user.name, deps.now()), estimate.id);
+    run(deps.db, `UPDATE estimates SET scheduled_start = ?, scheduled_end = ?, assignee_user_id = ?, route_note = COALESCE(?, route_note) WHERE id = ? AND company_id = ?`, start, end, assignee, routeNoteJson(why, user.name, deps.now()), estimate.id, user.companyId);
   } else if (action !== "confirm") {
     throw new ApiError(400, "BAD_ACTION", "Confirm, reschedule or decline.");
   }
@@ -1195,11 +1266,11 @@ export async function resolveHold(deps: AppDeps, user: SessionUser, estimateId: 
     if (conflict) throw new ApiError(409, "CONFLICT", `${conflictMessage(deps.db, user.companyId, estimate.assignee_user_id, conflict)} Reschedule the hold instead.`);
   }
   const label = slotLabel(start, zone);
-  run(deps.db, `UPDATE estimates SET booking_hold = 'confirmed', pipeline_stage = 'Scheduled', updated_at = ? WHERE id = ?`, stamp, estimate.id);
+  run(deps.db, `UPDATE estimates SET booking_hold = 'confirmed', pipeline_stage = 'Scheduled', updated_at = ? WHERE id = ? AND company_id = ?`, stamp, estimate.id, user.companyId);
   activity(action === "reschedule" ? "hold_rescheduled" : "hold_confirmed", `${user.name} ${action === "reschedule" ? "moved the hold to" : "confirmed"} ${label}.`);
-  if (lead) run(deps.db, `UPDATE leads SET status = 'Won', notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ?`, `\n${user.name} confirmed ${estimate.number} for ${label}.`, stamp, stamp, lead.id);
+  if (lead) run(deps.db, `UPDATE leads SET status = 'Won', notes = COALESCE(notes, '') || ?, last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, `\n${user.name} confirmed ${estimate.number} for ${label}.`, stamp, stamp, lead.id, user.companyId);
   if (conversation) {
-    run(deps.db, `UPDATE ai_conversations SET status = CASE WHEN status IN ('closed', 'taken_over') THEN status ELSE 'booked' END, step = 'booked', updated_at = ? WHERE id = ?`, stamp, conversation.id);
+    run(deps.db, `UPDATE ai_conversations SET status = CASE WHEN status IN ('closed', 'taken_over') THEN status ELSE 'booked' END, step = 'booked', updated_at = ? WHERE id = ? AND company_id = ?`, stamp, conversation.id, user.companyId);
     await tell(
       voice(
         settings.tone,

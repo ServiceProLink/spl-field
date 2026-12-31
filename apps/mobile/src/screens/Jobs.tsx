@@ -3,7 +3,7 @@ import { dateKeyInZone, formatTimeInZone, JOB_LIST_TABS, JOB_STATUS_LABEL, jobMa
 import { useEffect, useState } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Text, TextInput } from "../i18n";
-import { api, ApiError, companyTimeZone } from "../api";
+import { api, localCacheWriter, ApiError, companyTimeZone } from "../api";
 import { colors, fonts, listLayout, MAX_CONTENT_WIDTH } from "../theme";
 import { LightningBadge } from "../components/LightningBadge";
 import { statusForJob, useLightningBoard } from "../lightning";
@@ -40,6 +40,7 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
   const lightning = useLightningBoard();
 
   async function load() {
+    const saveCache = await localCacheWriter();
     setLoading(true);
     const tz = await companyTimeZone();
     setZone(tz);
@@ -49,7 +50,7 @@ export function JobListScreen({ onOpen, everyone = false, issueBanner }: { onOpe
       const data = await api<{ jobs: CrewJob[] }>(path);
       const visible = data.jobs.filter((job) => jobMatchesTab(job, scope));
       setJobs(visible);
-      await AsyncStorage.setItem(cacheKey, JSON.stringify(visible));
+      await saveCache(cacheKey, JSON.stringify(visible));
       setError("");
     } catch (err) {
       const cached = await AsyncStorage.getItem(cacheKey);

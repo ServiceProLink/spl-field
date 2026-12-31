@@ -76,7 +76,7 @@ function upsertCustomer(db: DB, companyId: string, contact: ReturnType<typeof co
   if (existing) {
     run(
       db,
-      `UPDATE customers SET first_name = ?, last_name = ?, phone = ?, email = ?, address1 = ?, city = ?, state = ?, postal_code = ?, sms_opted_out = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE customers SET first_name = ?, last_name = ?, phone = ?, email = ?, address1 = ?, city = ?, state = ?, postal_code = ?, sms_opted_out = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
       contact.firstName || existing.first_name,
       contact.lastName || existing.last_name,
       contact.phone ?? existing.phone,
@@ -87,7 +87,7 @@ function upsertCustomer(db: DB, companyId: string, contact: ReturnType<typeof co
       contact.postalCode ?? existing.postal_code,
       contact.dnd ? 1 : existing.sms_opted_out,
       now.toISOString(),
-      existing.id,
+      existing.id, companyId,
     );
     return one<CustomerRow>(db, `SELECT * FROM customers WHERE id = ?`, existing.id) as CustomerRow;
   }
@@ -316,7 +316,7 @@ async function opportunity(deps: AppDeps, connection: GhlConnectionRow, body: Js
       `UPDATE jobs SET title = ?, ghl_appointment_id = COALESCE(?, ghl_appointment_id), monetary_value = COALESCE(?, monetary_value),
         scheduled_start = CASE WHEN ? IS NOT NULL AND ? THEN ? ELSE scheduled_start END,
         scheduled_end = CASE WHEN ? IS NOT NULL AND ? THEN ? ELSE scheduled_end END,
-        status = ?, needs_attention_reason = ?, updated_at = ? WHERE id = ?`,
+        status = ?, needs_attention_reason = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
       pick(opportunity, ["name"]) ?? current.title,
       appointmentId,
       typeof opportunity?.monetaryValue === "number" ? opportunity.monetaryValue : null,
@@ -329,7 +329,7 @@ async function opportunity(deps: AppDeps, connection: GhlConnectionRow, body: Js
       status,
       attention,
       now.toISOString(),
-      current.id,
+      current.id, connection.company_id,
     );
   });
 
@@ -357,7 +357,13 @@ async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json):
       upsertCustomer(deps.db, connection.company_id, { id: contactId, firstName: "Customer", lastName: "", dnd: true }, now);
     }
     const matched = known ?? one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, connection.company_id, contactId);
-    await handleInboundSmsKeywords(deps, connection.company_id, { customerId: matched?.id ?? null, phone: matched?.phone ?? null, body: textBody });
+    const senderPhone = contactFrom(body).phone ?? normalizePhone(pick(message, ["phone", "from"]) ?? pick(body, ["from", "phone"]));
+    await handleInboundSmsKeywords(deps, connection.company_id, { customerId: matched?.id ?? null, phone: matched?.phone ?? senderPhone ?? null, body: textBody });
+  } else if (!outbound && !contactId && (isStopKeyword(textBody) || isStartKeyword(textBody))) {
+    const senderPhone = contactFrom(body).phone ?? normalizePhone(pick(message, ["phone", "from"]) ?? pick(body, ["from", "phone"]));
+    if (senderPhone && !matchInboundCustomer(deps.db, connection.company_id, { phone: senderPhone })) {
+      await handleInboundSmsKeywords(deps, connection.company_id, { phone: senderPhone, body: textBody });
+    }
   }
   // Message center: match the sender inside this company only (GoHighLevel contact id, then phone number).
   const contact = contactFrom(body);
@@ -381,7 +387,12 @@ async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json):
       email: contact.email ?? pick(message, ["email"]),
       body: textBody,
     });
-    if (routed) return { action: "inbound_ai_rep", conversationId: routed.conversationId, conversationStatus: routed.status, optedOut: isStopKeyword(textBody) };
+    if (routed) {
+      if (!contactId && customer && isStartKeyword(textBody)) {
+        await handleInboundSmsKeywords(deps, connection.company_id, { customerId: customer.id, phone: phone ?? customer.phone ?? null, body: textBody });
+      }
+      return { action: "inbound_ai_rep", conversationId: routed.conversationId, conversationStatus: routed.status, optedOut: isStopKeyword(textBody) };
+    }
   }
   if (!customer) return { action: "inbound_ignored", reason: "No customer for that contact." };
   if (!textBody && !media.length) return { action: "inbound_ignored", reason: "Empty message." };
@@ -437,10 +448,10 @@ async function appointment(deps: AppDeps, connection: GhlConnectionRow, body: Js
   if (status.includes("cancel")) {
     run(
       deps.db,
-      `UPDATE jobs SET status = 'needs_attention', needs_attention_reason = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE jobs SET status = 'needs_attention', needs_attention_reason = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
       "The GoHighLevel appointment was cancelled.",
       now.toISOString(),
-      job.id,
+      job.id, connection.company_id,
     );
     return { action: "appointment_cancelled", jobId: job.id };
   }
@@ -448,12 +459,12 @@ async function appointment(deps: AppDeps, connection: GhlConnectionRow, body: Js
   const end = pick(appointment, ["endTime", "end_time"]);
   run(
     deps.db,
-    `UPDATE jobs SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), ghl_appointment_id = COALESCE(?, ghl_appointment_id), updated_at = ? WHERE id = ?`,
+    `UPDATE jobs SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), ghl_appointment_id = COALESCE(?, ghl_appointment_id), updated_at = ? WHERE id = ? AND company_id = ?`,
     start,
     end,
     appointmentId,
     now.toISOString(),
-    job.id,
+    job.id, connection.company_id,
   );
   return { action: "appointment_updated", jobId: job.id };
 }

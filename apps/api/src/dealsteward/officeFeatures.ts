@@ -148,7 +148,7 @@ export function undoDates(deps: AppDeps, user: SessionUser, dealId: string) {
     if (existing) run(deps.db, `UPDATE deal_deadlines SET due_date = ?, basis = ?, status = ? WHERE id = ? AND company_id = ?`, row.due_date, row.basis, row.status, existing.id, user.companyId);
     else run(deps.db, `INSERT INTO deal_deadlines (id, deal_id, company_id, type, due_date, status, basis, origin) VALUES (?, ?, ?, ?, ?, ?, ?, 'autopilot')`, row.id || id("ddl"), dealId, user.companyId, row.type, row.due_date, row.status, row.basis);
   }
-  run(deps.db, `DELETE FROM deal_date_snapshots WHERE id = ?`, snap.id);
+  run(deps.db, `DELETE FROM deal_date_snapshots WHERE id = ? AND company_id = ?`, snap.id, user.companyId);
   return { restored: before.map((row) => ({ type: row.type, dueDate: row.due_date })) };
 }
 
@@ -236,7 +236,7 @@ export function applyContractRead(deps: AppDeps, user: SessionUser, dealId: stri
     const party = one<{ id: string }>(deps.db, `SELECT id FROM deal_parties WHERE company_id = ? AND deal_id = ? AND role = ?`, user.companyId, dealId, role);
     if (party) run(deps.db, `UPDATE deal_parties SET name = ? WHERE id = ? AND company_id = ?`, name, party.id, user.companyId);
   }
-  run(deps.db, `UPDATE deal_contract_reads SET fields_json = ?, status = 'applied' WHERE id = ?`, JSON.stringify(edited), readId);
+  run(deps.db, `UPDATE deal_contract_reads SET fields_json = ?, status = 'applied' WHERE id = ? AND company_id = ?`, JSON.stringify(edited), readId, user.companyId);
   let dates: ReturnType<typeof applyDates> | null = null;
   if (/^\d{4}-\d{2}-\d{2}$/.test(edited.effectiveDate)) {
     dates = applyDates(deps, user, dealId, {

@@ -51,6 +51,17 @@ export async function handleInboundSmsKeywords(
   if (stop) {
     const already = customer?.sms_opted_out === 1;
     if (customer) run(deps.db, `UPDATE customers SET sms_opted_out = 1, sms_consent = 0, updated_at = ? WHERE id = ? AND company_id = ?`, now, customer.id, companyId);
+    // Also opt out any duplicate customer records in this company sharing the same 10-digit phone number (TCPA safety).
+    const stopPhoneDigits = (customer?.phone ?? input.phone ?? "").replace(/\D/g, "").slice(-10);
+    if (stopPhoneDigits.length === 10) {
+      run(
+        deps.db,
+        `UPDATE customers SET sms_opted_out = 1, sms_consent = 0, updated_at = ? WHERE company_id = ? AND substr(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), -10) = ?`,
+        now,
+        companyId,
+        stopPhoneDigits,
+      );
+    }
     let confirmationSent = false;
     if (!already && customer && !providerAlreadyReplied) {
       const sent = await recordCustomerSend(deps, {
@@ -75,6 +86,12 @@ export async function handleInboundSmsKeywords(
   if (start) {
     if (customer) run(deps.db, `UPDATE customers SET sms_opted_out = 0, sms_consent = 1, updates_enabled = 1, updated_at = ? WHERE id = ? AND company_id = ?`, now, customer.id, companyId);
     logOptOut(deps.db, companyId, { customerId: customer?.id ?? null, phone: customer?.phone ?? input.phone ?? null, channel: "sms", action: "opt_in", reason: "start_keyword", body }, now);
+    const startPhoneDigits = (customer?.phone ?? input.phone ?? "").replace(/\D/g, "").slice(-10);
+    if (startPhoneDigits.length === 10) {
+      // STOP applies to every duplicate in this company; the customer's START undoes it for those duplicates too.
+      run(deps.db, `UPDATE customers SET sms_opted_out = 0, sms_consent = 1, updated_at = ?
+        WHERE company_id = ? AND sms_opted_out = 1 AND substr(replace(replace(replace(replace(replace(replace(COALESCE(phone, ''), '+', ''), '-', ''), ' ', ''), '(', ''), ')', ''), '.', ''), -10) = ?`, now, companyId, startPhoneDigits);
+    }
     return { stop: false, start: true, help: false, confirmationSent: false };
   }
 

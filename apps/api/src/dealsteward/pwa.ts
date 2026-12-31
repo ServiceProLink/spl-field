@@ -461,23 +461,23 @@ export async function deliverSellerLeadPush(deps: AppDeps, lead: SellerLeadCreat
   for (const sub of subs) {
     try {
       if (!isAllowedPushEndpoint(sub.endpoint)) {
-        run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ?`, sub.id);
+        run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ? AND company_id = ?`, sub.id, lead.companyId);
         logDelivery(deps, lead, userId, "blocked_endpoint");
         continue;
       }
       const result = await withDeadline(sender({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, vapid), PUSH_DEADLINE_MS);
       sent += 1;
-      run(deps.db, `UPDATE dealsteward_push_subscriptions SET last_success_at = ?, failure_count = 0 WHERE id = ?`, deps.now().toISOString(), sub.id);
+      run(deps.db, `UPDATE dealsteward_push_subscriptions SET last_success_at = ?, failure_count = 0 WHERE id = ? AND company_id = ?`, deps.now().toISOString(), sub.id, lead.companyId);
       logDelivery(deps, lead, userId, "sent", String(result.statusCode));
     } catch (error) {
       const statusCode = (error as { statusCode?: number }).statusCode ?? 0;
       if (statusCode === 404 || statusCode === 410) {
-        run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ?`, sub.id);
+        run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ? AND company_id = ?`, sub.id, lead.companyId);
         logDelivery(deps, lead, userId, "gone", String(statusCode));
       } else {
-        run(deps.db, `UPDATE dealsteward_push_subscriptions SET failure_count = failure_count + 1 WHERE id = ?`, sub.id);
+        run(deps.db, `UPDATE dealsteward_push_subscriptions SET failure_count = failure_count + 1 WHERE id = ? AND company_id = ?`, sub.id, lead.companyId);
         // Drop devices that keep failing (for example after the VAPID keys change).
-        run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ? AND failure_count >= 8`, sub.id);
+        run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ? AND failure_count >= 8 AND company_id = ?`, sub.id, lead.companyId);
         logDelivery(deps, lead, userId, "failed", String(statusCode || (error instanceof Error ? error.message.slice(0, 120) : "error")));
       }
     }
@@ -499,14 +499,14 @@ export async function sendTestPush(deps: AppDeps, user: SessionUser) {
   for (const sub of subs) {
     try {
       if (!isAllowedPushEndpoint(sub.endpoint)) {
-        run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ?`, sub.id);
+        run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ? AND company_id = ?`, sub.id, user.companyId);
         continue;
       }
       await withDeadline(sender({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, vapid), PUSH_DEADLINE_MS);
       sent += 1;
     } catch (error) {
       const statusCode = (error as { statusCode?: number }).statusCode ?? 0;
-      if (statusCode === 404 || statusCode === 410) run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ?`, sub.id);
+      if (statusCode === 404 || statusCode === 410) run(deps.db, `DELETE FROM dealsteward_push_subscriptions WHERE id = ? AND company_id = ?`, sub.id, user.companyId);
     }
   }
   return { sent, devices: subs.length };

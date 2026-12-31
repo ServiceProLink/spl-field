@@ -1,3 +1,4 @@
+import { warnIfAccountingTokenKeyMissing } from "./services/accounting";
 import { ensurePublicDemoCompany, schedulePublicDemoReset } from "./publicDemo";
 import { dealStewardDemoEnabled, ensureDealStewardDemo } from "./dealsteward/demo";
 import { runTaskReminders } from "./services/work";
@@ -35,6 +36,7 @@ import { runMorningBriefingJob } from "./dealsteward/aiFeatures";
 
 lockDownDemoEnv();
 assertBillingConfigSafe();
+warnIfAccountingTokenKeyMissing();
 
 const port = Number(process.env.PORT || process.env.API_PORT || 4310);
 const databasePath = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "serviceprolink.sqlite");
