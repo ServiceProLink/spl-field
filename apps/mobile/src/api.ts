@@ -90,6 +90,31 @@ export class ApiError extends Error {
   }
 }
 
+const sessionEndedListeners = new Set<() => void>();
+
+/** Lets the app show the sign-in screen when the API says the saved session is no longer valid. */
+export function onSessionEnded(listener: () => void): () => void {
+  sessionEndedListeners.add(listener);
+  return () => { sessionEndedListeners.delete(listener); };
+}
+
+// Apply token replacement and 401 sign-out one at a time, so parallel 401s end a session only once.
+let sessionUpdates: Promise<void> = Promise.resolve();
+function updateSession(work: () => Promise<void>): Promise<void> {
+  const next = sessionUpdates.then(work, work);
+  sessionUpdates = next.catch(() => undefined);
+  return next;
+}
+
+/** Password change: keep this session (same company, same demo mode) with the new token. */
+function replaceSessionToken(previous: string | null, fresh: string): Promise<void> {
+  return updateSession(async () => {
+    if (!previous || (await getToken()) !== previous) return;
+    clearApiCache();
+    await AsyncStorage.setItem(TOKEN_KEY, fresh);
+  });
+}
+
 const inflight = new Map<string, Promise<unknown>>();
 
 export function clearApiCache(): void {
@@ -121,9 +146,24 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       throw new ApiError("offline", 0);
     }
     const data = (await response.json().catch(() => ({}))) as {
-      error?: { message?: string };
+      error?: { message?: string; code?: string };
       message?: { error?: string };
+      token?: string;
     };
+    if (response.ok && path === "/auth/password" && method === "POST" && typeof data?.token === "string" && data.token) {
+      await replaceSessionToken(token, data.token);
+    }
+    const code = data?.error?.code;
+    // A wrong current password (or a wrong password when switching companies) is not an ended session.
+    if (response.status === 401 && token && !path.startsWith("/auth/login") && code !== "BAD_LOGIN" && code !== "BAD_PASSWORD") {
+      // Ignore a late answer for a token that was already replaced, for example by a password change.
+      await updateSession(async () => {
+        if ((await getToken()) === token) {
+          await setToken(null);
+          for (const listener of sessionEndedListeners) listener();
+        }
+      });
+    }
     if (!response.ok) {
       throw new ApiError(data.error?.message || data.message?.error || "Request failed.", response.status);
     }

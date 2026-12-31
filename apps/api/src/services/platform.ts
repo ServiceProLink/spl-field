@@ -497,7 +497,7 @@ export function acceptInvite(deps: AppDeps, token: string, password: string): { 
   const { invite } = readInvite(deps.db, token, now);
   if (password.length < 10) throw new ApiError(400, "WEAK_PASSWORD", "Use at least 10 characters.");
   tx(deps.db, () => {
-    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?`, hashPassword(password), invite.user_id);
+    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?`, hashPassword(password), invite.user_id);
     run(deps.db, `UPDATE invites SET accepted_at = ? WHERE id = ?`, now.toISOString(), invite.id);
   });
   return { userId: invite.user_id };
@@ -881,7 +881,7 @@ export function deleteMyAccount(deps: AppDeps, user: SessionUser, input: Record<
   tx(deps.db, () => {
     run(
       deps.db,
-      `UPDATE users SET name = 'Deleted user', email = ?, phone = NULL, notes = NULL, password_hash = ?, active = 0, platform_admin = 0, deleted_at = ?, hourly_rate = NULL WHERE id = ?`,
+      `UPDATE users SET name = 'Deleted user', email = ?, phone = NULL, notes = NULL, password_hash = ?, token_version = token_version + 1, active = 0, platform_admin = 0, deleted_at = ?, hourly_rate = NULL WHERE id = ?`,
       `deleted+${user.id}@invalid.serviceprolink`,
       hashPassword(randomBytes(24).toString("hex")),
       now.toISOString(),

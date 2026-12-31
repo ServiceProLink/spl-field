@@ -21,6 +21,8 @@ export function migrate(db: DB): void {
   ensureColumn(db, "photos", "origin_estimate_id", "TEXT");
   ensureColumn(db, "photos", "origin_category", "TEXT");
   ensureColumn(db, "users", "must_change_password", "INTEGER NOT NULL DEFAULT 0");
+  // Bumped when a password changes or is reset; older signed-in sessions stop working.
+  ensureColumn(db, "users", "token_version", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "users", "color", "TEXT");
   ensureColumn(db, "users", "permissions_json", "TEXT");
   // Accounting: which external company the stored sync links belong to (a different company must start clean).

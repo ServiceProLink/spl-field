@@ -158,3 +158,31 @@ test("fetchSignupOpen reflects /public/plans and falls back safely on network er
     globalThis.fetch = origFetch;
   }
 });
+
+
+test("web password change stores the fresh token and a late 401 from the old session does not sign out", async () => {
+  installDom("https://app.serviceprolink.io/account/password");
+  localStorage.setItem("spl.token", "tok_old_web");
+  clearApiCache();
+  const origFetch = globalThis.fetch;
+  let release: (r: Response) => void = () => {};
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/slow") return await new Promise<Response>((resolve) => { release = resolve; });
+    return new Response(JSON.stringify({ ok: true, token: "tok_new_web" }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const slow = api("/slow");
+    await api("/auth/password", { method: "POST", body: JSON.stringify({ currentPassword: "a", newPassword: "bbbbbbbb" }) });
+    assert.equal(getToken(), "tok_new_web");
+    release(new Response(JSON.stringify({ error: { message: "Sign in required." } }), { status: 401 }));
+    await assert.rejects(slow, (err: unknown) => err instanceof ApiError && err.status === 401);
+    assert.equal(getToken(), "tok_new_web");
+
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: { message: "Sign in required." } }), { status: 401 })) as typeof fetch;
+    await assert.rejects(() => api("/jobs"));
+    assert.equal(getToken(), null, "a 401 for the current session still signs out");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

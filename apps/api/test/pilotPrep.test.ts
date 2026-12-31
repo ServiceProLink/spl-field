@@ -30,7 +30,9 @@ test("first login must set a new password before the rest of the app", async () 
     body: JSON.stringify({ currentPassword: LOCAL_DEMO_PASSWORD, newPassword: "floor-crew-2026" }),
   });
   assert.equal(changed.status, 200);
-  const jobs = await ctx.app.request("/jobs", { headers: auth(dawn.token) });
+  assert.equal((await ctx.app.request("/jobs", { headers: auth(dawn.token) })).status, 401);
+  const fresh = (await changed.json()) as { token: string };
+  const jobs = await ctx.app.request("/jobs", { headers: auth(fresh.token) });
   assert.equal(jobs.status, 200);
   const flag = one<{ must_change_password: number }>(ctx.db, `SELECT must_change_password FROM users WHERE id = ?`, IDS.dawn);
   assert.equal(flag?.must_change_password, 0);

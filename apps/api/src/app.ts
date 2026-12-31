@@ -82,7 +82,7 @@ import { syncJobToGhl } from "./services/stageSync";
 import { WON_STAGE, markEstimateWon, undoEstimateWon } from "./services/won";
 import type { AppDeps, SessionUser } from "./services/types";
 import { connectionFieldIds } from "./services/types";
-import { readToken, signToken } from "./tokens";
+import { DEFAULT_TOKEN_TTL_SECONDS, readToken, signToken, tokenVersionMatches, type TokenPayload } from "./tokens";
 import { DEMO_USER_ID, isDemoMode } from "./demo";
 import { ask, askSuggestions } from "./services/ai/ask";
 import { listEstimatePhotos, listPhotoIssues, readEstimatePhoto, resolvePhotoIssue, saveEstimatePhoto } from "./services/photos";
@@ -382,10 +382,26 @@ export function createApp(deps: AppDeps) {
     }),
   );
 
+  function tokenVersionOf(userId: string): number | null {
+    const row = one<{ token_version: number }>(deps.db, "SELECT token_version FROM users WHERE id = ?", userId);
+    return row ? row.token_version : null;
+  }
+  function issueSessionToken(userId: string, ttlSeconds = DEFAULT_TOKEN_TTL_SECONDS): string {
+    return signToken(userId, deps.authSecret, deps.now(), ttlSeconds, tokenVersionOf(userId) ?? 0);
+  }
+  function readSessionToken(token: string): TokenPayload | null {
+    const payload = readToken(token, deps.authSecret, deps.now());
+    if (!payload) return null;
+    const current = tokenVersionOf(payload.sub);
+    // A missing user still falls through to loadUser, which keeps the existing error messages.
+    if (current !== null && !tokenVersionMatches(payload, current)) return null;
+    return payload;
+  }
+
   app.get("/expenses/:id/receipt", (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const payload = token ? readSessionToken(token) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const receipt = readReceipt(deps, user, c.req.param("id"));
@@ -413,7 +429,7 @@ export function createApp(deps: AppDeps) {
   app.get("/photos/:id/content", (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const payload = token ? readSessionToken(token) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const photo = readPhoto(deps.db, user, c.req.param("id"));
@@ -424,7 +440,7 @@ export function createApp(deps: AppDeps) {
   app.get("/lead-attachments/:id/content", (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const payload = token ? readSessionToken(token) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const photo = readLeadAttachment(deps.db, user, c.req.param("id"));
@@ -434,7 +450,7 @@ export function createApp(deps: AppDeps) {
   app.get("/visualizer/:id/:side/content", (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const payload = token ? readSessionToken(token) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     if (!featureOn(deps.db, user.companyId, "aiFloorVisualizer")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
@@ -459,7 +475,7 @@ export function createApp(deps: AppDeps) {
   app.get("/jobs/:id/marketing/after-photo/content", (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const payload = token ? readSessionToken(token) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     if (!featureOn(deps.db, user.companyId, "beforeAfterMarketing")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
@@ -472,7 +488,7 @@ export function createApp(deps: AppDeps) {
   app.get("/jobs/:id/marketing/collage/:collageId/content", (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const payload = token ? readSessionToken(token) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     if (!featureOn(deps.db, user.companyId, "beforeAfterMarketing")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
@@ -880,7 +896,7 @@ export function createApp(deps: AppDeps) {
     }
     const user = loadUser(deps.db, created.userId);
     if (!user) throw new ApiError(500, "SIGNUP_FAILED", "The account was created but could not sign in.");
-    const token = signToken(user.id, deps.authSecret, deps.now());
+    const token = issueSessionToken(user.id);
     return c.json({ token, user: publicUser(user), companyId: created.companyId }, 201);
   });
 
@@ -894,7 +910,7 @@ export function createApp(deps: AppDeps) {
     const accepted = acceptInvite(deps, c.req.param("token"), String(body.password ?? ""));
     const user = loadUser(deps.db, accepted.userId);
     if (!user) throw new ApiError(404, "INVITE_INVALID", "This invite is no longer valid.");
-    return c.json({ token: signToken(user.id, deps.authSecret, deps.now()), user: publicUser(user), landing: inviteLanding(deps.db, user.id) });
+    return c.json({ token: issueSessionToken(user.id), user: publicUser(user), landing: inviteLanding(deps.db, user.id) });
   });
 
   // ---- Customer onboarding form (private link, made by SPL staff). The page is served from here so the form, the signed
@@ -987,7 +1003,7 @@ export function createApp(deps: AppDeps) {
     }
     const user = loadUser(deps.db, chosen[0]!.userId);
     if (!user) return c.json({ error: { code: "BAD_LOGIN", message: "That email and password didn't match an active user." } }, 401);
-    const token = signToken(user.id, deps.authSecret, deps.now());
+    const token = issueSessionToken(user.id);
     return c.json({ token, mustChangePassword: user.mustChangePassword, user: publicUser(user) });
   });
 
@@ -1009,7 +1025,7 @@ export function createApp(deps: AppDeps) {
     if (!one(deps.db, `SELECT id FROM companies WHERE id = ?`, PUBLIC_DEMO_COMPANY_ID)) ensurePublicDemoCompany(deps.db, deps.now());
     const user = loadUser(deps.db, PUBLIC_DEMO_OWNER_ID);
     if (!user || user.companyId !== PUBLIC_DEMO_COMPANY_ID) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The public demo isn't available right now." } }, 503);
-    const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 12);
+    const token = issueSessionToken(user.id, 60 * 60 * 12);
     return c.json({ token, mustChangePassword: false, user: publicUser(user), publicDemo: publicDemoInfo() }, 200, { "Cache-Control": "no-store" });
   });
 
@@ -1042,7 +1058,7 @@ export function createApp(deps: AppDeps) {
     if (!user || user.companyId !== "co_ds_demo" || user.email.toLowerCase() !== persona.email) {
       return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The sample brokerage isn't available right now." } }, 503);
     }
-    const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 12);
+    const token = issueSessionToken(user.id, 60 * 60 * 12);
     return c.json({
       token,
       mustChangePassword: false,
@@ -1055,7 +1071,7 @@ export function createApp(deps: AppDeps) {
     // Demo only: "Send feedback" from testers (saved in its own file, never texted/emailed). Reading needs DEMO_FEEDBACK_KEY.
     app.post("/demo-feedback", async (c) => {
       const header = c.req.header("authorization") ?? "";
-      const payload = header.startsWith("Bearer ") ? readToken(header.slice(7).trim(), deps.authSecret, deps.now()) : null;
+      const payload = header.startsWith("Bearer ") ? readSessionToken(header.slice(7).trim()) : null;
       const who = payload ? loadUser(deps.db, payload.sub) : null;
       const company = who ? one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, who.companyId)?.name : null;
       const signedInAs = who ? `${who.name} (${who.role}${company ? `, ${company}` : ""})` : null;
@@ -1094,7 +1110,7 @@ export function createApp(deps: AppDeps) {
       if (companyId && !companyOwner) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "That sample company isn't available." } }, 404);
       const user = loadUser(deps.db, companyOwner ?? (as === "dispatcher" ? "usr_dawn" : as === "crew" ? "usr_justin" : DEMO_USER_ID));
       if (!user) return c.json({ error: { code: "DEMO_UNAVAILABLE", message: "The demo user is missing." } }, 503);
-      const token = signToken(user.id, deps.authSecret, deps.now(), 60 * 60 * 24 * 7);
+      const token = issueSessionToken(user.id, 60 * 60 * 24 * 7);
       return c.json({ token, mustChangePassword: false, user: publicUser(user) });
     });
 
@@ -1135,7 +1151,7 @@ export function createApp(deps: AppDeps) {
       await next();
       return;
     }
-    const payload = readToken(token, deps.authSecret, deps.now());
+    const payload = readSessionToken(token);
     if (!payload) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const user = loadUser(deps.db, payload.sub);
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "This account is off." } }, 401);
@@ -1240,8 +1256,12 @@ export function createApp(deps: AppDeps) {
     if (nextPassword.length < 8) throw new ApiError(400, "WEAK_PASSWORD", "Use at least 8 characters.");
     if (nextPassword === current) throw new ApiError(400, "WEAK_PASSWORD", "Choose a password that is different from the current one.");
     if (nextPassword === "pilot-demo") throw new ApiError(400, "WEAK_PASSWORD", "Choose a password other than the local demo password.");
-    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?`, hashPassword(nextPassword), user.id);
-    return c.json({ ok: true, mustChangePassword: false });
+    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?`, hashPassword(nextPassword), user.id);
+    // Other sessions end here. This session gets a new token that keeps the original expiry (demo sessions stay short).
+    const previous = readToken((c.req.header("authorization") ?? "").slice(7).trim(), deps.authSecret, deps.now());
+    const remaining = previous ? Math.max(1, previous.exp - Math.floor(deps.now().getTime() / 1000)) : DEFAULT_TOKEN_TTL_SECONDS;
+    c.header("Cache-Control", "no-store");
+    return c.json({ ok: true, mustChangePassword: false, token: issueSessionToken(user.id, remaining) });
   });
 
   authed.get("/jobs", (c) => {
@@ -1945,7 +1965,7 @@ export function createApp(deps: AppDeps) {
     }
     const next = loadUser(deps.db, target.userId);
     if (!next) throw new ApiError(404, "NOT_FOUND", "That membership is off.");
-    return c.json({ token: signToken(next.id, deps.authSecret, deps.now()), user: publicUser(next) });
+    return c.json({ token: issueSessionToken(next.id), user: publicUser(next) });
   });
 
   authed.get("/settings/ghl-connection", (c) => {
@@ -2520,7 +2540,7 @@ export function createApp(deps: AppDeps) {
   app.get("/maps/esri/:layer/:z/:y/:x", async (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const payload = token ? readSessionToken(token) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     if (!esriImageryAllowed() || !satelliteMeasureOn()) return c.json({ error: { code: "ESRI_OFF", message: "Satellite imagery isn't available on this server." } }, 404);
@@ -2538,7 +2558,7 @@ export function createApp(deps: AppDeps) {
   app.get("/photo-issue-images/:id/content", (c) => {
     const header = c.req.header("authorization") ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readToken(token, deps.authSecret, deps.now()) : null;
+    const payload = token ? readSessionToken(token) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const image = readPhotoIssueImage(deps.db, user, c.req.param("id"));

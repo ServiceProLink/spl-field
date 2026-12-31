@@ -110,3 +110,81 @@ test("mobile runOrQueue queues offline actions on status 0, rethrows server 4xx,
     globalThis.fetch = origFetch;
   }
 });
+
+
+test("mobile password change stores the fresh token and keeps the current session mode", async () => {
+  store.clear();
+  await apiMod.setDemoSession(true);
+  await apiMod.setToken("tok_before_change");
+  const origFetch = globalThis.fetch;
+  let ended = 0;
+  const unsubscribe = apiMod.onSessionEnded(() => { ended += 1; });
+  let release: (r: Response) => void = () => {};
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    const path = new URL(String(url)).pathname;
+    if (path === "/slow") return await new Promise<Response>((resolve) => { release = resolve; });
+    if (path === "/auth/password") return new Response(JSON.stringify({ ok: true, token: "tok_after_change" }), { status: 200 });
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    const slow = apiMod.api("/slow");
+    await new Promise((r) => setTimeout(r, 10));
+    await apiMod.api("/auth/password", { method: "POST", body: JSON.stringify({ currentPassword: "a", newPassword: "bbbbbbbb" }) });
+    assert.equal(await apiMod.getToken(), "tok_after_change");
+    assert.equal(apiMod.isDemoSession(), true);
+
+    // A request sent with the old token comes back 401 after the change; it must not end the new session.
+    release(new Response(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }), { status: 401 }));
+    await assert.rejects(slow, (err: unknown) => err instanceof apiMod.ApiError && err.status === 401);
+    assert.equal(await apiMod.getToken(), "tok_after_change");
+    assert.equal(ended, 0);
+  } finally {
+    unsubscribe();
+    globalThis.fetch = origFetch;
+    await apiMod.setToken(null);
+  }
+});
+
+test("mobile 401 for an ended session clears the token and notifies the app once", async () => {
+  store.clear();
+  const origFetch = globalThis.fetch;
+  let ended = 0;
+  const unsubscribe = apiMod.onSessionEnded(() => { ended += 1; });
+  try {
+    await apiMod.setToken("tok_revoked");
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }), { status: 401 })) as typeof fetch;
+    const results = await Promise.allSettled([apiMod.api("/jobs"), apiMod.api("/leads")]);
+    assert.ok(results.every((r) => r.status === "rejected"));
+    assert.equal(await apiMod.getToken(), null);
+    assert.equal(ended, 1);
+
+    await assert.rejects(() => apiMod.api("/auth/login", { method: "POST", body: "{}" }));
+    assert.equal(ended, 1);
+  } finally {
+    unsubscribe();
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("mobile keeps the session when a 401 only means a typed password was wrong", async () => {
+  store.clear();
+  await apiMod.setToken("tok_still_valid");
+  const origFetch = globalThis.fetch;
+  let ended = 0;
+  const unsubscribe = apiMod.onSessionEnded(() => { ended += 1; });
+  try {
+    for (const code of ["BAD_LOGIN", "BAD_PASSWORD"]) {
+      globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code, message: "Wrong password." } }), { status: 401 })) as typeof fetch;
+      await assert.rejects(() => apiMod.api("/auth/password", { method: "POST", body: "{}" }), /Wrong password/);
+      assert.equal(await apiMod.getToken(), "tok_still_valid");
+    }
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: { message: "Forbidden." } }), { status: 403 })) as typeof fetch;
+    await assert.rejects(() => apiMod.api("/jobs"));
+    assert.equal(await apiMod.getToken(), "tok_still_valid");
+    assert.equal(ended, 0);
+  } finally {
+    unsubscribe();
+    globalThis.fetch = origFetch;
+    await apiMod.setToken(null);
+  }
+});
