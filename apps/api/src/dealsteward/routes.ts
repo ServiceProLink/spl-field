@@ -12,6 +12,7 @@ import { registerDealStewardTeamChat } from "./teamChat";
 import { registerSellerReadinessRoutes } from "./sellerReadinessRoutes";
 import { registerMilitaryMoveRoutes } from "./militaryMoveRoutes";
 import { registerSellerModulesRoutes } from "./sellerModules/routes";
+import { registerPwaRoutes } from "./pwaRoutes";
 import { addListingPrice, addSellerUpdate, createListing, ensureListingForDeal, getListing, listListings, updateListing } from "./listings";
 import { createOnboardingLink, getOnboardingSubmission, listOnboardingLinks, revokeOnboardingLink } from "./onboarding";
 import { quickAdd } from "./quickAdd";
@@ -191,4 +192,5 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
   registerSellerReadinessRoutes(app, deps);
   registerMilitaryMoveRoutes(app, deps);
   registerSellerModulesRoutes(app, deps);
+  registerPwaRoutes(app, deps);
 }

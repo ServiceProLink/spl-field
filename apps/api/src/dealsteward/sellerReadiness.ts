@@ -8,6 +8,7 @@ import { companyAccess } from "../services/platform";
 import type { AppDeps, SessionUser } from "../services/types";
 import { brokerageZone, todayKey } from "./clock";
 import { createDeal } from "./service";
+import { notifySellerLeadCreated } from "./pwa";
 import { isDealStewardDemoCompany } from "./demo";
 import { smsConsentText, parseAnswers, scoreReadiness, type ReadinessAnswers, type ReadinessResult } from "./sellerReadinessScoring";
 
@@ -265,6 +266,7 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
   const submissionId = id("dsrs");
   let dealId: string | null = null;
   let listingId: string | null = null;
+  let newLead = false;
 
   tx(deps.db, () => {
     if (hasContact) {
@@ -329,6 +331,7 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
         // The homeowner's price guess stays on the report, not on the deal as a price.
       });
       dealId = created.deal.id;
+      newLead = true;
       run(deps.db, `UPDATE deals SET lead_source = ? WHERE id = ? AND company_id = ?`, SELLER_READINESS_SOURCE, dealId, link.company_id);
       // A phone that already replied STOP in this brokerage stays opted out, even if the box is checked again.
       const optedOut = phone
@@ -417,6 +420,9 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
       stamp,
     );
   });
+
+  // Lead alert goes out only after the save transaction above has committed.
+  if (newLead && dealId) notifySellerLeadCreated(deps, { dealId, companyId: link.company_id, agentId: link.agent_id, source: SELLER_READINESS_SOURCE });
 
   return { ok: true, submissionId, sentToAgent: hasContact, result };
 }
