@@ -9,6 +9,8 @@ import type { AppDeps, SessionUser } from "../services/types";
 import { getPerson, homeFeed, listInbox, listPeople, saveDraft } from "./commsHub";
 import { registerDealStewardPhaseRoutes } from "./phaseRoutes";
 import { registerDealStewardTeamChat } from "./teamChat";
+import { registerSellerReadinessRoutes } from "./sellerReadinessRoutes";
+import { registerMilitaryMoveRoutes } from "./militaryMoveRoutes";
 import { registerSellerModulesRoutes } from "./sellerModules/routes";
 import { addListingPrice, addSellerUpdate, createListing, ensureListingForDeal, getListing, listListings, updateListing } from "./listings";
 import { createOnboardingLink, getOnboardingSubmission, listOnboardingLinks, revokeOnboardingLink } from "./onboarding";
@@ -186,5 +188,7 @@ export function registerDealStewardRoutes(app: Hono, deps: AppDeps): void {
 
   registerDealStewardPhaseRoutes(app, deps);
   registerDealStewardTeamChat(app, deps);
+  registerSellerReadinessRoutes(app, deps);
+  registerMilitaryMoveRoutes(app, deps);
   registerSellerModulesRoutes(app, deps);
 }
