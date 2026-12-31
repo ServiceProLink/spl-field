@@ -1,3 +1,4 @@
+import { syncCustomerSmsOptOut } from "../smsOptOut";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   CONSENT_DISCLOSURE_VERSION,
@@ -181,7 +182,22 @@ export function logOptOut(
  * `smsConsent: false` opts the number out of texts. Omitted flags leave send-state unchanged
  * so older clients and tests keep working; the office UI always sends the checkbox value.
  */
+/** A form or staff consent capture does not undo a STOP; only the customer's START does. */
 export function applyConsentCapture(
+  db: DB,
+  companyId: string,
+  capture: ConsentCapture,
+  meta: ConsentMeta,
+  now: string,
+): void {
+  applyCapturedConsent(db, companyId, capture, meta, now);
+  if (meta.customerId) {
+    const customer = one<{ phone: string | null }>(db, "SELECT phone FROM customers WHERE id = ? AND company_id = ?", meta.customerId, companyId);
+    syncCustomerSmsOptOut(db, companyId, meta.customerId, customer && !customer.phone ? meta.phone : null);
+  }
+}
+
+function applyCapturedConsent(
   db: DB,
   companyId: string,
   capture: ConsentCapture,
@@ -384,7 +400,21 @@ export function customerDoNotCall(db: DB, companyId: string, customerId: string 
   return row?.do_not_call === 1;
 }
 
+type SendCustomer = { id: string; ghl_contact_id: string | null; phone: string | null; email: string | null; sms_opted_out: number; email_opted_out: number; phone_type: string | null; do_not_call: number; updates_enabled: number | null };
+
 export function findCustomerForSend(
+  db: DB,
+  companyId: string,
+  input: { customerId?: string | null; estimateId?: string | null; to?: string | null; channel: "text" | "email" },
+): SendCustomer | undefined {
+  const customer = lookupCustomerForSend(db, companyId, input);
+  if (customer && input.channel === "text" && syncCustomerSmsOptOut(db, companyId, customer.id)) {
+    return { ...customer, sms_opted_out: 1 };
+  }
+  return customer;
+}
+
+function lookupCustomerForSend(
   db: DB,
   companyId: string,
   input: { customerId?: string | null; estimateId?: string | null; to?: string | null; channel: "text" | "email" },

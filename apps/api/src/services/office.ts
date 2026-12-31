@@ -1,3 +1,4 @@
+import { phoneOptedOut, syncCustomerSmsOptOut, SMS_LOG_BLOCK } from "../smsOptOut";
 import { assigneesByJob, moveJobAssignee, setJobAssignees } from "./assignees";
 import { customerLines } from "./materialLines";
 import { matchesCustomerSearch } from "./search";
@@ -555,6 +556,14 @@ export async function recordCustomerSend(
       storedHtml = storedHtml ? `${storedHtml}<p>To stop commercial emails, <a href="${unsub}">unsubscribe</a> (link works for 30 days).</p>` : storedHtml;
     }
   }
+  if (input.channel === "text" && !input.team && !input.complianceReply && status !== "sent" && status !== "blocked") {
+    const customer = findCustomerForSend(deps.db, input.companyId, { customerId: input.customerId, estimateId: input.estimateId, to: input.to, channel: "text" });
+    const linked = customer ? syncCustomerSmsOptOut(deps.db, input.companyId, customer.id) : false;
+    if (linked || phoneOptedOut(deps.db, input.companyId, input.to)) {
+      status = "blocked";
+      reason = SMS_LOG_BLOCK;
+    }
+  }
   const messageId = id("out");
   run(
     deps.db,
@@ -595,6 +604,12 @@ async function deliverCustomerMessage(
   input: { companyId: string; estimateId: string | null; customerId?: string | null; channel: "text" | "email"; to: string | null; subject: string | null; body: string; html: string | null; complianceReply?: boolean; transactional?: boolean },
 ): Promise<{ status: OutboxStatus; reason: string } | null> {
   const customer = findCustomerForSend(deps.db, input.companyId, { customerId: input.customerId, estimateId: input.estimateId, to: input.to, channel: input.channel });
+  const loggedSmsOptOut = () => {
+    if (input.channel !== "text" || input.complianceReply) return false;
+    const linked = customer ? syncCustomerSmsOptOut(deps.db, input.companyId, customer.id) : false;
+    return phoneOptedOut(deps.db, input.companyId, input.to) || linked;
+  };
+  if (loggedSmsOptOut()) return { status: "blocked", reason: SMS_LOG_BLOCK };
   if (!customer) return { status: "failed", reason: "No customer is linked to this message, so it wasn't sent." };
   // The mock client (tests / local) has no real contacts; it records the call against the customer id.
   // Checks that cost nothing come first, so a blocked message never creates anything in GoHighLevel.
@@ -622,6 +637,7 @@ async function deliverCustomerMessage(
     }
   }
   const connection = one<{ location_id: string; sms_from_number: string }>(deps.db, `SELECT location_id, sms_from_number FROM ghl_connections WHERE company_id = ?`, input.companyId);
+  if (loggedSmsOptOut()) return { status: "blocked", reason: SMS_LOG_BLOCK };
   try {
     if (input.channel === "text") {
       await ghlFor(deps, input.companyId).sendSms({ locationId: connection?.location_id ?? "", contactId, message: input.body, fromNumber: connection?.sms_from_number ?? "" });

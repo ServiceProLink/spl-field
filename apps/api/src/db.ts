@@ -1,3 +1,4 @@
+import { migrateSmsOptOuts } from "./smsOptOut";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { migrateDealSteward } from "./dealsteward/schema";
@@ -355,6 +356,7 @@ export function migrate(db: DB): void {
      WHERE (c.estimate_discount_enabled = 1 OR c.estimate_discount_label IS NOT NULL OR c.estimate_discount_percent IS NOT NULL OR c.estimate_discount_cap IS NOT NULL)
        AND NOT EXISTS (SELECT 1 FROM company_discount_types t WHERE t.company_id = c.id)`);
   migrateFloorVisualizerAccess(db);
+  migrateSmsOptOuts(db);
 }
 
 /** Child tables that only pointed at a parent row. Each now carries company_id, filled by a trigger. */

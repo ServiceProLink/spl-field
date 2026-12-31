@@ -1,3 +1,4 @@
+import { syncCustomerSmsOptOut } from "../smsOptOut";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { canDispatch, displayPhone, hasRealName, leadCompleteness, normalizePhone, type LeadCompleteness, type LeadMissingField } from "@serviceprolink/shared";
 import { id, many, one, run, type DB } from "../db";
@@ -330,7 +331,7 @@ const DIGITS_SQL = "substr(replace(replace(replace(replace(replace(replace(COALE
 export function findCustomerByContact(db: DB, companyId: string, email: string | null, phone: string | null): CustomerRow | undefined {
   const last10 = phone ? phone.replace(/\D/g, "").slice(-10) : null;
   if (!email && !last10) return undefined;
-  return one<CustomerRow>(
+  const found = one<CustomerRow>(
     db,
     `SELECT id, first_name, last_name, phone, email, address1, city, state, postal_code FROM customers
       WHERE company_id = ? AND ((? IS NOT NULL AND lower(email) = ?) OR (? IS NOT NULL AND length(? ) = 10 AND ${DIGITS_SQL} = ?))
@@ -343,6 +344,8 @@ export function findCustomerByContact(db: DB, companyId: string, email: string |
     last10,
     email,
   );
+  if (found) syncCustomerSmsOptOut(db, companyId, found.id, !found.phone ? phone : null);
+  return found;
 }
 
 export type WebFormResult = {

@@ -1,3 +1,4 @@
+import { phoneOptedOut, syncCustomerSmsOptOut } from "../smsOptOut";
 import { assigneeMatchSql, userOnJob } from "./assignees";
 import {
   canDispatch,
@@ -144,8 +145,9 @@ export async function sendJobMessage(
     return { id: messageId, status: "blocked", quietHoursWarning: false, scheduledFor: null, body, error: "Text is only sent to mobile numbers." };
   }
 
-  if (customer.sms_opted_out || customer.updates_enabled === 0) {
-    const messageId = insert("blocked", { error: customer.sms_opted_out ? "Customer opted out" : "Updates turned off" });
+  const loggedOptOut = syncCustomerSmsOptOut(deps.db, input.job.company_id, customer.id) || phoneOptedOut(deps.db, input.job.company_id, customer.phone);
+  if (customer.sms_opted_out || loggedOptOut || customer.updates_enabled === 0) {
+    const messageId = insert("blocked", { error: customer.sms_opted_out || loggedOptOut ? "Customer opted out" : "Updates turned off" });
     logSync(deps.db, {
       companyId: input.job.company_id,
       jobId: input.job.id,
@@ -216,6 +218,11 @@ export async function sendJobMessage(
       now,
     });
     return { id: messageId, status: "queued", quietHoursWarning: false, scheduledFor, body };
+  }
+
+  if (syncCustomerSmsOptOut(deps.db, input.job.company_id, customer.id)) {
+    const messageId = insert("blocked", { error: "Customer opted out" });
+    return { id: messageId, status: "blocked", quietHoursWarning: false, scheduledFor: null, body, error: "Customer opted out – call instead." };
   }
 
   try {
@@ -290,7 +297,7 @@ export async function releaseQueuedMessages(deps: AppDeps, companyId?: string): 
   for (const message of queued) {
     if (!isWithinSendWindow(now, message.timezone, message.quiet_start_hour, message.quiet_end_hour)) continue;
     if (deps.ghl.mode === "live" && ghlDelivery(deps.db, message.company_id) !== "direct") continue;
-    if (message.sms_opted_out || (deps.ghl.mode === "live" && message.source === "sample")) {
+    if (message.sms_opted_out || syncCustomerSmsOptOut(deps.db, message.company_id, message.customer_id) || (deps.ghl.mode === "live" && message.source === "sample")) {
       run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ?`, "Not sendable", message.id);
       continue;
     }
@@ -302,6 +309,10 @@ export async function releaseQueuedMessages(deps: AppDeps, companyId?: string): 
         continue;
       }
       contactId = linked.contactId;
+    }
+    if (syncCustomerSmsOptOut(deps.db, message.company_id, message.customer_id)) {
+      run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ?`, "Not sendable", message.id);
+      continue;
     }
     try {
       const sent = await ghlFor(deps, message.company_id).sendSms({

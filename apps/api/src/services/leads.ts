@@ -1,3 +1,4 @@
+import { syncCustomerSmsOptOut } from "../smsOptOut";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -145,6 +146,9 @@ export function ingestLead(deps: AppDeps, companyId: string, input: LeadInput, c
     return { leadId: existingLead.id, deduped: true };
   }
   const customerId = existingCustomer?.id ?? id("cus");
+  if (existingCustomer) {
+    syncCustomerSmsOptOut(deps.db, companyId, existingCustomer.id);
+  }
   if (!existingCustomer) {
     run(
       deps.db,

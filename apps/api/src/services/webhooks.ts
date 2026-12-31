@@ -357,7 +357,13 @@ async function inbound(deps: AppDeps, connection: GhlConnectionRow, body: Json):
       upsertCustomer(deps.db, connection.company_id, { id: contactId, firstName: "Customer", lastName: "", dnd: true }, now);
     }
     const matched = known ?? one<CustomerRow>(deps.db, `SELECT * FROM customers WHERE company_id = ? AND ghl_contact_id = ?`, connection.company_id, contactId);
-    await handleInboundSmsKeywords(deps, connection.company_id, { customerId: matched?.id ?? null, phone: matched?.phone ?? null, body: textBody });
+    const senderPhone = contactFrom(body).phone ?? normalizePhone(pick(message, ["phone", "from"]) ?? pick(body, ["from", "phone"]));
+    await handleInboundSmsKeywords(deps, connection.company_id, { customerId: matched?.id ?? null, phone: matched?.phone ?? senderPhone ?? null, body: textBody });
+  } else if (!outbound && !contactId && (isStopKeyword(textBody) || isStartKeyword(textBody))) {
+    const senderPhone = contactFrom(body).phone ?? normalizePhone(pick(message, ["phone", "from"]) ?? pick(body, ["from", "phone"]));
+    if (senderPhone && !matchInboundCustomer(deps.db, connection.company_id, { phone: senderPhone })) {
+      await handleInboundSmsKeywords(deps, connection.company_id, { phone: senderPhone, body: textBody });
+    }
   }
   // Message center: match the sender inside this company only (GoHighLevel contact id, then phone number).
   const contact = contactFrom(body);

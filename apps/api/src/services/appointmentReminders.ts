@@ -1,3 +1,4 @@
+import { phoneOptedOut, syncCustomerSmsOptOut } from "../smsOptOut";
 import { userOnJob } from "./assignees";
 import { companyAccess } from "./platform";
 import { addDaysKey, canDispatch, dateKeyInZone, formatDateInZone, formatTimeInZone, isWithinSendWindow, SMS_OPT_OUT_FOOTER, zonedParts, zonedTimeToUtc } from "@serviceprolink/shared";
@@ -243,13 +244,15 @@ async function sendEstimateText(deps: AppDeps, appt: Appointment, customerIn: Cu
     );
     return outId;
   };
-  if (customer.sms_opted_out) return { status: "blocked", body, error: "Customer opted out – call instead.", messageId: record("blocked", "Customer opted out") };
+  const loggedOptOut = syncCustomerSmsOptOut(deps.db, appt.companyId, customer.id);
+  if (customer.sms_opted_out || loggedOptOut) return { status: "blocked", body, error: "Customer opted out – call instead.", messageId: record("blocked", "Customer opted out") };
   if (customer.updates_enabled === 0) return { status: "blocked", body, error: "Updates by text and email are turned off for this customer.", messageId: record("blocked", "Updates turned off") };
   if ((customer.phone_type ?? "mobile") !== "mobile") return { status: "blocked", body, error: "Text is only sent to mobile numbers.", messageId: record("blocked", "Not a mobile number") };
   if (!customer.phone || !customer.ghl_contact_id) return { status: "skipped", body, error: "This customer has no GoHighLevel contact to text.", messageId: record("skipped", "No GoHighLevel contact phone") };
   if (deps.ghl.mode === "live" && ghlDelivery(deps.db, appt.companyId) !== "direct") {
     return { status: "skipped", body, error: "Outbound SMS, email, and calls are disabled.", messageId: record("skipped", "Outbound disabled") };
   }
+  if (phoneOptedOut(deps.db, appt.companyId, customer.phone)) return { status: "blocked", body, error: "Customer opted out – call instead.", messageId: record("blocked", "Customer opted out") };
   const connection = one<{ location_id: string; sms_from_number: string }>(deps.db, `SELECT location_id, sms_from_number FROM ghl_connections WHERE company_id = ?`, appt.companyId);
   try {
     await ghlFor(deps, appt.companyId).sendSms({ locationId: connection?.location_id ?? "", contactId: customer.ghl_contact_id, message: body, fromNumber: connection?.sms_from_number ?? "" });
