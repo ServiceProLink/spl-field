@@ -245,14 +245,14 @@ export function updateCampaign(db: DB, user: SessionUser, campaignId: string, in
   const data = cleanCampaignInput(input, existing);
   run(
     db,
-    `UPDATE marketing_campaigns SET name = ?, channel = ?, subject = ?, body = ?, audience = ?, status = 'draft', updated_at = ? WHERE id = ?`,
+    `UPDATE marketing_campaigns SET name = ?, channel = ?, subject = ?, body = ?, audience = ?, status = 'draft', updated_at = ? WHERE id = ? AND company_id = ?`,
     data.name,
     data.channel,
     data.subject,
     data.body,
     data.audience,
     now.toISOString(),
-    existing.id,
+    existing.id, user.companyId,
   );
   return presentCampaign(loadCampaign(db, user.companyId, existing.id));
 }
@@ -261,7 +261,7 @@ export function submitCampaignForApproval(db: DB, user: SessionUser, campaignId:
   requireMarketingAccess(user);
   const existing = loadCampaign(db, user.companyId, campaignId);
   if (!existing.body.trim()) throw new ApiError(400, "BODY_REQUIRED", "Write the message before asking for approval.");
-  run(db, `UPDATE marketing_campaigns SET status = 'awaiting_approval', updated_at = ? WHERE id = ?`, now.toISOString(), existing.id);
+  run(db, `UPDATE marketing_campaigns SET status = 'awaiting_approval', updated_at = ? WHERE id = ? AND company_id = ?`, now.toISOString(), existing.id, user.companyId);
   return {
     campaign: presentCampaign(loadCampaign(db, user.companyId, existing.id)),
     sent: false,

@@ -499,10 +499,10 @@ export async function maybeAutoReply(
       attachmentName: null,
       actorId: null,
     });
-    run(db, `UPDATE leads SET missing_info_auto_reply_status = ? WHERE id = ?`, sent.status, leadId);
+    run(db, `UPDATE leads SET missing_info_auto_reply_status = ? WHERE id = ? AND company_id = ?`, sent.status, leadId, companyId);
     return { status: sent.status, reason: sent.reason };
   } catch (error) {
-    run(db, `UPDATE leads SET missing_info_auto_reply_status = 'failed' WHERE id = ?`, leadId);
+    run(db, `UPDATE leads SET missing_info_auto_reply_status = 'failed' WHERE id = ? AND company_id = ?`, leadId, companyId);
     return { status: "failed", reason: error instanceof Error ? error.message.slice(0, 200) : "Auto-reply failed." };
   }
 }

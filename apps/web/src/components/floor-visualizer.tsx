@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BeforeAfterSlider } from "@/components/before-after-slider";
+import { SignedVisualizerSlider } from "@/components/signed-media";
 import { Button } from "@/components/ui/button";
 import { OptionPicker } from "@/components/option-picker";
 import { API_URL, api, getToken } from "@/lib/api";
@@ -19,10 +19,6 @@ type Visualization = {
   attached: boolean;
   caption: string;
 };
-
-function imageUrl(id: string, side: "before" | "after") {
-  return `${API_URL}/visualizer/${id}/${side}/content?access_token=${encodeURIComponent(getToken() ?? "")}`;
-}
 
 function SwatchChip({ swatch, selected, onSelect }: { swatch: Swatch; selected: boolean; onSelect: () => void }) {
   return (
@@ -279,7 +275,7 @@ export function FloorVisualizer({
             ) : null}
             {preview ? (
               <div className="mt-3">
-                <BeforeAfterSlider beforeSrc={imageUrl(preview.id, "before")} afterSrc={imageUrl(preview.id, "after")} beforeAlt="Bare concrete" afterAlt={`${preview.swatchName} coated floor`} />
+                <SignedVisualizerSlider id={preview.id} beforeAlt="Bare concrete" afterAlt={`${preview.swatchName} coated floor`} />
               </div>
             ) : null}
             {history.length ? (
@@ -288,7 +284,7 @@ export function FloorVisualizer({
                 <ul className="mt-2 space-y-3">
                   {history.map((item) => (
                     <li key={item.id} className="rounded-lg border border-line p-2">
-                      <BeforeAfterSlider beforeSrc={imageUrl(item.id, "before")} afterSrc={imageUrl(item.id, "after")} />
+                      <SignedVisualizerSlider id={item.id} />
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                         <span>
                           {item.swatchName} · {item.surfaceLabel}

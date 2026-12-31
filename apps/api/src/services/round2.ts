@@ -53,7 +53,7 @@ export function saveJobFieldDef(deps: AppDeps, user: SessionUser, input: Record<
   if (fieldId) {
     const row = one<FieldDef>(deps.db, `SELECT * FROM job_field_defs WHERE id = ? AND company_id = ? AND archived = 0`, fieldId, user.companyId);
     if (!row) throw new ApiError(404, "NOT_FOUND", "Field not found.");
-    run(deps.db, `UPDATE job_field_defs SET label = ?, field_type = ?, options_json = ?, required = ?, position = COALESCE(?, position) WHERE id = ?`, label, type, JSON.stringify(options), required, Number.isFinite(Number(input.position)) ? Number(input.position) : null, fieldId);
+    run(deps.db, `UPDATE job_field_defs SET label = ?, field_type = ?, options_json = ?, required = ?, position = COALESCE(?, position) WHERE id = ? AND company_id = ?`, label, type, JSON.stringify(options), required, Number.isFinite(Number(input.position)) ? Number(input.position) : null, fieldId, user.companyId);
   } else {
     const count = one<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM job_field_defs WHERE company_id = ? AND archived = 0`, user.companyId)?.n ?? 0;
     if (count >= 30) throw new ApiError(400, "TOO_MANY", "You can have up to 30 job fields.");
@@ -175,7 +175,7 @@ export function createBatchInvoice(deps: AppDeps, user: SessionUser, customerId:
        VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
       invoiceId, user.companyId, nextInvoiceNumber(deps.db, user.companyId), jobIds[0], customerId, `Jobs ${numbers.join(", ")}`.slice(0, 200),
       JSON.stringify(lines), roundMoney(subtotal), roundMoney(tax), roundMoney(total), due.toISOString().slice(0, 10), `pay${randomBytes(12).toString("hex")}`, now.toISOString(), now.toISOString());
-    run(deps.db, `UPDATE invoices SET payment_terms_days = ? WHERE id = ?`, terms, invoiceId);
+    run(deps.db, `UPDATE invoices SET payment_terms_days = ? WHERE id = ? AND company_id = ?`, terms, invoiceId, user.companyId);
     for (const jobId of jobIds) run(deps.db, `INSERT INTO invoice_jobs (invoice_id, job_id, company_id) VALUES (?, ?, ?)`, invoiceId, jobId, user.companyId);
   });
   return getInvoice(deps.db, user, invoiceId);
@@ -232,7 +232,7 @@ function applyLateFee(deps: AppDeps, invoiceId: string, companyId: string, byUse
   const now = deps.now().toISOString();
   lines.push({ name: "Late fee", description: `Added ${now.slice(0, 10)}`, qty: 1, unit: null, unitPrice: fee, total: fee, kind: "fee" });
   tx(deps.db, () => {
-    run(deps.db, `UPDATE invoices SET lines_json = ?, subtotal = ?, total = ?, updated_at = ? WHERE id = ?`, JSON.stringify(lines), roundMoney(row.subtotal + fee), roundMoney(row.total + fee), now, row.id);
+    run(deps.db, `UPDATE invoices SET lines_json = ?, subtotal = ?, total = ?, updated_at = ? WHERE id = ? AND company_id = ?`, JSON.stringify(lines), roundMoney(row.subtotal + fee), roundMoney(row.total + fee), now, row.id, companyId);
     run(deps.db, `INSERT INTO invoice_late_fees (id, company_id, invoice_id, amount, applied_at, applied_by) VALUES (?, ?, ?, ?, ?, ?)`, id("lfee"), companyId, row.id, fee, now, byUserId);
   });
   return fee;
@@ -256,8 +256,8 @@ export function waiveLateFee(deps: AppDeps, user: SessionUser, invoiceId: string
   if (index >= 0) lines.splice(index, 1);
   const now = deps.now().toISOString();
   tx(deps.db, () => {
-    run(deps.db, `UPDATE invoices SET lines_json = ?, subtotal = ?, total = ?, updated_at = ? WHERE id = ?`, JSON.stringify(lines), roundMoney(row.subtotal - fee.amount), roundMoney(row.total - fee.amount), now, row.id);
-    run(deps.db, `UPDATE invoice_late_fees SET waived_at = ? WHERE id = ?`, now, fee.id);
+    run(deps.db, `UPDATE invoices SET lines_json = ?, subtotal = ?, total = ?, updated_at = ? WHERE id = ? AND company_id = ?`, JSON.stringify(lines), roundMoney(row.subtotal - fee.amount), roundMoney(row.total - fee.amount), now, row.id, user.companyId);
+    run(deps.db, `UPDATE invoice_late_fees SET waived_at = ? WHERE id = ? AND company_id = ?`, now, fee.id, user.companyId);
   });
   return getInvoice(deps.db, user, invoiceId);
 }
@@ -349,8 +349,8 @@ export function mergeCustomers(deps: AppDeps, user: SessionUser, fromId: string,
       if (!(column in into) || !(column in from)) continue;
       if ((into[column] === null || into[column] === "") && from[column] !== null && from[column] !== "") {
         // The GHL link only moves when no other customer would share it.
-        run(deps.db, `UPDATE customers SET ${column} = ? WHERE id = ?`, from[column] as string, intoId);
-        if (column === "ghl_contact_id") run(deps.db, `UPDATE customers SET ghl_contact_id = NULL WHERE id = ?`, fromId);
+        run(deps.db, `UPDATE customers SET ${column} = ? WHERE id = ? AND company_id = ?`, from[column] as string, intoId, user.companyId);
+        if (column === "ghl_contact_id") run(deps.db, `UPDATE customers SET ghl_contact_id = NULL WHERE id = ? AND company_id = ?`, fromId, user.companyId);
       }
     }
     // Keep the old number as an extra contact so nothing is lost.
@@ -378,10 +378,10 @@ export function saveCustomerExtras(deps: AppDeps, user: SessionUser, customerId:
   requireDispatch(user);
   requireFeature(deps.db, user.companyId, "customer_contacts");
   customerRow(deps.db, user.companyId, customerId);
-  if (input.companyName !== undefined) run(deps.db, `UPDATE customers SET company_name = ? WHERE id = ?`, clean(input.companyName, 120) || null, customerId);
+  if (input.companyName !== undefined) run(deps.db, `UPDATE customers SET company_name = ? WHERE id = ? AND company_id = ?`, clean(input.companyName, 120) || null, customerId, user.companyId);
   if (input.billing !== undefined) {
     const b = (input.billing ?? {}) as Record<string, unknown>;
-    run(deps.db, `UPDATE customers SET billing_address1 = ?, billing_city = ?, billing_state = ?, billing_postal_code = ? WHERE id = ?`, clean(b.address1, 160) || null, clean(b.city, 80) || null, clean(b.state, 30) || null, clean(b.postalCode, 12) || null, customerId);
+    run(deps.db, `UPDATE customers SET billing_address1 = ?, billing_city = ?, billing_state = ?, billing_postal_code = ? WHERE id = ? AND company_id = ?`, clean(b.address1, 160) || null, clean(b.city, 80) || null, clean(b.state, 30) || null, clean(b.postalCode, 12) || null, customerId, user.companyId);
   }
   return listContacts(deps.db, user, customerId);
 }
@@ -404,7 +404,7 @@ export function removeContact(deps: AppDeps, user: SessionUser, contactId: strin
   requireDispatch(user);
   const row = one<{ customer_id: string }>(deps.db, `SELECT customer_id FROM customer_contacts WHERE id = ? AND company_id = ?`, contactId, user.companyId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Contact not found.");
-  run(deps.db, `DELETE FROM customer_contacts WHERE id = ?`, contactId);
+  run(deps.db, `DELETE FROM customer_contacts WHERE id = ? AND company_id = ?`, contactId, user.companyId);
   return listContacts(deps.db, user, row.customer_id);
 }
 
@@ -461,7 +461,7 @@ export function answerEstimateChecklist(deps: AppDeps, user: SessionUser, itemId
   }
   if (input.done !== undefined && type === "check") completed = input.done ? 1 : 0;
   const note = input.note !== undefined ? clean(input.note, 1000) || null : row.note;
-  run(deps.db, `UPDATE estimate_checklist_items SET value_json = ?, completed = ?, note = ?, completed_by = ?, completed_at = ? WHERE id = ?`, valueJson, completed, note, completed ? user.id : null, completed ? now : null, itemId);
+  run(deps.db, `UPDATE estimate_checklist_items SET value_json = ?, completed = ?, note = ?, completed_by = ?, completed_at = ? WHERE id = ? AND company_id = ?`, valueJson, completed, note, completed ? user.id : null, completed ? now : null, itemId, user.companyId);
   return estimateChecklist(deps.db, user, row.estimate_id);
 }
 
@@ -469,7 +469,7 @@ export function removeEstimateChecklistItem(deps: AppDeps, user: SessionUser, it
   const row = one<{ estimate_id: string }>(deps.db, `SELECT estimate_id FROM estimate_checklist_items WHERE id = ? AND company_id = ?`, itemId, user.companyId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Checklist item not found.");
   getEstimate(deps.db, user, row.estimate_id);
-  run(deps.db, `DELETE FROM estimate_checklist_items WHERE id = ?`, itemId);
+  run(deps.db, `DELETE FROM estimate_checklist_items WHERE id = ? AND company_id = ?`, itemId, user.companyId);
   return estimateChecklist(deps.db, user, row.estimate_id);
 }
 
@@ -643,7 +643,7 @@ export function savePhotoMarkup(deps: AppDeps, user: SessionUser, kind: string, 
   }).filter((s) => s.points.length > 0);
   if (pointCount > 20000) throw new ApiError(400, "TOO_BIG", "That drawing is too detailed. Undo a few lines.");
   const now = deps.now().toISOString();
-  if (!strokes.length) run(deps.db, `DELETE FROM photo_markups WHERE photo_id = ? AND kind = ?`, photoId, kind);
+  if (!strokes.length) run(deps.db, `DELETE FROM photo_markups WHERE photo_id = ? AND kind = ? AND company_id = ?`, photoId, kind, user.companyId);
   else run(deps.db, `INSERT INTO photo_markups (photo_id, kind, company_id, strokes_json, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(photo_id, kind) DO UPDATE SET strokes_json = excluded.strokes_json, updated_by = excluded.updated_by, updated_at = excluded.updated_at`, photoId, kind, user.companyId, JSON.stringify(strokes), user.id, now);
   return photoMarkup(deps.db, user, kind, photoId);
@@ -707,7 +707,7 @@ export function leaderboard(deps: AppDeps, user: SessionUser, period: string | n
 export function setLanguage(deps: AppDeps, user: SessionUser, input: Record<string, unknown>) {
   const language = input.language === "es" ? "es" : "en";
   if (language === "es") requireFeature(deps.db, user.companyId, "spanish");
-  run(deps.db, `UPDATE users SET language = ? WHERE id = ?`, language, user.id);
+  run(deps.db, `UPDATE users SET language = ? WHERE id = ? AND company_id = ?`, language, user.id, user.companyId);
   return { language };
 }
 

@@ -28,7 +28,7 @@ export function portalLink(deps: AppDeps, user: SessionUser, customerId: string,
   let value = customer.portal_token;
   if (!value || input.reset === true) {
     value = token();
-    run(deps.db, `UPDATE customers SET portal_token = ? WHERE id = ?`, value, customer.id);
+    run(deps.db, `UPDATE customers SET portal_token = ? WHERE id = ? AND company_id = ?`, value, customer.id, user.companyId);
   }
   return { url: `${publicWebUrl(deps)}/portal/${value}`, note: "Share this private link with the customer. Resetting it turns off the old one." };
 }
@@ -105,7 +105,7 @@ export function handlePortalRequest(deps: AppDeps, user: SessionUser, requestId:
   requireDispatch(user);
   const row = one<{ id: string }>(deps.db, `SELECT id FROM portal_requests WHERE id = ? AND company_id = ?`, requestId, user.companyId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Request not found.");
-  run(deps.db, `UPDATE portal_requests SET handled_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
+  run(deps.db, `UPDATE portal_requests SET handled_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.id, user.companyId);
   return { ok: true };
 }
 
@@ -117,7 +117,7 @@ export function calendarLink(deps: AppDeps, user: SessionUser, input: Record<str
   let value = row?.calendar_token ?? null;
   if (!value || input.reset === true) {
     value = token();
-    run(deps.db, `UPDATE users SET calendar_token = ? WHERE id = ?`, value, user.id);
+    run(deps.db, `UPDATE users SET calendar_token = ? WHERE id = ? AND company_id = ?`, value, user.id, user.companyId);
   }
   const url = `${deps.publicApiUrl.replace(/\/$/, "")}/public/calendar/${value}.ics`;
   return { url, webcalUrl: url.replace(/^https?:/, "webcal:"), note: "Add this link to Google Calendar (Other calendars > From URL), Apple Calendar or Outlook. It's read-only and updates every few hours. Keep it private." };
@@ -208,7 +208,7 @@ export function deleteTeamMessage(deps: AppDeps, user: SessionUser, messageId: s
   const row = one<{ user_id: string }>(deps.db, `SELECT user_id FROM team_messages WHERE id = ? AND company_id = ?`, messageId, user.companyId);
   if (!row) throw new ApiError(404, "NOT_FOUND", "Message not found.");
   if (row.user_id !== user.id && !canDispatch(user.role)) throw new ApiError(403, "FORBIDDEN", "You can only delete your own messages.");
-  run(deps.db, `DELETE FROM team_messages WHERE id = ?`, messageId);
+  run(deps.db, `DELETE FROM team_messages WHERE id = ? AND company_id = ?`, messageId, user.companyId);
   return { deleted: true };
 }
 

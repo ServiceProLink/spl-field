@@ -133,14 +133,14 @@ export function updateVisit(deps: AppDeps, user: SessionUser, jobId: string, vis
   const picked = refs(deps.db, user.companyId, input);
   run(
     deps.db,
-    `UPDATE job_visits SET scheduled_start = ?, scheduled_end = ?, assignee_user_id = ?, crew_id = ?, note = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE job_visits SET scheduled_start = ?, scheduled_end = ?, assignee_user_id = ?, crew_id = ?, note = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
     next.start,
     next.end,
     input.assigneeUserId === undefined ? row.assignee_user_id : picked.assignee,
     input.crewId === undefined ? row.crew_id : picked.crew,
     input.note === undefined ? row.note : typeof input.note === "string" && input.note.trim() ? input.note.trim().slice(0, 500) : null,
     deps.now().toISOString(),
-    row.id,
+    row.id, user.companyId,
   );
   return listVisits(deps.db, user, jobId);
 }
@@ -149,7 +149,7 @@ export function deleteVisit(deps: AppDeps, user: SessionUser, jobId: string, vis
   requireOffice(user);
   assertJobAccess(deps.db, user, jobId);
   const row = loadVisit(deps.db, user, jobId, visitId);
-  run(deps.db, `DELETE FROM job_visits WHERE id = ?`, row.id);
+  run(deps.db, `DELETE FROM job_visits WHERE id = ? AND company_id = ?`, row.id, user.companyId);
   return listVisits(deps.db, user, jobId);
 }
 
@@ -160,12 +160,12 @@ export function moveVisit(db: DB, user: SessionUser, calendarId: string, start: 
   if (!row) throw new ApiError(404, "NOT_FOUND", "Visit not found.");
   run(
     db,
-    `UPDATE job_visits SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, updated_at = ? WHERE id = ?`,
+    `UPDATE job_visits SET scheduled_start = COALESCE(?, scheduled_start), scheduled_end = COALESCE(?, scheduled_end), assignee_user_id = CASE WHEN ? = 1 THEN ? ELSE assignee_user_id END, updated_at = ? WHERE id = ? AND company_id = ?`,
     start,
     end,
     assignee === undefined ? 0 : 1,
     assignee ?? null,
     new Date().toISOString(),
-    row.id,
+    row.id, user.companyId,
   );
 }

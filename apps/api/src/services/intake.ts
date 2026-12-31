@@ -928,14 +928,14 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
     syncFloorVisualizerForTrade(deps.db, companyId, one<{ trade: string | null }>(deps.db, `SELECT trade FROM companies WHERE id = ?`, companyId)?.trade ?? "concrete_coatings");
     const officeId = one<{ default_office_id: string }>(deps.db, `SELECT default_office_id FROM companies WHERE id = ?`, companyId)?.default_office_id ?? null;
     if (officeId) {
-      run(deps.db, `UPDATE offices SET address = ?, city = ?, state = ?, postal_code = ? WHERE id = ?`, workAddress.line1, workAddress.city, workAddress.state, workAddress.postalCode, officeId);
+      run(deps.db, `UPDATE offices SET address = ?, city = ?, state = ?, postal_code = ? WHERE id = ? AND company_id = ?`, workAddress.line1, workAddress.city, workAddress.state, workAddress.postalCode, officeId, companyId);
     }
     const existingUsers = many<{ id: string; email: string; role: string }>(deps.db, `SELECT id, email, role FROM users WHERE company_id = ? AND deleted_at IS NULL`, companyId);
     for (const person of clean.crew) {
       const match = existingUsers.find((u) => u.email.toLowerCase() === person.email);
       if (match) {
         const role = match.role === "owner" ? "owner" : person.role;
-        run(deps.db, `UPDATE users SET name = ?, phone = COALESCE(?, phone), role = ?, permissions_json = ? WHERE id = ?`, person.name, person === owner ? b.phone : null, role, JSON.stringify(defaultPermissions(role)), match.id);
+        run(deps.db, `UPDATE users SET name = ?, phone = COALESCE(?, phone), role = ?, permissions_json = ? WHERE id = ? AND company_id = ?`, person.name, person === owner ? b.phone : null, role, JSON.stringify(defaultPermissions(role)), match.id, companyId);
         userIds.push({ id: match.id, email: person.email, name: person.name, role: role as Role });
         continue;
       }
@@ -1032,7 +1032,7 @@ export function submitIntake(deps: AppDeps, token: string, sessionKey: string, r
         .prepare(`INSERT INTO intake_files (id, intake_id, company_id, kind, filename, content_type, size, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(id("ifl"), intakeId, companyId, file.kind, file.filename, file.contentType, file.bytes.length, new Uint8Array(file.bytes), stamp);
     }
-    run(deps.db, `UPDATE intake_links SET submitted_at = ?, company_id = ?, token_enc = NULL WHERE id = ?`, stamp, companyId, link.id);
+    run(deps.db, `UPDATE intake_links SET submitted_at = ?, company_id = ?, token_enc = NULL WHERE id = ? AND company_id IS ?`, stamp, companyId, link.id, link.company_id ?? null);
     platformAuditRow(deps.db, companyId, null, existingCompanyId ? "intake_apply_company" : "intake_create_company", { intakeId, linkId: link.id }, now);
     auditRow(deps.db, { linkId: link.id, intakeId, companyId, actor: "public", action: "submit_applied", detail: { users: clean.crew.length, priceItems: clean.prices.items.length, files: files.length, stripe: paymentsRow.stripe, existingCompany: Boolean(existingCompanyId) }, ipHash: hash, now });
     const lines = [
@@ -1150,7 +1150,7 @@ export function reissueInvite(deps: AppDeps, admin: SessionUser, intakeId: strin
   const now = deps.now();
   const token = randomBytes(24).toString("base64url");
   tx(deps.db, () => {
-    run(deps.db, `UPDATE invites SET expires_at = ? WHERE user_id = ? AND accepted_at IS NULL`, now.toISOString(), userId);
+    run(deps.db, `UPDATE invites SET expires_at = ? WHERE user_id = ? AND accepted_at IS NULL AND company_id = ?`, now.toISOString(), userId, row.company_id);
     run(deps.db, `INSERT INTO invites (id, company_id, user_id, token_hash, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, id("inv"), row.company_id, userId, hashToken(token), addDays(now, INVITE_DAYS), admin.id, now.toISOString());
     auditRow(deps.db, { linkId: row.link_id, intakeId, companyId: row.company_id, actor: admin.id, action: "invite_issued", detail: { userId, email: user.email }, now });
   });

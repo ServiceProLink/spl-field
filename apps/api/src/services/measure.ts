@@ -225,7 +225,7 @@ export function applyMeasurements(db: DB, user: SessionUser, estimateId: string,
       ? one<{ id: string; name: string }>(db, `SELECT id, name FROM estimate_lines WHERE option_id = ? ORDER BY position LIMIT 1 OFFSET ?`, optionId, input.lineIndex as number)
       : one<{ id: string; name: string }>(db, `SELECT id, name FROM estimate_lines WHERE id = ? AND option_id = ?`, String(input.lineId), optionId);
     if (!line) throw new ApiError(404, "NOT_FOUND", "That line isn't on this option. Reload and try again.");
-    run(db, `UPDATE estimate_lines SET qty = ? WHERE id = ?`, qty, line.id);
+    run(db, `UPDATE estimate_lines SET qty = ? WHERE id = ? AND company_id = ?`, qty, line.id, user.companyId);
     lineName = line.name;
   } else if (typeof input.itemId === "string" && input.itemId) {
     const item = one<{ kind: string; name: string; unit: string; unit_price: number; unit_cost: number; description: string | null }>(db, `SELECT kind, name, unit, unit_price, unit_cost, description FROM price_book_items WHERE id = ? AND company_id = ? AND archived = 0`, input.itemId, user.companyId);

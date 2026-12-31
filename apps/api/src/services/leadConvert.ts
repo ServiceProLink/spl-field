@@ -73,7 +73,7 @@ export async function convertLead(deps: AppDeps, user: SessionUser, leadId: stri
     const estimate = createEstimate(deps, user, { ...base, summary: lead.notes ?? null }) as { id: string; number: string };
     const photos = copyLeadPhotosToEstimate(deps, user, lead, estimate.id);
     attachLeadMeasurementsToEstimate(deps.db, user.companyId, lead.id, estimate.id);
-    run(deps.db, `UPDATE leads SET status = 'Won', archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ?`, now, now, lead.id);
+    run(deps.db, `UPDATE leads SET status = 'Won', archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, now, now, lead.id, user.companyId);
     return { target, estimateId: estimate.id, estimateNumber: estimate.number, photosCopied: photos };
   }
   const job = (await createManualJob(deps, user, { ...base, title: lead.notes?.slice(0, 120) || `${lead.first_name} ${lead.last_name}`.trim() || "Job" })) as { id: string; number: string };
@@ -95,6 +95,6 @@ export async function convertLead(deps: AppDeps, user: SessionUser, leadId: stri
       photo.created_at,
     );
   }
-  run(deps.db, `UPDATE leads SET status = 'Won', archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ?`, now, now, lead.id);
+  run(deps.db, `UPDATE leads SET status = 'Won', archived = 0, last_activity_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`, now, now, lead.id, user.companyId);
   return { target, jobId: job.id, jobNumber: job.number, photosCopied: photos.length };
 }

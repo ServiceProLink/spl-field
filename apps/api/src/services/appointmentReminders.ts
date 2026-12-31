@@ -362,7 +362,7 @@ export async function runAppointmentReminders(deps: AppDeps, companyId: string):
             continue;
           }
           const out = await recordCustomerSend(deps, { companyId, estimateId: appt.kind === "estimate" ? appt.id : null, customerId: customer.id, channel: "email", to: customer.email, subject: render(row.subject ?? "Reminder from {Company Name}", vars), body, html: null, attachmentName: null, actorId: null, transactional: true });
-          if (appt.kind === "job") run(deps.db, `UPDATE outbox_messages SET job_id = ? WHERE id = ?`, appt.id, out.id);
+          if (appt.kind === "job") run(deps.db, `UPDATE outbox_messages SET job_id = ? WHERE id = ? AND company_id = ?`, appt.id, out.id, companyId);
           finish(deps.db, reminderId, { status: out.status === "sent" ? "recorded" : out.status, body, to: customer.email, error: out.reason, messageId: out.id });
           totals.skipped += out.status === "sent" ? 0 : 1;
         }
@@ -579,11 +579,11 @@ export async function sendOnMyWay(deps: AppDeps, user: SessionUser, kind: Kind, 
     if (kind === "estimate") {
       run(
         deps.db,
-        `UPDATE estimates SET on_my_way_at = ?, on_my_way_by = ?, status = CASE WHEN status IN ('scheduled', 'needs_scheduling', 'unscheduled') THEN 'on_my_way' ELSE status END, updated_at = ? WHERE id = ?`,
+        `UPDATE estimates SET on_my_way_at = ?, on_my_way_by = ?, status = CASE WHEN status IN ('scheduled', 'needs_scheduling', 'unscheduled') THEN 'on_my_way' ELSE status END, updated_at = ? WHERE id = ? AND company_id = ?`,
         now,
         user.id,
         now,
-        appt.id,
+        appt.id, user.companyId,
       );
       run(
         deps.db,
@@ -596,7 +596,7 @@ export async function sendOnMyWay(deps: AppDeps, user: SessionUser, kind: Kind, 
         now,
       );
     } else {
-      run(deps.db, `UPDATE jobs SET on_my_way_at = ?, on_my_way_by = ? WHERE id = ?`, now, user.id, appt.id);
+      run(deps.db, `UPDATE jobs SET on_my_way_at = ?, on_my_way_by = ? WHERE id = ? AND company_id = ?`, now, user.id, appt.id, user.companyId);
       await markEnRoute(deps, user, appt.id);
     }
     try {
@@ -616,5 +616,5 @@ export async function sendOnMyWay(deps: AppDeps, user: SessionUser, kind: Kind, 
 
 /** The crew app's older "On my way" text (with ETA) also stamps the job. */
 export function stampJobOnMyWay(db: DB, user: SessionUser, jobId: string, now: string) {
-  run(db, `UPDATE jobs SET on_my_way_at = ?, on_my_way_by = ? WHERE id = ?`, now, user.id, jobId);
+  run(db, `UPDATE jobs SET on_my_way_at = ?, on_my_way_by = ? WHERE id = ? AND company_id = ?`, now, user.id, jobId, user.companyId);
 }

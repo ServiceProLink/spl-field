@@ -122,7 +122,7 @@ export function addCrewMember(db: DB, user: SessionUser, crewId: string, input: 
   const crew = loadCrew(db, user, crewId);
   const memberId = assertSameCompanyPerson(db, user, input.userId);
   run(db, `INSERT OR IGNORE INTO crew_members (crew_id, user_id) VALUES (?, ?)`, crew.id, memberId);
-  if (input.lead === true) run(db, `UPDATE crews SET lead_user_id = ? WHERE id = ?`, memberId, crew.id);
+  if (input.lead === true) run(db, `UPDATE crews SET lead_user_id = ? WHERE id = ? AND company_id = ?`, memberId, crew.id, user.companyId);
   return present(db, user, crew.id);
 }
 
@@ -132,8 +132,8 @@ export function removeCrewMember(db: DB, user: SessionUser, crewId: string, memb
   const member = one<{ user_id: string }>(db, `SELECT cm.user_id FROM crew_members cm JOIN users u ON u.id = cm.user_id WHERE cm.crew_id = ? AND cm.user_id = ? AND u.company_id = ?`, crew.id, memberId, user.companyId);
   if (!member) throw new ApiError(404, "NOT_FOUND", "That person isn't on this crew.");
   tx(db, () => {
-    run(db, `DELETE FROM crew_members WHERE crew_id = ? AND user_id = ?`, crew.id, member.user_id);
-    if (crew.lead_user_id === member.user_id) run(db, `UPDATE crews SET lead_user_id = NULL WHERE id = ?`, crew.id);
+    run(db, `DELETE FROM crew_members WHERE crew_id = ? AND user_id = ? AND company_id = ?`, crew.id, member.user_id, user.companyId);
+    if (crew.lead_user_id === member.user_id) run(db, `UPDATE crews SET lead_user_id = NULL WHERE id = ? AND company_id = ?`, crew.id, user.companyId);
   });
   return present(db, user, crew.id);
 }
@@ -151,7 +151,7 @@ export function deleteCrew(db: DB, user: SessionUser, crewId: string) {
   }
   tx(db, () => {
     run(db, `UPDATE jobs SET crew_id = NULL WHERE crew_id = ? AND company_id = ?`, crew.id, user.companyId);
-    run(db, `DELETE FROM crew_members WHERE crew_id = ?`, crew.id);
+    run(db, `DELETE FROM crew_members WHERE crew_id = ? AND company_id = ?`, crew.id, user.companyId);
     run(db, `DELETE FROM crews WHERE id = ? AND company_id = ?`, crew.id, user.companyId);
   });
   return { deleted: true, id: crew.id, name: crew.name };

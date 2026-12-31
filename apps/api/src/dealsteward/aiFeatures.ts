@@ -690,7 +690,7 @@ export function updateInspectionSummary(deps: AppDeps, user: SessionUser, dealId
   if (!row) throw new ApiError(404, "NOT_FOUND", "That inspection summary was not found.");
   const payload = JSON.parse(row.payload_json) as { issues: Issue[]; repairRequest: string; address: string };
   if (typeof body.repairRequest === "string") payload.repairRequest = body.repairRequest;
-  run(deps.db, `UPDATE deal_ai_artifacts SET payload_json = ?, updated_at = ? WHERE id = ?`, JSON.stringify(payload), deps.now().toISOString(), artifactId);
+  run(deps.db, `UPDATE deal_ai_artifacts SET payload_json = ?, updated_at = ? WHERE id = ? AND company_id = ?`, JSON.stringify(payload), deps.now().toISOString(), artifactId, user.companyId);
   return { id: artifactId, ...payload, sourceLabel: row.source_label };
 }
 

@@ -208,7 +208,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (method === "GET") {
     const pending = inflight.get(cacheKey);
     if (pending) return pending as Promise<T>;
-  } else {
+  } else if (path !== "/media/signed-urls") {
     clearApiCache();
   }
   const request = (async () => {

@@ -921,7 +921,7 @@ export function createInvoiceForJob(deps: AppDeps, user: SessionUser, jobId: str
       now.toISOString(),
       now.toISOString(),
     );
-    run(deps.db, `UPDATE invoices SET payment_terms_days = ? WHERE id = ?`, terms, invoiceId);
+    run(deps.db, `UPDATE invoices SET payment_terms_days = ? WHERE id = ? AND company_id = ?`, terms, invoiceId, user.companyId);
   });
   return getInvoice(deps.db, user, invoiceId);
 }
@@ -1055,7 +1055,7 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
       forceStatus: built.email.blocked ? "blocked" : undefined,
       transactional: true,
     });
-    run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ?`, row.id, sent.id);
+    run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ? AND company_id = ?`, row.id, sent.id, user.companyId);
     results.push(sent);
   }
   if (input.text !== false) {
@@ -1073,11 +1073,11 @@ export async function sendInvoice(deps: AppDeps, user: SessionUser, invoiceId: s
       reason: built.text.blocked,
       forceStatus: built.text.blocked ? "blocked" : undefined,
     });
-    run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ?`, row.id, sent.id);
+    run(deps.db, `UPDATE outbox_messages SET invoice_id = ? WHERE id = ? AND company_id = ?`, row.id, sent.id, user.companyId);
     results.push(sent);
   }
   const now = deps.now().toISOString();
-  run(deps.db, `UPDATE invoices SET sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ?`, now, now, row.id);
+  run(deps.db, `UPDATE invoices SET sent_at = COALESCE(sent_at, ?), updated_at = ? WHERE id = ? AND company_id = ?`, now, now, row.id, user.companyId);
   if (row.job_id && invoice.status !== "paid") run(deps.db, `UPDATE jobs SET pipeline_stage = 'Invoice Sent' WHERE id = ? AND company_id = ?`, row.job_id, user.companyId);
   return { invoice: getInvoice(deps.db, user, row.id), messages: results, payUrl: url, outbound: process.env.GHL_ALLOW_OUTBOUND === "1" ? "open" : "blocked" };
 }
@@ -1895,7 +1895,7 @@ export async function handleStripeWebhook(deps: AppDeps, payload: string, signat
   });
   if (invoiceRow && !failed) markJobPaidIfSettled(deps.db, invoiceRow);
   if (!failed && meta.spl_purpose === "deposit" && meta.spl_estimate_id) autoCreateJobIfEnabled(deps, companyId, meta.spl_estimate_id, "deposit");
-  if (session.payment_intent) run(deps.db, `UPDATE payments SET provider_intent = ? WHERE id = ?`, session.payment_intent, paymentId);
+  if (session.payment_intent) run(deps.db, `UPDATE payments SET provider_intent = ? WHERE id = ? AND company_id = ?`, session.payment_intent, paymentId, companyId);
   if (!failed) await maybeAutoSendReceipt(deps, paymentId);
   return { received: true, recorded: true };
 }
@@ -2031,7 +2031,7 @@ export function editInvoice(db: DB, user: SessionUser, invoiceId: string, input:
     total = round2(subtotal + tax);
     linesJson = JSON.stringify(lines);
   }
-  run(db, `UPDATE invoices SET title = ?, due_date = ?, payment_terms_days = ?, lines_json = ?, subtotal = ?, tax = ?, total = ?, updated_at = ? WHERE id = ?`, title, dueDate, termsDays, linesJson, subtotal, tax, total, new Date().toISOString(), row.id);
+  run(db, `UPDATE invoices SET title = ?, due_date = ?, payment_terms_days = ?, lines_json = ?, subtotal = ?, tax = ?, total = ?, updated_at = ? WHERE id = ? AND company_id = ?`, title, dueDate, termsDays, linesJson, subtotal, tax, total, new Date().toISOString(), row.id, user.companyId);
   return getInvoice(db, user, row.id);
 }
 

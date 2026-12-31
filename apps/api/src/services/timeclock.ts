@@ -254,17 +254,17 @@ export function clockIn(deps: AppDeps, user: SessionUser, input: Record<string, 
 }
 
 function closeShift(deps: AppDeps, user: SessionUser, shift: ShiftRow, input: Record<string, unknown>, at: string, why: string | null) {
-  run(deps.db, `UPDATE time_breaks SET ended_at = ? WHERE shift_id = ? AND ended_at IS NULL`, at, shift.id);
+  run(deps.db, `UPDATE time_breaks SET ended_at = ? WHERE shift_id = ? AND ended_at IS NULL AND company_id = ?`, at, shift.id, user.companyId);
   run(
     deps.db,
-    `UPDATE time_shifts SET clock_out = ?, out_lat = ?, out_lng = ?, out_accuracy = ?, status = 'closed', note = COALESCE(?, note), updated_at = ? WHERE id = ?`,
+    `UPDATE time_shifts SET clock_out = ?, out_lat = ?, out_lng = ?, out_accuracy = ?, status = 'closed', note = COALESCE(?, note), updated_at = ? WHERE id = ? AND company_id = ?`,
     at,
     coord(input.lat, 90),
     coord(input.lng, 180),
     coord(input.accuracy, 100000),
     typeof input.note === "string" && input.note.trim() ? input.note.slice(0, 300) : null,
     at,
-    shift.id,
+    shift.id, user.companyId,
   );
   audit(deps.db, user.companyId, shift.id, user.id, "clock_out", why, at);
 }
@@ -290,7 +290,7 @@ export function endBreak(deps: AppDeps, user: SessionUser) {
   const open = openShift(deps.db, user);
   if (!open) throw new ApiError(409, "NOT_CLOCKED_IN", "You're not clocked in.");
   const now = deps.now().toISOString();
-  run(deps.db, `UPDATE time_breaks SET ended_at = ? WHERE shift_id = ? AND ended_at IS NULL`, now, open.id);
+  run(deps.db, `UPDATE time_breaks SET ended_at = ? WHERE shift_id = ? AND ended_at IS NULL AND company_id = ?`, now, open.id, user.companyId);
   audit(deps.db, user.companyId, open.id, user.id, "break_end", null, now);
   return clockStatus(deps, user);
 }
@@ -446,7 +446,7 @@ export function approveShifts(deps: AppDeps, user: SessionUser, input: Record<st
     }
     if (shift.status === "approved") continue;
     const rate = one<{ hourly_rate: number | null }>(deps.db, `SELECT hourly_rate FROM users WHERE id = ?`, shift.user_id)?.hourly_rate ?? null;
-    run(deps.db, `UPDATE time_shifts SET status = 'approved', approved_by = ?, approved_at = ?, hourly_rate = ?, updated_at = ? WHERE id = ?`, user.id, now, rate, now, shift.id);
+    run(deps.db, `UPDATE time_shifts SET status = 'approved', approved_by = ?, approved_at = ?, hourly_rate = ?, updated_at = ? WHERE id = ? AND company_id = ?`, user.id, now, rate, now, shift.id, user.companyId);
     audit(deps.db, user.companyId, shift.id, user.id, "approved", null, now);
     approved += 1;
   }
@@ -458,7 +458,7 @@ export function unapproveShift(deps: AppDeps, user: SessionUser, shiftId: string
   const shift = loadShift(deps.db, user.companyId, shiftId);
   if (shift.status !== "approved") return { ok: true };
   const now = deps.now().toISOString();
-  run(deps.db, `UPDATE time_shifts SET status = 'closed', approved_by = NULL, approved_at = NULL, updated_at = ? WHERE id = ?`, now, shift.id);
+  run(deps.db, `UPDATE time_shifts SET status = 'closed', approved_by = NULL, approved_at = NULL, updated_at = ? WHERE id = ? AND company_id = ?`, now, shift.id, user.companyId);
   audit(deps.db, user.companyId, shift.id, user.id, "unapproved", null, now);
   return { ok: true };
 }
@@ -472,14 +472,14 @@ function applyChange(deps: AppDeps, actor: SessionUser, shift: ShiftRow, change:
   const before = `${shift.clock_in} → ${shift.clock_out ?? "open"}${shift.job_id ? ` on ${shift.job_id}` : ""}`;
   run(
     deps.db,
-    `UPDATE time_shifts SET clock_in = ?, clock_out = ?, job_id = ?, note = COALESCE(?, note), status = CASE WHEN ? IS NULL THEN status WHEN status = 'open' THEN 'closed' ELSE status END, updated_at = ? WHERE id = ?`,
+    `UPDATE time_shifts SET clock_in = ?, clock_out = ?, job_id = ?, note = COALESCE(?, note), status = CASE WHEN ? IS NULL THEN status WHEN status = 'open' THEN 'closed' ELSE status END, updated_at = ? WHERE id = ? AND company_id = ?`,
     clockInAt,
     clockOutAt,
     change.jobId === undefined ? shift.job_id : change.jobId,
     change.note ?? null,
     clockOutAt,
     now,
-    shift.id,
+    shift.id, shift.company_id,
   );
   if (change.breakMinutes != null) replaceBreak(deps.db, shift.id, clockInAt, change.breakMinutes);
   audit(deps.db, actor.companyId, shift.id, actor.id, "edited", `${why}. Before: ${before}. After: ${clockInAt} → ${clockOutAt ?? "open"}${change.breakMinutes != null ? `, ${change.breakMinutes} min break` : ""}.`, now);
@@ -552,7 +552,7 @@ export function managerEditShift(deps: AppDeps, user: SessionUser, shiftId: stri
   );
   // Office staff editing their own approved time sends it back for an owner to approve.
   if (shift.user_id === user.id && user.role !== "owner" && shift.status === "approved") {
-    run(deps.db, `UPDATE time_shifts SET status = 'closed', approved_by = NULL, approved_at = NULL, hourly_rate = NULL WHERE id = ?`, shift.id);
+    run(deps.db, `UPDATE time_shifts SET status = 'closed', approved_by = NULL, approved_at = NULL, hourly_rate = NULL WHERE id = ? AND company_id = ?`, shift.id, user.companyId);
     audit(deps.db, user.companyId, shift.id, user.id, "unapproved", "Edited own time; needs an owner to approve", deps.now().toISOString());
   }
   return { ok: true };
@@ -713,7 +713,7 @@ export function reviewEditRequest(deps: AppDeps, user: SessionUser, requestId: s
     } else if (request.shift_id) {
       const shift = loadShift(deps.db, user.companyId, request.shift_id);
       if (request.kind === "delete") {
-        run(deps.db, `DELETE FROM time_shifts WHERE id = ?`, shift.id);
+        run(deps.db, `DELETE FROM time_shifts WHERE id = ? AND company_id = ?`, shift.id, user.companyId);
         audit(deps.db, user.companyId, shift.id, user.id, "deleted", `Delete approved: ${request.reason}`, now);
       } else {
         applyChange(
@@ -733,12 +733,12 @@ export function reviewEditRequest(deps: AppDeps, user: SessionUser, requestId: s
   }
   run(
     deps.db,
-    `UPDATE time_edit_requests SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ?`,
+    `UPDATE time_edit_requests SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ? WHERE id = ? AND company_id = ?`,
     approve ? "approved" : "rejected",
     user.id,
     now,
     typeof input.note === "string" ? input.note.slice(0, 300) : null,
-    request.id,
+    request.id, user.companyId,
   );
   return { ok: true, status: approve ? "approved" : "rejected" };
 }
@@ -770,16 +770,16 @@ export function setMemberPay(deps: AppDeps, user: SessionUser, memberId: string,
   }
   const payType = input.payType === "hourly" || input.payType === "salary" || input.payType === "none" ? input.payType : null;
   // Saving only the burden % must not wipe the hourly rate.
-  if (input.hourlyRate !== undefined) run(deps.db, `UPDATE users SET hourly_rate = ?, pay_type = COALESCE(?, pay_type) WHERE id = ?`, rate, payType, member.id);
+  if (input.hourlyRate !== undefined) run(deps.db, `UPDATE users SET hourly_rate = ?, pay_type = COALESCE(?, pay_type) WHERE id = ? AND company_id = ?`, rate, payType, member.id, user.companyId);
   else {
     rate = one<{ hourly_rate: number | null }>(deps.db, `SELECT hourly_rate FROM users WHERE id = ?`, member.id)?.hourly_rate ?? null;
-    if (payType) run(deps.db, `UPDATE users SET pay_type = ? WHERE id = ?`, payType, member.id);
+    if (payType) run(deps.db, `UPDATE users SET pay_type = ? WHERE id = ? AND company_id = ?`, payType, member.id, user.companyId);
   }
   let burden: number | null | undefined;
   if (input.burdenPercent !== undefined) {
     burden = input.burdenPercent === null || input.burdenPercent === "" ? null : Number(input.burdenPercent);
     if (burden !== null && (!Number.isFinite(burden) || burden < 0 || burden > 200)) throw new ApiError(400, "BAD_BURDEN", "Employer costs must be between 0% and 200%.");
-    run(deps.db, `UPDATE users SET burden_percent = ? WHERE id = ?`, burden === null ? null : round2(burden), member.id);
+    run(deps.db, `UPDATE users SET burden_percent = ? WHERE id = ? AND company_id = ?`, burden === null ? null : round2(burden), member.id, user.companyId);
   }
   const saved = one<{ burden_percent: number | null }>(deps.db, `SELECT burden_percent FROM users WHERE id = ?`, member.id);
   return { ok: true, hourlyRate: rate, burdenPercent: saved?.burden_percent ?? null, loadedRate: rate === null ? null : round2(rate * (1 + Number(saved?.burden_percent ?? 0) / 100)) };

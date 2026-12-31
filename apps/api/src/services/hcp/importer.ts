@@ -1146,7 +1146,7 @@ export function runHcpImport(db: DB, opts: ImportOptions): ImportReport {
     if (opts.dryRun) {
       db.exec("ROLLBACK");
     } else {
-      run(db, `UPDATE import_batches SET status = 'imported', summary_json = ? WHERE id = ?`, JSON.stringify(summaryOf(job.report)), batchId);
+      run(db, `UPDATE import_batches SET status = 'imported', summary_json = ? WHERE id = ? AND company_id = ?`, JSON.stringify(summaryOf(job.report)), batchId, opts.companyId);
       db.exec("COMMIT");
     }
     return job.report;
@@ -1190,8 +1190,8 @@ export function rollbackHcpBatch(db: DB, companyId: string, batchId: string, now
           if (step.table === "invoices") run(db, `DELETE FROM payments WHERE invoice_id = ? AND company_id = ? AND provider = 'hcp_import'`, appId, companyId);
           if (step.table === "jobs") run(db, `DELETE FROM push_job_state WHERE job_id = ? AND company_id = ?`, appId, companyId);
           if (step.table === "estimates") {
-            for (const option of many<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ?`, appId)) run(db, `DELETE FROM estimate_lines WHERE option_id = ?`, option.id);
-            run(db, `DELETE FROM estimate_options WHERE estimate_id = ?`, appId);
+            for (const option of many<{ id: string }>(db, `SELECT id FROM estimate_options WHERE estimate_id = ?`, appId)) run(db, `DELETE FROM estimate_lines WHERE option_id = ? AND company_id = ?`, option.id, companyId);
+            run(db, `DELETE FROM estimate_options WHERE estimate_id = ? AND company_id = ?`, appId, companyId);
           }
           run(db, `DELETE FROM ${step.table} WHERE id = ? AND company_id = ?`, appId, companyId);
           db.exec("RELEASE hcp_rb");
@@ -1207,7 +1207,7 @@ export function rollbackHcpBatch(db: DB, companyId: string, batchId: string, now
     for (const link of many<{ entity: string; external_key: string; app_id: string }>(db, `SELECT entity, external_key, app_id FROM import_links WHERE company_id = ? AND batch_id = ?`, companyId, batchId)) {
       if (!keptIds.has(link.app_id)) run(db, `DELETE FROM import_links WHERE company_id = ? AND batch_id = ? AND entity = ? AND external_key = ?`, companyId, batchId, link.entity, link.external_key);
     }
-    run(db, `UPDATE import_batches SET status = 'rolled_back', rolled_back_at = ?, rollback_json = ? WHERE id = ?`, now.toISOString(), JSON.stringify({ deleted, kept: kept.length }), batchId);
+    run(db, `UPDATE import_batches SET status = 'rolled_back', rolled_back_at = ?, rollback_json = ? WHERE id = ? AND company_id = ?`, now.toISOString(), JSON.stringify({ deleted, kept: kept.length }), batchId, companyId);
     db.exec("COMMIT");
   } catch (error) {
     try {

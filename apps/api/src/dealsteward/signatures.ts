@@ -224,7 +224,7 @@ export function publicSignature(deps: AppDeps, rawToken: string, meta: { ip: str
   const { request, signer } = signerByToken(deps.db, rawToken);
   const now = deps.now().toISOString();
   if (signer.status === "pending") {
-    run(deps.db, `UPDATE signature_signers SET status = 'viewed', viewed_at = ? WHERE id = ?`, now, signer.id);
+    run(deps.db, `UPDATE signature_signers SET status = 'viewed', viewed_at = ? WHERE id = ? AND company_id = ?`, now, signer.id, signer.company_id);
     audit(deps.db, request.company_id, request.id, signer.id, "viewed", {}, meta.ip, meta.userAgent, now);
   }
   const fresh = signerByToken(deps.db, rawToken);
@@ -248,7 +248,7 @@ export function publicSignaturePdf(deps: AppDeps, rawToken: string): { bytes: Bu
 function finishIfComplete(deps: AppDeps, request: RequestRow, now: string) {
   const signers = many<SignerRow>(deps.db, `SELECT * FROM signature_signers WHERE request_id = ?`, request.id);
   if (signers.some((signer) => signer.status === "declined")) {
-    run(deps.db, `UPDATE signature_requests SET status = 'declined' WHERE id = ?`, request.id);
+    run(deps.db, `UPDATE signature_requests SET status = 'declined' WHERE id = ? AND company_id = ?`, request.id, request.company_id);
     return;
   }
   if (!signers.every((signer) => signer.status === "signed")) return;
@@ -265,7 +265,7 @@ function finishIfComplete(deps: AppDeps, request: RequestRow, now: string) {
   const certificate = renderApprovedPdf("Signature record", lines);
   const storage = path.join(path.dirname(request.storage_path), `${request.id}-certificate.pdf`);
   writeFileSync(storage, certificate);
-  run(deps.db, `UPDATE signature_requests SET status = 'completed', completed_at = ?, certificate_path = ? WHERE id = ?`, now, storage, request.id);
+  run(deps.db, `UPDATE signature_requests SET status = 'completed', completed_at = ?, certificate_path = ? WHERE id = ? AND company_id = ?`, now, storage, request.id, request.company_id);
   audit(deps.db, request.company_id, request.id, null, "completed", { hash: request.document_sha256 }, null, null, now);
   emitDealStewardEvent(deps.db, request.company_id, "signature.completed", { requestId: request.id, dealId: request.deal_id, documentSha256: request.document_sha256 }, new Date(now));
   syncPlaybookChecklist(deps.db, request.company_id, request.deal_id, new Date(now));
@@ -276,7 +276,7 @@ export function signDocument(deps: AppDeps, rawToken: string, body: Record<strin
   if (signer.status === "signed" || signer.status === "declined") throw new ApiError(409, "ALREADY_DONE", "This signer already responded.");
   if (body.decline === true) {
     const now = deps.now().toISOString();
-    run(deps.db, `UPDATE signature_signers SET status = 'declined', declined_at = ?, ip = ?, user_agent = ? WHERE id = ?`, now, meta.ip, meta.userAgent, signer.id);
+    run(deps.db, `UPDATE signature_signers SET status = 'declined', declined_at = ?, ip = ?, user_agent = ? WHERE id = ? AND company_id = ?`, now, meta.ip, meta.userAgent, signer.id, signer.company_id);
     audit(deps.db, request.company_id, request.id, signer.id, "declined", {}, meta.ip, meta.userAgent, now);
     finishIfComplete(deps, request, now);
     return { status: "declined" };
@@ -293,7 +293,7 @@ export function signDocument(deps: AppDeps, rawToken: string, body: Record<strin
   const now = deps.now().toISOString();
   run(
     deps.db,
-    `UPDATE signature_signers SET status = 'signed', signed_at = ?, ip = ?, user_agent = ?, esign_consent_at = ?, esign_consent_text = ?, signature_type = ?, signature_data = ?, signed_document_sha256 = ? WHERE id = ?`,
+    `UPDATE signature_signers SET status = 'signed', signed_at = ?, ip = ?, user_agent = ?, esign_consent_at = ?, esign_consent_text = ?, signature_type = ?, signature_data = ?, signed_document_sha256 = ? WHERE id = ? AND company_id = ?`,
     now,
     meta.ip,
     meta.userAgent,
@@ -302,7 +302,7 @@ export function signDocument(deps: AppDeps, rawToken: string, body: Record<strin
     signatureType,
     signatureData,
     request.document_sha256,
-    signer.id,
+    signer.id, signer.company_id,
   );
   audit(deps.db, request.company_id, request.id, signer.id, "signed", { hash: request.document_sha256, signatureType }, meta.ip, meta.userAgent, now);
   finishIfComplete(deps, request, now);

@@ -148,7 +148,7 @@ export function updateMilitaryMoveLink(deps: AppDeps, user: SessionUser, body: R
   const enabled = typeof body.enabled === "boolean" ? (body.enabled ? 1 : 0) : row.enabled;
   run(
     deps.db,
-    `UPDATE dealsteward_military_move_links SET enabled = ?, display_name = ?, brand_color = ?, headline = ?, contact_phone = ?, contact_email = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE dealsteward_military_move_links SET enabled = ?, display_name = ?, brand_color = ?, headline = ?, contact_phone = ?, contact_email = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
     enabled,
     body.displayName === undefined ? row.display_name : text(body.displayName, 80) || null,
     body.brandColor === undefined ? row.brand_color : color(body.brandColor),
@@ -156,7 +156,7 @@ export function updateMilitaryMoveLink(deps: AppDeps, user: SessionUser, body: R
     body.contactPhone === undefined ? row.contact_phone : text(body.contactPhone, 30) || null,
     body.contactEmail === undefined ? row.contact_email : text(body.contactEmail, 120) || null,
     deps.now().toISOString(),
-    row.id,
+    row.id, user.companyId,
   );
   return { link: presentLink(deps, linkForAgent(deps, user.companyId, user.id)!) };
 }
@@ -301,14 +301,14 @@ export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<str
   if (duplicate) {
     // Keep an earlier opt-out: a repeat send never turns consent back on, and a newly checked box only counts if the phone never opted out.
     if (consent) {
-      run(deps.db, `UPDATE dealsteward_military_move_submissions SET sms_consent = 1, sms_consent_text = ?, sms_consent_at = ?, sms_consent_source = ? WHERE id = ? AND sms_consent = 0`, consentText, stamp, consentSource, duplicate.id);
+      run(deps.db, `UPDATE dealsteward_military_move_submissions SET sms_consent = 1, sms_consent_text = ?, sms_consent_at = ?, sms_consent_source = ? WHERE id = ? AND sms_consent = 0 AND company_id = ?`, consentText, stamp, consentSource, duplicate.id, link.company_id);
       if (duplicate.deal_id) {
         run(deps.db, `UPDATE deal_parties SET sms_consent_status = 'granted', sms_consent_source = ?, sms_consent_at = ? WHERE company_id = ? AND deal_id = ? AND sms_consent_status = 'unknown' AND sms_opted_out_at IS NULL`, `${MILITARY_MOVE_SOURCE} form /military-move/${link.code}`, stamp, link.company_id, duplicate.deal_id);
       }
     }
     run(
       deps.db,
-      `UPDATE dealsteward_military_move_submissions SET property_address = ?, move_date = ?, housing_status = ?, intent = ?, installation = ?, answers_json = ?, plan_json = ?, contact_name = COALESCE(?, contact_name) WHERE id = ?`,
+      `UPDATE dealsteward_military_move_submissions SET property_address = ?, move_date = ?, housing_status = ?, intent = ?, installation = ?, answers_json = ?, plan_json = ?, contact_name = COALESCE(?, contact_name) WHERE id = ? AND company_id = ?`,
       answers.propertyAddress,
       answers.moveDate,
       answers.housingStatus,
@@ -317,7 +317,7 @@ export function submitMilitaryMove(deps: AppDeps, code: string, body: Record<str
       JSON.stringify(answers),
       JSON.stringify(plan),
       name || null,
-      duplicate.id,
+      duplicate.id, link.company_id,
     );
     return { ok: true, submissionId: duplicate.id, sentToAgent: true as const, updated: true as const, plan };
   }

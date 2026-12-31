@@ -122,7 +122,7 @@ export function startTracking(deps: AppDeps, user: SessionUser, kind: TrackKind,
   if (existing) {
     run(
       deps.db,
-      `UPDATE tracking_sessions SET status = 'on_the_way', eta_minutes = ?, eta_at = ?, lat = COALESCE(?, lat), lng = COALESCE(?, lng), location_at = CASE WHEN ? IS NOT NULL THEN ? ELSE location_at END, tech_user_id = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE tracking_sessions SET status = 'on_the_way', eta_minutes = ?, eta_at = ?, lat = COALESCE(?, lat), lng = COALESCE(?, lng), location_at = CASE WHEN ? IS NOT NULL THEN ? ELSE location_at END, tech_user_id = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
       etaMinutes,
       etaAt,
       lat,
@@ -131,7 +131,7 @@ export function startTracking(deps: AppDeps, user: SessionUser, kind: TrackKind,
       now.toISOString(),
       user.id,
       now.toISOString(),
-      existing.id,
+      existing.id, user.companyId,
     );
     return { tracking: presentStaff(deps, one<SessionRow>(deps.db, `SELECT * FROM tracking_sessions WHERE id = ?`, existing.id)!) };
   }
@@ -178,14 +178,14 @@ export function updateTracking(deps: AppDeps, user: SessionUser, kind: TrackKind
   const lng = input.lng === undefined ? row.lng : coord(input.lng, 180);
   run(
     deps.db,
-    `UPDATE tracking_sessions SET eta_minutes = ?, eta_at = ?, lat = ?, lng = ?, location_at = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE tracking_sessions SET eta_minutes = ?, eta_at = ?, lat = ?, lng = ?, location_at = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
     etaMinutes,
     etaMinutes ? new Date(now.getTime() + etaMinutes * 60_000).toISOString() : row.eta_at,
     lat,
     lng,
     lat != null && lng != null ? now.toISOString() : row.location_at,
     now.toISOString(),
-    row.id,
+    row.id, user.companyId,
   );
   return { tracking: presentStaff(deps, one<SessionRow>(deps.db, `SELECT * FROM tracking_sessions WHERE id = ?`, row.id)!) };
 }
@@ -199,7 +199,7 @@ export function setTrackingStatus(deps: AppDeps, user: SessionUser, kind: TrackK
   if (!row) throw new ApiError(409, "NO_TRACKING", "Start On my way tracking first.");
   if (status === "in_progress") {
     const now = deps.now().toISOString();
-    run(deps.db, `UPDATE tracking_sessions SET status = 'in_progress', lat = NULL, lng = NULL, updated_at = ? WHERE id = ?`, now, row.id);
+    run(deps.db, `UPDATE tracking_sessions SET status = 'in_progress', lat = NULL, lng = NULL, updated_at = ? WHERE id = ? AND company_id = ?`, now, row.id, user.companyId);
     revokeTrackingFor(deps.db, user.companyId, kind, refId, "arrived", deps.now());
     return { tracking: presentStaff(deps, one<SessionRow>(deps.db, `SELECT * FROM tracking_sessions WHERE id = ?`, row.id)!) };
   }

@@ -512,7 +512,7 @@ function link(deps: AppDeps, companyId: string, kind: AccountingProvider, entity
     const row = one<{ external_json: string }>(deps.db, `SELECT external_json FROM expenses WHERE id = ?`, localId);
     const value = row ? (JSON.parse(row.external_json || "{}") as Record<string, string>) : {};
     value[kind] = externalId;
-    run(deps.db, `UPDATE expenses SET external_json = ? WHERE id = ?`, JSON.stringify(value), localId);
+    run(deps.db, `UPDATE expenses SET external_json = ? WHERE id = ? AND company_id = ?`, JSON.stringify(value), localId, companyId);
   }
 }
 

@@ -2,7 +2,8 @@ import * as ImagePicker from "expo-image-picker";
 import { useEffect, useState } from "react";
 import { Image, Modal, Pressable, ScrollView, View } from "react-native";
 import { Text } from "../i18n";
-import { api, ApiError, apiUrl, getToken } from "../api";
+import { api, ApiError } from "../api";
+import { loadMedia, type MediaSource } from "../media";
 import { ui } from "./ui";
 import { OptionPicker } from "./OptionPicker";
 
@@ -18,14 +19,13 @@ export function FloorVisualizerCard({ estimateId, jobId }: { estimateId?: string
   const [swatchId, setSwatchId] = useState("stock_fortress");
   const [photo, setPhoto] = useState<{ contentType: string; dataBase64: string } | null>(null);
   const [preview, setPreview] = useState<Visualization | null>(null);
-  const [token, setToken] = useState<string | null>(null);
+  const [images, setImages] = useState<{ id: string; before: MediaSource; after: MediaSource } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
     if (!open) return;
-    void getToken().then(setToken);
     api<{ swatches: Swatch[]; surfaces: Surface[] }>("/visualizer/swatches")
       .then((data) => {
         setSwatches(data.swatches);
@@ -87,7 +87,28 @@ export function FloorVisualizerCard({ estimateId, jobId }: { estimateId?: string
     }
   }
 
-  const image = (side: "before" | "after") => (preview && token ? `${apiUrl()}/visualizer/${preview.id}/${side}/content?access_token=${encodeURIComponent(token)}` : "");
+  const previewId = preview?.id ?? null;
+  useEffect(() => {
+    if (!previewId) return;
+    let live = true;
+    const load = () => {
+      void Promise.all([
+        loadMedia("/visualizer/" + previewId + "/before/content"),
+        loadMedia("/visualizer/" + previewId + "/after/content"),
+      ]).then(([before, after]) => {
+        if (live && before && after) setImages({ id: previewId, before, after });
+      }).catch(() => {
+        if (live) setError("The preview images didn't load.");
+      });
+    };
+    load();
+    const timer = setInterval(load, 8 * 60_000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [previewId]);
+
 
   return (
     <View style={ui.card}>
@@ -137,12 +158,12 @@ export function FloorVisualizerCard({ estimateId, jobId }: { estimateId?: string
           ) : null}
           {error ? <Text style={ui.error}>{error}</Text> : null}
           {notice ? <Text style={ui.notice}>{notice}</Text> : null}
-          {preview && token ? (
+          {preview && images?.id === preview.id ? (
             <View style={{ marginTop: 12 }}>
               <Text style={ui.meta}>Before</Text>
-              <Image source={{ uri: image("before") }} style={{ width: "100%", height: 180, borderRadius: 8 }} />
+              <Image source={images.before} style={{ width: "100%", height: 180, borderRadius: 8 }} />
               <Text style={[ui.meta, { marginTop: 8 }]}>After · {preview.swatchName}</Text>
-              <Image source={{ uri: image("after") }} style={{ width: "100%", height: 180, borderRadius: 8 }} />
+              <Image source={images.after} style={{ width: "100%", height: 180, borderRadius: 8 }} />
               <Text style={ui.hint}>Illustrative preview. Existing expansion and control joints stay visible.</Text>
             </View>
           ) : null}

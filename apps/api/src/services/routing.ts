@@ -421,13 +421,13 @@ export function routeBook(deps: AppDeps, user: SessionUser, estimateId: string, 
   const stamp = deps.now().toISOString();
   run(
     deps.db,
-    `UPDATE estimates SET scheduled_start = ?, scheduled_end = ?, assignee_user_id = ?, route_note = ?, status = CASE WHEN status IN ('unscheduled', 'needs_scheduling') THEN 'scheduled' ELSE status END, pipeline_stage = CASE WHEN booking_hold = 'declined' THEN 'Scheduled' ELSE pipeline_stage END, updated_at = ? WHERE id = ?`,
+    `UPDATE estimates SET scheduled_start = ?, scheduled_end = ?, assignee_user_id = ?, route_note = ?, status = CASE WHEN status IN ('unscheduled', 'needs_scheduling') THEN 'scheduled' ELSE status END, pipeline_stage = CASE WHEN booking_hold = 'declined' THEN 'Scheduled' ELSE pipeline_stage END, updated_at = ? WHERE id = ? AND company_id = ?`,
     start,
     end,
     userId,
     routeNoteJson(why, user.name, deps.now()),
     stamp,
-    estimateId,
+    estimateId, user.companyId,
   );
   run(deps.db, `INSERT INTO estimate_activity (id, company_id, estimate_id, actor_id, type, detail, created_at) VALUES (?, ?, ?, ?, 'route_booked', ?, ?)`, id("eact"), user.companyId, estimateId, user.id, `${user.name} booked ${why?.label ?? start} with ${why?.estimatorName ?? "the estimator"}${why ? `. ${why.reason}.` : "."}`, stamp);
   return { ok: true, start, end, estimatorUserId: userId, route: why };

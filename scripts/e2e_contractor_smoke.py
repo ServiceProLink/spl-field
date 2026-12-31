@@ -3,7 +3,10 @@
 SPL Field End-to-End Contractor Click-Through & Multi-Tenant Isolation Smoke Test.
 Runs against an isolated local API + SPL Web instance with a fresh test SQLite DB.
 """
+import base64
 import json
+import struct
+import zlib
 import os
 import sys
 import urllib.request
@@ -34,6 +37,24 @@ def api_json(method: str, path: str, token: str | None = None, body: dict | None
         except Exception:
             parsed = {"raw": raw}
         return e.code, parsed
+
+
+def test_png() -> str:
+    """Create a visible solid-color PNG for photo loading checks."""
+    width, height = 160, 120
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    rows = b"".join(b"\x00" + bytes([80, 120, 160]) * width for _ in range(height))
+    raw = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+    return base64.b64encode(raw).decode("ascii")
+
+
+def status_of(url: str) -> int:
+    try:
+        with urllib.request.urlopen(url, timeout=20) as resp:
+            return resp.status
+    except urllib.error.HTTPError as e:
+        return e.code
 
 
 def main():
@@ -154,6 +175,90 @@ def main():
         est_visible = marker in page.inner_text("body")
         page.screenshot(path=os.path.join(SCREENS_DIR, "04-contractor1-estimate.png"), full_page=False)
         record("contractor1_create_and_view_estimate", est_visible, f"estimateId={est_id}, visible_in_ui={est_visible}")
+
+        # Signed photo links: upload photos and confirm the browser actually renders them.
+        enabled, enabled_body = api_json("PATCH", "/settings/features", token=c1_token, body={"features": {"beforeAfterMarketing": True}})
+        assert enabled == 200, f"Enable photo board failed: {enabled} {enabled_body}"
+        api_json("PATCH", "/settings/features", token=c1_token, body={"features": {"aiFloorVisualizer": True}})
+        image = {"contentType": "image/png", "dataBase64": test_png()}
+        media_requests: list[str] = []
+        page.on("request", lambda req: media_requests.append(req.url) if req.url.startswith(API_URL) else None)
+
+        st_photo, photo_body = api_json("POST", f"/jobs/{job_id}/photos", token=c1_token, body={**image, "category": "before"})
+        assert st_photo == 201, f"Upload job photo failed: {st_photo} {photo_body}"
+        photo_path = f"/photos/{photo_body['photo']['id']}/content"
+        st_ep, ep_body = api_json("POST", f"/estimates/{est_id}/photos", token=c1_token, body={**image, "category": "site"})
+        assert st_ep == 201, f"Upload estimate photo failed: {st_ep} {ep_body}"
+        estimate_photo_path = f"/estimate-photos/{ep_body['photo']['id']}/content"
+        st_la, la_body = api_json("POST", f"/leads/{lead_id}/attachments", token=c1_token, body={**image, "caption": "E2E lead photo"})
+        assert st_la in (200, 201), f"Upload lead photo failed: {st_la} {la_body}"
+        lead_photo_path = f"/lead-attachments/{la_body['attachment']['id']}/content"
+
+        def rendered(path: str) -> bool:
+            try:
+                handle = page.wait_for_function(
+                    """(path) => {
+                      const imgs = Array.from(document.images).filter(img => (img.getAttribute('src') || '').includes(path + '?media_sig='));
+                      return imgs.length > 0 && imgs.every(img => img.complete && img.naturalWidth > 0);
+                    }""",
+                    arg=path,
+                    timeout=15000,
+                )
+                return bool(handle)
+            except Exception:
+                return False
+
+        page.goto(f"{WEB_URL}/jobs/{job_id}", wait_until="networkidle", timeout=30000)
+        job_photo_ok = rendered(photo_path)
+        page.screenshot(path=os.path.join(SCREENS_DIR, "10-contractor1-job-photo.png"), full_page=False)
+        record("contractor1_job_photo_loads", job_photo_ok, "job photo rendered through a signed link" if job_photo_ok else "job photo did not render")
+
+        sw_status, sw_body = api_json("GET", "/visualizer/swatches", token=c1_token)
+        swatches = sw_body.get("swatches", []) if sw_status == 200 else []
+        vis_status, vis_body = api_json("POST", "/visualizer/generate", token=c1_token, body={
+            **image, "estimateId": est_id, "surfaceType": "garage", "swatchId": swatches[0]["id"] if swatches else "stock_salt_pepper",
+        })
+        vis_ok = False
+        vis_paths: list[str] = []
+        if vis_status in (200, 201):
+            vis_id = vis_body["visualization"]["id"]
+            vis_paths = [f"/visualizer/{vis_id}/before/content", f"/visualizer/{vis_id}/after/content"]
+            page.goto(f"{WEB_URL}/estimates/{est_id}", wait_until="networkidle", timeout=30000)
+            opener = page.get_by_role("button", name="Visualize Floor")
+            if opener.count():
+                opener.first.click()
+                vis_ok = all(rendered(path) for path in vis_paths)
+            page.screenshot(path=os.path.join(SCREENS_DIR, "11-contractor1-visualizer.png"), full_page=False)
+        record("contractor1_visualizer_photos_load", vis_ok, f"generate={vis_status}")
+
+        page.goto(f"{WEB_URL}/leads", wait_until="networkidle", timeout=30000)
+        lead_target = page.get_by_text(marker).first
+        lead_photo_ok = False
+        try:
+            lead_target.click(timeout=10000)
+            lead_photo_ok = rendered(lead_photo_path)
+            if lead_photo_ok:
+                with context.expect_page(timeout=10000) as opened:
+                    page.locator(f'img[alt="E2E lead photo"]').click()
+                popup = opened.value
+                popup.wait_for_load_state("load")
+                lead_photo_ok = "media_sig=" in popup.url and popup.evaluate("document.images.length > 0 && document.images[0].naturalWidth > 0")
+                popup.close()
+        except Exception as error:
+            print(f"Lead photo check: {error}", flush=True)
+        record("contractor1_lead_photo_loads", lead_photo_ok, "lead photo and opened link rendered" if lead_photo_ok else "lead photo did not render")
+
+        paths = [photo_path, estimate_photo_path, lead_photo_path] + vis_paths
+        own_status, own = api_json("POST", "/media/signed-urls", token=c1_token, body={"paths": paths})
+        own_codes = [status_of(API_URL + item["url"]) for item in own.get("urls", [])] if own_status == 200 else []
+        _, other_login = api_json("POST", f"/auth/demo?company={c2['companyId']}")
+        other_status, other = api_json("POST", "/media/signed-urls", token=other_login["token"], body={"paths": paths})
+        other_codes = [status_of(API_URL + item["url"]) for item in other.get("urls", [])] if other_status == 200 else []
+        media_ok = len(own_codes) == len(paths) and all(code == 200 for code in own_codes) and len(other_codes) == len(paths) and all(code in (403, 404) for code in other_codes)
+        record("signed_estimate_and_other_photos_isolated", media_ok, f"contractor1={own_codes}, contractor2={other_codes}")
+
+        leaked = [url for url in media_requests if "access_token=" in url or c1_token in url]
+        record("browser_media_urls_have_no_session_token", not leaked and any("media_sig=" in url for url in media_requests), f"leaked={len(leaked)}")
 
         # 4. Create & view Invoice
         st_inv, inv_body = api_json("POST", f"/jobs/{job_id}/invoice", token=c1_token, body={

@@ -250,11 +250,11 @@ export function submitPublicMeasure(deps: AppDeps, token: string, input: Record<
     }
   }
   const now = deps.now().toISOString();
-  run(deps.db, `UPDATE measure_shares SET status = 'submitted', submitted_at = ? WHERE id = ?`, now, share.id);
+  run(deps.db, `UPDATE measure_shares SET status = 'submitted', submitted_at = ? WHERE id = ? AND company_id = ?`, now, share.id, share.company_id);
   if (leadId) {
     const note = `Homeowner self-measure: ${totalSqFt(areas)} sq ft, ${totalLinearFt(areas)} linear ft.`;
     const lead = one<{ notes: string | null }>(deps.db, `SELECT notes FROM leads WHERE id = ? AND company_id = ?`, leadId, share.company_id);
-    run(deps.db, `UPDATE leads SET notes = ?, updated_at = ?, last_activity_at = ? WHERE id = ?`, [lead?.notes, note].filter(Boolean).join("\n"), now, now, leadId);
+    run(deps.db, `UPDATE leads SET notes = ?, updated_at = ?, last_activity_at = ? WHERE id = ? AND company_id = ?`, [lead?.notes, note].filter(Boolean).join("\n"), now, now, leadId, share.company_id);
   }
   return { ok: true, totalSqFt: totalSqFt(areas), totalLinearFt: totalLinearFt(areas), areaCount: areas.length };
 }

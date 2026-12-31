@@ -338,7 +338,7 @@ export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines:
   if (lines.length > 200) throw new ApiError(400, "BAD_LINES", "A job can have up to 200 line items.");
   const job = one<{ company_id: string }>(db, `SELECT company_id FROM jobs WHERE id = ?`, jobId);
   tx(db, () => {
-    run(db, `DELETE FROM job_lines WHERE job_id = ?`, jobId);
+    run(db, `DELETE FROM job_lines WHERE job_id = ? AND company_id = ?`, jobId, user.companyId);
     lines.forEach((raw, index) => {
       const item = raw as Record<string, unknown>;
       const name = String(item.name ?? "").trim();
@@ -368,7 +368,7 @@ export function replaceJobLines(db: DB, user: SessionUser, jobId: string, lines:
         const item = raw as Record<string, unknown>;
         return acc + (Number(item.qty) || 0) * (Number(item.unitPrice) || 0);
       }, 0);
-      run(db, `UPDATE jobs SET monetary_value = ? WHERE id = ?`, Math.round(sum * 100) / 100, jobId);
+      run(db, `UPDATE jobs SET monetary_value = ? WHERE id = ? AND company_id = ?`, Math.round(sum * 100) / 100, jobId, user.companyId);
     }
   });
   return listJobLines(db, jobId);
@@ -457,12 +457,12 @@ export async function createManualJob(deps: AppDeps, user: SessionUser, input: R
     );
     copyDefaultChecklist(deps.db, jobId, str(input.areaType));
     const photoRelease = one<{ estimate_photo_release: number | null }>(deps.db, `SELECT estimate_photo_release FROM companies WHERE id = ?`, user.companyId)?.estimate_photo_release ? 1 : 0;
-    run(deps.db, `UPDATE jobs SET photo_marketing_consent = ? WHERE id = ?`, photoRelease, jobId);
+    run(deps.db, `UPDATE jobs SET photo_marketing_consent = ? WHERE id = ? AND company_id = ?`, photoRelease, jobId, user.companyId);
     if (typeof input.recurrence === "string" && input.recurrence.trim()) {
-      run(deps.db, `UPDATE jobs SET recurrence = ? WHERE id = ?`, input.recurrence.trim(), jobId);
+      run(deps.db, `UPDATE jobs SET recurrence = ? WHERE id = ? AND company_id = ?`, input.recurrence.trim(), jobId, user.companyId);
     }
     if (assigneeIds.length) setJobAssignees(deps.db, jobId, assigneeIds);
-    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), cleanServiceType(input.serviceType, companyServiceTypes(deps.db, user.companyId)), jobId);
+    run(deps.db, `UPDATE jobs SET lead_source = ?, service_type = ? WHERE id = ? AND company_id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), cleanServiceType(input.serviceType, companyServiceTypes(deps.db, user.companyId)), jobId, user.companyId);
   });
   const job = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, jobId) as JobRow;
   event(deps.db, user, job, "created", null, "scheduled", "Created by the office.", now);
@@ -504,7 +504,7 @@ export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: str
   }
   run(
     deps.db,
-    `UPDATE jobs SET crew_id = ?, office_id = ?, scheduled_start = ?, scheduled_end = ?, sales_notes = ?, gate_code = ?, color = ?, area_type = ?, square_footage = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE jobs SET crew_id = ?, office_id = ?, scheduled_start = ?, scheduled_end = ?, sales_notes = ?, gate_code = ?, color = ?, area_type = ?, square_footage = ?, updated_at = ? WHERE id = ? AND company_id = ?`,
     crewId,
     input.officeId === undefined ? job.office_id : str(input.officeId),
     input.scheduledStart === undefined ? job.scheduled_start : str(input.scheduledStart),
@@ -515,15 +515,15 @@ export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: str
     input.areaType === undefined ? job.area_type : str(input.areaType),
     input.squareFootage === undefined ? job.square_footage : num(input.squareFootage),
     now.toISOString(),
-    job.id,
+    job.id, user.companyId,
   );
-  if (input.leadSource !== undefined) run(deps.db, `UPDATE jobs SET lead_source = ? WHERE id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), job.id);
+  if (input.leadSource !== undefined) run(deps.db, `UPDATE jobs SET lead_source = ? WHERE id = ? AND company_id = ?`, resolveSourceName(deps.db, user.companyId, input.leadSource), job.id, user.companyId);
   if (input.serviceType !== undefined) {
     // The company's list, plus the type already on this job (a type the company removed later can stay).
     const list = companyServiceTypes(deps.db, user.companyId);
     const saved = one<{ service_type: string | null }>(deps.db, "SELECT service_type FROM jobs WHERE id = ?", job.id)?.service_type ?? null;
     const keep = saved && !list.includes(saved) ? [saved] : [];
-    run(deps.db, `UPDATE jobs SET service_type = ? WHERE id = ?`, cleanServiceType(input.serviceType, [...list, ...keep]), job.id);
+    run(deps.db, `UPDATE jobs SET service_type = ? WHERE id = ? AND company_id = ?`, cleanServiceType(input.serviceType, [...list, ...keep]), job.id, user.companyId);
   }
   const nextAssignees = readAssigneeInput(deps.db, user.companyId, input);
   if (nextAssignees !== undefined) setJobAssignees(deps.db, job.id, nextAssignees);
@@ -546,7 +546,7 @@ export async function updateJobPlan(deps: AppDeps, user: SessionUser, jobId: str
     if (value.length > max) throw new ApiError(400, "TOO_LONG", `${key} is too long.`);
     edits.push([column, value || null]);
   }
-  if (edits.length) run(deps.db, `UPDATE jobs SET ${edits.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ?`, ...edits.map(([, value]) => value), job.id);
+  if (edits.length) run(deps.db, `UPDATE jobs SET ${edits.map(([column]) => `${column} = ?`).join(", ")} WHERE id = ? AND company_id = ?`, ...edits.map(([, value]) => value), job.id, user.companyId);
   event(deps.db, user, job, "scheduled", job.status, job.status, edits.length ? "Job details updated." : "Schedule or crew updated.", now);
   const updated = one<JobRow>(deps.db, `SELECT * FROM jobs WHERE id = ?`, job.id) as JobRow;
   if (updated.scheduled_start && updated.scheduled_start !== job.scheduled_start) emitWebhookEvent(deps.db, user.companyId, "job.scheduled", { kind: "job", id: job.id, extra: { rescheduled: Boolean(job.scheduled_start) } });
@@ -563,11 +563,11 @@ export async function startJob(deps: AppDeps, user: SessionUser, jobId: string) 
   const stage = stageAfterCrewStatus(job.pipeline_stage, "in_progress");
   run(
     deps.db,
-    `UPDATE jobs SET status = 'in_progress', pipeline_stage = ?, started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    `UPDATE jobs SET status = 'in_progress', pipeline_stage = ?, started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ? AND company_id = ?`,
     stage,
     now.toISOString(),
     now.toISOString(),
-    job.id,
+    job.id, user.companyId,
   );
   event(deps.db, user, job, "started", job.status, "in_progress", null, now);
   revokeTrackingFor(deps.db, job.company_id, "job", job.id, "arrived", now);
@@ -582,10 +582,10 @@ export async function markEnRoute(deps: AppDeps, user: SessionUser, jobId: strin
   const stage = stageAfterCrewStatus(job.pipeline_stage, "en_route");
   run(
     deps.db,
-    `UPDATE jobs SET status = 'en_route', pipeline_stage = ?, needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    `UPDATE jobs SET status = 'en_route', pipeline_stage = ?, needs_attention_reason = NULL, updated_at = ? WHERE id = ? AND company_id = ?`,
     stage,
     now.toISOString(),
-    job.id,
+    job.id, user.companyId,
   );
   event(deps.db, user, job, "en_route", job.status, "en_route", null, now);
   try {
@@ -644,12 +644,12 @@ export async function completeJob(deps: AppDeps, user: SessionUser, jobId: strin
   const stage = stageAfterCrewStatus(job.pipeline_stage, "complete");
   run(
     deps.db,
-    `UPDATE jobs SET status = 'complete', pipeline_stage = ?, completed_at = ?, started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ?`,
+    `UPDATE jobs SET status = 'complete', pipeline_stage = ?, completed_at = ?, started_at = COALESCE(started_at, ?), needs_attention_reason = NULL, updated_at = ? WHERE id = ? AND company_id = ?`,
     stage,
     now.toISOString(),
     now.toISOString(),
     now.toISOString(),
-    job.id,
+    job.id, user.companyId,
   );
   emitWebhookEvent(deps.db, job.company_id, "job.completed", { kind: "job", id: job.id });
   revokeTrackingFor(deps.db, job.company_id, "job", job.id, "complete", now);
@@ -689,15 +689,15 @@ export function updateChecklistItem(deps: AppDeps, user: SessionUser, jobId: str
     const at = deps.now().toISOString();
     run(
       deps.db,
-      `UPDATE job_checklist_items SET value_json = ?, completed = ?, completed_by = ?, completed_at = ?, note = COALESCE(?, note) WHERE id = ?`,
+      `UPDATE job_checklist_items SET value_json = ?, completed = ?, completed_by = ?, completed_at = ?, note = COALESCE(?, note) WHERE id = ? AND company_id = ?`,
       answer,
       answer ? 1 : 0,
       answer ? user.id : null,
       answer ? at : null,
       input.note === undefined ? null : input.note,
-      item.id,
+      item.id, user.companyId,
     );
-    run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ?`, at, job.id);
+    run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ? AND company_id = ?`, at, job.id, user.companyId);
     return getJobDetail(deps.db, user, job.id);
   }
   const reading = input.reading === undefined ? item.reading_value : input.reading?.trim() || null;
@@ -712,15 +712,15 @@ export function updateChecklistItem(deps: AppDeps, user: SessionUser, jobId: str
   const now = deps.now();
   run(
     deps.db,
-    `UPDATE job_checklist_items SET completed = ?, completed_by = ?, completed_at = ?, reading_value = ?, note = COALESCE(?, note) WHERE id = ?`,
+    `UPDATE job_checklist_items SET completed = ?, completed_by = ?, completed_at = ?, reading_value = ?, note = COALESCE(?, note) WHERE id = ? AND company_id = ?`,
     completed ? 1 : 0,
     completed ? user.id : null,
     completed ? now.toISOString() : null,
     reading,
     input.note === undefined ? null : input.note,
-    item.id,
+    item.id, user.companyId,
   );
-  run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ?`, now.toISOString(), job.id);
+  run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ? AND company_id = ?`, now.toISOString(), job.id, user.companyId);
   return getJobDetail(deps.db, user, job.id);
 }
 
@@ -766,7 +766,7 @@ export function savePhoto(
     now.toISOString(),
     caption || null,
   );
-  run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ?`, now.toISOString(), job.id);
+  run(deps.db, `UPDATE jobs SET updated_at = ? WHERE id = ? AND company_id = ?`, now.toISOString(), job.id, user.companyId);
   return { id: photoId, category, caption: caption || null, checklistItemId: input.checklistItemId ?? null };
 }
 
@@ -838,7 +838,7 @@ export async function addNote(deps: AppDeps, user: SessionUser, jobId: string, b
       const connection = one<{ location_id: string }>(deps.db, `SELECT location_id FROM ghl_connections WHERE company_id = ?`, job.company_id);
       if (connection) {
         await ghlFor(deps, job.company_id).addNote({ locationId: connection.location_id, contactId: customer.ghl_contact_id, body: `${user.name}: ${text}` });
-        run(deps.db, `UPDATE notes SET synced_to_ghl = 1 WHERE id = ?`, noteId);
+        run(deps.db, `UPDATE notes SET synced_to_ghl = 1 WHERE id = ? AND company_id = ?`, noteId, user.companyId);
       }
     } catch {
       /* The note stays on the job. Sync log is enough if GHL is down. */
@@ -869,7 +869,7 @@ export function clock(deps: AppDeps, user: SessionUser, jobId: string, direction
     return getJobDetail(deps.db, user, job.id);
   }
   if (!open) throw new ApiError(409, "NOT_CLOCKED_IN", "Clock in before clocking out.");
-  run(deps.db, `UPDATE time_entries SET clock_out = ? WHERE id = ?`, now.toISOString(), open.id);
+  run(deps.db, `UPDATE time_entries SET clock_out = ? WHERE id = ? AND company_id = ?`, now.toISOString(), open.id, user.companyId);
   return getJobDetail(deps.db, user, job.id);
 }
 
@@ -914,6 +914,6 @@ export function editNote(db: DB, user: SessionUser, noteId: string, input: Recor
   const text = typeof input.body === "string" ? input.body.trim() : "";
   if (!text) throw new ApiError(400, "EMPTY_NOTE", "Write a note first.");
   if (text.length > 5000) throw new ApiError(400, "TOO_LONG", "Notes are limited to 5,000 characters.");
-  run(db, `UPDATE notes SET body = ? WHERE id = ?`, text, note.id);
+  run(db, `UPDATE notes SET body = ? WHERE id = ? AND company_id = ?`, text, note.id, user.companyId);
   return { id: note.id, body: text };
 }

@@ -138,7 +138,7 @@ export function decideEstimate(db: DB, user: SessionUser, estimateId: string, de
   if (row.status !== "pending") throw new ApiError(409, "ALREADY_DECIDED", "This estimate request is already decided.");
   const stamp = now.toISOString();
   if (decision === "decline") {
-    run(db, `UPDATE estimate_requests SET status = 'declined', decided_by = ?, decided_at = ? WHERE id = ?`, user.id, stamp, row.id);
+    run(db, `UPDATE estimate_requests SET status = 'declined', decided_by = ?, decided_at = ? WHERE id = ? AND company_id = ?`, user.id, stamp, row.id, user.companyId);
     const fresh = one<EstimateRow>(db, `SELECT * FROM estimate_requests WHERE id = ?`, row.id) as EstimateRow;
     return { estimate: presentEstimate(fresh), job: null };
   }
@@ -198,11 +198,11 @@ export function decideEstimate(db: DB, user: SessionUser, estimateId: string, de
     );
     run(
       db,
-      `UPDATE estimate_requests SET status = 'approved', job_id = ?, decided_by = ?, decided_at = ? WHERE id = ?`,
+      `UPDATE estimate_requests SET status = 'approved', job_id = ?, decided_by = ?, decided_at = ? WHERE id = ? AND company_id = ?`,
       jobId,
       user.id,
       stamp,
-      row.id,
+      row.id, user.companyId,
     );
   });
   const fresh = one<EstimateRow>(db, `SELECT * FROM estimate_requests WHERE id = ?`, row.id) as EstimateRow;

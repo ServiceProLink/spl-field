@@ -127,7 +127,7 @@ export function removeCard(deps: AppDeps, user: SessionUser, cardId: string) {
   const card = one<CardRow>(deps.db, `SELECT * FROM customer_cards WHERE id = ? AND company_id = ? AND removed_at IS NULL`, cardId, user.companyId);
   if (!card) throw new ApiError(404, "NOT_FOUND", "Card not found.");
   assertCardAccess(deps.db, user, card.customer_id);
-  run(deps.db, `UPDATE customer_cards SET removed_at = ?, is_default = 0 WHERE id = ?`, deps.now().toISOString(), card.id);
+  run(deps.db, `UPDATE customer_cards SET removed_at = ?, is_default = 0 WHERE id = ? AND company_id = ?`, deps.now().toISOString(), card.id, user.companyId);
   return listCards(deps.db, user, card.customer_id);
 }
 
@@ -270,7 +270,7 @@ export async function fieldCharge(deps: AppDeps, user: SessionUser, invoiceId: s
     recorded_by: user.id,
     created_at: deps.now().toISOString(),
   });
-  run(deps.db, `UPDATE payments SET tip_amount = ?, signature_data = ?, card_id = ? WHERE id = ?`, outcome === "succeeded" ? tip : 0, signature, cardId, paymentId);
+  run(deps.db, `UPDATE payments SET tip_amount = ?, signature_data = ?, card_id = ? WHERE id = ? AND company_id = ?`, outcome === "succeeded" ? tip : 0, signature, cardId, paymentId, user.companyId);
   if (outcome === "succeeded") {
     markJobPaidIfSettled(deps.db, row);
     await maybeAutoSendReceipt(deps, paymentId);
@@ -335,7 +335,7 @@ export async function refundPayment(deps: AppDeps, user: SessionUser, paymentId:
     recorded_by: user.id,
     created_at: deps.now().toISOString(),
   });
-  run(deps.db, `UPDATE payments SET refund_of = ?, provider_intent = ? WHERE id = ?`, payment.id, stripeRefund?.intent ?? null, refundId);
+  run(deps.db, `UPDATE payments SET refund_of = ?, provider_intent = ? WHERE id = ? AND company_id = ?`, payment.id, stripeRefund?.intent ?? null, refundId, user.companyId);
   if (payment.invoice_id) {
     run(deps.db, `UPDATE jobs SET pipeline_stage = 'Invoice Sent' WHERE id = ? AND company_id = ? AND pipeline_stage = 'Paid'`, payment.job_id, user.companyId);
     return { refundId, invoice: getInvoice(deps.db, user, payment.invoice_id) };
@@ -352,7 +352,7 @@ async function refundInStripe(deps: AppDeps, payment: PaymentRow & { provider_in
   if (!intent && payment.provider_ref?.startsWith("cs_")) {
     const session = await stripeGetOnAccount<{ payment_intent?: string | null }>(`/v1/checkout/sessions/${encodeURIComponent(payment.provider_ref)}`, account.account_id);
     intent = session.payment_intent ?? null;
-    if (intent) run(deps.db, `UPDATE payments SET provider_intent = ? WHERE id = ?`, intent, payment.id);
+    if (intent) run(deps.db, `UPDATE payments SET provider_intent = ? WHERE id = ? AND company_id = ?`, intent, payment.id, payment.company_id);
   }
   if (!intent) throw new ApiError(409, "REFUND_IN_STRIPE", "Couldn't find this payment in Stripe. Refund it in the Stripe dashboard.");
   const cents = Math.round(amount * 100);

@@ -101,7 +101,7 @@ function loadAttachment(db: DB, user: SessionUser, attachmentId: string): Attach
 export function deleteAttachment(deps: AppDeps, user: SessionUser, attachmentId: string) {
   const row = loadAttachment(deps.db, user, attachmentId);
   if (!canDispatch(user.role) && row.uploaded_by !== user.id) throw new ApiError(403, "FORBIDDEN", "Only the office can remove files someone else added.");
-  run(deps.db, `UPDATE attachments SET deleted_at = ? WHERE id = ?`, deps.now().toISOString(), row.id);
+  run(deps.db, `UPDATE attachments SET deleted_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), row.id, user.companyId);
   return { deleted: true };
 }
 
@@ -156,8 +156,8 @@ export function recordStamp(deps: AppDeps, user: SessionUser, input: Record<stri
     // Copy onto the open/last shift so the timesheet shows it.
     const shift = one<{ id: string }>(deps.db, `SELECT id FROM time_shifts WHERE user_id = ? AND company_id = ? ORDER BY clock_in DESC LIMIT 1`, user.id, user.companyId);
     if (shift) {
-      if (kind === "clock_in") run(deps.db, `UPDATE time_shifts SET in_lat = COALESCE(in_lat, ?), in_lng = COALESCE(in_lng, ?), in_accuracy = COALESCE(in_accuracy, ?) WHERE id = ?`, lat, lng, accuracy, shift.id);
-      else run(deps.db, `UPDATE time_shifts SET out_lat = COALESCE(out_lat, ?), out_lng = COALESCE(out_lng, ?), out_accuracy = COALESCE(out_accuracy, ?) WHERE id = ?`, lat, lng, accuracy, shift.id);
+      if (kind === "clock_in") run(deps.db, `UPDATE time_shifts SET in_lat = COALESCE(in_lat, ?), in_lng = COALESCE(in_lng, ?), in_accuracy = COALESCE(in_accuracy, ?) WHERE id = ? AND company_id = ?`, lat, lng, accuracy, shift.id, user.companyId);
+      else run(deps.db, `UPDATE time_shifts SET out_lat = COALESCE(out_lat, ?), out_lng = COALESCE(out_lng, ?), out_accuracy = COALESCE(out_accuracy, ?) WHERE id = ? AND company_id = ?`, lat, lng, accuracy, shift.id, user.companyId);
     }
   }
   return { id: stampId, ok: true };
@@ -235,7 +235,7 @@ export function applyMarkup(deps: AppDeps, user: SessionUser) {
   for (const item of many<{ id: string; unit_cost: number; unit_price: number }>(deps.db, `SELECT id, unit_cost, unit_price FROM price_book_items WHERE company_id = ? AND kind = 'material' AND archived = 0`, user.companyId)) {
     const price = markupPrice(Number(item.unit_cost), rules);
     if (price !== null && price !== Number(item.unit_price)) {
-      run(deps.db, `UPDATE price_book_items SET unit_price = ?, updated_at = ? WHERE id = ?`, price, deps.now().toISOString(), item.id);
+      run(deps.db, `UPDATE price_book_items SET unit_price = ?, updated_at = ? WHERE id = ? AND company_id = ?`, price, deps.now().toISOString(), item.id, user.companyId);
       changed += 1;
     }
   }

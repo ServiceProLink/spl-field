@@ -119,10 +119,10 @@ export function syncOpenJobs(db: DB, companyId: string, template: { id: string; 
         run(
           db,
           `UPDATE job_checklist_items SET position = ?, label = ?, instructions = ?, require_photo = ?, require_reading = ?, reading_label = ?, reading_unit = ?, required = ?, section = ?
-           ${progress ? "" : ", item_type = ?, options_json = ?"} WHERE id = ?`,
+           ${progress ? "" : ", item_type = ?, options_json = ?"} WHERE id = ? AND company_id = ?`,
           ...([position, step.label, step.instructions, step.requirePhoto ? 1 : 0, step.requireReading ? 1 : 0, step.readingLabel, step.readingUnit, step.required ? 1 : 0, step.section] as (string | number | null)[]),
           ...(progress ? [] : [step.type, JSON.stringify(step.options)]),
-          have.id,
+          have.id, companyId,
         );
         touched = true;
       } else {
@@ -154,10 +154,10 @@ export function syncOpenJobs(db: DB, companyId: string, template: { id: string; 
       if (wanted.has(item.step_key)) continue;
       if (hasProgress(db, item)) {
         position += 1;
-        run(db, `UPDATE job_checklist_items SET position = ? WHERE id = ?`, position, item.id);
+        run(db, `UPDATE job_checklist_items SET position = ? WHERE id = ? AND company_id = ?`, position, item.id, companyId);
         stepsKept += 1;
       } else {
-        run(db, `DELETE FROM job_checklist_items WHERE id = ?`, item.id);
+        run(db, `DELETE FROM job_checklist_items WHERE id = ? AND company_id = ?`, item.id, companyId);
         stepsRemoved += 1;
       }
       touched = true;

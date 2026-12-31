@@ -279,11 +279,11 @@ export function seedFortressDiscountTypes(db: DB, companyId: string, defaults: {
   if (military) {
     run(
       db,
-      `UPDATE company_discount_types SET name = ?, kind = 'percent', value = ?, cap = ?, enabled = 1, position = 1 WHERE id = ?`,
+      `UPDATE company_discount_types SET name = ?, kind = 'percent', value = ?, cap = ?, enabled = 1, position = 1 WHERE id = ? AND company_id = ?`,
       defaults.name,
       defaults.percent,
       defaults.cap,
-      military.id,
+      military.id, companyId,
     );
     syncLegacyColumns(db, companyId, listDiscountTypes(db, companyId));
     return;

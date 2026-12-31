@@ -67,8 +67,8 @@ export function applyEstimateTemplate(deps: AppDeps, user: SessionUser, estimate
   if (!template) throw new ApiError(404, "NOT_FOUND", "Template not found.");
   const options = JSON.parse(template.options_json) as TemplateOption[];
   tx(deps.db, () => {
-    for (const option of many<{ id: string }>(deps.db, `SELECT id FROM estimate_options WHERE estimate_id = ?`, estimate.id)) run(deps.db, `DELETE FROM estimate_lines WHERE option_id = ?`, option.id);
-    run(deps.db, `DELETE FROM estimate_options WHERE estimate_id = ?`, estimate.id);
+    for (const option of many<{ id: string }>(deps.db, `SELECT id FROM estimate_options WHERE estimate_id = ?`, estimate.id)) run(deps.db, `DELETE FROM estimate_lines WHERE option_id = ? AND company_id = ?`, option.id, user.companyId);
+    run(deps.db, `DELETE FROM estimate_options WHERE estimate_id = ? AND company_id = ?`, estimate.id, user.companyId);
     options.forEach((option, index) => {
       const optionId = id("opt");
       run(deps.db, `INSERT INTO estimate_options (id, estimate_id, position, name, description) VALUES (?, ?, ?, ?, ?)`, optionId, estimate.id, index + 1, option.name, option.description);
@@ -80,7 +80,7 @@ export function applyEstimateTemplate(deps: AppDeps, user: SessionUser, estimate
         );
       });
     });
-    run(deps.db, `UPDATE estimates SET updated_at = ? WHERE id = ?`, deps.now().toISOString(), estimate.id);
+    run(deps.db, `UPDATE estimates SET updated_at = ? WHERE id = ? AND company_id = ?`, deps.now().toISOString(), estimate.id, user.companyId);
   });
   return { ok: true, options: options.length };
 }
@@ -106,7 +106,7 @@ export function appendAddonToJob(db: DB, estimateId: string, optionIds: string[]
       );
     }
   }
-  run(db, `UPDATE estimates SET job_id = ?, pipeline_stage = 'Won Job', updated_at = ? WHERE id = ?`, job.id, now, estimateId);
+  run(db, `UPDATE estimates SET job_id = ?, pipeline_stage = 'Won Job', updated_at = ? WHERE id = ? AND company_id = ?`, job.id, now, estimateId, row.company_id);
   run(db, `INSERT INTO job_events (id, company_id, job_id, actor_id, type, from_status, to_status, detail, created_at) VALUES (?, ?, ?, NULL, 'addon_approved', NULL, NULL, ?, ?)`, id("jev"), row.company_id, job.id, `Add-on estimate ${row.number} approved; lines added to this job.`, now);
   return job.id;
 }
@@ -117,7 +117,7 @@ export function setPhotoCustomerVisible(db: DB, user: SessionUser, photoId: stri
   const job = one<{ id: string }>(db, `SELECT id FROM photos WHERE id = ? AND company_id = ?`, photoId, user.companyId);
   const est = job ? null : one<{ id: string }>(db, `SELECT id FROM estimate_photos WHERE id = ? AND company_id = ?`, photoId, user.companyId);
   if (!job && !est) throw new ApiError(404, "NOT_FOUND", "Photo not found.");
-  run(db, `UPDATE ${job ? "photos" : "estimate_photos"} SET show_customer = ? WHERE id = ?`, visible ? 1 : 0, photoId);
+  run(db, `UPDATE ${job ? "photos" : "estimate_photos"} SET show_customer = ? WHERE id = ? AND company_id = ?`, visible ? 1 : 0, photoId, user.companyId);
   return { id: photoId, showCustomer: visible };
 }
 
@@ -142,7 +142,7 @@ export function setJobTags(deps: AppDeps, user: SessionUser, jobId: string, inpu
   office(user);
   assertJobAccess(deps.db, user, jobId);
   const tags = parseTags(input.tags);
-  run(deps.db, `UPDATE jobs SET tags_json = ?, updated_at = ? WHERE id = ?`, JSON.stringify(tags), deps.now().toISOString(), jobId);
+  run(deps.db, `UPDATE jobs SET tags_json = ?, updated_at = ? WHERE id = ? AND company_id = ?`, JSON.stringify(tags), deps.now().toISOString(), jobId, user.companyId);
   return { tags };
 }
 export function companyJobTags(db: DB, user: SessionUser): { tags: string[] } {
@@ -181,7 +181,7 @@ export function addCustomerAddress(deps: AppDeps, user: SessionUser, customerId:
   const count = one<{ n: number }>(deps.db, `SELECT COUNT(*) AS n FROM customer_addresses WHERE customer_id = ?`, customerId)?.n ?? 0;
   if (count >= 25) throw new ApiError(400, "TOO_MANY", "Up to 25 extra addresses per customer.");
   const billing = Boolean(input.billing);
-  if (billing) run(deps.db, `UPDATE customer_addresses SET is_billing = 0 WHERE customer_id = ?`, customerId);
+  if (billing) run(deps.db, `UPDATE customer_addresses SET is_billing = 0 WHERE customer_id = ? AND company_id = ?`, customerId, user.companyId);
   run(
     deps.db,
     `INSERT INTO customer_addresses (id, company_id, customer_id, label, address1, city, state, postal_code, is_billing, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -203,7 +203,7 @@ export function useAddressOnJob(deps: AppDeps, user: SessionUser, jobId: string,
   const job = assertJobAccess(deps.db, user, jobId) as { id: string; customer_id: string };
   const picked = listCustomerAddresses(deps.db, user, job.customer_id).addresses.find((a) => a.id === String(input.addressId ?? ""));
   if (!picked) throw new ApiError(404, "NOT_FOUND", "Address not found.");
-  run(deps.db, `UPDATE jobs SET address1 = ?, city = ?, state = ?, postal_code = ?, updated_at = ? WHERE id = ?`, picked.address1, picked.city, picked.state, picked.postalCode, deps.now().toISOString(), job.id);
+  run(deps.db, `UPDATE jobs SET address1 = ?, city = ?, state = ?, postal_code = ?, updated_at = ? WHERE id = ? AND company_id = ?`, picked.address1, picked.city, picked.state, picked.postalCode, deps.now().toISOString(), job.id, user.companyId);
   return { address: picked };
 }
 
@@ -214,7 +214,7 @@ export function createAddonEstimate(deps: AppDeps, user: SessionUser, jobId: str
   const customer = one<{ first_name: string; last_name: string }>(deps.db, `SELECT first_name, last_name FROM customers WHERE id = ?`, job.customer_id);
   const created = createEstimate(deps, user, { customerId: job.customer_id, firstName: customer?.first_name, lastName: customer?.last_name, summary: String(input.summary ?? "").trim() || `Add-on to job ${job.number}`, leadSource: "Office" }) as { estimate: { id: string } } | { id: string };
   const estimateId = "estimate" in created ? created.estimate.id : created.id;
-  run(deps.db, `UPDATE estimates SET addon_job_id = ?, updated_at = ? WHERE id = ?`, job.id, deps.now().toISOString(), estimateId);
+  run(deps.db, `UPDATE estimates SET addon_job_id = ?, updated_at = ? WHERE id = ? AND company_id = ?`, job.id, deps.now().toISOString(), estimateId, user.companyId);
   run(deps.db, `INSERT INTO job_events (id, company_id, job_id, actor_id, type, from_status, to_status, detail, created_at) VALUES (?, ?, ?, ?, 'addon_started', NULL, NULL, ?, ?)`, id("jev"), user.companyId, job.id, user.id, "Add-on estimate started. Nothing was sent to the customer.", deps.now().toISOString());
   return { estimateId };
 }

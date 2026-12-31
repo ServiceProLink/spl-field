@@ -110,7 +110,7 @@ export function applyMaterialCalc(db: DB, user: SessionUser, estimateId: string,
   const coating = existing.find((line) => line.kind !== "material" && /sq/.test(unitOf(line)));
   const coatingQty = Math.ceil(preview.calc.billableSqFt);
   if (coating) {
-    run(db, `UPDATE estimate_lines SET qty = ? WHERE id = ?`, coatingQty, coating.id);
+    run(db, `UPDATE estimate_lines SET qty = ? WHERE id = ? AND company_id = ?`, coatingQty, coating.id, user.companyId);
     applied.push({ name: coating.name, qty: coatingQty, unit: "sq ft" });
   } else {
     const book = matchBookItem(db, user.companyId, { name: "Full-broadcast flake system", category: "flake", kind: "service" });
@@ -128,7 +128,7 @@ export function applyMaterialCalc(db: DB, user: SessionUser, estimateId: string,
     const match = existing.find((line) => !used.has(line.id) && line.kind === "material" && unitOf(line) === draft.unit && (line.name.toLowerCase() === draft.name.toLowerCase() || line.name.toLowerCase().includes(draft.name.toLowerCase())));
     if (match) {
       used.add(match.id);
-      run(db, `UPDATE estimate_lines SET qty = ? WHERE id = ?`, draft.qty, match.id);
+      run(db, `UPDATE estimate_lines SET qty = ? WHERE id = ? AND company_id = ?`, draft.qty, match.id, user.companyId);
       applied.push({ name: match.name, qty: draft.qty, unit: draft.unit });
       continue;
     }

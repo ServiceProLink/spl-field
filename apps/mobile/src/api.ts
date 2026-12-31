@@ -53,6 +53,14 @@ export const PUBLIC_DEMO_SIGNUP_URL = "https://joinserviceprolink.com";
 /** Office web app (privacy policy, terms, account deletion page). */
 export const WEB_URL = process.env.EXPO_PUBLIC_WEB_URL || "https://serviceprolink-web.fly.dev";
 
+const mediaClearListeners = new Set<() => Promise<void>>();
+export function onMediaSessionCleared(listener: () => Promise<void>): void {
+  mediaClearListeners.add(listener);
+}
+async function clearMediaSessions(): Promise<void> {
+  for (const listener of mediaClearListeners) await listener();
+}
+
 export async function getToken(): Promise<string | null> {
   return AsyncStorage.getItem(TOKEN_KEY);
 }
@@ -64,6 +72,7 @@ export async function setToken(token: string | null): Promise<void> {
   if (token) await AsyncStorage.setItem(TOKEN_KEY, token);
   else {
     await AsyncStorage.removeItem(TOKEN_KEY);
+    await clearMediaSessions();
     // Signed out (or the saved session expired): the next sign-in starts on the real server, never back in the demo.
     await setDemoSession(false);
   }
@@ -77,6 +86,7 @@ export async function setToken(token: string | null): Promise<void> {
 export async function clearDeviceData(): Promise<void> {
   forgetCompanyTimeZone();
   clearApiCache();
+  await clearMediaSessions();
   demoSession = false;
   publicDemoSession = false;
   const keys = await AsyncStorage.getAllKeys();

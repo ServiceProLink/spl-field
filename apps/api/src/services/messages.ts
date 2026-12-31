@@ -136,7 +136,7 @@ export async function sendJobMessage(
         error: existing.error ?? undefined,
       };
     }
-    if (existing?.status === "failed") run(deps.db, `DELETE FROM messages WHERE id = ?`, existing.id);
+    if (existing?.status === "failed") run(deps.db, `DELETE FROM messages WHERE id = ? AND company_id = ?`, existing.id, input.job.company_id);
   }
 
   const phoneType = one<{ phone_type: string | null }>(deps.db, `SELECT phone_type FROM customers WHERE id = ?`, customer.id)?.phone_type ?? "mobile";
@@ -298,20 +298,20 @@ export async function releaseQueuedMessages(deps: AppDeps, companyId?: string): 
     if (!isWithinSendWindow(now, message.timezone, message.quiet_start_hour, message.quiet_end_hour)) continue;
     if (deps.ghl.mode === "live" && ghlDelivery(deps.db, message.company_id) !== "direct") continue;
     if (message.sms_opted_out || syncCustomerSmsOptOut(deps.db, message.company_id, message.customer_id) || (deps.ghl.mode === "live" && message.source === "sample")) {
-      run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ?`, "Not sendable", message.id);
+      run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ? AND company_id = ?`, "Not sendable", message.id, message.company_id);
       continue;
     }
     let contactId = message.ghl_contact_id;
     if (!contactId) {
       const linked = await resolveTextContact(deps, { companyId: message.company_id, customerId: message.customer_id });
       if (!linked.ok) {
-        run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ?`, linked.reason, message.id);
+        run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ? AND company_id = ?`, linked.reason, message.id, message.company_id);
         continue;
       }
       contactId = linked.contactId;
     }
     if (syncCustomerSmsOptOut(deps.db, message.company_id, message.customer_id)) {
-      run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ?`, "Not sendable", message.id);
+      run(deps.db, `UPDATE messages SET status = 'blocked', error = ?, attempts = attempts + 1 WHERE id = ? AND company_id = ?`, "Not sendable", message.id, message.company_id);
       continue;
     }
     try {
@@ -323,19 +323,19 @@ export async function releaseQueuedMessages(deps: AppDeps, companyId?: string): 
       });
       run(
         deps.db,
-        `UPDATE messages SET status = 'sent', ghl_message_id = ?, ghl_conversation_id = ?, sent_at = ?, error = NULL WHERE id = ?`,
+        `UPDATE messages SET status = 'sent', ghl_message_id = ?, ghl_conversation_id = ?, sent_at = ?, error = NULL WHERE id = ? AND company_id = ?`,
         sent.messageId,
         sent.conversationId,
         now.toISOString(),
-        message.id,
+        message.id, message.company_id,
       );
       released += 1;
     } catch (error) {
       run(
         deps.db,
-        `UPDATE messages SET status = 'failed', attempts = attempts + 1, error = ? WHERE id = ?`,
+        `UPDATE messages SET status = 'failed', attempts = attempts + 1, error = ? WHERE id = ? AND company_id = ?`,
         error instanceof Error ? error.message : "Text failed",
-        message.id,
+        message.id, message.company_id,
       );
     }
   }

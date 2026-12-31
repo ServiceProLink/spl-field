@@ -258,14 +258,14 @@ export async function applyDispatchRoute(deps: AppDeps, user: SessionUser, input
   if (existing) {
     run(
       deps.db,
-      `UPDATE dispatch_route_orders SET stops_json = ?, total_miles = ?, total_minutes = ?, engine = ?, applied_by = ?, applied_at = ? WHERE id = ?`,
+      `UPDATE dispatch_route_orders SET stops_json = ?, total_miles = ?, total_minutes = ?, engine = ?, applied_by = ?, applied_at = ? WHERE id = ? AND company_id = ?`,
       JSON.stringify(ordered),
       preview.totalMiles,
       preview.totalMinutes,
       preview.engine,
       user.id,
       now,
-      existing.id,
+      existing.id, user.companyId,
     );
   } else {
     run(

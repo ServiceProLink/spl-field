@@ -576,7 +576,7 @@ export function updateExpense(deps: AppDeps, user: SessionUser, expenseId: strin
   run(
     deps.db,
     `UPDATE expenses SET job_id = ?, spent_on = ?, vendor = ?, category = ?, amount = ?, description = ?, payment_method = ?,
-       receipt_path = COALESCE(?, receipt_path), receipt_content_type = COALESCE(?, receipt_content_type), updated_at = ? WHERE id = ?`,
+       receipt_path = COALESCE(?, receipt_path), receipt_content_type = COALESCE(?, receipt_content_type), updated_at = ? WHERE id = ? AND company_id = ?`,
     value.jobId,
     value.spentOn,
     value.vendor,
@@ -587,7 +587,7 @@ export function updateExpense(deps: AppDeps, user: SessionUser, expenseId: strin
     receipt?.path ?? null,
     receipt?.type ?? null,
     deps.now().toISOString(),
-    expenseId,
+    expenseId, user.companyId,
   );
   return getExpense(deps, user, expenseId);
 }
@@ -595,7 +595,7 @@ export function updateExpense(deps: AppDeps, user: SessionUser, expenseId: strin
 export function deleteExpense(deps: AppDeps, user: SessionUser, expenseId: string) {
   loadExpense(deps, user, expenseId);
   run(deps.db, `DELETE FROM accounting_links WHERE company_id = ? AND entity = 'expense' AND local_id = ?`, user.companyId, expenseId);
-  run(deps.db, `DELETE FROM expenses WHERE id = ?`, expenseId);
+  run(deps.db, `DELETE FROM expenses WHERE id = ? AND company_id = ?`, expenseId, user.companyId);
   return { deleted: true };
 }
 

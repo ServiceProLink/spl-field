@@ -8,6 +8,7 @@ import { Text, TextInput } from "../i18n";
 import { SystemSafeArea } from "../components/SystemSafeArea";
 import { apiUrl, ApiError, api, getToken } from "../api";
 import { runOrQueue } from "../offline";
+import { loadMedia, readPhotoList, savePhotoList, type MediaSource } from "../media";
 import { colors, fonts } from "../theme";
 import { confirmAction, ui } from "./ui";
 import { FlagIssueSheet } from "./FlagIssueSheet";
@@ -36,35 +37,42 @@ type Pick = { key: string; uri: string; base64: string; contentType: string };
 
 const contentPath = (target: PhotoTarget, photo: GalleryPhoto) => (target.kind === "job" ? `/photos/${photo.id}/content` : `/estimate-photos/${photo.id}/content`);
 
-/** Image that sends the sign-in token (photo URLs need it). */
+/** Image loaded through a short-lived signed link, scoped to this photo. */
 export function AuthImage({ path, size, contain }: { path: string; size?: number; contain?: boolean }) {
-  const [headers, setHeaders] = useState<Record<string, string> | null>(null);
-  useEffect(() => {
-    void getToken().then((token) => setHeaders(token ? { authorization: `Bearer ${token}` } : {}));
-  }, []);
   const box = size ? { width: size, height: size } : { width: "100%" as const, height: 360 };
-  // Web only (the demo web build and QA): browsers block cross-origin <img> with auth headers, so fetch the bytes and show a blob URL. Phones send the headers natively.
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ path: string; source: MediaSource } | null>(null);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
-    if (Platform.OS !== "web" || !headers) return;
-    let revoked = false;
+    let live = true;
     let made: string | null = null;
-    void fetch(`${apiUrl()}${path}`, { headers })
-      .then((res) => (res.ok ? res.blob() : null))
-      .then((blob) => {
-        if (!blob || revoked) return;
-        made = URL.createObjectURL(blob);
-        setBlobUrl(made);
+    setLoaded(null);
+    void loadMedia(path, retry > 0)
+      .then(async (source) => {
+        if (!source || !live) return;
+        // Web only (the demo web build and QA): show a blob URL, which also works with the header fallback.
+        if (Platform.OS === "web") {
+          const res = await fetch(source.uri, source.headers ? { headers: source.headers } : undefined);
+          const blob = res.ok ? await res.blob() : null;
+          if (!blob) {
+            if (live && res.status === 401 && retry === 0) setRetry(1);
+            return;
+          }
+          if (!live) return;
+          made = URL.createObjectURL(blob);
+          setLoaded({ path, source: { uri: made } });
+        } else {
+          setLoaded({ path, source });
+        }
       })
       .catch(() => undefined);
     return () => {
-      revoked = true;
+      live = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [headers, path]);
-  if (Platform.OS === "web") return blobUrl ? <Image source={{ uri: blobUrl }} style={[box, { backgroundColor: colors.line }]} resizeMode={contain ? "contain" : "cover"} accessibilityLabel="Job photo" /> : <View style={[box, { backgroundColor: colors.line }]} />;
-  if (!headers) return <View style={[box, { backgroundColor: colors.line }]} />;
-  return <Image source={{ uri: `${apiUrl()}${path}`, headers }} style={[box, { backgroundColor: colors.line }]} resizeMode={contain ? "contain" : "cover"} accessibilityLabel="Job photo" />;
+  }, [path, retry]);
+  useEffect(() => setRetry(0), [path]);
+  if (!loaded || loaded.path !== path) return <View style={[box, { backgroundColor: colors.line }]} />;
+  return <Image source={loaded.source} onError={() => { if (retry === 0) setRetry(1); }} style={[box, { backgroundColor: colors.line }]} resizeMode={contain ? "contain" : "cover"} accessibilityLabel="Job photo" />;
 }
 
 export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueued?: () => void }) {
@@ -94,12 +102,18 @@ export function PhotoSection({ target, onQueued }: { target: PhotoTarget; onQueu
       if (target.kind === "job") {
         const data = await api<{ job: { photos?: GalleryPhoto[] } }>(`/jobs/${target.id}`);
         setPhotos(data.job.photos ?? []);
+        void savePhotoList(target.kind, target.id, data.job.photos ?? []);
       } else {
         const data = await api<{ photos: GalleryPhoto[] }>(`/estimates/${target.id}/photos`);
         setPhotos(data.photos);
+        void savePhotoList(target.kind, target.id, data.photos);
       }
       setLoadError("");
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) {
+        const cached = await readPhotoList<GalleryPhoto>(target.kind, target.id);
+        if (cached) setPhotos(cached);
+      }
       setLoadError(err instanceof ApiError && err.status === 0 ? "Offline. Photos already on the phone upload when you're back online." : "Photos didn't load.");
     } finally {
       setLoaded(true);

@@ -1,3 +1,4 @@
+import { isMediaPath, legacyMediaQueryAllowed, readMediaUrl, signMediaUrl } from "./mediaUrls";
 import { LoginLimiter } from "./loginLimiter";
 import { createWebhook, deleteWebhook, listWebhookDeliveries, listWebhooks, revealWebhookSecret, rotateOutboundWebhookSecret, sendWebhookTest, updateWebhook } from "./services/outboundWebhooks";
 import { PUBLIC_DEMO_COMPANY_ID, PUBLIC_DEMO_OWNER_ID, ensurePublicDemoCompany, isPublicDemoCompany, publicDemoBlockedReason, publicDemoEnabled, publicDemoFetch, publicDemoInboundPath, publicDemoInfo } from "./publicDemo";
@@ -42,7 +43,7 @@ import { checklistType, parseOptions } from "./services/checklistTypes";
 import { checklistRequired, cleanSteps, replaceTemplateSteps, syncOpenJobs } from "./services/checklistEdit";
 import { GHL_CUSTOM_FIELDS, canDispatch, canManageWorkspace, normalizePhone, type Role } from "@serviceprolink/shared";
 import { listTrash, previewDelete, purgeTrash, restoreTrash, trashRecord, type TrashKind } from "./services/trash";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { registerFeatureGate, registerParityPublic, registerParityRoutes, registerRound2Public, registerRound2Routes } from "./parityRoutes";
 import { userLanguage } from "./services/round2";
 import { autoInvoiceOnFinish } from "./services/work";
@@ -399,11 +400,42 @@ export function createApp(deps: AppDeps) {
     return payload;
   }
 
-  app.get("/expenses/:id/receipt", (c) => {
+  function mediaUser(c: Context): SessionUser | null {
     const header = c.req.header("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
+    const signed = c.req.query("media_sig");
+    if (signed !== undefined) {
+      const media = readMediaUrl(deps.authSecret, signed, c.req.path, deps.now());
+      if (!media) return null;
+      const user = loadUser(deps.db, media.sub);
+      if (!user || user.companyId !== media.companyId) return null;
+      if ((tokenVersionOf(user.id) ?? 0) !== media.tokenVersion) return null;
+      if (companyAccess(deps.db, user.companyId, deps.now()).mode === "closed") return null;
+      return user;
+    }
+    let token = "";
+    if (header.startsWith("Bearer ")) {
+      token = header.slice(7).trim();
+    } else {
+      token = c.req.query("access_token") ?? "";
+      if (token && !legacyMediaQueryAllowed(c.req.routePath, c.req.header("user-agent") ?? "")) return null;
+    }
     const payload = token ? readSessionToken(token) : null;
     const user = payload ? loadUser(deps.db, payload.sub) : null;
+    if (user && signed === undefined && !header.startsWith("Bearer ")) c.header("Deprecation", "true");
+    return user;
+  }
+
+  app.get("/estimate-photos/:id/content", async (c, next) => {
+    if (c.req.query("media_sig") === undefined) return next();
+    const user = mediaUser(c);
+    if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
+    if (user.mustChangePassword) return c.json({ error: { code: "PASSWORD_CHANGE_REQUIRED", message: "Set a new password before using ServiceProLink." } }, 403);
+    const photo = readEstimatePhoto(deps.db, user, c.req.param("id"));
+    return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=600", "Referrer-Policy": "no-referrer" });
+  });
+
+  app.get("/expenses/:id/receipt", (c) => {
+    const user = mediaUser(c);
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const receipt = readReceipt(deps, user, c.req.param("id"));
     return c.body(new Uint8Array(readFileSync(receipt.path)), 200, { "Content-Type": receipt.contentType, "Cache-Control": "private, max-age=600" });
@@ -428,10 +460,7 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/photos/:id/content", (c) => {
-    const header = c.req.header("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readSessionToken(token) : null;
-    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    const user = mediaUser(c);
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const photo = readPhoto(deps.db, user, c.req.param("id"));
     const bytes = new Uint8Array(readFileSync(photo.path));
@@ -439,20 +468,14 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/lead-attachments/:id/content", (c) => {
-    const header = c.req.header("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readSessionToken(token) : null;
-    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    const user = mediaUser(c);
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const photo = readLeadAttachment(deps.db, user, c.req.param("id"));
     return c.body(new Uint8Array(readFileSync(photo.path)), 200, { "Content-Type": photo.contentType, "Cache-Control": "private, max-age=3600" });
   });
 
   app.get("/visualizer/:id/:side/content", (c) => {
-    const header = c.req.header("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readSessionToken(token) : null;
-    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    const user = mediaUser(c);
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     if (!featureOn(deps.db, user.companyId, "aiFloorVisualizer")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
     const image = readVisualizationImage(deps.db, user, c.req.param("id"), c.req.param("side"));
@@ -474,10 +497,7 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/jobs/:id/marketing/after-photo/content", (c) => {
-    const header = c.req.header("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readSessionToken(token) : null;
-    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    const user = mediaUser(c);
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     if (!featureOn(deps.db, user.companyId, "beforeAfterMarketing")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
     const marketing = jobMarketingOverview(deps, user, c.req.param("id"));
@@ -487,10 +507,7 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/jobs/:id/marketing/collage/:collageId/content", (c) => {
-    const header = c.req.header("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readSessionToken(token) : null;
-    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    const user = mediaUser(c);
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     if (!featureOn(deps.db, user.companyId, "beforeAfterMarketing")) return c.json({ error: { code: "FEATURE_OFF", message: "This feature is turned off in Settings > Features." } }, 403);
     const file = readJobCollage(deps, user, c.req.param("id"), c.req.param("collageId"));
@@ -1209,6 +1226,22 @@ export function createApp(deps: AppDeps) {
 
   registerFeatureGate(authed, deps);
 
+  authed.post("/media/signed-urls", async (c) => {
+    const user = c.get("user");
+    const body = await readJson(c);
+    const paths = (body as { paths?: unknown }).paths;
+    if (!Array.isArray(paths) || paths.length < 1 || paths.length > 100 || !paths.every(isMediaPath)) {
+      throw new ApiError(400, "BAD_MEDIA_PATH", "Send between 1 and 100 valid media paths.");
+    }
+    const tokenVersion = tokenVersionOf(user.id) ?? 0;
+    const urls = (paths as string[]).map((path) => ({
+      path,
+      ...signMediaUrl(deps.authSecret, { companyId: user.companyId, path, sub: user.id, tokenVersion }, deps.now()),
+    }));
+    c.header("Cache-Control", "no-store");
+    return c.json({ urls });
+  });
+
   authed.get("/auth/me", (c) => {
     const user = c.get("user");
     const company = one<{ id: string; name: string; timezone: string }>(deps.db, `SELECT id, name, timezone FROM companies WHERE id = ?`, user.companyId);
@@ -1256,7 +1289,7 @@ export function createApp(deps: AppDeps) {
     if (nextPassword.length < 8) throw new ApiError(400, "WEAK_PASSWORD", "Use at least 8 characters.");
     if (nextPassword === current) throw new ApiError(400, "WEAK_PASSWORD", "Choose a password that is different from the current one.");
     if (nextPassword === "pilot-demo") throw new ApiError(400, "WEAK_PASSWORD", "Choose a password other than the local demo password.");
-    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ?`, hashPassword(nextPassword), user.id);
+    run(deps.db, `UPDATE users SET password_hash = ?, must_change_password = 0, token_version = token_version + 1 WHERE id = ? AND company_id = ?`, hashPassword(nextPassword), user.id, user.companyId);
     // Other sessions end here. This session gets a new token that keeps the original expiry (demo sessions stay short).
     const previous = readToken((c.req.header("authorization") ?? "").slice(7).trim(), deps.authSecret, deps.now());
     const remaining = previous ? Math.max(1, previous.exp - Math.floor(deps.now().getTime() / 1000)) : DEFAULT_TOKEN_TTL_SECONDS;
@@ -1312,7 +1345,7 @@ export function createApp(deps: AppDeps) {
     const job = one(deps.db, `SELECT id FROM jobs WHERE id = ? AND company_id = ?`, c.req.param("id"), user.companyId);
     if (!job) throw new ApiError(404, "NOT_FOUND", "Job not found.");
     await pausePipelineMove();
-    run(deps.db, `UPDATE jobs SET pipeline_stage = ?, updated_at = ? WHERE id = ?`, stage, deps.now().toISOString(), c.req.param("id"));
+    run(deps.db, `UPDATE jobs SET pipeline_stage = ?, updated_at = ? WHERE id = ? AND company_id = ?`, stage, deps.now().toISOString(), c.req.param("id"), user.companyId);
     return c.json({ job: getJobDetail(deps.db, user, c.req.param("id")) });
   });
 
@@ -1708,7 +1741,7 @@ export function createApp(deps: AppDeps) {
       if (isDemoMode() && !body.active && [DEMO_USER_ID, "usr_dawn", "usr_justin"].includes(target.id)) {
         throw new ApiError(403, "DEMO_PROTECTED", "The demo's sample logins can't be turned off. Invite a test teammate to try this.");
       }
-      run(deps.db, `UPDATE users SET active = ? WHERE id = ?`, body.active ? 1 : 0, target.id);
+      run(deps.db, `UPDATE users SET active = ? WHERE id = ? AND company_id = ?`, body.active ? 1 : 0, target.id, actor.companyId);
     }
     return c.json({ ok: true });
   });
@@ -1777,9 +1810,9 @@ export function createApp(deps: AppDeps) {
     deps.db.exec("BEGIN");
     try {
       if (typeof body.name === "string" && body.name.trim()) {
-        run(deps.db, `UPDATE checklist_templates SET name = ?, updated_at = ? WHERE id = ?`, body.name.trim().slice(0, 80), now, template.id);
+        run(deps.db, `UPDATE checklist_templates SET name = ?, updated_at = ? WHERE id = ? AND company_id = ?`, body.name.trim().slice(0, 80), now, template.id, user.companyId);
       } else {
-        run(deps.db, `UPDATE checklist_templates SET updated_at = ? WHERE id = ?`, now, template.id);
+        run(deps.db, `UPDATE checklist_templates SET updated_at = ? WHERE id = ? AND company_id = ?`, now, template.id, user.companyId);
       }
       replaceTemplateSteps(deps.db, template.id, steps);
       if (body.applyToOpenJobs === true) applied = syncOpenJobs(deps.db, user.companyId, template, steps);
@@ -2328,9 +2361,9 @@ export function createApp(deps: AppDeps) {
     if (!customer) throw new ApiError(404, "NOT_FOUND", "Customer not found.");
     if (body.phoneType !== undefined) {
       const phoneType = ["mobile", "landline", "other"].includes(String(body.phoneType)) ? String(body.phoneType) : "mobile";
-      run(deps.db, `UPDATE customers SET phone_type = ? WHERE id = ?`, phoneType, c.req.param("id"));
+      run(deps.db, `UPDATE customers SET phone_type = ? WHERE id = ? AND company_id = ?`, phoneType, c.req.param("id"), user.companyId);
     }
-    if (body.smsOptedOut !== undefined) run(deps.db, `UPDATE customers SET sms_opted_out = ? WHERE id = ?`, body.smsOptedOut ? 1 : 0, c.req.param("id"));
+    if (body.smsOptedOut !== undefined) run(deps.db, `UPDATE customers SET sms_opted_out = ? WHERE id = ? AND company_id = ?`, body.smsOptedOut ? 1 : 0, c.req.param("id"), user.companyId);
     if (body.doNotCall !== undefined) run(deps.db, `UPDATE customers SET do_not_call = ? WHERE id = ? AND company_id = ?`, body.doNotCall ? 1 : 0, c.req.param("id"), user.companyId);
     applyConsentCapture(deps.db, user.companyId, parseConsentFields(body), {
       source: "office_customer_edit",
@@ -2536,12 +2569,9 @@ export function createApp(deps: AppDeps) {
   authed.get("/photo-issue-records/:id", (c) => c.json(getPhotoIssue(deps, c.get("user"), c.req.param("id"))));
   authed.post("/photo-issue-records/:id/resolve", async (c) => c.json(resolvePhotoIssueRecord(deps, c.get("user"), c.req.param("id"), await readJson(c))));
   // Esri tiles for satellite measuring. Leaflet and the phone load images without an Authorization header,
-  // so the session can ride on ?access_token= the same way receipt and photo links do. The ArcGIS token never leaves the API.
+  // so tiles use a short-lived signed media link; old app builds temporarily still use ?access_token=. The ArcGIS token never leaves the API.
   app.get("/maps/esri/:layer/:z/:y/:x", async (c) => {
-    const header = c.req.header("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readSessionToken(token) : null;
-    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    const user = mediaUser(c);
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     if (!esriImageryAllowed() || !satelliteMeasureOn()) return c.json({ error: { code: "ESRI_OFF", message: "Satellite imagery isn't available on this server." } }, 404);
     const layer = c.req.param("layer") === "labels" ? "labels" : c.req.param("layer") === "tile" || c.req.param("layer") === "imagery" ? "imagery" : null;
@@ -2556,10 +2586,7 @@ export function createApp(deps: AppDeps) {
   });
 
   app.get("/photo-issue-images/:id/content", (c) => {
-    const header = c.req.header("authorization") ?? "";
-    const token = header.startsWith("Bearer ") ? header.slice(7).trim() : (c.req.query("access_token") ?? "");
-    const payload = token ? readSessionToken(token) : null;
-    const user = payload ? loadUser(deps.db, payload.sub) : null;
+    const user = mediaUser(c);
     if (!user) return c.json({ error: { code: "UNAUTHORIZED", message: "Sign in required." } }, 401);
     const image = readPhotoIssueImage(deps.db, user, c.req.param("id"));
     return c.body(new Uint8Array(readFileSync(image.path)), 200, { "Content-Type": image.contentType, "Cache-Control": "private, max-age=3600" });
