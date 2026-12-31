@@ -19,6 +19,7 @@ import { complianceQueue, listDocuments, readDocumentFile, reviewDeal, reviewDoc
 import { attachLibraryForm, listFormLibrary, saveLicensedCopy } from "./formLibrary";
 import { askDealSteward, askSuggestions } from "./ask";
 import { publicOnboardingForm, submitOnboardingForm } from "./onboarding";
+import { registerSellerReadinessPublic } from "./sellerReadinessRoutes";
 import { registerMilitaryMovePublic } from "./militaryMoveRoutes";
 import {
   buildListingKit,
@@ -334,5 +335,6 @@ export function registerDealStewardPublic(app: Hono, deps: AppDeps): void {
     const token = c.req.header("x-dealsteward-inbound-token") || c.req.query("token") || "";
     return c.json(await ingestLeadEmail(deps, c.req.param("companyId"), token, await readJson(c)));
   });
+  registerSellerReadinessPublic(app, deps);
   registerMilitaryMovePublic(app, deps);
 }

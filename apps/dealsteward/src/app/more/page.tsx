@@ -9,6 +9,7 @@ const LINKS = [
   { href: "/people", label: "People", detail: "Clients and vendors" },
   { href: "/messages", label: "Messages", detail: "Drafts wait here until you approve them" },
   { href: "/team-chat", label: "Team chat", detail: "Message agents, brokers, and coordinators inside DealSteward" },
+  { href: "/seller-readiness", label: "Seller Readiness Report", detail: "Your branded Florida seller report link, QR code, and homeowner reports" },
   { href: "/forms", label: "Forms library", detail: "Sample Florida disclosures and licensed-form placeholders" },
   { href: "/feedback", label: "App feedback", detail: "Notes sent about DealSteward. Not showing feedback." },
   { href: "/compliance", label: "Compliance", detail: "Files waiting on a sign-off" },
