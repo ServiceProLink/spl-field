@@ -13,6 +13,7 @@ const LINKS = [
   { href: "/feedback", label: "App feedback", detail: "Notes sent about DealSteward. Not showing feedback." },
   { href: "/compliance", label: "Compliance", detail: "Files waiting on a sign-off" },
   { href: "/settings", label: "Brokerage settings", detail: "Name, checklist, texting, and team" },
+  { href: "/military-move", label: "Military Move Planner", detail: "Share a sell-or-rent move plan link and see who asked for a review" },
   { href: "/settings/onboarding", label: "Brokerage onboarding", detail: "Create intake links and read submitted brokerage forms" },
   { href: "/settings/integrations", label: "Integrations", detail: "API keys and webhooks" },
   { href: "/terms", label: "Terms", detail: "Software terms, Fair Housing, and the not-a-brokerage notice" },
