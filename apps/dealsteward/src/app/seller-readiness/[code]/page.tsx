@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { API_URL } from "@/lib/api";
 
-type Branding = { displayName: string; agentName: string; brandColor: string; headline: string; contactPhone: string; contactEmail: string };
+type Branding = { displayName: string; brokerageName: string; demo: boolean; agentName: string; brandColor: string; headline: string; contactPhone: string; contactEmail: string };
 type ChecklistItem = { key: string; title: string; detail: string; severity: "high" | "medium" | "low" };
 type NetLine = { label: string; amount: number; kind: "credit" | "debit" };
 type Result = {
@@ -14,6 +14,7 @@ type Result = {
   checklist: ChecklistItem[];
   positives: string[];
   netSheet: { lines: NetLine[]; estimatedNet: number } | null;
+  netSheetNotes: string[];
   disclaimers: string[];
 };
 
@@ -143,6 +144,8 @@ export default function SellerReadinessPublicPage() {
       <header className="px-4 py-6 text-white" style={{ backgroundColor: accent }}>
         <div className="mx-auto max-w-2xl">
           <p className="text-sm font-semibold opacity-90">{branding.displayName}</p>
+          {branding.displayName !== branding.brokerageName ? <p className="text-xs opacity-80">{branding.brokerageName}</p> : null}
+          {branding.demo ? <p className="mt-2 inline-block rounded bg-white/20 px-2 py-0.5 text-xs" data-testid="readiness-demo-note">Demo: please use sample details. Contact details entered here are not saved.</p> : null}
           <h1 className="mt-1 text-2xl font-semibold tracking-[-0.02em]">Florida Seller Readiness Report</h1>
           <p className="mt-2 text-[15px] opacity-95">{branding.headline}</p>
         </div>
@@ -242,12 +245,13 @@ export default function SellerReadinessPublicPage() {
                   ))}
                   <li className="flex justify-between py-2 font-semibold"><span>Estimated net</span><span>{money(result.netSheet.estimatedNet)}</span></li>
                 </ul>
-                <p className="mt-2 text-xs text-muted">Includes Florida documentary stamp tax on the deed. Title fees, prorated taxes, HOA estoppel, concessions, and commissions are not included until your agent reviews them with you.</p>
+                <p className="mt-2 text-xs text-muted">Includes Florida documentary stamp tax on the deed. {(result.netSheetNotes ?? []).join(" ")}</p>
               </div>
             ) : null}
 
             <div className="rounded-xl bg-sand p-4 text-xs leading-5 text-muted" data-testid="readiness-disclaimers">
               {result.disclaimers.map((line) => <p key={line}>{line}</p>)}
+              <p>Equal Housing Opportunity.</p>
             </div>
           </section>
         ) : null}
@@ -255,15 +259,15 @@ export default function SellerReadinessPublicPage() {
         {step === "result" ? (
           <form onSubmit={send} className="mt-4 space-y-3 rounded-xl border border-line bg-panel p-4" data-testid="readiness-contact">
             <h3 className="font-semibold">Want {branding.agentName || branding.displayName} to review this with you?</h3>
-            <p className="text-sm text-muted">Optional. Your report above is yours to keep either way.</p>
+            <p className="text-sm text-muted">Optional. If you send it, {branding.agentName || branding.brokerageName} receives your report, including the property address and your answers.</p>
             <label className="block text-sm font-medium">Name<input className={field} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-sm font-medium">Email<input className={field} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
               <label className="block text-sm font-medium">Phone<input className={field} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" /></label>
             </div>
             <label className="flex items-start gap-2 text-xs leading-5 text-muted">
-              <input type="checkbox" className="mt-1" checked={smsConsent} onChange={(e) => setSmsConsent(e.target.checked)} data-testid="readiness-sms-consent" />
-              <span>{consentText}</span>
+              <input type="checkbox" className="mt-1" checked={smsConsent && Boolean(phone.trim())} disabled={!phone.trim()} onChange={(e) => setSmsConsent(e.target.checked)} data-testid="readiness-sms-consent" />
+              <span>{consentText}{!phone.trim() ? " (Enter a phone number to choose this.)" : ""} <a className="underline" href="/sms-terms" target="_blank" rel="noreferrer">SMS terms</a> · <a className="underline" href="/privacy" target="_blank" rel="noreferrer">Privacy</a></span>
             </label>
             <div className="hidden" aria-hidden><input tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} /></div>
             {error ? <p className="text-sm text-coral">{error}</p> : null}
@@ -278,7 +282,7 @@ export default function SellerReadinessPublicPage() {
           <div className="mt-4 rounded-xl border border-line bg-panel p-4" data-testid="readiness-sent">
             <h3 className="font-semibold">{sentToAgent ? "Your report was sent." : "Thanks for using the report."}</h3>
             <p className="mt-1 text-sm text-muted">
-              {sentToAgent ? `${branding.agentName || branding.displayName} will follow up with you.` : "No contact details were shared."}
+              {sentToAgent ? `${branding.agentName || branding.displayName} will follow up with you.` : "Nothing was sent to the agent."}
               {branding.contactPhone ? ` Questions? Call ${branding.contactPhone}.` : ""}
             </p>
           </div>

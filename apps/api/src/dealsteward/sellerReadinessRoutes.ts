@@ -1,4 +1,5 @@
 import type { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { ApiError } from "../services/errors";
 import type { AppDeps, SessionUser } from "../services/types";
 import {
@@ -25,7 +26,7 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<R
 /** Signed-in agent routes. Registered from registerDealStewardRoutes. */
 export function registerSellerReadinessRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/seller-readiness/link", (c) => c.json(getSellerReadinessLink(deps, actor(c))));
-  app.patch("/dealsteward/seller-readiness/link", async (c) => c.json(updateSellerReadinessLink(deps, actor(c), await readJson(c))));
+  app.patch("/dealsteward/seller-readiness/link", smallBody, async (c) => c.json(updateSellerReadinessLink(deps, actor(c), await readJson(c))));
   app.get("/dealsteward/seller-readiness/qr.svg", async (c) => {
     const svg = await sellerReadinessQrSvg(deps, actor(c), c.req.query("origin") ?? "");
     return c.body(svg, 200, { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "private, no-store" });
@@ -34,9 +35,20 @@ export function registerSellerReadinessRoutes(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/seller-readiness/submissions/:id", (c) => c.json(getSellerReadinessSubmission(deps, actor(c), c.req.param("id"))));
 }
 
+function clientIp(c: { req: { header: (name: string) => string | undefined } }): string {
+  return c.req.header("fly-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+}
+
+const smallBody = bodyLimit({
+  maxSize: 16 * 1024,
+  onError: (c) => c.json({ error: { code: "BODY_TOO_LARGE", message: "That report is too large." } }, 413),
+});
+
 /** Public homeowner routes. Registered from registerDealStewardPublic. */
 export function registerSellerReadinessPublic(app: Hono, deps: AppDeps): void {
   app.get("/dealsteward/seller-readiness/public/:code", (c) => c.json(publicSellerReadinessConfig(deps, c.req.param("code"))));
-  app.post("/dealsteward/seller-readiness/public/:code/preview", async (c) => c.json(previewSellerReadiness(deps, c.req.param("code"), await readJson(c))));
-  app.post("/dealsteward/seller-readiness/public/:code/submit", async (c) => c.json(submitSellerReadiness(deps, c.req.param("code"), await readJson(c)), 201));
+  app.post("/dealsteward/seller-readiness/public/:code/preview", smallBody, async (c) => c.json(previewSellerReadiness(deps, c.req.param("code"), await readJson(c), clientIp(c))));
+  app.post("/dealsteward/seller-readiness/public/:code/submit", smallBody, async (c) =>
+    c.json(submitSellerReadiness(deps, c.req.param("code"), await readJson(c), { ip: clientIp(c), userAgent: c.req.header("user-agent") ?? "" }), 201),
+  );
 }

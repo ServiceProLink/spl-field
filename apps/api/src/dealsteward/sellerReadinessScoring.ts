@@ -16,8 +16,11 @@ export const READINESS_DISCLAIMERS = [
   "A flood zone you select is not a flood determination. Check the FEMA flood map and your insurance agent.",
 ] as const;
 
-export const SMS_CONSENT_TEXT =
-  "Optional: I agree to receive text messages from this agent or brokerage about my property and selling it, including messages sent by automated technology. Consent is not a condition of receiving this report or any service. Message frequency varies. Message and data rates may apply. Reply STOP to opt out.";
+/** Names the specific agent and brokerage, as prior express written consent expects. */
+export function smsConsentText(agentName: string, brokerageName: string): string {
+  const sender = agentName && brokerageName && agentName !== brokerageName ? agentName + " of " + brokerageName : brokerageName || agentName || "this brokerage";
+  return "Optional: I agree to receive marketing text messages from " + sender + " about my property and selling it, including messages sent by automated technology. Consent is not a condition of receiving this report or any service. Message frequency varies. Message and data rates may apply. Reply STOP to opt out.";
+}
 
 export type ReadinessAnswers = {
   propertyType: PropertyType;
@@ -54,6 +57,7 @@ export type ReadinessResult = {
   checklist: ChecklistItem[];
   positives: string[];
   netSheet: ReturnType<typeof sellerNetSheet> | null;
+  netSheetNotes: string[];
   disclaimers: readonly string[];
 };
 
@@ -140,6 +144,9 @@ export function scoreReadiness(a: ReadinessAnswers, options: { county?: string }
   if (a.fourPoint !== "yes" && (a.roofAge === "15_plus" || a.roofAge === "unknown")) {
     add("four_point", "No 4-point inspection on hand", "Insurers often ask for a 4-point inspection (roof, electrical, plumbing, HVAC) on older homes.", "medium");
   }
+  if (a.openClaims === "unknown") {
+    add("open_claims_unknown", "Open insurance claims not confirmed", "Check whether any insurance or storm claim is still open, since open claims can affect insurance and closing.", "low");
+  }
   if (a.openClaims === "yes") {
     add("open_claims", "Open insurance claim", "Open claims, including storm claims, can affect insurance and closing. Gather claim status and repair records.", "high");
   }
@@ -153,6 +160,9 @@ export function scoreReadiness(a: ReadinessAnswers, options: { county?: string }
   }
   if (a.floodHistory === "yes") {
     add("flood_history", "Past flood damage or flood claim", "Florida sellers must give buyers a flood disclosure at or before the contract is signed, covering known flood damage, flood claims, and flood assistance.", "high");
+  } else if (a.floodHistory === "unknown") {
+    add("flood_history_unknown", "Flood history not confirmed", "Florida sellers must disclose known flood damage, flood claims, and flood assistance. Check your records before signing a contract.", "low");
+    add("flood_disclosure", "Prepare the Florida flood disclosure", "Every Florida residential seller completes a flood disclosure for the buyer at or before the contract is signed.", "low");
   } else {
     add("flood_disclosure", "Prepare the Florida flood disclosure", "Every Florida residential seller completes a flood disclosure for the buyer at or before the contract is signed.", "low");
   }
@@ -193,13 +203,21 @@ export function scoreReadiness(a: ReadinessAnswers, options: { county?: string }
   checklist.sort((x, y) => order[x.severity] - order[y.severity]);
 
   const price = a.estimatedPrice;
+  const miamiDade = /miami-?dade/i.test(options.county ?? "");
   const netSheet = price && price > 0
     ? sellerNetSheet({
         salePrice: price,
         mortgagePayoffs: a.mortgagePayoff ? [a.mortgagePayoff] : [],
-        miamiDade: /miami-?dade/i.test(options.county ?? ""),
+        miamiDade,
       })
     : null;
+  const netSheetNotes: string[] = [];
+  if (netSheet) {
+    netSheetNotes.push("Title fees, prorated taxes, HOA estoppel, concessions, and commissions are not included until your agent reviews them with you.");
+    if (miamiDade && a.propertyType !== "single_family") {
+      netSheetNotes.push("Miami-Dade charges an extra surtax on deed transfers of property other than single-family homes, which is not included here.");
+    }
+  }
 
-  return { score, level, levelLabel, checklist, positives, netSheet, disclaimers: READINESS_DISCLAIMERS };
+  return { score, level, levelLabel, checklist, positives, netSheet, netSheetNotes, disclaimers: READINESS_DISCLAIMERS };
 }

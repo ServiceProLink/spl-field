@@ -46,4 +46,13 @@ export function migrateSellerReadiness(db: DB): void {
     );
     CREATE INDEX IF NOT EXISTS dealsteward_seller_readiness_submissions_company ON dealsteward_seller_readiness_submissions(company_id, agent_id, created_at);
   `);
+  // Consent evidence. These columns belong to the new table above.
+  ensureNewColumn(db, "dealsteward_seller_readiness_submissions", "sms_consent_ip", "TEXT");
+  ensureNewColumn(db, "dealsteward_seller_readiness_submissions", "sms_consent_user_agent", "TEXT");
+}
+
+function ensureNewColumn(db: DB, table: string, column: string, definition: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (columns.some((item) => item.name === column)) return;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }

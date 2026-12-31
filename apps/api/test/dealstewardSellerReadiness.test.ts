@@ -134,13 +134,15 @@ test("agent link, public report, lead, draft listing, consent, and isolation", a
     assert.equal(deals.length, 2);
     assert.ok(deals.every((deal) => deal.side === "seller" && deal.stage === "lead"));
     const parties = ctx.db.prepare(`SELECT name, sms_consent_status, sms_consent_at FROM deal_parties WHERE deal_id IN (${deals.map(() => "?").join(",")}) AND role = 'seller'`).all(...deals.map((d) => d.id)) as { name: string; sms_consent_status: string }[];
-    assert.equal(parties.find((p) => p.name === "Pat Seller")?.sms_consent_status, "unknown");
-    assert.equal(parties.find((p) => p.name === "Sam Seller")?.sms_consent_status, "granted");
+    // Demo brokerage: names are replaced and contact details are not kept.
+    assert.equal(parties.length, 2);
+    assert.ok(parties.every((p) => p.name === "Demo visitor"));
+    assert.deepEqual(parties.map((p) => p.sms_consent_status).sort(), ["granted", "unknown"]);
 
     const listings = ctx.db.prepare(`SELECT l.status, l.deal_id FROM listings l WHERE l.deal_id IN (${deals.map(() => "?").join(",")})`).all(...deals.map((d) => d.id)) as { status: string }[];
     assert.equal(listings.length, 2);
     assert.ok(listings.every((row) => row.status === "coming_soon"));
-    const updates = ctx.db.prepare(`SELECT body FROM listing_seller_updates WHERE body LIKE 'Draft listing prefilled%'`).all() as { body: string }[];
+    const updates = ctx.db.prepare(`SELECT body FROM listing_seller_updates WHERE body LIKE 'Draft listing%'`).all() as { body: string }[];
     assert.equal(updates.length, 2);
 
     const inbox = await call(ctx, jordan, "GET", "/dealsteward/leads");
@@ -168,5 +170,120 @@ test("agent link, public report, lead, draft listing, consent, and isolation", a
     // SPL Field contractor accounts are not affected: existing contractor routes still answer.
     const dawn = await login(ctx.app, DAWN_EMAIL);
     assert.equal((await call(ctx, dawn.token, "GET", "/auth/me")).status, 200);
+  });
+});
+
+async function signUp(ctx: ReturnType<typeof createContext>, email: string, companyName: string) {
+  const response = await ctx.app.request("/public/signup", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      companyName,
+      ownerName: "Owner",
+      email,
+      password: "broker long password",
+      phone: "(904) 555-0199",
+      city: "Jacksonville",
+      state: "FL",
+      postalCode: "32202",
+      timezone: "America/New_York",
+      acceptTerms: true,
+    }),
+  });
+  const data = (await response.json()) as { token: string; companyId: string };
+  assert.equal(response.status, 201, JSON.stringify(data));
+  return data;
+}
+
+function counts(ctx: ReturnType<typeof createContext>) {
+  const tables = (ctx.db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).all() as { name: string }[])
+    .map((row) => row.name)
+    .filter((name) => !name.startsWith("dealsteward_seller_readiness_"))
+    .filter((name) => !name.startsWith("deal") && !name.startsWith("listing") && name !== "realtor_settings" && !name.startsWith("brokerage"));
+  const out: Record<string, number> = {};
+  for (const name of tables) out[name] = (ctx.db.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get() as { n: number }).n;
+  return out;
+}
+
+test("review fixes: STOP stays opted out, duplicates reuse the lead, other brokerages are blocked, SPL Field data unchanged", async () => {
+  await withFlag("1", async () => {
+    const ctx = createContext();
+    ensureDealStewardDemo(ctx.db, ctx.now.value, ctx.uploadDir);
+    const jordan = await session(ctx, "jordan");
+    const link = await call(ctx, jordan, "GET", "/dealsteward/seller-readiness/link");
+    const code = link.data.link.code as string;
+    await call(ctx, jordan, "PATCH", "/dealsteward/seller-readiness/link", { enabled: true });
+
+    const config = await call(ctx, null, "GET", `/dealsteward/seller-readiness/public/${code}`);
+    assert.match(config.data.smsConsentText, /Jordan Hale/);
+    assert.match(config.data.smsConsentText, /marketing/);
+    assert.equal(config.data.branding.demo, true);
+    assert.ok(config.data.branding.brokerageName);
+
+    // Demo brokerage: contact details are not stored.
+    const demoSubmit = await call(ctx, null, "POST", `/dealsteward/seller-readiness/public/${code}/submit`, { ...answers, name: "Real Person", email: "real@example.com", phone: "8505550111", smsConsent: true });
+    assert.equal(demoSubmit.status, 201, demoSubmit.text);
+    const stored = ctx.db.prepare(`SELECT contact_email, contact_phone FROM dealsteward_seller_readiness_submissions ORDER BY created_at DESC LIMIT 1`).get() as { contact_email: string | null; contact_phone: string | null };
+    assert.equal(stored.contact_email, null);
+    assert.equal(stored.contact_phone, null);
+
+    // A real (non-demo) brokerage.
+    const broker = await signUp(ctx, "broker-readiness@example.com", "Readiness Realty");
+    const other = await signUp(ctx, "other-readiness@example.com", "Other Realty");
+    const mine = await call(ctx, broker.token, "GET", "/dealsteward/seller-readiness/link");
+    assert.equal(mine.status, 200, mine.text);
+    const myCode = mine.data.link.code as string;
+    await call(ctx, broker.token, "PATCH", "/dealsteward/seller-readiness/link", { enabled: true, displayName: "Custom Brand" });
+    const myConfig = await call(ctx, null, "GET", `/dealsteward/seller-readiness/public/${myCode}`);
+    assert.equal(myConfig.data.branding.displayName, "Custom Brand");
+    assert.equal(myConfig.data.branding.brokerageName, "Readiness Realty");
+    assert.equal(myConfig.data.branding.demo, false);
+    assert.match(myConfig.data.smsConsentText, /Readiness Realty/);
+
+    const before = counts(ctx);
+    const first = await call(ctx, null, "POST", `/dealsteward/seller-readiness/public/${myCode}/submit`, { ...answers, name: "Lee Seller", email: "lee@example.com", phone: "8505550123", smsConsent: true });
+    assert.equal(first.status, 201, first.text);
+    const again = await call(ctx, null, "POST", `/dealsteward/seller-readiness/public/${myCode}/submit`, { ...answers, name: "Lee Seller", email: "lee@example.com" });
+    assert.equal(again.status, 201, again.text);
+    const leadCount = (ctx.db.prepare(`SELECT COUNT(*) AS n FROM deals WHERE company_id = ? AND lead_source = 'Seller Readiness Report'`).get(broker.companyId) as { n: number }).n;
+    assert.equal(leadCount, 1, "repeat send reuses the lead");
+    const listing = ctx.db.prepare(`SELECT list_price FROM listings WHERE company_id = ?`).get(broker.companyId) as { list_price: number | null };
+    assert.equal(listing.list_price, null);
+    const evidence = ctx.db.prepare(`SELECT sms_consent, sms_consent_text, sms_consent_ip FROM dealsteward_seller_readiness_submissions WHERE company_id = ? ORDER BY created_at LIMIT 1`).get(broker.companyId) as { sms_consent: number; sms_consent_text: string; sms_consent_ip: string | null };
+    assert.equal(evidence.sms_consent, 1);
+    assert.match(evidence.sms_consent_text, /Readiness Realty/);
+    assert.ok(evidence.sms_consent_ip);
+
+    // SPL Field tables are unchanged by public submissions (DealSteward deal tables excluded).
+    const after = counts(ctx);
+    for (const [table, n] of Object.entries(before)) assert.equal(after[table], n, `${table} changed`);
+
+    // Earlier STOP: a new submission with the same phone stays opted out.
+    ctx.db.prepare(`UPDATE deal_parties SET sms_consent_status = 'opted_out' WHERE company_id = ? AND phone IS NOT NULL`).run(broker.companyId);
+    const stopped = await call(ctx, null, "POST", `/dealsteward/seller-readiness/public/${myCode}/submit`, { ...answers, propertyAddress: "77 Stop Street, Pensacola, FL", name: "Lee Seller", phone: "8505550123", smsConsent: true });
+    assert.equal(stopped.status, 201, stopped.text);
+    const statuses = ctx.db.prepare(`SELECT sms_consent_status FROM deal_parties WHERE company_id = ? AND phone IS NOT NULL`).all(broker.companyId) as { sms_consent_status: string }[];
+    assert.ok(statuses.length >= 2);
+    assert.ok(statuses.every((row) => row.sms_consent_status === "opted_out"));
+
+    // Another brokerage cannot read these reports.
+    const foreign = await call(ctx, other.token, "GET", "/dealsteward/seller-readiness/submissions");
+    assert.equal(foreign.status, 200);
+    assert.equal(foreign.data.submissions.length, 0);
+    const list = await call(ctx, broker.token, "GET", "/dealsteward/seller-readiness/submissions");
+    const one = await call(ctx, other.token, "GET", `/dealsteward/seller-readiness/submissions/${list.data.submissions[0].id}`);
+    assert.equal(one.status, 404);
+
+    // Oversized body is rejected.
+    const big = await call(ctx, null, "POST", `/dealsteward/seller-readiness/public/${myCode}/submit`, { ...answers, name: "x".repeat(20000) });
+    assert.equal(big.status, 413);
+
+    // Per-visitor limit.
+    let limited = false;
+    for (let i = 0; i < 10; i++) {
+      const r = await call(ctx, null, "POST", `/dealsteward/seller-readiness/public/${myCode}/submit`, { ...answers, propertyAddress: `${i} Limit Lane, Pensacola, FL` });
+      if (r.status === 429) limited = true;
+    }
+    assert.equal(limited, true);
   });
 });

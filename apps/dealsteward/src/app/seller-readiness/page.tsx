@@ -141,7 +141,7 @@ export default function SellerReadinessAgentPage() {
           </Panel>
           <Panel className="flex flex-col items-center p-4">
             <p className="self-start font-semibold">QR code</p>
-            {qr ? <div className="mt-2 w-[200px]" data-testid="readiness-qr" dangerouslySetInnerHTML={{ __html: qr }} /> : <p className="mt-4 text-sm text-muted">QR code unavailable.</p>}
+            {qr ? <img className="mt-2 h-[200px] w-[200px]" data-testid="readiness-qr" alt="QR code for your Seller Readiness Report link" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr)}`} /> : <p className="mt-4 text-sm text-muted">QR code unavailable.</p>}
             {qr ? (
               <a className="mt-2 text-sm text-teal underline" download="seller-readiness-qr.svg" href={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr)}`}>Download SVG</a>
             ) : null}
@@ -176,7 +176,7 @@ export default function SellerReadinessAgentPage() {
                       {s.result.checklist.map((item) => <li key={item.key}><span className="font-medium">{item.title}</span> <span className="text-muted">({item.severity})</span></li>)}
                     </ul>
                   </div>
-                  {s.result.netSheet ? <p>Estimated net at the price entered: <span className="font-medium">{money(s.result.netSheet.estimatedNet)}</span></p> : null}
+                  {s.result.netSheet ? <p>Estimated net at the price entered: <span className="font-medium">{money(s.result.netSheet.estimatedNet)}</span> <span className="text-xs text-muted">(estimate, not an appraisal; excludes commissions and some closing costs)</span></p> : null}
                   {s.smsConsent && s.smsConsentAt ? <p className="text-xs text-muted">Text consent recorded {new Date(s.smsConsentAt).toLocaleString()}.</p> : null}
                 </div>
               ) : null}

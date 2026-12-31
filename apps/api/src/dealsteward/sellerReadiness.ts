@@ -4,10 +4,12 @@ import { canSeeEveryDeal, normalizePhone } from "@serviceprolink/shared";
 import { id, many, one, run, tx } from "../db";
 import { ApiError } from "../services/errors";
 import { loadUser } from "../services/access";
+import { companyAccess } from "../services/platform";
 import type { AppDeps, SessionUser } from "../services/types";
 import { brokerageZone, todayKey } from "./clock";
 import { createDeal } from "./service";
-import { SMS_CONSENT_TEXT, parseAnswers, scoreReadiness, type ReadinessAnswers, type ReadinessResult } from "./sellerReadinessScoring";
+import { isDealStewardDemoCompany } from "./demo";
+import { smsConsentText, parseAnswers, scoreReadiness, type ReadinessAnswers, type ReadinessResult } from "./sellerReadinessScoring";
 
 export const SELLER_READINESS_SOURCE = "Seller Readiness Report";
 
@@ -75,6 +77,7 @@ function linkForAgent(deps: AppDeps, companyId: string, agentId: string): LinkRo
   return one<LinkRow>(deps.db, `SELECT * FROM dealsteward_seller_readiness_links WHERE company_id = ? AND agent_id = ?`, companyId, agentId);
 }
 
+/** Registered brokerage name shown on public pages, separate from any custom display name. */
 function brokerageName(deps: AppDeps, companyId: string): string {
   const display = one<{ display_name: string | null }>(deps.db, `SELECT display_name FROM realtor_settings WHERE company_id = ?`, companyId)?.display_name?.trim();
   return display || one<{ name: string }>(deps.db, `SELECT name FROM companies WHERE id = ?`, companyId)?.name || "Your agent";
@@ -158,7 +161,13 @@ function publicLink(deps: AppDeps, code: string): LinkRow {
   if (!row || row.enabled !== 1) throw new ApiError(404, "NOT_FOUND", "This report link is not available.");
   const agent = one<{ id: string }>(deps.db, `SELECT id FROM users WHERE id = ? AND company_id = ? AND active = 1`, row.agent_id, row.company_id);
   if (!agent) throw new ApiError(404, "NOT_FOUND", "This report link is not available.");
+  // Closed or suspended brokerages stop collecting public reports.
+  if (companyAccess(deps.db, row.company_id, deps.now()).mode !== "full") throw new ApiError(404, "NOT_FOUND", "This report link is not available.");
   return row;
+}
+
+function consentTextFor(deps: AppDeps, row: LinkRow): string {
+  return smsConsentText(agentInfo(deps, row.company_id, row.agent_id)?.name ?? "", brokerageName(deps, row.company_id));
 }
 
 export function publicSellerReadinessConfig(deps: AppDeps, code: string) {
@@ -167,13 +176,15 @@ export function publicSellerReadinessConfig(deps: AppDeps, code: string) {
   return {
     branding: {
       displayName: row.display_name || brokerageName(deps, row.company_id),
+      brokerageName: brokerageName(deps, row.company_id),
+      demo: isDealStewardDemoCompany(row.company_id),
       agentName: agent?.name ?? "",
       brandColor: row.brand_color || DEFAULT_COLOR,
       headline: row.headline || "What could hold up your sale, and what might you walk away with?",
       contactPhone: row.contact_phone || agent?.phone || "",
       contactEmail: row.contact_email || agent?.email || "",
     },
-    smsConsentText: SMS_CONSENT_TEXT,
+    smsConsentText: consentTextFor(deps, row),
   };
 }
 
@@ -184,20 +195,32 @@ function address(body: Record<string, unknown>): string {
 }
 
 /** Scores answers without storing anything or asking for contact details. */
-export function previewSellerReadiness(deps: AppDeps, code: string, body: Record<string, unknown>) {
+export function previewSellerReadiness(deps: AppDeps, code: string, body: Record<string, unknown>, ip = "local") {
   publicLink(deps, code);
+  limitSellerReadinessPreview(code, ip, deps.now());
   const answers = parseAnswers(body);
   return { result: scoreReadiness(answers, { county: text(body.county, 60) }), answers };
 }
 
-// Simple in-memory limit for public submissions: 20 per link per 10 minutes.
+// In-memory limits per 10 minutes: each visitor (IP) gets a small allowance, and each link has a higher ceiling,
+// so one visitor cannot lock out an agent's real homeowners.
 const hits = new Map<string, number[]>();
-function limitSubmissions(code: string, now: Date): void {
+function limit(key: string, max: number, now: Date): void {
   const windowMs = 10 * 60 * 1000;
-  const recent = (hits.get(code) ?? []).filter((time) => now.getTime() - time < windowMs);
-  if (recent.length >= 20) throw new ApiError(429, "RATE_LIMITED", "Too many reports from this link. Try again in a few minutes.");
+  const recent = (hits.get(key) ?? []).filter((time) => now.getTime() - time < windowMs);
+  if (recent.length >= max) throw new ApiError(429, "RATE_LIMITED", "Too many reports from this link. Try again in a few minutes.");
   recent.push(now.getTime());
-  hits.set(code, recent);
+  hits.set(key, recent);
+  if (hits.size > 5000) {
+    for (const [k, times] of hits) if (!times.some((time) => now.getTime() - time < windowMs)) hits.delete(k);
+  }
+}
+function limitSubmissions(code: string, ip: string, now: Date): void {
+  limit("submit:ip:" + code + ":" + ip, 6, now);
+  limit("submit:link:" + code, 120, now);
+}
+function limitSellerReadinessPreview(code: string, ip: string, now: Date): void {
+  limit("preview:ip:" + code + ":" + ip, 40, now);
 }
 export function resetSellerReadinessLimits(): void {
   hits.clear();
@@ -213,7 +236,9 @@ function summaryLines(answers: ReadinessAnswers, result: ReadinessResult): strin
   return lines.join("\n");
 }
 
-export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<string, unknown>) {
+export type RequestMeta = { ip?: string; userAgent?: string };
+
+export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<string, unknown>, meta: RequestMeta = {}) {
   const link = publicLink(deps, code);
   if (text(body.website, 50)) throw new ApiError(400, "BAD_REQUEST", "Could not send this report.");
   const propertyAddress = address(body);
@@ -225,10 +250,15 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
   const phone = phoneRaw ? normalizePhone(phoneRaw) : null;
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ApiError(400, "BAD_REQUEST", "Enter a valid email address.");
   if (phoneRaw && !phone) throw new ApiError(400, "BAD_REQUEST", "Enter a valid phone number.");
+  const demo = isDealStewardDemoCompany(link.company_id);
   const hasContact = Boolean(email || phone);
   if ((name || email || phoneRaw) && !hasContact) throw new ApiError(400, "BAD_REQUEST", "Add an email or phone number so your agent can reach you.");
-  const consent = body.smsConsent === true && Boolean(phone);
-  limitSubmissions(code, deps.now());
+  let consent = body.smsConsent === true && Boolean(phone);
+  limitSubmissions(code, meta.ip || "local", deps.now());
+  // A phone that already replied STOP in this brokerage cannot grant consent again through this form.
+  if (consent && phone && one(deps.db, `SELECT id FROM deal_parties WHERE company_id = ? AND phone = ? AND sms_consent_status = 'opted_out' LIMIT 1`, link.company_id, phone)) {
+    consent = false;
+  }
 
   const now = deps.now();
   const stamp = now.toISOString();
@@ -240,15 +270,42 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
     if (hasContact) {
       const agent = loadUser(deps.db, link.agent_id);
       if (!agent) throw new ApiError(404, "NOT_FOUND", "This report link is not available.");
+      // Repeat sends from the same contact, agent, and address within 24 hours reuse the first lead.
+      const since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+      const duplicate = demo ? undefined : one<{ deal_id: string; listing_id: string | null }>(
+        deps.db,
+        `SELECT deal_id, listing_id FROM dealsteward_seller_readiness_submissions
+         WHERE company_id = ? AND agent_id = ? AND deal_id IS NOT NULL AND created_at >= ?
+           AND lower(property_address) = lower(?)
+           AND ((? != '' AND lower(COALESCE(contact_email, '')) = lower(?)) OR (? != '' AND contact_phone = ?))
+         ORDER BY created_at DESC LIMIT 1`,
+        link.company_id,
+        link.agent_id,
+        since,
+        propertyAddress,
+        email,
+        email,
+        phone ?? "",
+        phone ?? "",
+      );
+      if (duplicate && one(deps.db, `SELECT id FROM deals WHERE id = ? AND company_id = ?`, duplicate.deal_id, link.company_id)) {
+        dealId = duplicate.deal_id;
+        listingId = duplicate.listing_id;
+      } else {
       const created = createDeal(deps, agent, {
         side: "seller",
         stage: "lead",
         propertyAddress,
         agentId: agent.id,
-        purchasePrice: answers.estimatedPrice ?? undefined,
+        // The homeowner's price guess stays on the report, not on the deal as a price.
       });
       dealId = created.deal.id;
       run(deps.db, `UPDATE deals SET lead_source = ? WHERE id = ? AND company_id = ?`, SELLER_READINESS_SOURCE, dealId, link.company_id);
+      // A phone that already replied STOP in this brokerage stays opted out, even if the box is checked again.
+      const optedOut = phone
+        ? Boolean(one(deps.db, `SELECT id FROM deal_parties WHERE company_id = ? AND phone = ? AND sms_consent_status = 'opted_out' LIMIT 1`, link.company_id, phone))
+        : false;
+      const consentStatus = optedOut ? "opted_out" : consent ? "granted" : "unknown";
       const partyId = id("dpty");
       run(
         deps.db,
@@ -256,10 +313,10 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
         partyId,
         dealId,
         link.company_id,
-        name || "Seller lead",
-        email || null,
-        phone,
-        consent ? "granted" : "unknown",
+        demo ? "Demo visitor" : name || "Seller lead",
+        demo ? null : email || null,
+        demo ? null : phone,
+        consentStatus,
         consent ? `${SELLER_READINESS_SOURCE} form /seller-readiness/${link.code}` : null,
         consent ? stamp : null,
       );
@@ -274,9 +331,9 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
         dealId,
         agent.id,
         propertyAddress,
-        answers.estimatedPrice,
+        null,
         todayKey(now, brokerageZone(deps.db, link.company_id, agent.id)),
-        name || "Seller lead",
+        demo ? "Demo visitor" : name || "Seller lead",
         stamp,
         stamp,
       );
@@ -286,7 +343,7 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
         id("lsu"),
         link.company_id,
         listingId,
-        `Draft listing prefilled from the ${SELLER_READINESS_SOURCE}.\n${summaryLines(answers, result)}`,
+        `Draft listing (Coming soon, not yet listed) prefilled from the ${SELLER_READINESS_SOURCE}.\n${summaryLines(answers, result)}`,
         agent.id,
         stamp,
       );
@@ -299,13 +356,14 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
         JSON.stringify({ source: SELLER_READINESS_SOURCE, submissionId, smsConsent: consent }),
         stamp,
       );
+      }
     }
     run(
       deps.db,
       `INSERT INTO dealsteward_seller_readiness_submissions (
         id, company_id, agent_id, link_id, deal_id, listing_id, property_address, property_type, answers_json, result_json, score, level,
-        contact_name, contact_email, contact_phone, sms_consent, sms_consent_text, sms_consent_at, sms_consent_source, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        contact_name, contact_email, contact_phone, sms_consent, sms_consent_text, sms_consent_at, sms_consent_source, sms_consent_ip, sms_consent_user_agent, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       submissionId,
       link.company_id,
       link.agent_id,
@@ -318,13 +376,15 @@ export function submitSellerReadiness(deps: AppDeps, code: string, body: Record<
       JSON.stringify(result),
       result.score,
       result.level,
-      name || null,
-      email || null,
-      phone,
+      demo ? (name ? "Demo visitor" : null) : name || null,
+      demo ? null : email || null,
+      demo ? null : phone,
       consent ? 1 : 0,
-      consent ? SMS_CONSENT_TEXT : null,
+      consent ? consentTextFor(deps, link) : null,
       consent ? stamp : null,
       consent ? `public form /seller-readiness/${link.code}` : null,
+      consent ? (meta.ip || null) : null,
+      consent ? (meta.userAgent || "").slice(0, 300) || null : null,
       stamp,
     );
   });
