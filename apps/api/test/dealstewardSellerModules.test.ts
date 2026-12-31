@@ -229,3 +229,64 @@ test("Module 2 (Post-Closing Homeowner Portal): enforces opt-in, logs sell signa
     cleanup();
   }
 });
+
+
+test("Module 3 (Inherited Home Navigator): private family workspace stays private until shared, cites Florida sources, and tags lead", async () => {
+  const { ctx, headers, cleanup } = await setup(true);
+  try {
+    const settings = await ctx.app.request("/dealsteward/seller-modules/inherited-home", { headers });
+    assert.equal(settings.status, 200);
+    const { link } = (await settings.json()) as { link: { code: string } };
+
+    const createWs = await ctx.app.request(`/dealsteward/public/inherited-home/${link.code}/workspaces`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ propertyAddress: "704 N 12th Ave, Pensacola, FL", county: "Escambia", familyLabel: "Miller Family" }),
+    });
+    assert.equal(createWs.status, 201);
+    const wsJson = (await createWs.json()) as {
+      workspaceToken: string;
+      items: { id: string; sourceUrl: string }[];
+      disclaimers: string[];
+    };
+    assert.ok(wsJson.workspaceToken);
+    assert.ok(wsJson.items.some((i) => i.sourceUrl.includes("leg.state.fl.us")));
+    assert.ok(wsJson.disclaimers.some((d) => d.includes("NOT legal, probate")));
+
+    // Private workspace is NOT visible to agent yet
+    const beforeShare = await ctx.app.request("/dealsteward/seller-modules/inherited-home", { headers });
+    const beforeJson = (await beforeShare.json()) as { sharedWorkspaces: unknown[] };
+    assert.equal(beforeJson.sharedWorkspaces.length, 0);
+
+    // Family checks off an item and adds a shared note/vote
+    const toggleRes = await ctx.app.request(
+      `/dealsteward/public/inherited-home/workspace/${wsJson.workspaceToken}/items/${wsJson.items[0].id}`,
+      { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ done: true, doneBy: "Sister Jane" }) },
+    );
+    assert.equal(toggleRes.status, 200);
+
+    const noteRes = await ctx.app.request(`/dealsteward/public/inherited-home/workspace/${wsJson.workspaceToken}/notes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ authorName: "Brother Mark", optionVote: "prep_and_list", body: "Let's clean out and list." }),
+    });
+    assert.equal(noteRes.status, 201);
+
+    // Family explicitly shares with agent -> creates lead tagged Inherited Home Navigator
+    const shareRes = await ctx.app.request(`/dealsteward/public/inherited-home/workspace/${wsJson.workspaceToken}/share-with-agent`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contactName: "Jane Miller", contactEmail: "jane@example.com", contactPhone: "850-555-0177", smsConsentGranted: true }),
+    });
+    assert.equal(shareRes.status, 200);
+    const shareJson = (await shareRes.json()) as { dealId: string; listingId: string };
+    const dealRow = ctx.db.prepare(`SELECT lead_source FROM deals WHERE id = ?`).get(shareJson.dealId) as { lead_source: string };
+    assert.equal(dealRow.lead_source, "Inherited Home Navigator");
+
+    const afterShare = await ctx.app.request("/dealsteward/seller-modules/inherited-home", { headers });
+    const afterJson = (await afterShare.json()) as { sharedWorkspaces: unknown[] };
+    assert.equal(afterJson.sharedWorkspaces.length, 1);
+  } finally {
+    cleanup();
+  }
+});

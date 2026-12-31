@@ -102,5 +102,56 @@ export function migrateSellerModules(db: DB): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS dealsteward_sm_portal_alerts_company ON dealsteward_sm_portal_alerts(company_id, status, created_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_inherited_workspaces (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      link_id TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      property_address TEXT NOT NULL,
+      county TEXT,
+      family_label TEXT NOT NULL,
+      preferred_option TEXT NOT NULL DEFAULT 'undecided',
+      shared_with_agent INTEGER NOT NULL DEFAULT 0,
+      contact_name TEXT,
+      contact_email TEXT,
+      contact_phone TEXT,
+      sms_consent_granted INTEGER NOT NULL DEFAULT 0,
+      sms_consent_text TEXT,
+      sms_consent_at TEXT,
+      deal_id TEXT,
+      listing_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_inherited_company ON dealsteward_sm_inherited_workspaces(company_id, updated_at);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_inherited_items (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      title TEXT NOT NULL,
+      detail TEXT NOT NULL,
+      source_label TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      done INTEGER NOT NULL DEFAULT 0,
+      done_by TEXT,
+      done_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_inherited_items_ws ON dealsteward_sm_inherited_items(workspace_id, position);
+
+    CREATE TABLE IF NOT EXISTS dealsteward_sm_inherited_notes (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL,
+      workspace_id TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      option_vote TEXT,
+      body TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS dealsteward_sm_inherited_notes_ws ON dealsteward_sm_inherited_notes(workspace_id, created_at);
   `);
 }

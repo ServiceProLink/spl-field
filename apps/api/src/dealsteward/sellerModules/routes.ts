@@ -16,6 +16,16 @@ import {
   recordPublicPortalSignal,
   updateHomeownerPortalSnapshot,
 } from "./homeownerPortal";
+import {
+  addInheritedFamilyNote,
+  createPublicInheritedWorkspace,
+  getInheritedHomeAgentSettings,
+  getPublicInheritedHomeBranding,
+  getPublicInheritedWorkspace,
+  saveInheritedHomeAgentSettings,
+  shareInheritedWorkspaceWithAgent,
+  toggleInheritedChecklistItem,
+} from "./inheritedHome";
 
 function actor(c: { get: (key: string) => unknown }): SessionUser {
   return c.get("user") as SessionUser;
@@ -63,6 +73,16 @@ export function registerSellerModulesRoutes(app: Hono, deps: AppDeps): void {
     assertSellerModulesEnabled();
     return c.json(convertPortalAlertToLead(deps, actor(c), c.req.param("alertId")), 201);
   });
+
+  // Module 3: Inherited Home Navigator (agent)
+  app.get("/dealsteward/seller-modules/inherited-home", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(await getInheritedHomeAgentSettings(deps, actor(c)));
+  });
+  app.patch("/dealsteward/seller-modules/inherited-home/link", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(await saveInheritedHomeAgentSettings(deps, actor(c), await readJson(c)));
+  });
 }
 
 export function registerSellerModulesPublic(app: Hono, deps: AppDeps): void {
@@ -88,5 +108,31 @@ export function registerSellerModulesPublic(app: Hono, deps: AppDeps): void {
   app.post("/dealsteward/public/homeowner-portal/:token/opt-out", (c) => {
     assertSellerModulesEnabled();
     return c.json(optOutPublicHomeownerPortal(deps, c.req.param("token"), ipFor(c)));
+  });
+
+  // Module 3: Inherited Home Navigator (public)
+  app.get("/dealsteward/public/inherited-home/:code", (c) => {
+    assertSellerModulesEnabled();
+    return c.json(getPublicInheritedHomeBranding(deps, c.req.param("code")));
+  });
+  app.post("/dealsteward/public/inherited-home/:code/workspaces", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(createPublicInheritedWorkspace(deps, c.req.param("code"), await readJson(c), ipFor(c)), 201);
+  });
+  app.get("/dealsteward/public/inherited-home/workspace/:token", (c) => {
+    assertSellerModulesEnabled();
+    return c.json(getPublicInheritedWorkspace(deps, c.req.param("token")));
+  });
+  app.patch("/dealsteward/public/inherited-home/workspace/:token/items/:itemId", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(toggleInheritedChecklistItem(deps, c.req.param("token"), c.req.param("itemId"), await readJson(c)));
+  });
+  app.post("/dealsteward/public/inherited-home/workspace/:token/notes", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(addInheritedFamilyNote(deps, c.req.param("token"), await readJson(c)), 201);
+  });
+  app.post("/dealsteward/public/inherited-home/workspace/:token/share-with-agent", async (c) => {
+    assertSellerModulesEnabled();
+    return c.json(shareInheritedWorkspaceWithAgent(deps, c.req.param("token"), await readJson(c), ipFor(c)));
   });
 }
